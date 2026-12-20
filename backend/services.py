@@ -21,14 +21,16 @@ def seed_questions() -> dict[str, Any]:
 
 
 def trigger_run(version: str, platform: str = "doubao", do_score: bool = True,
-                do_report: bool = True, brand: str = "华为手机") -> dict[str, Any]:
+                do_report: bool = True, brand: str = "华为手机",
+                product_id: str = "p-huawei-phone") -> dict[str, Any]:
     """触发评测运行。首期 collect=False（采集需交互登录，走 CLI run_collect.py）。"""
     return run_pipeline(version=version, platform=platform, do_collect=False,
-                        do_score=do_score, do_report=do_report, brand=brand)
+                        do_score=do_score, do_report=do_report, brand=brand, product_id=product_id)
 
 
-def list_reports() -> list[dict[str, Any]]:
-    docs = list(col("report_runs").find({}, {"_id": 0}).sort("created_at", -1).limit(50))
+def list_reports(product_id: str = "p-huawei-phone") -> list[dict[str, Any]]:
+    docs = list(col("report_runs").find({"product_id": product_id}, {"_id": 0})
+                .sort("created_at", -1).limit(50))
     for d in docs:
         d["_id"] = str(d.get("_id"))
         if d.get("created_at"):
@@ -37,6 +39,7 @@ def list_reports() -> list[dict[str, Any]]:
 
 
 def make_report(version: str, platform: str = "doubao", language: str = "zh",
-                brand: str = "华为手机", include_sample: bool = False) -> dict[str, Any]:
+                brand: str = "华为手机", include_sample: bool = False,
+                product_id: str = "p-huawei-phone") -> dict[str, Any]:
     return generate_report(version, platform, language=language, brand_name=brand,
-                           include_sample=include_sample, make_pdf=False)
+                           include_sample=include_sample, make_pdf=False, product_id=product_id)

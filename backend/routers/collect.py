@@ -15,21 +15,26 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 @router.post("")
-def post_collect(version: str = "v1", collect_round: int = 1) -> dict[str, Any]:
+def post_collect(version: str = "v1", collect_round: int = 1, scope: str = "standard",
+                 product_id: str = "p-huawei-phone") -> dict[str, Any]:
     script = ROOT / "scripts" / "run_collect_web.py"
     subprocess.Popen(
-        [sys.executable, str(script), "--version", version, "--round", str(collect_round)],
+        [sys.executable, str(script), "--version", version, "--round", str(collect_round),
+         "--scope", scope, "--product", product_id],
         cwd=str(ROOT),
     )
-    return {"started": True, "version": version, "round": collect_round}
+    return {"started": True, "version": version, "round": collect_round, "scope": scope,
+            "product_id": product_id}
 
 
 @router.get("/status")
-def get_status(version: str = "v1", collect_round: int = 1) -> dict[str, Any]:
-    total = col("questions").count_documents({"question_set_version": version, "frozen": True})
+def get_status(version: str = "v1", collect_round: int = 1,
+               product_id: str = "p-huawei-phone") -> dict[str, Any]:
+    total = col("questions").count_documents({"question_set_version": version, "frozen": True,
+                                              "product_id": product_id})
     done = col("eval_snapshots").count_documents({
         "question_set_version": version, "platform": "doubao", "collect_round": collect_round,
-        "collect_path": "c_web", "is_sample": {"$ne": True},
+        "collect_path": "c_web", "is_sample": {"$ne": True}, "product_id": product_id,
     })
     return {"version": version, "round": collect_round, "total": total, "done": done,
             "progress": round(done / total, 3) if total else 0}

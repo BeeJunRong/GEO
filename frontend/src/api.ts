@@ -7,6 +7,14 @@ async function req<T = any>(path: string, opts: RequestInit = {}): Promise<T> {
   return (await r.json()) as T;
 }
 
+let curProduct = 'p-huawei-phone';
+export const setProduct = (id: string) => { curProduct = id; };
+export const getProduct = () => curProduct;
+function withP(path: string): string {
+  const sep = path.includes('?') ? '&' : '?';
+  return `${path}${sep}product_id=${encodeURIComponent(curProduct)}`;
+}
+
 export interface Question {
   question_id: string; text: string; intent_layer: string;
   contains_brand_word: boolean; is_time_sensitive: boolean; frozen: boolean;
@@ -19,28 +27,34 @@ export interface RunSummary { [k: string]: unknown }
 
 export const api = {
   health: () => req<{ mongo: boolean }>('/health'),
-  questions: (version = 'v1') => req<Question[]>(`/questions?version=${encodeURIComponent(version)}`),
+  questions: (version = 'v1') => req<Question[]>(withP(`/questions?version=${encodeURIComponent(version)}`)),
   seedQuestions: () => req<Record<string, unknown>>('/questions/seed', { method: 'POST' }),
-  reports: () => req<ReportRun[]>('/reports'),
+  reports: () => req<ReportRun[]>(withP('/reports')),
   makeReport: (version = 'v1', platform = 'doubao', language = 'zh') =>
-    req<Record<string, unknown>>(`/reports?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}&language=${encodeURIComponent(language)}`, { method: 'POST' }),
+    req<Record<string, unknown>>(withP(`/reports?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}&language=${encodeURIComponent(language)}`), { method: 'POST' }),
   triggerRun: (version = 'v1', platform = 'doubao') =>
-    req<RunSummary>(`/runs?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}`, { method: 'POST' }),
+    req<RunSummary>(withP(`/runs?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}`), { method: 'POST' }),
   reportUrl: (runId: string) => `${BASE}/reports/${encodeURIComponent(runId)}/download`,
   // ---- 全功能（docs/14） ----
-  facts: (entity?: string) => req(`/facts${entity ? `?entity=${encodeURIComponent(entity)}` : ''}`),
+  facts: (entity?: string) => req(withP(`/facts${entity ? `?entity=${encodeURIComponent(entity)}` : ''}`)),
   addFact: (b: { entity: string; fact: string; fact_type: string; source_url: string }) =>
-    req('/facts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }),
-  collectStart: (version = 'v1', round = 1) =>
-    req(`/collect?version=${encodeURIComponent(version)}&collect_round=${round}`, { method: 'POST' }),
+    req('/facts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...b, product_id: curProduct }) }),
+  collectStart: (version = 'v1', round = 1, scope = 'standard') =>
+    req(withP(`/collect?version=${encodeURIComponent(version)}&collect_round=${round}&scope=${scope}`), { method: 'POST' }),
+  genQuestions: (b: { brand?: string; competitor?: string; count?: number }) =>
+    req('/questions/generate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...b, product_id: curProduct }) }),
+  batchAddQuestions: (version: string, items: string[]) =>
+    req('/questions/batch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ version, items, product_id: curProduct }) }),
+  confirmQuestions: (ids?: string[], version?: string) =>
+    req('/questions/confirm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids, version }) }),
   collectStatus: (version = 'v1', round = 1) =>
-    req(`/collect/status?version=${encodeURIComponent(version)}&collect_round=${round}`),
+    req(withP(`/collect/status?version=${encodeURIComponent(version)}&collect_round=${round}`)),
   diagnose: (version = 'v1', platform = 'doubao') =>
-    req(`/diagnose?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}`, { method: 'POST' }),
+    req(withP(`/diagnose?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}`), { method: 'POST' }),
   gaps: (version = 'v1', platform = 'doubao') =>
-    req(`/gaps?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}`),
+    req(withP(`/gaps?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}`)),
   genContent: (gapId: string, entity = '华为手机') =>
-    req(`/content/generate?gap_id=${encodeURIComponent(gapId)}&entity=${encodeURIComponent(entity)}`, { method: 'POST' }),
+    req(withP(`/content/generate?gap_id=${encodeURIComponent(gapId)}&entity=${encodeURIComponent(entity)}`), { method: 'POST' }),
   drafts: () => req('/content/drafts'),
   pending: () => req('/content/pending'),
   publish: (b: { draft_id: string; channel: string; published_url: string; owner: string }) =>
@@ -52,13 +66,13 @@ export const api = {
   importFact: (file: File, entity = '华为手机') => {
     const fd = new FormData();
     fd.append('file', file);
-    return req(`/facts/import?entity=${encodeURIComponent(entity)}`, { method: 'POST', body: fd });
+    return req(withP(`/facts/import?entity=${encodeURIComponent(entity)}`), { method: 'POST', body: fd });
   },
   confirmFact: (factId: string) => req(`/facts/${encodeURIComponent(factId)}/confirm`, { method: 'POST' }),
-  documents: () => req('/facts/documents'),
+  documents: () => req(withP('/facts/documents')),
   chunks: (docId?: string) => req(`/facts/chunks${docId ? `?doc_id=${encodeURIComponent(docId)}` : ''}`),
   ask: (question: string, entity?: string) =>
-    req('/facts/ask', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question, entity }) }),
+    req('/facts/ask', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question, entity, product_id: curProduct }) }),
   // ---- 删除支持（docs/17） ----
   delDocument: (docId: string) => req(`/facts/documents/${encodeURIComponent(docId)}`, { method: 'DELETE' }),
   delFact: (factId: string) => req(`/facts/${encodeURIComponent(factId)}`, { method: 'DELETE' }),
@@ -69,11 +83,15 @@ export const api = {
   delPublish: (rid: string) => req(`/publish/${encodeURIComponent(rid)}`, { method: 'DELETE' }),
   delComparison: (cid: string) => req(`/retest/${encodeURIComponent(cid)}`, { method: 'DELETE' }),
   publishList: () => req('/publish'),
+  products: () => req('/products'),
+  delProduct: (id: string) => req(`/products/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  createProduct: (b: { name: string; category?: string; company_id?: string }) =>
+    req('/products', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }),
   settingsLlm: () => req('/settings/llm'),
   // ---- 流式问答（SSE） ----
   askStream: (question: string, onDelta: (t: string) => void, onSources: (s: any[]) => void) =>
     fetch(`${BASE}/facts/ask/stream`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question }),
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question, product_id: curProduct }),
     }).then(async (resp) => {
       const reader = resp.body!.getReader();
       const dec = new TextDecoder();

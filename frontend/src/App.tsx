@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { setProduct as setApiProduct } from './api';
 import Sidebar from './components/Sidebar';
 import Topbar from './components/Topbar';
 import Dashboard from './pages/Dashboard';
@@ -25,22 +26,25 @@ export const PAGE_LABEL: Record<PageKey, string> = {
 
 export default function App() {
   const [page, setPage] = useState<PageKey>('dashboard');
+  const [product, setProductState] = useState('p-huawei-phone');
+  const setProduct = (id: string) => { setProductState(id); setApiProduct(id); };
+
   return (
     <div className="app">
-      <Sidebar page={page} onNavigate={setPage} />
+      <Sidebar page={page} onNavigate={setPage} product={product} onProduct={setProduct} />
       <div className="main">
         <Topbar page={page} />
         <div className="content">
-          {page === 'dashboard' && <Dashboard onNavigate={setPage} />}
-          {page === 'questions' && <Questions />}
-          {page === 'runs' && <Runs />}
-          {page === 'reports' && <Reports />}
-          {page === 'facts' && <Facts />}
-          {page === 'diagnose' && <Diagnose />}
-          {page === 'content' && <Content />}
-          {page === 'publish' && <Publish />}
-          {page === 'retest' && <Retest />}
-          {page === 'deploy' && <Deploy />}
+          {page === 'dashboard' && <Dashboard key={product} onNavigate={setPage} />}
+          {page === 'questions' && <Questions key={product} />}
+          {page === 'runs' && <Runs key={product} />}
+          {page === 'reports' && <Reports key={product} />}
+          {page === 'facts' && <Facts key={product} />}
+          {page === 'diagnose' && <Diagnose key={product} />}
+          {page === 'content' && <Content key={product} />}
+          {page === 'publish' && <Publish key={product} />}
+          {page === 'retest' && <Retest key={product} />}
+          {page === 'deploy' && <Deploy key={product} />}
         </div>
       </div>
     </div>

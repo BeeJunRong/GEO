@@ -14,9 +14,11 @@ from ..db import col
 from ..scoring.engine import TraceabilityError, score_snapshot
 
 
-def _score_step(version: str | None, platform: str) -> dict[str, int]:
+def _score_step(version: str | None, platform: str,
+                product_id: str = "p-huawei-phone") -> dict[str, int]:
     query: dict[str, Any] = {"collect_path": "c_web", "scoring_eligible": True,
-                             "platform": platform, "is_sample": {"$ne": True}}
+                             "platform": platform, "is_sample": {"$ne": True},
+                             "product_id": product_id}
     if version:
         query["question_set_version"] = version
     scored_at = {s["snapshot_id"]: s.get("computed_at") for s in col("scores").find({"rule_version": "r1"})}
@@ -40,23 +42,25 @@ def _score_step(version: str | None, platform: str) -> dict[str, int]:
 def run_pipeline(version: str = "v1", platform: str = "doubao",
                  do_collect: bool = True, do_score: bool = True, do_report: bool = True,
                  headless: bool = False, make_pdf: bool = False,
-                 include_sample: bool = False, brand: str = "华为手机") -> dict[str, Any]:
-    summary: dict[str, Any] = {"version": version, "platform": platform}
+                 include_sample: bool = False, brand: str = "华为手机",
+                 product_id: str = "p-huawei-phone") -> dict[str, Any]:
+    summary: dict[str, Any] = {"version": version, "platform": platform, "product_id": product_id}
 
     # 1. 问句集入库（幂等）
     summary["seed"] = seed_question_set()
 
     # 2. 采集（⚠️ 未验证：需登录 + 选择器实测）
     if do_collect:
-        results = collect_batch(version, headless=headless)
+        results = collect_batch(version, headless=headless, product_id=product_id)
         summary["collect"] = {"ok": sum(1 for r in results if r["ok"]), "total": len(results)}
 
     # 3. 规则打分
     if do_score:
-        summary["score"] = _score_step(version, platform)
+        summary["score"] = _score_step(version, platform, product_id)
 
     # 4. 报表
     if do_report:
         summary["report"] = generate_report(version, platform, brand_name=brand,
-                                            include_sample=include_sample, make_pdf=make_pdf)
+                                            include_sample=include_sample, make_pdf=make_pdf,
+                                            product_id=product_id)
     return summary

@@ -49,6 +49,8 @@ COLLECTIONS = {
     "retest_comparisons": "retest_comparisons",
     "documents": "documents",
     "doc_chunks": "doc_chunks",
+    "companies": "companies",
+    "products": "products",
 }
 
 

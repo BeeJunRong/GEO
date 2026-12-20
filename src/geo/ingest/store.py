@@ -24,7 +24,8 @@ def _file_hash(path: Path) -> str:
     return h.hexdigest()[:16]
 
 
-def import_document(path: str | Path, entity: str = "华为手机") -> dict[str, Any]:
+def import_document(path: str | Path, entity: str = "华为手机",
+                    product_id: str = "p-huawei-phone") -> dict[str, Any]:
     p = Path(path)
     fh = _file_hash(p)
     docs = col("documents")
@@ -34,13 +35,13 @@ def import_document(path: str | Path, entity: str = "华为手机") -> dict[str,
 
     chunks = parse_file(p)
     doc_id = f"doc-{uuid.uuid4().hex[:8]}"
-    docs.insert_one({"doc_id": doc_id, "filename": p.name,
+    docs.insert_one({"doc_id": doc_id, "product_id": product_id, "filename": p.name,
                      "filetype": p.suffix.lower().lstrip("."), "file_hash": fh,
                      "imported_at": datetime.now(timezone.utc), "status": "imported"})
 
     cchunks = col("doc_chunks")
     for locator, text in chunks:
-        cchunks.insert_one({"chunk_id": f"chk-{uuid.uuid4().hex[:8]}", "doc_id": doc_id,
+        cchunks.insert_one({"chunk_id": f"chk-{uuid.uuid4().hex[:8]}", "product_id": product_id, "doc_id": doc_id,
                             "locator": locator, "text": text})
 
     facts = col("brand_facts")
@@ -55,7 +56,7 @@ def import_document(path: str | Path, entity: str = "华为手机") -> dict[str,
             "fact_id": f"f-{uuid.uuid4().hex[:8]}", "entity": entity, "fact": fact,
             "fact_type": "claim", "source_url": f"doc://{p.name}#{locator}",
             "collected_at": datetime.now(timezone.utc), "conflict_flag": False,
-            "input_mode": "doc_extract", "source_type": "doc", "locator": locator,
+            "input_mode": "doc_extract", "product_id": product_id, "source_type": "doc", "locator": locator,
             "doc_id": doc_id, "confirmed": False,
         })
         candidates += 1

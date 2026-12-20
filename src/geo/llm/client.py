@@ -49,8 +49,11 @@ def complete_json(system: str, user: str, model: str | None = None,
         "response_format": {"type": "json_object"},
         "temperature": 0.2,
     }
-    with httpx.Client(base_url=s.llm_base_url, timeout=timeout, headers=_headers()) as c:
-        r = c.post("/chat/completions", json=payload)
+    try:
+        with httpx.Client(base_url=s.llm_base_url, timeout=timeout, headers=_headers()) as c:
+            r = c.post("/chat/completions", json=payload)
+    except httpx.HTTPError as e:  # 传输错误包装为 LLMError，避免裸 500
+        raise LLMError(f"LLM 传输错误: {str(e)[:150]}") from e
     if r.status_code != 200:
         raise LLMError(f"LLM HTTP {r.status_code}: {r.text[:200]}")
     content = r.json()["choices"][0]["message"]["content"]

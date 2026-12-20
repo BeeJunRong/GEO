@@ -1,65 +1,97 @@
 import { useEffect, useState } from 'react';
-import { api, type Question } from '../api';
+import { api } from '../api';
+
+interface Q { question_id: string; text: string; intent_layer: string; contains_brand_word: boolean; is_time_sensitive: boolean; tier?: string; status?: string; source?: string; frozen: boolean }
 
 export default function Questions() {
-  const [list, setList] = useState<Question[]>([]);
+  const [list, setList] = useState<Q[]>([]);
   const [err, setErr] = useState('');
   const [seeding, setSeeding] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [version, setVersion] = useState('v1');
+  const [gen, setGen] = useState({ brand: '华为手机', competitor: '', count: 10 });
+  const [genRes, setGenRes] = useState<any>(null);
+  const [batchText, setBatchText] = useState('');
 
-  const load = () => {
-    api.questions('v1').then(setList).catch((e) => setErr(String(e)));
-  };
-  useEffect(load, []);
+  const load = () => { api.questions(version).then((r) => setList(r as Q[])).catch((e) => setErr(String(e))); };
+  useEffect(load, [version]);
 
   const seed = async () => {
-    setSeeding(true);
-    setErr('');
+    setSeeding(true); setErr('');
+    try { await api.seedQuestions(); load(); } catch (e) { setErr(String(e)); } finally { setSeeding(false); }
+  };
+  const del = async (qid: string) => { setErr(''); try { await api.delQuestion(qid); load(); } catch (e) { setErr(String(e)); } };
+  const doGen = async () => {
+    setBusy(true); setErr('');
+    try { setGenRes(await api.genQuestions({ brand: gen.brand, competitor: gen.competitor || undefined, count: gen.count })); setVersion('v2'); }
+    catch (e) { setErr(String(e)); } finally { setBusy(false); }
+  };
+  const doBatch = async () => {
+    setBusy(true); setErr('');
     try {
-      await api.seedQuestions();
-      load();
-    } catch (e) {
-      setErr(String(e));
-    } finally {
-      setSeeding(false);
-    }
+      const items = batchText.split('\n').map((s) => s.trim()).filter(Boolean);
+      await api.batchAddQuestions('v2', items);
+      setBatchText(''); setVersion('v2');
+    } catch (e) { setErr(String(e)); } finally { setBusy(false); }
   };
+  const confirmAll = async () => { setErr(''); try { await api.confirmQuestions(undefined, version); load(); } catch (e) { setErr(String(e)); } };
+  const confirmOne = async (id: string) => { setErr(''); try { await api.confirmQuestions([id]); load(); } catch (e) { setErr(String(e)); } };
 
-  const del = async (qid: string) => {
-    setErr('');
-    try { await api.delQuestion(qid); load(); } catch (e) { setErr(String(e)); }
-  };
+  const drafts = list.filter((q) => q.status === 'draft').length;
 
   return (
     <div>
       <h1 className="page-title">问句集</h1>
-      <div className="page-sub">版本 v1 · 冻结 · 意图分层 A–G · 品牌词 ≤20%</div>
+      <div className="page-sub">AI 生成基准问句 + 批量加入 · 快速(子集)/标准(全量) · 草稿需确认冻结</div>
       {err && <div className="error">{err}</div>}
+
       <div className="toolbar">
-        <button className="btn btn-primary" disabled={seeding} onClick={seed}>
-          {seeding ? '入库中…' : '入库/刷新 v1'}
-        </button>
-        <span className="badge badge-purple">v1</span>
+        <select value={version} onChange={(e) => setVersion(e.target.value)}>
+          <option value="v1">v1（frozen）</option>
+          <option value="v2">v2（draft）</option>
+        </select>
+        <button className="btn btn-primary" disabled={seeding} onClick={seed}>{seeding ? '入库中…' : '入库/刷新 v1'}</button>
+        {drafts > 0 && <button className="btn" onClick={confirmAll}>确认全部草稿（{drafts}）</button>}
+        <span className="badge badge-purple">{version}</span>
         <span className="muted">共 {list.length} 题</span>
       </div>
-      {list.length === 0 ? (
-        <div className="empty">暂无问句，点击「入库/刷新 v1」</div>
-      ) : (
+
+      <h2 style={{ fontSize: 15 }}>AI 生成基准问句</h2>
+      <div className="toolbar">
+        <input placeholder="品牌" value={gen.brand} onChange={(e) => setGen({ ...gen, brand: e.target.value })} />
+        <input placeholder="竞品(可选)" value={gen.competitor} onChange={(e) => setGen({ ...gen, competitor: e.target.value })} />
+        <input type="number" placeholder="数量" style={{ width: 80 }} value={gen.count} onChange={(e) => setGen({ ...gen, count: +e.target.value })} />
+        <button className="btn btn-primary" disabled={busy} onClick={doGen}>{busy ? '生成中…' : 'AI 生成'}</button>
+      </div>
+      {genRes && (
+        <div className="card" style={{ maxWidth: 640 }}>
+          生成到 {genRes.version}：added={genRes.added} skipped={genRes.skipped} 品牌词比={genRes.brand_ratio}
+          {genRes.warnings?.length ? <div className="muted">警告：{genRes.warnings.join('；')}</div> : null}
+        </div>
+      )}
+
+      <h2 style={{ fontSize: 15 }}>批量加入</h2>
+      <div className="toolbar">
+        <textarea placeholder="每行一题" style={{ minWidth: 320, minHeight: 60 }} value={batchText} onChange={(e) => setBatchText(e.target.value)} />
+        <button className="btn" disabled={busy} onClick={doBatch}>加入 v2</button>
+      </div>
+
+      {list.length === 0 ? <div className="empty">暂无问句</div> : (
         <table>
-          <thead>
-            <tr><th>ID</th><th>问句</th><th>意图层</th><th>含品牌</th><th>时效</th><th>状态</th><th>操作</th></tr>
-          </thead>
-          <tbody>
-            {list.map((q) => (
-              <tr key={q.question_id}>
-                <td><code>{q.question_id}</code></td>
-                <td>{q.text}</td>
-                <td>{q.intent_layer}</td>
-                <td>{q.contains_brand_word ? '是' : '否'}</td>
-                <td>{q.is_time_sensitive ? '是' : '否'}</td>
-                <td>{q.frozen ? <span className="badge badge-blue">冻结</span> : <span className="badge badge-gray">草稿</span>}</td>
-                <td><button className="btn" onClick={() => del(q.question_id)}>删除</button></td>
-              </tr>
-            ))}
+          <thead><tr><th>ID</th><th>问句</th><th>意图层</th><th>品牌</th><th>状态</th><th>来源</th><th>操作</th></tr></thead>
+          <tbody>{list.map((q) => (
+            <tr key={q.question_id}>
+              <td><code>{q.question_id}</code></td>
+              <td>{q.text}</td>
+              <td>{q.intent_layer}</td>
+              <td>{q.contains_brand_word ? '是' : '否'}</td>
+              <td>{q.status === 'frozen' || q.frozen ? <span className="badge badge-blue">frozen</span> : <span className="badge badge-gray">draft</span>}</td>
+              <td className="muted">{q.source}</td>
+              <td>
+                {q.status === 'draft' && <button className="btn" onClick={() => confirmOne(q.question_id)}>确认</button>}{' '}
+                <button className="btn" onClick={() => del(q.question_id)}>删除</button>
+              </td>
+            </tr>))}
           </tbody>
         </table>
       )}

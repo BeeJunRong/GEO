@@ -27,12 +27,13 @@ def _add_pending(gap: dict, entity: str, desc: str) -> None:
 
 
 def generate_for_gap(gap_id: str, entity: str = "华为手机",
-                     max_attempts: int = MAX_ATTEMPTS) -> dict[str, Any]:
+                     max_attempts: int = MAX_ATTEMPTS,
+                     product_id: str = "p-huawei-phone") -> dict[str, Any]:
     gap = col("gap_reports").find_one({"report_id": gap_id}) or col("gap_reports").find_one({"_id": gap_id})
     if not gap:
         raise ValueError(f"gap not found: {gap_id}")
     query = f"{gap.get('question_id', '')} {gap.get('evidence', '')} {gap.get('gap_type', '')}"
-    facts = retrieve(query, top_k=5, entity=entity)
+    facts = retrieve(query, top_k=5, entity=entity, product_id=product_id)
     base = {"draft_id": f"d-{uuid.uuid4().hex[:8]}", "gap_id": gap_id, "entity": entity,
             "prompt_version": PROMPT_VERSION, "created_at": _now()}
 

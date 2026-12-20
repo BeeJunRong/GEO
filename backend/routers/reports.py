@@ -13,15 +13,17 @@ router = APIRouter(prefix="/reports", tags=["reports"])
 
 
 @router.get("")
-def get_reports() -> list[dict[str, Any]]:
-    return services.list_reports()
+def get_reports(product_id: str = "p-huawei-phone") -> list[dict[str, Any]]:
+    return [r for r in services.list_reports()
+            if r.get("product_id", "p-huawei-phone") == product_id]
 
 
 @router.post("")
 def post_report(version: str = "v1", platform: str = "doubao", language: str = "zh",
-                brand: str = "华为手机", include_sample: bool = False) -> dict[str, Any]:
+                brand: str = "华为手机", include_sample: bool = False,
+                product_id: str = "p-huawei-phone") -> dict[str, Any]:
     return services.make_report(version, platform=platform, language=language,
-                                brand=brand, include_sample=include_sample)
+                                brand=brand, include_sample=include_sample, product_id=product_id)
 
 
 @router.get("/{run_id}/download")

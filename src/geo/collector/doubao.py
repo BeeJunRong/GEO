@@ -403,6 +403,7 @@ def _build_and_save(q: dict[str, Any], raw: str, cited: list[str], collect_round
         "screenshot_path": None,
         "collect_round": collect_round,
         "is_sample": False,
+        "product_id": q.get("product_id", "p-huawei-phone"),
     }
     key = {"question_id": q["question_id"], "platform": PLATFORM, "collect_round": collect_round}
     res = col("eval_snapshots").update_one(key, {"$set": snap}, upsert=True)
@@ -412,11 +413,25 @@ def _build_and_save(q: dict[str, Any], raw: str, cited: list[str], collect_round
 
 def collect_batch(question_set_version: str = "v1", collect_round: int = 1,
                   headless: bool = False, only_question_id: str | None = None,
-                  captcha_grace_s: int = 120, no_tty: bool = False) -> list[dict[str, Any]]:
+                  captcha_grace_s: int = 120, no_tty: bool = False,
+                  scope: str = "standard", quick_k: int = 2,
+                  product_id: str = "p-huawei-phone") -> list[dict[str, Any]]:
     """批量采集：单一持久会话内逐题发送+提取+落库（登录/校验一次）。仅采集 frozen=true 版本。"""
     from playwright.sync_api import sync_playwright
 
-    qs = list(col("questions").find({"question_set_version": question_set_version, "frozen": True}))
+    qs = list(col("questions").find({"question_set_version": question_set_version, "frozen": True,
+                                     "product_id": product_id}))
+    if scope == "quick":
+        # 快速=分层随机抽样：各意图层 A-G 随机抽 quick_k 题（spot check）
+        import random
+        from collections import defaultdict
+        by_layer: dict[str, list] = defaultdict(list)
+        for q in qs:
+            by_layer[q.get("intent_layer") or "A"].append(q)
+        qs = []
+        for layer in sorted(by_layer):
+            items = by_layer[layer]
+            qs.extend(random.sample(items, min(quick_k, len(items))))
     if only_question_id:
         qs = [q for q in qs if q["question_id"] == only_question_id]
     results: list[dict[str, Any]] = []

@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from .routers import (collect, content, deploy, diagnose, facts, health,
-                      publish, questions, reports, retest, runs, settings)
+                      products, publish, questions, reports, retest, runs, settings)
 
 app = FastAPI(title="GEO Platform API", version="0.1.0")
 
@@ -30,6 +30,7 @@ app.include_router(publish.router, prefix="/api")
 app.include_router(retest.router, prefix="/api")
 app.include_router(deploy.router, prefix="/api")
 app.include_router(settings.router, prefix="/api")
+app.include_router(products.router, prefix="/api")
 
 
 @app.get("/")

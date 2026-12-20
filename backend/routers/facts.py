@@ -26,35 +26,37 @@ class FactIn(BaseModel):
 
 
 @router.get("")
-def get_facts(entity: str | None = None) -> list[dict[str, Any]]:
+def get_facts(entity: str | None = None, product_id: str = "p-huawei-phone") -> list[dict[str, Any]]:
     fs = list_facts(entity)
+    fs = [f for f in fs if f.get("product_id", "p-huawei-phone") == product_id]
     for f in fs:
         f["_id"] = str(f["_id"])
     return fs
 
 
 @router.post("")
-def post_fact(f: FactIn) -> dict[str, Any]:
-    d = add_fact(f.entity, f.fact, f.fact_type, f.source_url, input_mode=f.input_mode)
+def post_fact(f: FactIn, product_id: str = "p-huawei-phone") -> dict[str, Any]:
+    d = add_fact(f.entity, f.fact, f.fact_type, f.source_url, input_mode=f.input_mode, product_id=product_id)
     d["_id"] = str(d["_id"])
     return d
 
 
 @router.post("/import")
-async def post_import(file: UploadFile = File(...), entity: str = "华为手机") -> dict[str, Any]:
+async def post_import(file: UploadFile = File(...), entity: str = "华为手机",
+                      product_id: str = "p-huawei-phone") -> dict[str, Any]:
     suffix = Path(file.filename or "f").suffix or ".bin"
     with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
         tmp.write(await file.read())
         tmp_path = tmp.name
     try:
-        return import_document(tmp_path, entity=entity)
+        return import_document(tmp_path, entity=entity, product_id=product_id)
     finally:
         os.unlink(tmp_path)
 
 
 @router.get("/documents")
-def get_documents() -> list[dict[str, Any]]:
-    ds = list(col("documents").find())
+def get_documents(product_id: str = "p-huawei-phone") -> list[dict[str, Any]]:
+    ds = list(col("documents").find({"product_id": product_id}))
     for d in ds:
         d["_id"] = str(d["_id"])
     return ds
@@ -90,11 +92,12 @@ def post_confirm(fact_id: str) -> dict:
 class AskIn(BaseModel):
     question: str
     entity: str | None = None
+    product_id: str = "p-huawei-phone"
 
 
 @router.post("/ask")
 def post_ask(a: AskIn) -> dict[str, Any]:
-    return answer_question(a.question, a.entity)
+    return answer_question(a.question, a.entity, product_id=a.product_id)
 
 
 @router.delete("/documents/{doc_id}")
@@ -120,13 +123,13 @@ def post_ask_stream(a: AskIn):
     from geo.rag.qa import QA_SYSTEM_TEXT, _build_user, recall
 
     def gen():
-        hits, sources, extractive = recall(a.question)
+        hits, sources, extractive = recall(a.question, product_id=a.product_id)
         yield f"event: sources\ndata: {_json.dumps(sources, ensure_ascii=False)}\n\n"
         if get_settings().qa_mode == "generative" and hits:
             try:
                 for chunk in stream_chat(QA_SYSTEM_TEXT, _build_user(a.question, hits)):
                     yield f"event: delta\ndata: {_json.dumps(chunk, ensure_ascii=False)}\n\n"
-            except LLMError:
+            except Exception:  # LLMError/httpx 传输错误均回退抽取式，避免流式 500
                 yield f"event: delta\ndata: {_json.dumps(extractive, ensure_ascii=False)}\n\n"
         else:
             yield f"event: delta\ndata: {_json.dumps(extractive, ensure_ascii=False)}\n\n"

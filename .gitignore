@@ -31,4 +31,6 @@ Thumbs.db
 # ===== 前端构建/依赖 =====
 frontend/node_modules/
 frontend/dist/
+frontend/vite.config.js
+frontend/vite.config.d.ts
 artifacts/collect_status.json

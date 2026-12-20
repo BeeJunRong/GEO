@@ -82,13 +82,15 @@ LABELS: dict[str, dict[str, str]] = {
 }
 
 
-def collect_run_data(question_set_version: str, platform: str, include_sample: bool = False) -> list[dict[str, Any]]:
+def collect_run_data(question_set_version: str, platform: str, include_sample: bool = False,
+                     product_id: str = "p-huawei-phone") -> list[dict[str, Any]]:
     """联查 questions + eval_snapshots + scores。默认排除示例数据。"""
     query: dict[str, Any] = {
         "question_set_version": question_set_version,
         "platform": platform,
         "collect_path": "c_web",
         "scoring_eligible": True,
+        "product_id": product_id,
     }
     if not include_sample:
         query["is_sample"] = {"$ne": True}
@@ -211,10 +213,12 @@ def generate_report(
     brand_name: str = "华为手机",
     include_sample: bool = False,
     make_pdf: bool = False,
+    product_id: str = "p-huawei-phone",
 ) -> dict[str, Any]:
     """生成报表：HTML 必出；PDF 可选（未验证则标注）。写 report_runs。"""
     lang = language or get_settings().report_language
-    rows = collect_run_data(question_set_version, platform, include_sample=include_sample)
+    rows = collect_run_data(question_set_version, platform, include_sample=include_sample,
+                            product_id=product_id)
     html_str = render_html(rows, lang, brand_name, include_sample)
 
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
@@ -239,6 +243,7 @@ def generate_report(
         "pdf_path": str(pdf_path) if pdf_path else None,
         "pdf_note": pdf_note,
         "row_count": len(rows),
+        "product_id": product_id,
         "created_at": datetime.now(timezone.utc),
     })
     return {

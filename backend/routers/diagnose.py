@@ -17,8 +17,10 @@ def post_diagnose(version: str = "v1", platform: str = "doubao", entity: str = "
 
 
 @router.get("/gaps")
-def get_gaps(version: str = "v1", platform: str = "doubao") -> list[dict[str, Any]]:
-    gs = list(col("gap_reports").find({"question_set_version": version, "platform": platform}))
+def get_gaps(version: str = "v1", platform: str = "doubao",
+             product_id: str = "p-huawei-phone") -> list[dict[str, Any]]:
+    gs = list(col("gap_reports").find({"question_set_version": version, "platform": platform,
+                                       "product_id": product_id}))
     for g in gs:
         g["_id"] = str(g["_id"])
         if g.get("snapshot_id") is not None:

@@ -23,24 +23,24 @@ CHITCHAT_ANSWER = ("我是 GEO 知识库助手。我可以回答知识库内**�
                    "请直接提问，例如：'Mate 60 电池容量是多少'。")
 
 
-def _collect_items() -> list[tuple[str, dict]]:
-    """合并召回源：导入文档块 + 已确认事实。返回 [(text, source)]。"""
+def _collect_items(product_id: str = "p-huawei-phone") -> list[tuple[str, dict]]:
+    """合并召回源：导入文档块 + 已确认事实（按 product_id 隔离）。返回 [(text, source)]。"""
     items: list[tuple[str, dict]] = []
     docs = {d["doc_id"]: d for d in col("documents").find()}
-    for c in col("doc_chunks").find():
+    for c in col("doc_chunks").find({"product_id": product_id}):
         items.append((c["text"], {"doc_id": c["doc_id"],
                                   "filename": docs.get(c["doc_id"], {}).get("filename"),
                                   "locator": c["locator"], "excerpt": c["text"][:200]}))
-    for f in col("brand_facts").find({"confirmed": {"$ne": False}}):
+    for f in col("brand_facts").find({"confirmed": {"$ne": False}, "product_id": product_id}):
         items.append((f["fact"], {"doc_id": None, "filename": "事实条目",
                                   "locator": f["fact_id"], "excerpt": f["fact"][:200],
                                   "source_url": f.get("source_url")}))
     return items
 
 
-def recall(question: str, top_k: int = 5) -> tuple[list, list[dict], str]:
+def recall(question: str, top_k: int = 5, product_id: str = "p-huawei-phone") -> tuple[list, list[dict], str]:
     """召回 → (hits=[(score,text,source)], sources, extractive)。无召回返回空 sources。"""
-    items = _collect_items()
+    items = _collect_items(product_id)
     if not items:
         return [], [], (CHITCHAT_ANSWER if _GREET.search(question) else "知识库无相关内容（暂无导入文档与事实）")
     texts = [t[:500] for t, _ in items]
@@ -73,8 +73,9 @@ def _build_user(question: str, hits: list) -> str:
     return "\n".join(parts)
 
 
-def answer_question(question: str, entity: str | None = None, top_k: int = 5) -> dict[str, Any]:
-    hits, sources, extractive = recall(question, top_k)
+def answer_question(question: str, entity: str | None = None, top_k: int = 5,
+                    product_id: str = "p-huawei-phone") -> dict[str, Any]:
+    hits, sources, extractive = recall(question, top_k, product_id)
     mode = get_settings().qa_mode
     answer = extractive
     if mode == "generative" and hits:

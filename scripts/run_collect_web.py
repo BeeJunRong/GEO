@@ -16,8 +16,11 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--version", default="v1")
     ap.add_argument("--round", type=int, default=1)
+    ap.add_argument("--scope", default="standard")
+    ap.add_argument("--product", default="p-huawei-phone")
     args = ap.parse_args()
-    collect_batch(args.version, collect_round=args.round, no_tty=True)
+    collect_batch(args.version, collect_round=args.round, no_tty=True, scope=args.scope,
+                  product_id=args.product)
 
 
 if __name__ == "__main__":
