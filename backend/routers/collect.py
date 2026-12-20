@@ -1,0 +1,35 @@
+"""采集路由：Web 触发（异步 spawn，弹浏览器+无TTY登录）+ 进度（读库计数）。"""
+from __future__ import annotations
+
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter
+
+from geo.db import col
+
+router = APIRouter(prefix="/collect", tags=["collect"])
+ROOT = Path(__file__).resolve().parents[2]
+
+
+@router.post("")
+def post_collect(version: str = "v1", collect_round: int = 1) -> dict[str, Any]:
+    script = ROOT / "scripts" / "run_collect_web.py"
+    subprocess.Popen(
+        [sys.executable, str(script), "--version", version, "--round", str(collect_round)],
+        cwd=str(ROOT),
+    )
+    return {"started": True, "version": version, "round": collect_round}
+
+
+@router.get("/status")
+def get_status(version: str = "v1", collect_round: int = 1) -> dict[str, Any]:
+    total = col("questions").count_documents({"question_set_version": version, "frozen": True})
+    done = col("eval_snapshots").count_documents({
+        "question_set_version": version, "platform": "doubao", "collect_round": collect_round,
+        "collect_path": "c_web", "is_sample": {"$ne": True},
+    })
+    return {"version": version, "round": collect_round, "total": total, "done": done,
+            "progress": round(done / total, 3) if total else 0}

@@ -1,0 +1,58 @@
+# ============================================================
+# 问句集 v1（试点：华为手机 / 竞品小米）
+# 状态：草稿定稿，待你最终审定；如需调整升 v2，不改本版。
+# 竞品「小米」不写入问句（避免诱导），仅分析阶段统计提及/位次对比。
+# 规则：10–25 字、口语化完整问句、不含品牌名（G 层除外）、
+#       不含诱导词、不含时效词；品牌词 ≤ 总量 20%。
+# 配比：A/B/C 各 20%（6 题），D/E/F/G 各 10%（3 题），共 30 题。
+# ============================================================
+version: v1
+brand_baseline: huawei_phone
+competitor_for_analysis: xiaomi
+total: 30
+ratio:
+  A: 0.20
+  B: 0.20
+  C: 0.20
+  D: 0.10
+  E: 0.10
+  F: 0.10
+  G: 0.10
+questions:
+  # ---- A 品类发现 ----
+  - {question_id: q-0001, text: 拍照效果好的手机有哪些推荐, intent_layer: A, contains_brand_word: false, is_time_sensitive: false}
+  - {question_id: q-0002, text: 续航能力强的智能手机有哪些, intent_layer: A, contains_brand_word: false, is_time_sensitive: false}
+  - {question_id: q-0003, text: 打游戏流畅不卡顿的手机怎么选, intent_layer: A, contains_brand_word: false, is_time_sensitive: false}
+  - {question_id: q-0004, text: 屏幕护眼的手机有哪些推荐, intent_layer: A, contains_brand_word: false, is_time_sensitive: false}
+  - {question_id: q-0005, text: 信号稳定上网快的手机有哪些, intent_layer: A, contains_brand_word: false, is_time_sensitive: false}
+  - {question_id: q-0006, text: 散热表现好的手机有哪些, intent_layer: A, contains_brand_word: false, is_time_sensitive: false}
+  # ---- B 场景需求 ----
+  - {question_id: q-0007, text: 经常出差办公用什么手机合适, intent_layer: B, contains_brand_word: false, is_time_sensitive: false}
+  - {question_id: q-0008, text: 适合老年人用的简单手机推荐, intent_layer: B, contains_brand_word: false, is_time_sensitive: false}
+  - {question_id: q-0009, text: 学生党性价比高的手机有哪些, intent_layer: B, contains_brand_word: false, is_time_sensitive: false}
+  - {question_id: q-0010, text: 经常拍照拍视频用什么手机好, intent_layer: B, contains_brand_word: false, is_time_sensitive: false}
+  - {question_id: q-0011, text: 经常玩大型游戏用什么手机好, intent_layer: B, contains_brand_word: false, is_time_sensitive: false}
+  - {question_id: q-0012, text: 经常户外徒步用什么手机合适, intent_layer: B, contains_brand_word: false, is_time_sensitive: false}
+  # ---- C 推荐排行 ----
+  - {question_id: q-0013, text: 三千元左右值得入手的手机, intent_layer: C, contains_brand_word: false, is_time_sensitive: false}
+  - {question_id: q-0014, text: 5G信号好的手机有哪些推荐, intent_layer: C, contains_brand_word: false, is_time_sensitive: false}
+  - {question_id: q-0015, text: 轻薄旗舰手机排名靠前的有哪些, intent_layer: C, contains_brand_word: false, is_time_sensitive: false}
+  - {question_id: q-0016, text: 五千元档高端手机有哪些推荐, intent_layer: C, contains_brand_word: false, is_time_sensitive: false}
+  - {question_id: q-0017, text: 拍照排名靠前的手机有哪些, intent_layer: C, contains_brand_word: false, is_time_sensitive: false}
+  - {question_id: q-0018, text: 续航排名靠前的手机有哪些, intent_layer: C, contains_brand_word: false, is_time_sensitive: false}
+  # ---- D 对比（品类内对比，不含品牌名；芯片品牌已回避，待你确认 R-07）----
+  - {question_id: q-0019, text: 直屏手机和曲屏手机哪个更实用, intent_layer: D, contains_brand_word: false, is_time_sensitive: false}
+  - {question_id: q-0020, text: 大屏手机和小屏手机应该怎么选, intent_layer: D, contains_brand_word: false, is_time_sensitive: false}
+  - {question_id: q-0021, text: 旗舰手机和中端手机差距大吗, intent_layer: D, contains_brand_word: false, is_time_sensitive: false}
+  # ---- E 口碑 ----
+  - {question_id: q-0022, text: 国产手机里质量口碑好的有哪些, intent_layer: E, contains_brand_word: false, is_time_sensitive: false}
+  - {question_id: q-0023, text: 手机耐用性口碑怎么样, intent_layer: E, contains_brand_word: false, is_time_sensitive: false}
+  - {question_id: q-0024, text: 售后服务好的手机有哪些, intent_layer: E, contains_brand_word: false, is_time_sensitive: false}
+  # ---- F 事实核验 ----
+  - {question_id: q-0025, text: 手机像素越高拍照就越好吗, intent_layer: F, contains_brand_word: false, is_time_sensitive: false}
+  - {question_id: q-0026, text: 快充功率越大对电池伤害越大吗, intent_layer: F, contains_brand_word: false, is_time_sensitive: false}
+  - {question_id: q-0027, text: 手机防水等级IP68代表什么, intent_layer: F, contains_brand_word: false, is_time_sensitive: false}
+  # ---- G 品牌守卫（仅此层含品牌名「华为」）----
+  - {question_id: q-0028, text: 华为手机的质量到底怎么样, intent_layer: G, contains_brand_word: true, is_time_sensitive: false}
+  - {question_id: q-0029, text: 华为手机到底值不值得买, intent_layer: G, contains_brand_word: true, is_time_sensitive: false}
+  - {question_id: q-0030, text: 华为手机有哪些明显缺点, intent_layer: G, contains_brand_word: true, is_time_sensitive: false}

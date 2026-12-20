@@ -1,0 +1,98 @@
+// 后端 API 客户端（FastAPI /api）。POST 用 query 参数（与后端路由一致）。
+const BASE = '/api';
+
+async function req<T = any>(path: string, opts: RequestInit = {}): Promise<T> {
+  const r = await fetch(BASE + path, opts);
+  if (!r.ok) throw new Error(`${r.status} ${path}`);
+  return (await r.json()) as T;
+}
+
+export interface Question {
+  question_id: string; text: string; intent_layer: string;
+  contains_brand_word: boolean; is_time_sensitive: boolean; frozen: boolean;
+}
+export interface ReportRun {
+  run_id: string; question_set_version: string; platform: string; language: string;
+  html_path: string; pdf_path: string | null; row_count: number; created_at: string;
+}
+export interface RunSummary { [k: string]: unknown }
+
+export const api = {
+  health: () => req<{ mongo: boolean }>('/health'),
+  questions: (version = 'v1') => req<Question[]>(`/questions?version=${encodeURIComponent(version)}`),
+  seedQuestions: () => req<Record<string, unknown>>('/questions/seed', { method: 'POST' }),
+  reports: () => req<ReportRun[]>('/reports'),
+  makeReport: (version = 'v1', platform = 'doubao', language = 'zh') =>
+    req<Record<string, unknown>>(`/reports?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}&language=${encodeURIComponent(language)}`, { method: 'POST' }),
+  triggerRun: (version = 'v1', platform = 'doubao') =>
+    req<RunSummary>(`/runs?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}`, { method: 'POST' }),
+  reportUrl: (runId: string) => `${BASE}/reports/${encodeURIComponent(runId)}/download`,
+  // ---- 全功能（docs/14） ----
+  facts: (entity?: string) => req(`/facts${entity ? `?entity=${encodeURIComponent(entity)}` : ''}`),
+  addFact: (b: { entity: string; fact: string; fact_type: string; source_url: string }) =>
+    req('/facts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }),
+  collectStart: (version = 'v1', round = 1) =>
+    req(`/collect?version=${encodeURIComponent(version)}&collect_round=${round}`, { method: 'POST' }),
+  collectStatus: (version = 'v1', round = 1) =>
+    req(`/collect/status?version=${encodeURIComponent(version)}&collect_round=${round}`),
+  diagnose: (version = 'v1', platform = 'doubao') =>
+    req(`/diagnose?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}`, { method: 'POST' }),
+  gaps: (version = 'v1', platform = 'doubao') =>
+    req(`/gaps?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}`),
+  genContent: (gapId: string, entity = '华为手机') =>
+    req(`/content/generate?gap_id=${encodeURIComponent(gapId)}&entity=${encodeURIComponent(entity)}`, { method: 'POST' }),
+  drafts: () => req('/content/drafts'),
+  pending: () => req('/content/pending'),
+  publish: (b: { draft_id: string; channel: string; published_url: string; owner: string }) =>
+    req('/publish', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }),
+  retest: (version = 'v1', platform = 'doubao', baseline = 'previous') =>
+    req(`/retest?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}&baseline=${baseline}`, { method: 'POST' }),
+  comparisons: () => req('/comparisons'),
+  deploy: (draftId: string) => req(`/deploy?draft_id=${encodeURIComponent(draftId)}`, { method: 'POST' }),
+  importFact: (file: File, entity = '华为手机') => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return req(`/facts/import?entity=${encodeURIComponent(entity)}`, { method: 'POST', body: fd });
+  },
+  confirmFact: (factId: string) => req(`/facts/${encodeURIComponent(factId)}/confirm`, { method: 'POST' }),
+  documents: () => req('/facts/documents'),
+  chunks: (docId?: string) => req(`/facts/chunks${docId ? `?doc_id=${encodeURIComponent(docId)}` : ''}`),
+  ask: (question: string, entity?: string) =>
+    req('/facts/ask', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question, entity }) }),
+  // ---- 删除支持（docs/17） ----
+  delDocument: (docId: string) => req(`/facts/documents/${encodeURIComponent(docId)}`, { method: 'DELETE' }),
+  delFact: (factId: string) => req(`/facts/${encodeURIComponent(factId)}`, { method: 'DELETE' }),
+  delQuestion: (qid: string) => req(`/questions/${encodeURIComponent(qid)}`, { method: 'DELETE' }),
+  delReport: (runId: string) => req(`/reports/${encodeURIComponent(runId)}`, { method: 'DELETE' }),
+  delDraft: (draftId: string) => req(`/content/${encodeURIComponent(draftId)}`, { method: 'DELETE' }),
+  delPending: (pid: string) => req(`/content/pending/${encodeURIComponent(pid)}`, { method: 'DELETE' }),
+  delPublish: (rid: string) => req(`/publish/${encodeURIComponent(rid)}`, { method: 'DELETE' }),
+  delComparison: (cid: string) => req(`/retest/${encodeURIComponent(cid)}`, { method: 'DELETE' }),
+  publishList: () => req('/publish'),
+  settingsLlm: () => req('/settings/llm'),
+  // ---- 流式问答（SSE） ----
+  askStream: (question: string, onDelta: (t: string) => void, onSources: (s: any[]) => void) =>
+    fetch(`${BASE}/facts/ask/stream`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question }),
+    }).then(async (resp) => {
+      const reader = resp.body!.getReader();
+      const dec = new TextDecoder();
+      let buf = '';
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let idx;
+        while ((idx = buf.indexOf('\n\n')) >= 0) {
+          const chunk = buf.slice(0, idx); buf = buf.slice(idx + 2);
+          let ev = '', data = '';
+          for (const line of chunk.split('\n')) {
+            if (line.startsWith('event:')) ev = line.slice(6).trim();
+            else if (line.startsWith('data:')) data += line.slice(5).trim();
+          }
+          if (ev === 'sources') { try { onSources(JSON.parse(data)); } catch { /* noop */ } }
+          else if (ev === 'delta') { try { onDelta(JSON.parse(data)); } catch { /* noop */ } }
+        }
+      }
+    }),
+};

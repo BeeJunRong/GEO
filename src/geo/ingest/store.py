@@ -1,0 +1,62 @@
+"""导入入库（幂等）：documents + doc_chunks + 候选事实（规则抽取，人工确认）。
+
+docs/15 选项B：结构化事实卡为来源；doc 抽取的候选 confirmed=False，人工确认后入召回。
+"""
+from __future__ import annotations
+
+import hashlib
+import re
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from ..db import col
+from .parsers import parse_file
+
+_NUM = re.compile(r"\d+(?:\.\d+)?(?:元|万|亿|mm|mAh|fps|Hz|W|GB|TB|英寸)?")
+
+
+def _file_hash(path: Path) -> str:
+    h = hashlib.sha256()
+    h.update(path.name.encode())
+    h.update(str(path.stat().st_size).encode())
+    return h.hexdigest()[:16]
+
+
+def import_document(path: str | Path, entity: str = "华为手机") -> dict[str, Any]:
+    p = Path(path)
+    fh = _file_hash(p)
+    docs = col("documents")
+    existing = docs.find_one({"file_hash": fh})
+    if existing:
+        return {"doc_id": existing["doc_id"], "reused": True, "chunks": 0, "candidate_facts": 0}
+
+    chunks = parse_file(p)
+    doc_id = f"doc-{uuid.uuid4().hex[:8]}"
+    docs.insert_one({"doc_id": doc_id, "filename": p.name,
+                     "filetype": p.suffix.lower().lstrip("."), "file_hash": fh,
+                     "imported_at": datetime.now(timezone.utc), "status": "imported"})
+
+    cchunks = col("doc_chunks")
+    for locator, text in chunks:
+        cchunks.insert_one({"chunk_id": f"chk-{uuid.uuid4().hex[:8]}", "doc_id": doc_id,
+                            "locator": locator, "text": text})
+
+    facts = col("brand_facts")
+    candidates = 0
+    for locator, text in chunks:
+        if not _NUM.findall(text):
+            continue  # 无数字的不作候选事实
+        fact = text[:160]
+        if facts.find_one({"entity": entity, "fact": fact}):
+            continue
+        facts.insert_one({
+            "fact_id": f"f-{uuid.uuid4().hex[:8]}", "entity": entity, "fact": fact,
+            "fact_type": "claim", "source_url": f"doc://{p.name}#{locator}",
+            "collected_at": datetime.now(timezone.utc), "conflict_flag": False,
+            "input_mode": "doc_extract", "source_type": "doc", "locator": locator,
+            "doc_id": doc_id, "confirmed": False,
+        })
+        candidates += 1
+    return {"doc_id": doc_id, "reused": False, "chunks": len(chunks), "candidate_facts": candidates}

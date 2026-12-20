@@ -1,0 +1,41 @@
+# ============================================================
+# 配置示例（M0 设计稿）
+# 用法：复制为 config/config.local.yaml 或写入 .env 后填写真实值。
+# 铁律：真实密钥/连接串不进代码、不提交（见 .gitignore）。
+# 本文件只放占位与非敏感默认值。
+# ============================================================
+
+mongodb:
+  # 实测纠正：本机 MongoDB 9.0 已开启鉴权（写操作需凭据，仅 ping 免鉴权）。
+  # 真实连接串（含凭据）放 .env 的 MONGO_URI，不进代码、不提交。
+  # 形如：mongodb://USER:PASS@127.0.0.1:27017/geo?authSource=admin
+  uri: "mongodb://127.0.0.1:27017"
+  db: "geo"
+
+llm:
+  # 仅用于「内容生成」与「报表结论撰写」两处单次调用。
+  # base_url / model 非敏感，可留示例；api_key 必须走环境变量 LLM_API_KEY，勿写此处提交。
+  base_url: "http://127.0.0.1:47831/v1"
+  api_key_env: "LLM_API_KEY"          # 从该环境变量读取，禁止硬编码
+  model: "qwen4-35b-a3b-ud-iq4_xs"
+
+collect:
+  # M1 仅启用 C 端网页采集路径；官方 API / RAG 归因暂缓（见 docs/01）。
+  platforms:
+    - id: "doubao"
+      name: "豆包"
+      entry_url: "https://www.doubao.com/chat/"
+      login_required: true            # 需登录；运行时若需登录 -> 询问用户 -> 交互登录
+      session_store: "mongo"          # 登录后的会话/Cookie 存库复用，过期再提示
+      verify_tls: true
+
+report:
+  language: "zh"                      # zh / en，支持中英切换
+  audience: "client_exec"             # 报表交付对象：客户高管
+  output: "html_then_pdf"
+  brand_kit_dir: "assets/brand"       # 客户品牌/Logo 按客户设定提供（占位）
+
+scheduler:
+  # 定时复测：沿用首版问句集重新提问、对比分数（见 docs/09，M3/M4 细化）。
+  enabled: false
+  retest_cron: "0 9 * * 1"            # 占位：每周一 09:00；周期待你确认

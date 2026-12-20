@@ -1,0 +1,24 @@
+"""Web 触发采集入口（无 TTY 登录模式）。由后端 spawn。用法：
+python scripts/run_collect_web.py --version v1 --round 1
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from geo.collector.doubao import collect_batch  # noqa: E402
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--version", default="v1")
+    ap.add_argument("--round", type=int, default=1)
+    args = ap.parse_args()
+    collect_batch(args.version, collect_round=args.round, no_tty=True)
+
+
+if __name__ == "__main__":
+    main()

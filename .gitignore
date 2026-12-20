@@ -1,0 +1,34 @@
+# ===== 密钥与本地配置（铁律：不进代码、不提交） =====
+.env
+.env.*
+!.env.example
+config/config.local.yaml
+config/*.local.yaml
+secrets/
+
+# ===== Python =====
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+
+# ===== 采集产物（截图/原始 answer 大文件，默认忽略，按需保留） =====
+artifacts/screenshots/
+artifacts/raw/
+artifacts/.browser_profile/
+artifacts/inspect/
+*.log
+
+# ===== IDE / 系统 =====
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# ===== 前端构建/依赖 =====
+frontend/node_modules/
+frontend/dist/
+artifacts/collect_status.json

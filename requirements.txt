@@ -1,0 +1,5 @@
+# M1 依赖（设计预判，最终以实测为准）
+pymongo>=4.6          # MongoDB 访问（已实测安装成功）
+python-dotenv>=1.0    # .env 加载（已实测安装成功）
+PyYAML>=6.0           # 配置/问句集 YAML（已实测安装成功）
+playwright>=1.40      # 豆包 C 端采集 + HTML→PDF（需 playwright install chromium，未验证）

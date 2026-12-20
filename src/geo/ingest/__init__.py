@@ -1,0 +1,1 @@
+"""知识库导入（M5）：pdf/docx/xlsx → documents + doc_chunks + 候选事实。"""

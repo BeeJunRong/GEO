@@ -1,0 +1,56 @@
+"""MongoDB 访问层。库名 geo；连接走 .env/配置，密钥不进代码。"""
+from __future__ import annotations
+
+from typing import Any
+
+from pymongo import MongoClient
+from pymongo.database import Database
+
+from .config import get_settings
+
+_client: MongoClient | None = None
+_db: Database | None = None
+
+
+def get_client() -> MongoClient:
+    global _client
+    if _client is None:
+        _client = MongoClient(get_settings().mongo_uri, serverSelectionTimeoutMS=5000)
+    return _client
+
+
+def get_db() -> Database:
+    global _db
+    if _db is None:
+        _db = get_client()[get_settings().mongo_db]
+    return _db
+
+
+def ping() -> bool:
+    try:
+        get_client().admin.command("ping")
+        return True
+    except Exception:
+        return False
+
+
+# 集合名常量（与 docs/02 一致）
+COLLECTIONS = {
+    "questions": "questions",
+    "eval_snapshots": "eval_snapshots",
+    "scores": "scores",
+    "brand_facts": "brand_facts",
+    "gap_reports": "gap_reports",
+    "content_drafts": "content_drafts",
+    "publish_records": "publish_records",
+    "report_runs": "report_runs",
+    "collect_sessions": "collect_sessions",
+    "pending_facts": "pending_facts",
+    "retest_comparisons": "retest_comparisons",
+    "documents": "documents",
+    "doc_chunks": "doc_chunks",
+}
+
+
+def col(name: str) -> Any:
+    return get_db()[COLLECTIONS[name]]
