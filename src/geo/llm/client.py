@@ -115,6 +115,12 @@ def probe(timeout: float = 8.0) -> tuple[bool, str]:
         return False, str(exc)[:120]
 
 
+def _thinking() -> dict[str, str]:
+    """有的模型默认先想很久再答，会超时。Ollama 上填 none 可以关掉。"""
+    effort = get_settings().llm_reasoning_effort
+    return {"reasoning_effort": effort} if effort else {}
+
+
 def complete_json(system: str, user: str, model: str | None = None,
                   timeout: float = 60.0) -> dict[str, Any]:
     """单次调用，要求 JSON 输出。无循环（重试由调用方有界控制）。"""
@@ -125,7 +131,7 @@ def complete_json(system: str, user: str, model: str | None = None,
             {"role": "user", "content": user},
         ],
         "response_format": {"type": "json_object"},
-        "temperature": 0.2,
+        "temperature": 0.2, **_thinking(),
     }
     try:
         with _client(timeout) as c:
@@ -154,7 +160,7 @@ def stream_chat(system: str, user: str, model: str | None = None,
         "model": model or llm_conf()[1],
         "messages": [{"role": "system", "content": system},
                      {"role": "user", "content": user}],
-        "stream": True, "temperature": 0.2,
+        "stream": True, "temperature": 0.2, **_thinking(),
     }
     with _client(timeout) as c:
         with c.stream("POST", "/chat/completions", json=payload) as r:

@@ -137,6 +137,21 @@ def test_local_model_still_works(allow, model_server):
     assert llm.probe()[0] is True
 
 
+@pytest.mark.parametrize("value, sent", [("", None), ("none", "none")])
+def test_thinking_can_be_turned_off(allow, monkeypatch, value, sent):
+    """默认不多传参数：有的模型服务见到不认识的参数会报错。"""
+    monkeypatch.setattr(get_settings(), "llm_reasoning_effort", value)
+    bodies = []
+
+    def handler(request):
+        bodies.append(json.loads(request.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "{}"}}]})
+    monkeypatch.setattr(llm, "_client", lambda timeout: httpx.Client(transport=httpx.MockTransport(handler), base_url="http://127.0.0.1/v1"))
+    llm.complete_json("s", "u")
+    list(llm.stream_chat("s", "u"))
+    assert [b.get("reasoning_effort") for b in bodies] == [sent, sent]
+
+
 def test_redirect_is_not_followed(allow, model_server):
     elsewhere = model_server()
     _save(model_server(redirect_to=elsewhere.base + "/chat/completions").base)

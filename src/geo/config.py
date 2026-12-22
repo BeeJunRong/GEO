@@ -48,6 +48,7 @@ class Settings:
         self.llm_base_url: str = os.environ.get("LLM_BASE_URL", "")
         self.llm_api_key: str = os.environ.get("LLM_API_KEY", "")  # 仅环境变量注入
         self.llm_model: str = os.environ.get("LLM_MODEL", "")
+        self.llm_reasoning_effort: str = os.environ.get("LLM_REASONING_EFFORT", "")  # 不填就不传
         # 允许发请求的模型地址；private 表示本机和内网（docs/28）
         self.llm_allowed_hosts: str = os.environ.get("LLM_ALLOWED_HOSTS") or "private"
         self.report_language: str = os.environ.get("REPORT_LANGUAGE", "zh")
