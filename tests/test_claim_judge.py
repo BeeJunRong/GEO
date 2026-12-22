@@ -43,6 +43,12 @@ def test_plan_examples(claim, category, fact, want):
     assert judge(claim, category, fact).verdict == want
 
 
+def test_old_price_is_outdated():
+    """资料写明了以前的价格，回答还在说那个价：错在过时，不是编的。"""
+    fact = "甲精华售价 259 元，此前售价 299 元"
+    assert [judge(f"甲精华售价 {n} 元", PRICE, fact).error_type for n in (299, 999)] == ["outdated", "factual"]
+
+
 def _products(names, complete):
     return [{"fact_id": "f-list", "entity": "甲", "fact": "甲的产品清单", "products": names,
              "product_list_complete": complete}]

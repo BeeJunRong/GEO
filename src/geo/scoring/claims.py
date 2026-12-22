@@ -72,6 +72,8 @@ _UNSURE = re.compile(
     r"可能|也许|或许|大概率|疑似|据说|听说|据传|网传|传闻|传言|谣|以为|误认|误传|如果|假如|若|是否|会不会|有没有|能否|吗|否认|"
     r"预计|计划|即将|将(?!近)|未来|建议(?!零售|售价|价)|希望|应该|曾|以前|过去|此前|当时|当年|原先|早期|"
     r"不是不|不是没|不是无|并非不|并非没|并非无|(?<![价占对无])比(?![如例较利重值])|相较|[降涨调]到|[降涨]至|不等于")
+_PAST = re.compile(r"曾|以前|过去|此前|之前|当时|当年|原先|早期")
+_SINCE = re.compile(r"[从自]?(?P<y>20\d{2})年(?:(?P<m>\d{1,2})月(?:\d{1,2}[日号])?)?起(?!步)(?=[^,;。]*元)")  # 「从 2026 年 3 月起售价 259 元」
 _LEAD = re.compile(r"^(?:[:、()/ -]|的|其中|首先|其次|目前|现在|如今|据了解|\d+[.)])+")
 _TRAIL = re.compile(
     r"(?:[:、()/ -]|的|是|为|有|了|在|仅|只|才|需|要|卖|高达|达到?|共计?|拥有|设有|开设|目前|现在|如今|官方|完全|绝对|真正|全部|并|均|都|既|就|"
@@ -99,7 +101,11 @@ class _Context:
 
 def parse_triples(text: str, default_subject: str) -> list[Triple]:
     """拆成三元组。没写主体的归 default_subject；看不懂的分句主体留空，只占个位置，不参与比较。"""
-    text = normalize(text)
+    now = date.today()
+    # 已经生效的就是现在的价格；日期还没到的留着，按看不懂处理
+    text = _SINCE.sub(lambda m: "" if (int(m["y"]), int(m["m"] or 1)) <= (now.year, now.month) else m[0], normalize(text))
+    if re.search(r"原价|划线价|吊牌价|市场价", text):  # 「原价 399，现价 299」的现价是打折价
+        text = text.replace("现价", "活动价")
     ctx = _Context(normalize(default_subject), normalize(default_subject))
     out: list[Triple] = []
     limited = False
@@ -312,7 +318,7 @@ _PRICE_WORDS = [
     ("活动价", _PROMOTED),
     ("原价", r"原价|划线价|吊牌价|日常价|市场价|正价"),
     ("运费", r"运费|邮费|快递费|包邮"),
-    ("价格", r"(?:官方|建议)?(?:零售价|指导价|售价|价格区间|价格带|价格|定价|标价|单价|价位|卖价|价钱)"),
+    ("价格", r"(?:官方|建议)?(?:零售价|指导价|售价|价格区间|价格带|价格|定价|标价|单价|价位|卖价|价钱|现价)"),
     ("优惠", r"满|减|省|返|券|补贴|便宜|贵|优惠|红包|赠|折"),
 ]
 _SIZE_WORDS = {
@@ -618,10 +624,10 @@ def judge_claim(claim: str, category: str, facts: list[dict[str, Any]], brand_wo
     return replace(_ask(claim, category, facts, brand, {c.subject for c, _ in focus}, llm), time_sensitive=timely)
 
 
-def _unread_number(q: Quantity, fact: dict[str, Any], known: list[tuple[dict[str, Any], Triple]]) -> bool:
-    """资料里有这个数，只是没看懂说的是什么：「续航 8 小时，配合充电盒 30 小时」。"""
-    return any(other.unit == q.unit and compare(q, other) == "same"
-               for f, t in known if f is fact and t.attribute == "描述" for other in quantities(t.value))
+def _unread_number(q: Quantity, fact: dict[str, Any], known: list[tuple[dict[str, Any], Triple]], past: bool = False) -> bool:
+    """资料里有这个数，只是没看懂说的是什么：「续航 8 小时，配合充电盒 30 小时」。past 只找写明是以前的：「此前售价 299 元」。"""
+    return any(other.unit == q.unit and compare(q, other) == "same" for f, t in known
+               if f is fact and t.attribute == "描述" and bool(_PAST.search(t.value)) == past for other in quantities(t.value))
 
 
 def _strip_brand(name: str, brand: list[str]) -> str:
@@ -634,6 +640,8 @@ def _strip_brand(name: str, brand: list[str]) -> str:
 def _error_type(c: Triple, fact: dict[str, Any], known: list[tuple[dict[str, Any], Triple]]) -> str:
     if c.attribute == "产品" and c.polarity == "+" and isinstance(fact.get("products"), list):
         return "fabricated"
+    if c.quantity and _unread_number(c.quantity, fact, known, past=True):
+        return "outdated"
     elsewhere = any(t.subject not in (None, c.subject) and _relate(replace(c, scope=t.scope), replace(t, subject=c.subject)) == "same"
                     for _, t in known if t.attribute == c.attribute)
     return "confusion" if elsewhere else "factual"
