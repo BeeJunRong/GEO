@@ -38,3 +38,6 @@ frontend/.vite/
 frontend/tsconfig.tsbuildinfo
 frontend/tsconfig.app.tsbuildinfo
 frontend/tsconfig.node.tsbuildinfo
+
+# ===== 数据备份（含库内容，绝不进库） =====
+artifacts/backup-*/
