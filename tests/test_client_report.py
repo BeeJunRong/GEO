@@ -74,6 +74,22 @@ def test_mention_uses_brand_config():
     ask("q1", ["XINGLAN 不错", "去星澜湾逛逛", "星澜湾有卖星澜的", NO])
     t = text(page())
     assert "4 个回答" in t and "2 个提到" in t
+    assert "只出现在「星澜湾」里的不算" in t      # 客户点开原文核对时，要能对上
+
+
+def test_no_excluded_words_no_note():
+    col("products").update_one({}, {"$set": {"match.exclude": []}})
+    ask("q1", [YES])
+    assert "里的不算" not in text(page())
+
+
+def test_questions_not_asked_are_not_called_failed():
+    """快速模式只问一部分题，题库后来也会加题：不能说成「问了没拿到」。"""
+    ask("q1", [YES] * 5)
+    assert "题库里有 1 个不带品牌名的问题，这一轮 1 个拿到了回答。 " in text(page())
+    ask("q2", [])
+    t = text(page())
+    assert "题库里有 2 个不带品牌名的问题，这一轮 1 个拿到了回答。其余的没有问，或没拿到回答" in t
 
 
 def test_never_mentioned():
@@ -140,6 +156,7 @@ def test_only_brand_questions_means_no_rate():
     ask("b1", [YES] * 5, brand=True)
     t = text(page())
     assert "没有数据" in t and "5 个回答里有 5 个提到" in t
+    assert "没有可用的回答" not in t           # 有回答，只是都来自带品牌名的问题
 
 
 def test_platforms_are_never_merged():

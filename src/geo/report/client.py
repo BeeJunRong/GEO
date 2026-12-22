@@ -93,7 +93,7 @@ def _engine(platform: str) -> str:
 
 def _headline(s: dict[str, int], brand: str, engine: str) -> str:
     if not s["n"]:
-        return f"这一轮没有可用的回答，暂时看不出{engine}会不会提到「{brand}」。"
+        return f"没写品牌名的问题，这一轮都没有拿到回答，暂时看不出{engine}会不会提到「{brand}」。"
     asked = f"问{engine.rstrip()} {s['n_q']} 个没写品牌名的问题，"
     if not s["k"]:
         return f"{asked}{s['n']} 个回答都没有提到「{brand}」。"
@@ -179,7 +179,10 @@ def _branded_html(s: dict[str, int], brand: str) -> str:
 
 
 def _notes_html(s: dict[str, int], total: int, period: str, platform: str, collect_round: int,
-                words: list[str]) -> str:
+                words: list[str], exclude: list[str]) -> str:
+    def quoted(names: list[str]) -> str:
+        return html.escape("".join(f"「{w}」" for w in names))
+
     engine = html.escape(_engine(platform))
     if channel_of(platform) == API:
         how = f"通过{engine}官方接口提问。在它的 App 或网页里直接问，回答可能不一样。"
@@ -188,8 +191,11 @@ def _notes_html(s: dict[str, int], total: int, period: str, platform: str, colle
     notes = [
         f"采集时间：{period}（北京时间），第 {collect_round} 轮。" if period else "采集时间：这一轮没有拿到回答。",
         f"提问方式：{how}每个 AI 平台单独出一份报告，数字不能相加。",
-        f"问题：准备了 {total} 个不带品牌名的问题，{s['n_q']} 个拿到了回答。没拿到的不计入，也不算“没提到”。",
-        f"怎么算提到：回答里出现{html.escape(''.join(f'「{w}」' for w in words))}就算，不管是夸还是批评。",
+        # 其余的可能是这一轮没问（快速模式、后来加的题），分不清，不能都说成没拿到
+        f"问题：题库里有 {total} 个不带品牌名的问题，这一轮 {s['n_q']} 个拿到了回答。"
+        + ("其余的没有问，或没拿到回答，都不计入，也不算“没提到”。" if total > s["n_q"] else ""),
+        f"怎么算提到：回答里出现{quoted(words)}就算，不管是夸还是批评。"
+        + (f"只出现在{quoted(exclude)}里的不算。" if exclude else ""),
         "为什么给范围：AI 每次回答不完全一样，问的次数有限，所以给出 95% 把握的范围，不只给一个数。"
         + (f"这一轮有 {s['unstable']} 个问题，有时提到、有时没提到。" if s["unstable"] else ""),
         "来源网站：只统计回答里给出的链接，同一个回答引用同一网站多次只算一次。",
@@ -219,7 +225,7 @@ def render(rows: list[dict[str, Any]], *, brand: str, words: list[str], exclude:
 {_rate_html(s)}
 {_sources_html(natural, own_sites)}
 {_branded_html(branded, brand)}
-{_notes_html(s, total_questions, period, platform, collect_round, words)}
+{_notes_html(s, total_questions, period, platform, collect_round, words, exclude)}
 </main></body></html>"""
     return page, s
 
