@@ -1,7 +1,7 @@
 """缺口诊断引擎（M2）：纯规则，非模型。docs/07。为什么没被引用由 cause.py 另外查，这里只标「还没有查」。
 
 三类缺口：visibility（提及/位次/说法偏负面）、fact_support（答案断言 vs 事实库）、coverage（知识库覆盖）。
-每条缺口带 evidence（snapshot/fact 引用）；重跑幂等（同 version+platform 覆盖）。
+每条缺口带 evidence（snapshot/fact 引用）；每次诊断单独存一份，不删以前的。
 仅消费该平台对应通道、scoring_eligible 且非示例的快照。
 """
 from __future__ import annotations
@@ -15,6 +15,7 @@ from ..collector.platforms import channel_of
 from ..db import col
 from ..facts.store import usable_facts
 from ..facts.triples import in_force
+from ..runs.trace import finish_diagnose_run, format_exc, start_diagnose_run
 from ..scoring.claims import to_day
 from ..utils.product_match import product_name
 from ..utils.snapshots import latest_round, round_filter, valid_snapshots
@@ -42,6 +43,20 @@ def _gap(qid: str, gap_type: str, severity: str, evidence: str,
         "missing_fact_ids": missing_fact_ids or [],
         "cause": {"stage": "unknown", "reason": "not_checked", "evidence": []},
     }
+
+
+def run_diagnosis(version: str, platform: str, entity: str | None = None, *, product_id: str) -> dict[str, Any]:
+    """诊断一次，并记下是这个品牌的第几次。网页和命令行都用它。"""
+    entity = entity or product_name(product_id)
+    run = start_diagnose_run(product_id, version, platform, entity)
+    ids = {k: run[k] for k in ("diagnose_run_id", "diagnose_number")}
+    try:
+        result = diagnose(version, platform, entity, product_id=product_id, **ids)
+    except Exception as exc:  # noqa: BLE001
+        finish_diagnose_run(ids["diagnose_run_id"], {}, error=format_exc(exc))
+        raise
+    finish_diagnose_run(ids["diagnose_run_id"], result)
+    return {**ids, **result}
 
 
 def diagnose(version: str = "formal", platform: str = "doubao",
@@ -108,13 +123,6 @@ def diagnose(version: str = "formal", platform: str = "doubao",
     own_urls = {g["question_id"]: g["own_url"] for g in col("gap_reports").find(
         {"product_id": product_id, "own_url": {"$nin": [None, ""]}}).sort("created_at", 1)}
 
-    # 轮次保留：缺口挂 diagnose_run_id/diagnose_number（第几轮）；跨轮不 wipe，
-    # 幂等仅在重放同一 diagnose_run 时覆盖该轮。
-    del_q: dict[str, Any] = {"question_set_version": version, "platform": platform,
-                             "product_id": product_id}
-    if diagnose_run_id:
-        del_q["diagnose_run_id"] = diagnose_run_id
-    col("gap_reports").delete_many(del_q)
     now = datetime.now(timezone.utc)
     for g in gaps:
         g["report_id"] = f"gap-{uuid.uuid4().hex[:8]}"

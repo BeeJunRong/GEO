@@ -10,9 +10,7 @@ from pydantic import BaseModel
 from geo.db import col
 from geo.content.patch import ADVICE, TEXT_REASONS
 from geo.diagnosis.cause import cause_view, check_gap
-from geo.diagnosis.engine import diagnose
-from geo.utils.product_match import product_name
-from geo.runs.trace import finish_diagnose_run, format_exc, start_diagnose_run
+from geo.diagnosis.engine import run_diagnosis
 from geo.utils.soft_delete import audit, live
 
 from ..deps import ADMIN, EDITOR, OPERATOR, check_doc, check_product, require_role
@@ -32,19 +30,9 @@ def post_diagnose(version: str = "formal", platform: str = "doubao", entity: str
                   product_id: str = Query(...),
                   user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
     check_product(product_id, user)
-    entity = entity or product_name(product_id)  # B3：实体默认取产品名（产品即品牌）
-    run = start_diagnose_run(product_id, version, platform, entity)
-    try:
-        result = diagnose(version, platform, entity, product_id=product_id,
-                          diagnose_run_id=run["diagnose_run_id"],
-                          diagnose_number=run["diagnose_number"])
-    except Exception as exc:  # noqa: BLE001
-        finish_diagnose_run(run["diagnose_run_id"], {}, error=format_exc(exc))
-        raise
-    finish_diagnose_run(run["diagnose_run_id"], result)
-    audit("diagnose", actor=user, target=run["diagnose_run_id"], detail={"product_id": product_id, "platform": platform})
-    return {"diagnose_run_id": run["diagnose_run_id"], "diagnose_number": run["diagnose_number"],
-            **result}
+    result = run_diagnosis(version, platform, entity, product_id=product_id)
+    audit("diagnose", actor=user, target=result["diagnose_run_id"], detail={"product_id": product_id, "platform": platform})
+    return result
 
 
 @router.get("/gaps/rounds")

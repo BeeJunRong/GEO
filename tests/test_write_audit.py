@@ -111,7 +111,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr("geo.questions.ai_gen.complete_json", lambda *a, **k: {"questions": [{"text": "家用咖啡机哪种好用"}]})
     monkeypatch.setattr("backend.routers.facts.import_document", lambda *a, **k: {"candidate_facts": 1, "chunks": 1})
     monkeypatch.setattr("backend.services.make_report", lambda *a, **k: {"run_id": "r2"})
-    monkeypatch.setattr("backend.routers.diagnose.diagnose", lambda *a, **k: {"gaps": 2})
+    monkeypatch.setattr("backend.routers.diagnose.run_diagnosis", lambda *a, **k: {"diagnose_run_id": "dg2"})
     monkeypatch.setattr("backend.routers.diagnose.check_gap", lambda *a: {"stage": "unknown", "reason": "no_own_page", "evidence": []})
     monkeypatch.setattr("backend.routers.content.generate_for_gap", lambda *a, **k: {"status": "approved", "draft_id": "dr2"})
     monkeypatch.setattr("backend.routers.content.patch_for_gap", lambda *a, **k: {"status": "approved", "draft_id": "dr2"})
