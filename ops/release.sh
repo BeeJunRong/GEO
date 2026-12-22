@@ -4,6 +4,9 @@
 source "$(dirname "$0")/lib.sh"
 source "$(dirname "$0")/switch.sh"
 
+say "提醒：上线前先考封存份（docs/26 第 2 节），通过了再发。没考过就按 Ctrl+C 停下"
+trap remind_cron EXIT  # 放到最后才显示，免得被构建的日志冲掉
+
 exec 9>"$STATE_DIR/lock"
 flock -n 9 || die "另一个发版正在进行"
 

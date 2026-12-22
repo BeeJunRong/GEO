@@ -1,5 +1,6 @@
 """运维脚本：在临时目录里跑真脚本，docker、curl 等用假的，看出错时有没有告警、会不会丢东西。
 
+完整跑一遍的只在 Linux 上跑（CI 会跑）；语法、安装时的提示、定时任务的检查，在 Windows 的 Git Bash 里也跑。
 真机上的完整流程（真数据库、真镜像）见 docs/28 第 8 节的实测记录。
 """
 from __future__ import annotations
@@ -15,7 +16,18 @@ import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="脚本只在 Linux 服务器上用，CI 会跑")
+linux_only = pytest.mark.skipif(sys.platform == "win32", reason="脚本只在 Linux 服务器上用，CI 会跑")
+
+
+def _bash() -> str | None:
+    if sys.platform != "win32":
+        return shutil.which("bash")
+    git = shutil.which("git")  # 系统自带的 bash 是 WSL 的，看到的路径不一样，要用 Git 里的
+    return next((str(b) for p in Path(git).parents if (b := p / "bin" / "bash.exe").exists()), None) if git else None
+
+
+BASH = _bash()
+needs_bash = pytest.mark.skipif(not BASH, reason="没有 bash")
 
 COMPOSE = "services:\n  mongo:\n  backend:\n  web:\n"
 
@@ -50,6 +62,7 @@ case "$args" in
   *" logs "*) for s in mongo backend web; do case "$args" in *backend*) [ $s = mongo ] && continue ;; esac; echo "$s 的日志"; done ;;
 esac
 """,
+    "crontab": 'cat "$FAKE/cron" 2>/dev/null',
     "curl": 'printf \'{"mongo":true,"version":"%s"}\' "$(cat "$FAKE/version")"',
     "python3": 'shift 2; echo "$1 $2" >> "$FAKE/alerts"',
     "sleep": "",
@@ -100,6 +113,8 @@ class Box:
 
 @pytest.fixture()
 def box(tmp_path) -> Box:
+    if sys.platform == "win32":
+        pytest.skip("脚本只在 Linux 服务器上用，CI 会跑")
     return Box(tmp_path)
 
 
@@ -108,6 +123,67 @@ def installed(box) -> Box:
     out = box.release("v1")
     assert out.returncode == 0, out.stdout + out.stderr
     return box
+
+
+# ---- 语法、安装提示、定时任务：Windows 上也跑 ----
+
+@needs_bash
+@pytest.mark.parametrize("name", sorted(p.name for p in (ROOT / "ops").glob("*.sh")))
+def test_script_has_no_syntax_error(name):
+    out = subprocess.run([BASH, "-n"], input=(ROOT / "ops" / name).read_bytes(), capture_output=True)
+    assert out.returncode == 0, out.stderr.decode("utf-8", "replace")
+
+
+def _run_in(tmp_path: Path, code: str) -> str:
+    """在一个假的部署目录里跑一段 bash，返回打印的内容。"""
+    root = tmp_path / "geo"
+    shutil.copytree(ROOT / "ops", root / "ops")
+    shutil.copy(ROOT / ".env.example", root)
+    out = subprocess.run([BASH, "-c", code], cwd=root, capture_output=True, stdin=subprocess.DEVNULL, timeout=60)
+    assert out.returncode == 0, out.stderr.decode("utf-8", "replace")
+    return out.stdout.decode("utf-8")
+
+
+@needs_bash
+def test_setup_prints_the_cron_lines_and_where_to_keep_the_password(tmp_path):
+    fake = "docker() { :; }; flock() { :; }; python3() { :; }; export -f docker flock python3; "
+    out = _run_in(tmp_path, fake + "bash ops/setup.sh; pwd -P")
+    here = out.splitlines()[-1]
+    assert f"\n10 3 * * * cd {here} && ops/backup.sh >> runtime/backup.log 2>&1\n" in out
+    assert f"\n*/5 * * * * cd {here} && ops/watch.sh >> runtime/watch.log 2>&1\n" in out
+    assert "crontab -e" in out and f"{here}/backup.pass 另存一份到密码管理器" in out
+    env = (tmp_path / "geo" / ".env").read_text(encoding="utf-8")
+    secret = next(x for x in env.splitlines() if x.startswith("MONGO_PASSWORD=")).split("=")[1]
+    assert secret and secret not in out
+
+
+@needs_bash
+@pytest.mark.parametrize("cron, missing", [
+    ("", ["ops/backup.sh", "ops/watch.sh"]),
+    ("10 3 * * * cd $ROOT && ops/backup.sh\n*/5 * * * * cd $ROOT && ops/watch.sh >> runtime/watch.log 2>&1", []),
+    ("10 3 * * * $ROOT/ops/backup.sh\n*/5 * * * * $ROOT/ops/watch.sh", []),
+    ("10 3 * * * cd ~/geo && ops/backup.sh\n*/5 * * * * cd ~/geo && ops/watch.sh", []),
+    ("10 3 * * * cd $ROOT && ops/backup.sh", ["ops/watch.sh"]),
+    ("#10 3 * * * cd $ROOT && ops/backup.sh\n*/5 * * * * cd $ROOT && ops/watch.sh", ["ops/backup.sh"]),  # 注释掉的不算
+    ("10 3 * * * cd ${ROOT}2 && ops/backup.sh\n*/5 * * * * cd ${ROOT}2 && ops/watch.sh", ["ops/backup.sh", "ops/watch.sh"]),  # 是另一套的
+])
+def test_missing_cron_lines_are_pointed_out(tmp_path, cron, missing):
+    code = f'''ROOT="$(pwd -P)"; HOME="$(dirname "$ROOT")"; touch .env
+crontab() {{ printf '%s\n' "$FAKE_CRON"; [[ -n "$FAKE_CRON" ]]; }}  # 一条都没有时，真的 crontab -l 也是报错退出
+FAKE_CRON="{cron}"
+source ops/lib.sh; remind_cron'''
+    out = _run_in(tmp_path, code)
+    assert [s for s in ("ops/backup.sh", "ops/watch.sh") if f"&& {s} >>" in out] == missing
+    assert ("crontab -e" in out) == bool(missing)
+
+
+def test_release_reminds_of_the_sealed_exam_before_doing_anything(installed):
+    out = installed.release("v2")
+    assert out.returncode == 0
+    assert -1 < out.stdout.index("封存份") < out.stdout.index("先备份")
+    assert "crontab -e" in out.stdout
+    installed.write("cron", f"10 3 * * * cd {installed.root} && ops/backup.sh\n*/5 * * * * cd {installed.root} && ops/watch.sh\n")
+    assert "crontab -e" not in installed.release("v3").stdout
 
 
 # ---- 告警：硬盘没挂上、写满时，备份和监控脚本自己不能先悄悄退出 ----
@@ -278,6 +354,7 @@ def test_push_leaves_other_directories_alone(box, tmp_path):
 
 # ---- CI 里的密钥扫描 ----
 
+@linux_only
 @pytest.mark.parametrize("name", ["ascii.md", "测试.md"])
 def test_secret_scan_reads_files_with_chinese_names(tmp_path, name):
     steps = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))["jobs"]["secret-scan"]["steps"]
