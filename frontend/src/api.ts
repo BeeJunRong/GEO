@@ -141,7 +141,7 @@ export const api = {
   products: () => req('/products'),
   delProduct: (id: string) => req(`/products/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   createProduct: (b: { name: string; category?: string; company_id?: string;
-    match?: Record<string, string[]>; competitors?: string[] }) =>
+    match?: Record<string, string[]> }) =>
     req('/products', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }),
   updateProduct: (id: string, b: Record<string, unknown>) =>
     req(`/products/${encodeURIComponent(id)}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }),

@@ -10,7 +10,7 @@ from .r4 import score_snapshot
 
 
 def load_scoring_inputs(product_id: str) -> tuple[str, list[dict[str, Any]], dict[str, Any]]:
-    """brand_word=产品名；brand_match=产品 match/competitors 配置（B3 产品即品牌）；fact_entries=已确认事实。"""
+    """brand_word=产品名；brand_match=产品 match 配置（B3 产品即品牌）；fact_entries=已确认事实。"""
     prod = col("products").find_one({"product_id": product_id})
     if not prod or not prod.get("name"):
         raise ValueError(f"产品不存在或缺名称：{product_id}")
@@ -18,8 +18,7 @@ def load_scoring_inputs(product_id: str) -> tuple[str, list[dict[str, Any]], dic
     match = prod.get("match") or {}
     brand_match = {"names": match.get("names") or [brand_word],
                    "aliases": match.get("aliases") or [],
-                   "exclude": match.get("exclude") or [],
-                   "competitors": prod.get("competitors") or []}
+                   "exclude": match.get("exclude") or []}
     from ..utils.soft_delete import live
     fact_entries = list(col("brand_facts").find(live({"product_id": product_id, "confirmed": True})))
     return brand_word, fact_entries, brand_match

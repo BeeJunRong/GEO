@@ -42,13 +42,13 @@ export default function Sidebar({ page, onNavigate, product, onProduct, role, co
   const [pname, setPname] = useState('');
   const [pcat, setPcat] = useState('手机');
   const [editProd, setEditProd] = useState<any | null>(null);
-  const [eForm, setEForm] = useState({ name: '', category: '', names: '', aliases: '', exclude: '', competitors: '' });
+  const [eForm, setEForm] = useState({ name: '', category: '', names: '', aliases: '', exclude: '' });
   const openEdit = (p: any) => {
     const m = p.match || {};
     setEForm({
       name: p.name || '', category: p.category || '其他',
       names: (m.names || []).join('、'), aliases: (m.aliases || []).join('、'),
-      exclude: (m.exclude || []).join('、'), competitors: (p.competitors || []).join('、'),
+      exclude: (m.exclude || []).join('、'),
     });
     setEditProd(p);
   };
@@ -59,7 +59,6 @@ export default function Sidebar({ page, onNavigate, product, onProduct, role, co
       await api.updateProduct(editProd.product_id, {
         name: eForm.name.trim() || undefined, category: eForm.category || undefined,
         match: { names: splitList(eForm.names), aliases: splitList(eForm.aliases), exclude: splitList(eForm.exclude) },
-        competitors: splitList(eForm.competitors),
       });
       setEditProd(null); loadProds();
     } catch { /* noop */ }
@@ -170,8 +169,7 @@ export default function Sidebar({ page, onNavigate, product, onProduct, role, co
               <input placeholder="品牌名（多个用、分隔）" value={eForm.names} onChange={(e) => setEForm({ ...eForm, names: e.target.value })} />
               <input placeholder="别名/写法（如英文名）" value={eForm.aliases} onChange={(e) => setEForm({ ...eForm, aliases: e.target.value })} />
               <input placeholder="剔除词（不算品牌出现的词）" value={eForm.exclude} onChange={(e) => setEForm({ ...eForm, exclude: e.target.value })} />
-              <input placeholder="竞品监视名单" value={eForm.competitors} onChange={(e) => setEForm({ ...eForm, competitors: e.target.value })} />
-              <div className="muted" style={{ fontSize: 12 }}>逗号/顿号分隔；名单用于打分抽取的品牌判定与竞品关注。</div>
+              <div className="muted" style={{ fontSize: 12 }}>逗号/顿号分隔；其它品牌由 LLM 从回答原文抽取排名（不设竞品名单）。</div>
             </div>
             <div style={{ marginTop: 12, textAlign: 'right' }}>
               <button className="btn" onClick={() => setEditProd(null)}>取消</button>{' '}

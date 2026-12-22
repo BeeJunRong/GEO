@@ -22,7 +22,7 @@ def test_brand_variants_and_alias_mention() -> None:
             "raw_answer_full": "先介绍 Florasis，再谈完美日记。"}  # 仅别名出现
     doc, _, writeback = r4.score_snapshot(snap, "花西子", llm_enabled=False,
                                           brand_match={"names": ["花西子"], "aliases": ["Florasis"],
-                                                       "exclude": [], "competitors": []})
+                                                       "exclude": []})
     assert doc["dimensions"]["mention"]["score"] == 1.0  # 别名命中也算提及
     assert writeback["mentions_brand"] is True
     no_alias, _, _ = r4.score_snapshot(snap, "花西子", llm_enabled=False)  # 无配置则不提
@@ -38,12 +38,11 @@ def test_extract_validate_exclude() -> None:
 
 def test_load_scoring_inputs_match(monkeypatch) -> None:
     col("products").insert_one({"product_id": "p-x", "name": "X100",
-                                "match": {"names": ["X100"], "aliases": ["X-100"], "exclude": ["X"]},
-                                "competitors": ["Y", "Z"]})
+                                "match": {"names": ["X100"], "aliases": ["X-100"], "exclude": ["X"]}})
     brand_word, _facts, bm = load_scoring_inputs("p-x")
     assert brand_word == "X100"
     assert bm["aliases"] == ["X-100"] and bm["exclude"] == ["X"]
-    assert bm["competitors"] == ["Y", "Z"]
+    assert "competitors" not in bm  # 无监视名单：其它品牌由 LLM 抽取
     col("products").insert_one({"product_id": "p-plain", "name": "Plain"})
     _, _, bm2 = load_scoring_inputs("p-plain")  # 旧文档无 match：names 兜底为产品名
     assert bm2["names"] == ["Plain"] and bm2["aliases"] == []
@@ -60,10 +59,10 @@ def test_products_put_rbac() -> None:
         t = c.post("/api/auth/login", json={"username": "admin", "password": "pw-adm"}).json()["token"]
         h = {"Authorization": f"Bearer {t}"}
         r = c.put("/api/products/p-alpha", headers=h, json={
-            "match": {"names": ["A", "A2"], "aliases": ["Ay"], "exclude": ["AX"]},
-            "competitors": ["B"]})
+            "match": {"names": ["A", "A2"], "aliases": ["Ay"], "exclude": ["AX"]}})
         assert r.status_code == 200
-        assert r.json()["match"]["names"] == ["A", "A2"] and r.json()["competitors"] == ["B"]
+        assert r.json()["match"]["names"] == ["A", "A2"]
+        assert "competitors" not in r.json()
         saved = col("products").find_one({"product_id": "p-alpha"})
         assert saved["match"]["aliases"] == ["Ay"]
         to = c.post("/api/auth/login", json={"username": "op3", "password": "pw"}).json()["token"]

@@ -92,7 +92,7 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
                    brand_match: dict[str, Any] | None = None) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, Any]]:
     """返回 (scores 文档, acc 待补事实列表, 快照回写字段)。缺追溯字段作废（TraceabilityError）。
 
-    brand_match（B3 产品即品牌）：{names, aliases, exclude, competitors}；缺省退化为只用 brand_word。
+    brand_match（B3 产品即品牌）：{names, aliases, exclude}；缺省退化为只用 brand_word。
     """
     _check_traceability(snapshot)
     if snapshot.get("collect_path") != "c_web" or not snapshot.get("scoring_eligible", False):
@@ -106,7 +106,6 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
     dims: dict[str, Any] = {}
     variants = _brand_variants(brand_word, brand_match)
     aliases = [w for w in variants if w != brand_word]
-    competitors = [str(c) for c in ((brand_match or {}).get("competitors") or []) if c]
     exclude_words = [str(w) for w in ((brand_match or {}).get("exclude") or []) if w]
 
     # ---- mention（负面提及也计；别名族任一命中）----
@@ -123,7 +122,7 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
         try:
             from .extract import extract_from_answer
             out = extract_from_answer(answer, brand_word, aliases=aliases,
-                                      competitors=competitors, exclude_words=exclude_words)
+                                      exclude_words=exclude_words)
             brands, facts = out["brands"], out["facts"]
             extract_ok = True
         except LLMError:

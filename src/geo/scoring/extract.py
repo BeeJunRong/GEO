@@ -24,18 +24,15 @@ _SYSTEM = (
 
 
 def extract_from_answer(answer: str, brand_word: str, aliases: list[str] | None = None,
-                        competitors: list[str] | None = None,
                         exclude_words: list[str] | None = None) -> dict[str, Any]:
     """返回 {"brands": [..按出现顺序..], "facts": [{category,claim,span}]}；校验失败即剔除。
 
-    产品配置（B3）：aliases=同族写法提示；competitors=监视名单提示；
-    exclude_words=产品级剔除词（叠加在渠道/平台词表兜底之上）。
+    产品配置（B3）：aliases=同族写法提示；exclude_words=产品级剔除词（叠加在渠道/平台词表兜底之上）。
+    其它品牌不设监视名单，完全由 LLM 从回答原文抽取。
     """
     lines = [f"目标品牌：{brand_word}"]
     if aliases:
         lines.append(f"目标品牌其他写法（视为同一品牌）：{'、'.join(aliases)}")
-    if competitors:
-        lines.append(f"重点关注的竞品（若出现务必列入 brands）：{'、'.join(competitors)}")
     if exclude_words:
         lines.append(f"不视为品牌：{'、'.join(exclude_words)}")
     user = "\n".join(lines) + f"\n\n回答原文：\n{answer}"
