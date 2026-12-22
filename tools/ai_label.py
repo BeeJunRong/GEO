@@ -12,8 +12,10 @@ import argparse
 import hashlib
 import json
 import sys
+import threading
 import time
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -32,6 +34,7 @@ class Cached:
     def __init__(self, url: str, model: str, path: Path, ctx: int) -> None:
         self.url, self.model, self.path, self.ctx, self.live = url, model, path, ctx, False
         self.seen: dict[str, dict] = {}
+        self.lock = threading.Lock()
         if path.exists():
             for line in path.read_text(encoding="utf-8").splitlines():
                 r = json.loads(line)
@@ -42,9 +45,10 @@ class Cached:
         if key not in self.seen:
             if not self.live:
                 raise NotCached
-            self.seen[key] = self._ask(system, user, schema)
-            with self.path.open("a", encoding="utf-8") as f:
-                f.write(json.dumps({"key": key, "out": self.seen[key]}, ensure_ascii=False) + "\n")
+            out = self._ask(system, user, schema)
+            with self.lock, self.path.open("a", encoding="utf-8") as f:
+                self.seen[key] = out
+                f.write(json.dumps({"key": key, "out": out}, ensure_ascii=False) + "\n")
         return self.seen[key]
 
     def _ask(self, system: str, user: str, schema: dict) -> dict:
@@ -91,7 +95,7 @@ def fits(value: object, schema: dict) -> bool:
     return isinstance(value, str) and value in schema.get("enum", [value])
 
 
-def run(rows: list[dict], key: str, work, chats: dict[str, Cached]) -> tuple[dict[str, dict], dict[str, str]]:
+def run(rows: list[dict], key: str, work, chats: dict[str, Cached], parallel: int = 1) -> tuple[dict[str, dict], dict[str, str]]:
     """每一步都可能要看另一个模型的结果，所以轮流跑几趟，每趟只加载一个模型。"""
     done: dict[str, dict] = {}
     errors: dict[str, str] = {}
@@ -99,9 +103,8 @@ def run(rows: list[dict], key: str, work, chats: dict[str, Cached]) -> tuple[dic
     for turn in range(12):
         for m, c in chats.items():
             c.live = m == models[turn % 2]
-        for n, row in enumerate(rows, 1):
-            if row[key] in done:
-                continue
+
+        def one(row: dict) -> None:
             try:
                 done[row[key]] = work(row)
                 errors.pop(row[key], None)
@@ -109,8 +112,12 @@ def run(rows: list[dict], key: str, work, chats: dict[str, Cached]) -> tuple[dic
                 pass
             except Exception as exc:  # noqa: BLE001  # 一条出错不影响其他的
                 errors[row[key]] = type(exc).__name__
-            if n % 20 == 0:
-                print(f"第 {turn + 1} 趟 {models[turn % 2]}：{n}/{len(rows)}，已完成 {len(done)}", flush=True)
+
+        todo = [r for r in rows if r[key] not in done]
+        with ThreadPoolExecutor(parallel) as pool:
+            for n, _ in enumerate(pool.map(one, todo), 1):
+                if n % 20 == 0:
+                    print(f"第 {turn + 1} 趟 {models[turn % 2]}：{n}/{len(todo)}，已完成 {len(done)}", flush=True)
         if len(done) + len(errors) == len(rows):
             break
     return done, errors
@@ -130,6 +137,7 @@ def main() -> None:
     ap.add_argument("--models", nargs=2, required=True)
     ap.add_argument("--url", default="http://127.0.0.1:11434")
     ap.add_argument("--ctx", type=int, default=16384)
+    ap.add_argument("--parallel", type=int, default=1, help="同时问几条；要和 Ollama 的 OLLAMA_NUM_PARALLEL 一致")
     a = ap.parse_args()
     if a.items and not a.facts:
         ap.error("标题目时要给 --facts")
@@ -141,10 +149,10 @@ def main() -> None:
         facts = json.loads(a.facts.read_text(encoding="utf-8"))
         rows, key = read(a.items), "item_id"
         done, errors = run(rows, key, lambda x: {"guideline": GUIDELINE, "facts_version": x.get("facts_version"), "answers": label_item(
-            x, facts.get(x.get("facts_version") or "", []), chats)}, chats)
+            x, facts.get(x.get("facts_version") or "", []), chats)}, chats, a.parallel)
     else:
         rows, key = read(a.review), "fact_id"
-        done, errors = run(rows, key, lambda x: {"fact": x["fact"], **review_fact(x, chats)}, chats)
+        done, errors = run(rows, key, lambda x: {"fact": x["fact"], **review_fact(x, chats)}, chats, a.parallel)
     a.out.write_text("".join(json.dumps({key: x[key], "models": a.models, **done[x[key]]}, ensure_ascii=False) + "\n"
                              for x in rows if x[key] in done), encoding="utf-8")
     print(f"完成 {len(done)}/{len(rows)}，出错 {len(errors)}：{errors}")

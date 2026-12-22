@@ -1,4 +1,9 @@
 """AI 标注：两个模型各标一遍再合成；用假模型测合成规则，不连真模型。"""
+import sys
+from pathlib import Path
+
+import pytest
+
 from geo.evalset import ai_labeler as al
 from geo.evalset.store import check_answer
 
@@ -84,9 +89,35 @@ def test_answers_can_be_saved_as_labels():
     assert check_answer(out["b"], ANSWER, {"f1"}) == {"mentioned": False, "recommend": None, "rank": None, "facts": []}
 
 
+@pytest.mark.parametrize("parallel", [1, 4])
+def test_run_takes_turns_and_isolates_errors(tmp_path, monkeypatch, parallel):
+    """每趟只用一个模型；一条出错不影响别的；重跑时不用再问。"""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+    import ai_label
+    asked = []
+
+    def ask(self, system, user, schema):
+        asked.append(self.model)
+        if user == "bad":
+            raise RuntimeError
+        return {"x": user}
+
+    monkeypatch.setattr(ai_label.Cached, "_ask", ask)
+
+    def go():
+        chats = {m: ai_label.Cached("", m, tmp_path / f"{m}.jsonl", 1) for m in "ab"}
+        return ai_label.run([{"id": str(i)} for i in range(9)] + [{"id": "bad"}], "id",
+                            lambda r: {m: c("", r["id"], {}) for m, c in chats.items()}, chats, parallel)
+
+    done, errors = go()
+    assert len(done) == 9 and errors == {"bad": "RuntimeError"} and done["3"] == {"a": {"x": "3"}, "b": {"x": "3"}}
+    first_b = asked.index("b")
+    assert asked[:first_b].count("a") == 10  # a 问完全部，才换成 b
+    asked.clear()
+    assert len(go()[0]) == 9 and set(asked) == {"a"}
+
+
 def test_reply_format_is_checked():
-    import sys
-    from pathlib import Path
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
     from ai_label import fits, sample
     schema = al._obj(category={"type": "string", "enum": ["a", "b"]}, rows={"type": "array", "items": al._obj(no=al._INT)})
