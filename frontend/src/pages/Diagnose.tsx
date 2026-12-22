@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, type Cause } from '../api';
+import { api, PLATFORMS, type Cause } from '../api';
 
 interface Gap {
   report_id: string; question_id: string; question_text?: string; gap_type: string; severity: string;
   evidence: string; diagnose_number?: number; cause: Cause;
 }
-interface Round { diagnose_number: number | null; diagnose_run_id: string | null; gaps: number; created_at: string }
+interface Round { diagnose_number: number | null; diagnose_run_id: string | null; gaps: number; collect_round: number | null }
 
 const GAP: Record<string, string> = { visibility: '品牌露出不够', fact_support: '数字没有依据', coverage: '知识库没有资料' };
 const SEVERITY: Record<string, [string, string]> = {
@@ -20,7 +20,8 @@ const causeBadge = (c: Cause) => (
 export default function Diagnose() {
   const [gaps, setGaps] = useState<Gap[] | null>(null);
   const [rounds, setRounds] = useState<Round[]>([]);
-  const [round, setRound] = useState<number | undefined>(undefined); // undefined=最新轮
+  const [round, setRound] = useState<number | undefined>(undefined); // undefined=最新一次
+  const [platform, setPlatform] = useState('doubao');
   const [err, setErr] = useState('');
   const [detail, setDetail] = useState<any | null>(null);
   const [ownUrl, setOwnUrl] = useState('');
@@ -28,15 +29,20 @@ export default function Diagnose() {
   const [detailErr, setDetailErr] = useState('');
 
   const last = useRef('');
+  const shown = useRef('');
+  shown.current = `${platform} ${round}`;
   const load = () => {
-    api.gapRounds().then((rs) => setRounds(rs)).catch(() => {});
-    api.gaps('formal', 'doubao', round).then((d) => {
+    const asked = shown.current;
+    const live = () => shown.current === asked; // 换了平台或轮次，之前的结果就不要了
+    api.gapRounds('formal', platform).then((rs) => { if (live()) setRounds(rs); }).catch(() => {});
+    api.gaps('formal', platform, round).then((d) => {
+      if (!live()) return;
       const s = JSON.stringify(d);
       if (s !== last.current) { last.current = s; setGaps(d); }
     }).catch((e) => setErr(errText(e)));
   };
   // 评测运行异步产出缺口：每 5s 自动刷新，新缺口实时出现
-  useEffect(() => { load(); const t = setInterval(load, 5000); return () => clearInterval(t); }, [round]);
+  useEffect(() => { load(); const t = setInterval(load, 5000); return () => clearInterval(t); }, [platform, round]);
 
   const open = async (id: string) => {
     setErr(''); setDetailErr('');
@@ -53,7 +59,9 @@ export default function Diagnose() {
     } catch (e) { setDetailErr(errText(e)); } finally { setChecking(false); }
   };
 
-  const label = (r: Round) => r.diagnose_number != null ? `第 ${r.diagnose_number} 轮（${r.gaps} 个缺口）` : `更早的一轮（${r.gaps} 个缺口）`;
+  const name = (r: Round) => r.diagnose_number == null ? '更早的诊断'
+    : `第 ${r.diagnose_number} 次诊断${r.collect_round ? `，采集第 ${r.collect_round} 轮` : ''}`;
+  const now = rounds.find((r) => round === undefined || r.diagnose_number === round);
   const cause: Cause | undefined = detail?.cause;
 
   return (
@@ -63,16 +71,19 @@ export default function Diagnose() {
       {err && <div className="error">{err}</div>}
 
       <div className="toolbar">
-        <select aria-label="第几轮" value={round ?? ''} onChange={(e) => setRound(e.target.value === '' ? undefined : +e.target.value)}>
-          <option value="">最新一轮</option>
+        <select aria-label="AI 平台" value={platform} onChange={(e) => { setPlatform(e.target.value); setRound(undefined); setGaps(null); last.current = ''; }}>
+          {PLATFORMS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+        </select>
+        <select aria-label="第几次诊断" value={round ?? ''} onChange={(e) => setRound(e.target.value === '' ? undefined : +e.target.value)}>
+          <option value="">最新一次</option>
           {rounds.map((r, i) => (
-            <option key={r.diagnose_run_id || i} value={r.diagnose_number ?? ''}>{label(r)}</option>
+            <option key={r.diagnose_run_id || i} value={r.diagnose_number ?? ''}>{name(r)}（{r.gaps} 个缺口）</option>
           ))}
         </select>
-        {gaps && <span className="muted">共 {gaps.length} 个缺口{gaps[0]?.diagnose_number != null && `，第 ${gaps[0].diagnose_number} 轮`}</span>}
+        {gaps && <span className="muted">共 {gaps.length} 个缺口{now && `，${name(now)}`}</span>}
       </div>
 
-      {!gaps ? <div className="empty">{err ? '没有取到数据' : '正在读取…'}</div> : gaps.length === 0 ? <div className="empty">这一轮没有缺口</div> : (
+      {!gaps ? <div className="empty">{err ? '没有取到数据' : '正在读取…'}</div> : gaps.length === 0 ? <div className="empty">{rounds.length ? '这次诊断没有发现缺口' : '这个平台还没有诊断过'}</div> : (
         <table>
           <thead><tr><th>问题</th><th>缺口</th><th>严重程度</th><th>没被引用的原因</th><th>依据</th><th /></tr></thead>
           <tbody>{gaps.map((g) => (

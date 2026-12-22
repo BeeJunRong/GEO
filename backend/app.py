@@ -9,6 +9,7 @@ from geo.auth.sessions import ensure_admin
 from geo.config import get_settings
 from geo.content.redlines import RedlineBlocked
 from geo.content.review import EditRejected, ReviewError
+from geo.ingest.parsers import UnreadableFile
 from geo.jobs.cost import ConfigError
 from geo.jobs.store import JobError
 from geo.utils.product_match import ProductNotFound
@@ -37,6 +38,7 @@ def product_not_found(_: Request, exc: ProductNotFound) -> JSONResponse:
 
 @app.exception_handler(RedlineBlocked)
 @app.exception_handler(EditRejected)
+@app.exception_handler(UnreadableFile)
 def content_rejected(_: Request, exc: ValueError) -> JSONResponse:
     return JSONResponse(status_code=422, content={"detail": str(exc)})
 

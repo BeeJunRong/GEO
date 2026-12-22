@@ -16,7 +16,7 @@ from geo.pipeline.run import _score_step
 from geo.report import generator as report
 
 PID = "p-repeat"
-BRAND = "小奥汀"
+BRAND = "星澜"
 
 
 def _question(qid, text="平价眼线笔有哪些推荐", brand=False, version="formal"):
@@ -144,7 +144,7 @@ def test_wilson_known_values():
 def test_report_shows_rates_with_intervals_and_sites():
     _question("q1")
     _question("q2", "眼影盘怎么选")
-    _question("b1", "小奥汀怎么样", brand=True)
+    _question("b1", "星澜怎么样", brand=True)
     zhihu = ["https://www.zhihu.com/question/1", "https://zhihu.com/p/2", "https://www.doubao.com/chat/3"]
     _save("q1", f"{BRAND}不错", cited=zhihu)
     _save("q1", "没有提到", cited=["https://www.zhihu.com/a", "https://b.example.com/x", "not a url"])
@@ -227,6 +227,8 @@ def test_content_without_question_or_product(monkeypatch):
     col("gap_reports").delete_many({})
     _question("q1")
     _gap()
+    for name in ("gap_reports", "questions"):  # 品牌没有了
+        col(name).update_many({}, {"$set": {"product_id": "p-none"}})
     assert content.generate_for_gap("g1", product_id="p-none")["reasons"] == ["no brand"]
 
 

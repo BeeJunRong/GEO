@@ -68,7 +68,8 @@ class Settings:
         if yaml is not None and p.exists():
             data: dict[str, Any] = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
             # 非敏感默认值可由 YAML 提供；环境变量优先（密钥永不入 YAML）
-            s.report_language = data.get("report", {}).get("language", s.report_language)
+            if not os.environ.get("REPORT_LANGUAGE"):
+                s.report_language = data.get("report", {}).get("language", "zh")
         return s
 
 

@@ -8,6 +8,7 @@ from backend.app import app
 from geo.auth.passwords import hash_password
 from geo.db import col
 from geo.facts.store import add_fact
+from geo.utils.product_match import BASELINE_PRODUCT_ID
 
 PID = "p-xl"
 P = {"product_id": PID}
@@ -81,6 +82,7 @@ def test_saving_the_edit_form_unchanged_leaves_no_history(client):
 
 def test_edit_fact_from_before_products_existed(client):
     """早期的事实没有 product_id，页面上归在基线产品下，也要能改。"""
+    col("products").insert_one({"product_id": BASELINE_PRODUCT_ID, "name": "云杉"})
     col("brand_facts").insert_one({"fact_id": "f-old", "entity": "云杉", "fact": "容量 10ml", "fact_type": "spec",
                                    "source_url": "https://example.com/a"})
     r = client.put("/api/facts/f-old", headers=_h(client, "admin"), json={"fact": "容量 20ml"})

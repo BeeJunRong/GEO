@@ -14,6 +14,7 @@ from pydantic import BaseModel
 
 from geo.db import col
 from geo.scoring.engine import RULE_VERSION
+from geo.scoring.persist import reviewed
 from geo.utils.soft_delete import live
 
 from ..deps import ADMIN, ANNOTATOR, FACT_REVIEWER, check_doc, check_product, require_role
@@ -45,6 +46,7 @@ def get_sampled(product_id: str = Query(...),
             "computed_at": str(s.get("computed_at")),
             "answer_excerpt": (snap.get("raw_answer_full") or "")[:600],
             "manual_review": s.get("manual_review"),
+            "stale": bool(s.get("manual_review")) and not reviewed(s),  # 看过之后又重新打过分
         })
     return out
 
@@ -78,11 +80,11 @@ def post_review(snapshot_id: str, r: ReviewIn,
 def get_stats(product_id: str = Query(...),
               user: dict = Depends(_REVIEW)) -> dict[str, Any]:
     check_product(product_id, user)
-    docs = list(col("scores").find(_score_query(product_id),
-                                   {"manual_review.agree": 1}))
-    sampled = len(docs)
-    reviewed = [d for d in docs if d.get("manual_review")]
-    agree = sum(1 for d in reviewed if d["manual_review"].get("agree"))
-    return {"sampled": sampled, "reviewed": len(reviewed), "agree": agree,
-            "disagree": len(reviewed) - agree,
-            "agreement_rate": round(agree / len(reviewed), 4) if reviewed else None}
+    docs = list(col("scores").find(_score_query(product_id), {"manual_review": 1, "computed_at": 1}))
+    done = [d for d in docs if reviewed(d)]
+    agree = sum(1 for d in done if d["manual_review"].get("agree"))
+    return {"sampled": len(docs), "reviewed": len(done), "agree": agree,
+            "disagree": len(done) - agree,
+            "stale": sum(bool(d.get("manual_review")) for d in docs) - len(done),
+            "agreement_rate": round(agree / len(done), 4) if done else None}
+

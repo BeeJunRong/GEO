@@ -11,6 +11,7 @@ from pymongo import ReturnDocument
 
 from ..db import col
 from ..facts.store import usable_facts
+from ..facts.versions import fact_marks
 from ..utils.soft_delete import audit, live
 from .compare import changed_text
 from .redlines import tips
@@ -29,6 +30,12 @@ class EditRejected(ValueError):
     """改后的内容没通过检查。接口层统一转 422。"""
 
 
+def _marks(draft: dict[str, Any]) -> dict[str, str]:
+    """引用的事实现在是什么内容。删了、不用了、过期了的不在里面。"""
+    ids = draft.get("used_fact_ids")
+    return fact_marks(usable_facts(draft.get("product_id"), fact_id={"$in": ids})) if ids else {}
+
+
 def publish_block(draft: dict[str, Any]) -> str:
     """现在为什么不能投放；可以投放时返回空串。"""
     if draft.get("status") != "approved":
@@ -39,6 +46,8 @@ def publish_block(draft: dict[str, Any]) -> str:
         return f"还差{'和'.join(todo)}通过"
     if reviews["editor"].get("by") == reviews["fact"].get("by"):
         return "两项审核不能是同一个人"
+    if (reviews["fact"].get("fact_marks") or {}) != _marks(draft):
+        return "引用的事实在审核以后改过，事实审核要重新做"
     return ""
 
 
@@ -62,7 +71,10 @@ def _store(draft_id: str, rev: int, kind: str, record: dict[str, Any]) -> dict[s
 
 def review_draft(draft: dict[str, Any], kind: str, ok: bool, note: str, rev: int, user: dict[str, Any]) -> dict[str, Any]:
     draft_id, me = draft["draft_id"], user["username"]
-    saved = _store(draft_id, rev, kind, {"by": me, "at": datetime.now(timezone.utc), "ok": ok, "note": note.strip()})
+    record = {"by": me, "at": datetime.now(timezone.utc), "ok": ok, "note": note.strip()}
+    if kind == "fact":  # 记下看的是哪些内容，之后改了要重新审
+        record["fact_marks"] = _marks(draft)
+    saved = _store(draft_id, rev, kind, record)
     if not saved:
         now = col("content_drafts").find_one(live({"draft_id": draft_id})) or {}
         if now.get("status") != "approved":

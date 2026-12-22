@@ -8,6 +8,7 @@ const POINTS: [string, string][] = [
 const pct = (v: number) => `${(v * 100).toFixed(1)}%`;
 
 function Score({ p }: { p?: GoldRun['points'][string] }) {
+  if (p?.not_measured) return <span className="muted">没有测到</span>;
   if (p?.value == null) return <span className="muted">没有数据</span>;
   const diff = p.change == null ? null : p.change * 100;
   return (

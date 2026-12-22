@@ -21,10 +21,9 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from geo.config import get_settings  # noqa: E402
 from geo.db import col  # noqa: E402
 from geo.evalset.gate import GateResult, check_release, right_ones  # noqa: E402
-from geo.evalset.metrics import POINTS  # noqa: E402
+from geo.evalset.metrics import NEED_MODEL, POINTS, not_measured  # noqa: E402
 from geo.evalset.runner import run_exam  # noqa: E402
 from geo.evalset.system import answer_item, rule_only  # noqa: E402
 from geo.llm.client import llm_conf  # noqa: E402
@@ -33,7 +32,6 @@ from geo.utils.soft_delete import live  # noqa: E402
 
 DATA = ROOT / "tests" / "data"
 HARD_ITEMS, HARD_FACTS, HARD_BASELINE = (DATA / f"gold_hard{x}" for x in (".jsonl", "_facts.json", "_baseline.json"))
-NEED_MODEL = ("rank", "fact_extract")
 SET_NAMES = {"hard": "难题", "practice": "练习份", "sealed": "封存份"}
 
 
@@ -117,11 +115,9 @@ def show(run: dict[str, Any], previous: dict[str, Any] | None) -> None:
     for p, name in {**POINTS, "time_sensitive": "会过期的说法（单独算）"}.items():
         m = run["points"].get(p) or run[p]
         n = m["items"]
-        if run["llm"] == "off" and p in NEED_MODEL:
-            print(f"{name}：没有测到（这一项要用模型）")
-            continue
-        if n["unavailable"] and not n["right"] + n["wrong"]:
-            print(f"{name}：没有测到（{n['unavailable']} 题）")
+        if not_measured(p, m, run["llm"]):
+            why = "这一项要用模型" if run["llm"] == "off" and p in NEED_MODEL else f"{n['unavailable']} 题"
+            print(f"{name}：没有测到（{why}）")
             continue
         old = ((previous or {}).get("points") or {}).get(p) or {}
         was = f"，上次 {old['value']:.1%}" if old.get("value") is not None else ""
@@ -181,8 +177,8 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("考练习份和封存份要用 --product 指定产品")
     if not hard and a.write_baseline:
         ap.error("基线文件要放进公开仓库，只能存难题的。练习份和封存份用 --save 存进数据库")
-    if llm and not get_settings().llm_base_url:
-        sys.exit("没有配置模型地址 LLM_BASE_URL。先配好，或者加 --llm off 只考规则能做的部分")
+    if llm and not llm_conf()[0]:
+        sys.exit("没有配置模型地址。先在设置页或 .env 的 LLM_BASE_URL 里填好，或者加 --llm off 只考规则能做的部分")
 
     if hard:
         items, golds, facts = load_hard()

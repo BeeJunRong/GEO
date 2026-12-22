@@ -1,4 +1,4 @@
-"""缺口诊断脚本（M2）。用法：python scripts/run_diagnosis.py --version v1 --platform doubao"""
+"""缺口诊断脚本（M2）。用法：python scripts/run_diagnosis.py --product 产品编号 --platform doubao"""
 from __future__ import annotations
 
 import argparse
@@ -13,7 +13,7 @@ from geo.diagnosis.engine import diagnose  # noqa: E402
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--version", default="v1")
+    ap.add_argument("--version", default="formal")
     ap.add_argument("--platform", default="doubao")
     ap.add_argument("--product", required=True, help="产品编号 product_id")
     ap.add_argument("--entity", default=None, help="不填取产品名")

@@ -13,9 +13,10 @@ from typing import Any
 from ..collector.platforms import channel_of
 from ..db import col
 from ..scoring.engine import RULE_VERSION
+from ..scoring.persist import unmeasured
 from ..utils.product_match import brand_config, find_mentions
 from ..utils.snapshots import is_brand_question, round_filter, valid_snapshots
-from ..utils.stats import percent, wilson
+from ..utils.stats import mean_score, percent, wilson
 
 
 def _round_pairs(version: str, platform: str, round_no: int, product_id: str) -> list[tuple]:
@@ -46,16 +47,13 @@ def is_control(question: dict[str, Any] | None) -> bool:
 
 
 def _group_stats(snaps: list[dict[str, Any]], sc: dict[Any, dict[str, Any]], mentions: list[bool]) -> dict[str, Any]:
-    totals, ranks = [], []
-    for s in snaps:
-        score = sc.get(s["_id"])
-        if score:
-            totals.append(score["total_score"])
-        if s.get("brand_rank") is not None:
-            ranks.append(s["brand_rank"])
+    scores = [sc[s["_id"]] for s in snaps if s["_id"] in sc]
+    ranks = [s["brand_rank"] for s in snaps if s.get("brand_rank") is not None]
     return {
         "n": len(snaps), "k": sum(mentions), "ci": wilson(sum(mentions), len(snaps)),
-        "avg_total": round(sum(totals) / len(totals), 4) if totals else None,
+        "avg_total": mean_score([(bool(x["dimensions"]["mention"]["score"]), None if unmeasured(x) else x["total_score"])
+                                 for x in scores]),
+        "unmeasured": sum(map(unmeasured, scores)),
         "mention_rate": round(sum(mentions) / len(snaps), 4) if snaps else None,
         "avg_rank": round(sum(ranks) / len(ranks), 3) if ranks else None,
     }

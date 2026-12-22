@@ -1,6 +1,6 @@
 """缺口诊断引擎（M2）：纯规则，非模型。docs/07。为什么没被引用由 cause.py 另外查，这里只标「还没有查」。
 
-三类缺口：visibility（提及/位次/情感）、fact_support（答案断言 vs 事实库）、coverage（知识库覆盖）。
+三类缺口：visibility（提及/位次/说法偏负面）、fact_support（答案断言 vs 事实库）、coverage（知识库覆盖）。
 每条缺口带 evidence（snapshot/fact 引用）；重跑幂等（同 version+platform 覆盖）。
 仅消费该平台对应通道、scoring_eligible 且非示例的快照。
 """
@@ -14,6 +14,8 @@ from typing import Any
 from ..collector.platforms import channel_of
 from ..db import col
 from ..facts.store import usable_facts
+from ..facts.triples import in_force
+from ..scoring.claims import to_day
 from ..utils.product_match import product_name
 from ..utils.snapshots import latest_round, round_filter, valid_snapshots
 
@@ -55,8 +57,9 @@ def diagnose(version: str = "formal", platform: str = "doubao",
         "collect_round": round_filter(collect_round), "collect_path": channel_of(platform), "scoring_eligible": True, "is_sample": {"$ne": True},
         "product_id": product_id,
     })]
-    facts = usable_facts(product_id, entity=entity)
-    fn = _fact_numbers(facts)
+    # 和打分一样：按产品编号取事实（改过名的品牌，事实里存的还是旧名），有效期看回答采集的那天
+    known = usable_facts(product_id, expired=True)
+    facts = [f for f in known if in_force(f)]
 
     by_question: dict[str, list[dict[str, Any]]] = {}
     for s in snaps:
@@ -77,7 +80,7 @@ def diagnose(version: str = "formal", platform: str = "doubao",
         if low:
             gaps.append(_gap(qid, "visibility", "med",
                              f"品牌排在第 {low[0]['brand_rank']} 位，太靠后{times.format(len(low))}", low[0]["_id"]))
-        neg = [s for s in hit if s.get("sentiment") == "negative"]
+        neg = [s for s in hit if s.get("recommend") == "negative"]  # 打分时写回快照的；没打过分的不下结论
         if neg:
             gaps.append(_gap(qid, "visibility", "high",
                              f"对品牌的说法偏负面{times.format(len(neg))}", neg[0]["_id"]))
@@ -85,6 +88,8 @@ def diagnose(version: str = "formal", platform: str = "doubao",
         missing: list[str] = []
         first = None
         for s in hit:
+            day = to_day(s.get("collected_at"))
+            fn = _fact_numbers([f for f in known if in_force(f, day)])
             for c in _NUM_CLAIM.findall(s.get("raw_answer_full", "") or ""):
                 m = _NUM_PLAIN.search(c)
                 if m and m.group() not in fn:

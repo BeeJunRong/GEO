@@ -32,13 +32,22 @@ def _half_rounds(version: str, platform: str, product_id: str) -> set[int]:
     return {r for r, s in status.items() if s & {"queued", "running", "paused"} or s == {"cancelled"}}
 
 
-def latest_round(version: str, platform: str, product_id: str, include_sample: bool = False) -> int | None:
-    """最新的一轮；一条快照都没有时返回 None。只采了一部分的轮次先跳过，全都没采完时才用它。"""
+def _with_answers(version: str, platform: str, product_id: str, include_sample: bool = False) -> set[int]:
     query: dict[str, Any] = {"question_set_version": version, "platform": platform, "product_id": product_id}
     if not include_sample:
         query["is_sample"] = {"$ne": True}
-    rounds = set(_rounds(live(query)))
+    return set(_rounds(live(query)))
+
+
+def latest_round(version: str, platform: str, product_id: str, include_sample: bool = False) -> int | None:
+    """最新的一轮；一条快照都没有时返回 None。只采了一部分的轮次先跳过，全都没采完时才用它。"""
+    rounds = _with_answers(version, platform, product_id, include_sample)
     return max(rounds - _half_rounds(version, platform, product_id) or rounds, default=None)
+
+
+def finished_rounds(version: str, platform: str, product_id: str) -> list[int]:
+    """采完了的轮次，从早到晚。复测只比这些：拿只采了一部分的轮次去比，结论会错。"""
+    return sorted(_with_answers(version, platform, product_id) - _half_rounds(version, platform, product_id))
 
 
 def next_round(version: str, platform: str, product_id: str) -> int:

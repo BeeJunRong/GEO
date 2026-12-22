@@ -14,7 +14,7 @@ const PLATFORMS = [
   { id: 'deepseek_api', label: 'DeepSeek（官方 API）' },
   { id: 'qwen_api', label: '通义千问（官方 API）' },
 ];
-const VERSIONS: Record<string, string> = { formal: '标准库', candidate: '备选库' };
+const VERSIONS: Record<string, string> = { formal: '标准库', candidate: '备选库' };  // 只采标准库；备选库只在以前的记录里有
 const SCOPES: Record<string, string> = { standard: '标准（全部问题）', quick: '快速（每类随机抽 2 题）' };
 const JOB_STATUS: Record<string, { text: string; badge: string }> = {
   queued: { text: '排队中', badge: 'badge-gray' },
@@ -101,7 +101,6 @@ export default function Runs() {
   const [cur, setCur] = useState<RunCurrent | null>(null);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
-  const [version, setVersion] = useState('formal');
   const [platform, setPlatform] = useState('doubao');
   const [scope, setScope] = useState('standard');
   const [repeats, setRepeats] = useState(5);
@@ -130,7 +129,7 @@ export default function Runs() {
   const refresh = () => api.runCurrent().then(setCur);
   // 选项一改，之前的预估就不算数了，要重新看
   const pick = <T,>(set: (v: T) => void) => (v: T) => { set(v); setEst(null); };
-  const look = () => doing(async () => setEst(await api.runEstimate(version, platform, scope, repeats)));
+  const look = () => doing(async () => setEst(await api.runEstimate('formal', platform, scope, repeats)));
   const start = () => doing(async () => { await api.runStart(est!.job_id); setEst(null); await refresh(); });
 
   const runInfo = cur?.current ?? null;
@@ -156,9 +155,6 @@ export default function Runs() {
       {err && <div className="error">{err}</div>}
       {cur && !cur.worker_alive && <div className="error">采集程序没有在运行。现在确认的任务会先排队，请联系管理员启动采集程序。</div>}
       <div className="toolbar">
-        <select value={version} onChange={(e) => pick(setVersion)(e.target.value)}>
-          {Object.entries(VERSIONS).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
-        </select>
         <select value={platform} onChange={(e) => pick(setPlatform)(e.target.value)}>
           {PLATFORMS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
         </select>

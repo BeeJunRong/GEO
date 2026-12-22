@@ -12,28 +12,28 @@ from geo.scoring.persist import load_scoring_inputs
 
 
 def test_brand_variants_and_alias_mention() -> None:
-    variants = r4._brand_variants("花西子", {"names": ["花西子"], "aliases": ["Florasis"]})
-    assert variants == ["花西子", "Florasis"]
+    variants = r4._brand_variants("云岫", {"names": ["云岫"], "aliases": ["Yunxiu"]})
+    assert variants == ["云岫", "Yunxiu"]
     # 别名命中 → mention=1 且位次按别名出现计算
     snap = {"_id": "t1", "collect_path": "c_web", "scoring_eligible": True,
             "question_id": "q1", "product_id": "p1", "platform": "doubao",
             "collected_at": "2026-12-22T00:00:00Z", "model_or_product_version": "未验证",
             "collect_method": "playwright_c_web",
-            "raw_answer_full": "先介绍 Florasis，再谈完美日记。"}  # 仅别名出现
-    doc, _, writeback = r4.score_snapshot(snap, "花西子", llm_enabled=False,
-                                          brand_match={"names": ["花西子"], "aliases": ["Florasis"],
+            "raw_answer_full": "先介绍 Yunxiu，再谈云杉。"}  # 仅别名出现
+    doc, _, writeback = r4.score_snapshot(snap, "云岫", llm_enabled=False,
+                                          brand_match={"names": ["云岫"], "aliases": ["Yunxiu"],
                                                        "exclude": []})
     assert doc["dimensions"]["mention"]["score"] == 1.0  # 别名命中也算提及
     assert writeback["mentions_brand"] is True
-    no_alias, _, _ = r4.score_snapshot(snap, "花西子", llm_enabled=False)  # 无配置则不提
+    no_alias, _, _ = r4.score_snapshot(snap, "云岫", llm_enabled=False)  # 无配置则不提
     assert no_alias["dimensions"]["mention"]["score"] == 0.0
 
 
 def test_extract_validate_exclude() -> None:
-    answer = "在京东买 小奥汀 和 某音商城 联名"
-    out = extract_mod._validate({"brands": ["京东", "小奥汀", "某音商城"], "facts": []},
+    answer = "在京东买 星澜 和 某音商城 联名"
+    out = extract_mod._validate({"brands": ["京东", "星澜", "某音商城"], "facts": []},
                                 answer, exclude_words=["某音"])
-    assert out["brands"] == ["小奥汀"]  # 京东=渠道词表，某音商城=产品剔除词
+    assert out["brands"] == ["星澜"]  # 京东=渠道词表，某音商城=产品剔除词
 
 
 def test_load_scoring_inputs_match(monkeypatch) -> None:

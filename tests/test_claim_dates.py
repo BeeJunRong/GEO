@@ -4,7 +4,6 @@ from __future__ import annotations
 import json
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 import test_claim_wording as wording
@@ -153,7 +152,7 @@ def test_to_day(at, want):
 
 def test_scoring_uses_the_day_the_answer_was_collected(monkeypatch):
     from geo.scoring import extract
-    monkeypatch.setattr("geo.config.get_settings", lambda: SimpleNamespace(llm_base_url="http://x"))
+    monkeypatch.setattr("geo.scoring.r4.llm_conf", lambda: ("http://x", "m", ""))
     monkeypatch.setattr(extract, "extract_from_answer", lambda *a, **k: {
         "brands": ["甲"], "facts": [{"category": PRICE, "claim": "甲精华售价 299 元", "span": "售价 299 元"}]})
     monkeypatch.setattr(extract, "ask_json", lambda *a, **k: {"category": "neutral", "basis": "甲"})

@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
-import { api, getUser, fmtTime, percent, type Comparison, type Question, type Rate } from '../api';
+import { api, getUser, fmtTime, percent, PLATFORMS, type Comparison, type Question, type Rate } from '../api';
 
-const PLATFORMS = [['doubao', '豆包（网页）'], ['deepseek_api', 'DeepSeek（官方 API）'], ['qwen_api', '通义千问（官方 API）']];
 const STATUS = { draft: '待审核', approved: '已通过，客户可见', withdrawn: '已撤回' };
+
+/** 两轮里有没测到的项的回答数。早期的对比没有存。 */
+const missed = (c: Comparison) => (c.base?.unmeasured ?? 0) + (c.cur?.unmeasured ?? 0);
 
 function RateCell({ r }: { r?: Rate }) {
   if (r?.k == null) return <>—</>;  // 早期的对比没有存次数
@@ -51,7 +53,8 @@ export default function Retest() {
     <div>
       <h1 className="page-title">复测对比</h1>
       <div className="page-sub">
-        用同一批问题隔一段时间再问一遍。两次的范围不重叠，而且对照题没有跟着变，才算「有变化」。对照题单独算，所以这里的提及率和报告里的会有点不同
+        用同一批问题隔一段时间再问一遍。两次的范围不重叠，而且对照题没有跟着变，才算「有变化」。
+        只比两轮都问过的问题，对照题单独算，所以和报告里的数字会不同
       </div>
       {err && <div className="error">{err}</div>}
       {msg && <div className="ok">{msg}</div>}
@@ -97,7 +100,8 @@ export default function Retest() {
           <tbody>{comps.map((c, i) => (
             <tr key={c.comparison_id ?? i}>
               <td>{c.platform_label}<div className="muted">{fmtTime(c.created_at)}</div></td>
-              <td style={{ whiteSpace: 'nowrap' }}>第 {c.base_round} → {c.cur_round} 轮</td>
+              <td style={{ whiteSpace: 'nowrap' }}>第 {c.base_round} → {c.cur_round} 轮
+                {c.common_questions != null && <div className="muted">两轮都问过 {c.common_questions} 题</div>}</td>
               <td><RateCell r={c.base} /></td>
               <td><RateCell r={c.cur} /></td>
               <td>
@@ -106,7 +110,8 @@ export default function Retest() {
               </td>
               {!isClient && (
                 <>
-                  <td>{c.delta_total == null ? '—' : (c.delta_total >= 0 ? '+' : '') + c.delta_total}</td>
+                  <td>{c.delta_total != null ? (c.delta_total >= 0 ? '+' : '') + c.delta_total : missed(c) ? '没有测到' : '—'}
+                    {missed(c) > 0 && <div className="muted">{missed(c)} 条回答有没测到的项，没有用来算</div>}</td>
                   <td>{c.review ? STATUS[c.review.status] : '仅内部'}</td>
                   <td><div className="row-acts">
                     {role === 'admin' && c.review && (c.review.status === 'approved'

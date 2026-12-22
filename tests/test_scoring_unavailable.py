@@ -5,7 +5,6 @@ import importlib.util
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -14,6 +13,7 @@ from geo.db import col
 from geo.llm import client as llm_client
 from geo.report import generator
 from geo.scoring.persist import needs_scoring, score_and_store
+from geo.scoring import r4
 from geo.scoring.r4 import RULE_VERSION, score_snapshot
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,8 +31,8 @@ def _snap(answer: str = ANSWER, sid: str = "s1", **kw) -> dict:
 @pytest.fixture()
 def reply(monkeypatch):
     """换掉网络层，走真实的解析代码。值是模型返回的原文；给异常就抛出。"""
-    monkeypatch.setattr("geo.config.get_settings", lambda: SimpleNamespace(llm_base_url="http://127.0.0.1/v1"))
-    monkeypatch.setattr(llm_client, "llm_conf", lambda: ("http://127.0.0.1/v1", "m", ""))
+    for module in (llm_client, r4):  # 打分看有没有配模型，发请求看地址
+        monkeypatch.setattr(module, "llm_conf", lambda: ("http://127.0.0.1/v1", "m", ""))
     box = {"extract": "{}", "rubric": json.dumps(RUBRIC)}
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -190,7 +190,8 @@ def test_report_average_skips_unmeasured(reply):
     st = generator._stats(rows)
     assert st["pr"] == 0.6309 and st["mr"] == 1.0  # 只平均测到的那一条，不被没测到的拉成一半
     html = generator.render_html(rows, "zh", BRAND, False, {"natural": 2, "branded": 0})
-    assert html.count("<td>没测到</td>") == 1 and "2（0.6309）" in html
+    detail = html[html.index("问句级明细"):]
+    assert detail.count("<td>没测到</td>") == 2 and "2（0.6309）" in detail  # 位次，和少了位次的总分
 
 
 def test_report_all_unmeasured_shows_no_data(reply):

@@ -197,7 +197,7 @@ def patch_for_gap(gap_id: str, *, product_id: str) -> dict[str, Any]:
         return {"status": "advice", "reasons": [ADVICE[cause["reason"]]]}
     question, entity = _question_text(gap), _brand_name(product_id)
     p = build_patch(cause, gap["own_page"], question,
-                    lambda q: retrieve(q, top_k=5, entity=entity, product_id=product_id), complete_json)
+                    lambda q: retrieve(q, top_k=5, product_id=product_id), complete_json)
     reasons = [f"事实库里没有能用的资料：{'、'.join(p['missing'])}"] if p["missing"] else []
     if reasons:
         _add_pending(gap, entity, reasons[0], product_id)

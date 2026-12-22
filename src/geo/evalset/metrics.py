@@ -12,11 +12,18 @@ from ..utils.stats import wilson
 
 POINTS = {"mention": "提及", "recommend": "推荐", "rank": "位次", "fact_extract": "事实抽取", "fact_verdict": "事实判定"}
 UNAVAILABLE = "unavailable"
+NEED_MODEL = ("rank", "fact_extract")  # 不用模型就没法作答的考点
 
 SEED = 20261222
 RESAMPLES = 2000
 
 K2 = dict[str, Any]
+
+
+def not_measured(name: str, point: dict[str, Any], llm: str | None) -> bool:
+    """这个考点是不是没有测到：没用模型，或者一题都没答出来。显示时不能写成 0 分。"""
+    n = point.get("items") or {}
+    return llm == "off" and name in NEED_MODEL or bool(n.get("unavailable")) and not n.get("right", 0) + n.get("wrong", 0)
 
 
 def pair_spans(gold: list[K2], system: list[K2]) -> dict[int, int]:

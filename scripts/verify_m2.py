@@ -23,7 +23,7 @@ def main() -> None:
     print("[1] 幂等同 id:", f1["fact_id"] == f1b["fact_id"])
     ok = ok and f1["fact_id"] == f1b["fact_id"]
 
-    # 2. 冲突标记（同 entity+fact_type 数字不相交；用无共享 incidental 数字的干净对）
+    # 2. 冲突标记
     add_fact(ENT, "华为手机电池容量 5000mAh", "spec", "https://example.com/c", product_id=PID)
     f2 = add_fact(ENT, "华为手机电池容量 6000mAh", "spec", "https://example.com/d", product_id=PID)
     print("[2] 冲突标记:", f2["conflict_flag"])
@@ -38,15 +38,15 @@ def main() -> None:
         print("[3] OK url 强制")
 
     # 4. 诊断产出 + 可追溯 + 幂等
-    r = diagnose("v1", "doubao", ENT, product_id=PID)
+    r = diagnose("formal", "doubao", ENT, product_id=PID)
     print("[4] diagnose:", r)
-    gaps = list(col("gap_reports").find({"question_set_version": "v1", "platform": "doubao"}))
+    gaps = list(col("gap_reports").find({"question_set_version": "formal", "platform": "doubao"}))
     vis = [g for g in gaps if g["gap_type"] == "visibility"]
     traceable = all(g.get("evidence") for g in gaps)
     print("[4] visibility gaps:", len(vis), "| 全部带 evidence:", traceable)
     ok = ok and len(vis) >= 1 and traceable
 
-    r2 = diagnose("v1", "doubao", ENT, product_id=PID)
+    r2 = diagnose("formal", "doubao", ENT, product_id=PID)
     print("[4] 诊断幂等:", r2["gaps"] == r["gaps"])
     ok = ok and r2["gaps"] == r["gaps"]
 

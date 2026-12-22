@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="脚本只在 Linux 服务器上用，CI 会跑")
@@ -273,3 +274,16 @@ def test_push_leaves_other_directories_alone(box, tmp_path):
     out = box.run("push-code.sh", "srv", "geo")
     assert out.returncode != 0 and "没有动它" in out.stderr
     assert [p.name for p in (tmp_path / "server" / "geo").iterdir()] == ["someone.txt"]
+
+
+# ---- CI 里的密钥扫描 ----
+
+@pytest.mark.parametrize("name", ["ascii.md", "测试.md"])
+def test_secret_scan_reads_files_with_chinese_names(tmp_path, name):
+    steps = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))["jobs"]["secret-scan"]["steps"]
+    scan = next(s["run"] for s in steps if "run" in s)
+    leak = "mongodb://" + "root:hunter22" + "@db.example/geo"  # 分开写，免得这份测试自己被扫出来
+    (tmp_path / name).write_text(leak, encoding="utf-8")
+    subprocess.run("git init -q . && git add -A", shell=True, cwd=tmp_path, check=True)
+    out = subprocess.run(["bash", "-e", "-c", scan], cwd=tmp_path, capture_output=True, text=True)
+    assert out.returncode == 1, out.stdout

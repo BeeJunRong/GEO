@@ -1,11 +1,11 @@
 """采集脚本。先显示预估，输入 y 才开始；和网页发起的走同一张任务表、同一套限额。
-⚠️ 豆包网页未验证：需真实登录 + 选择器实测（R-01/R-02）。
+豆包网页要登录。页面改版后抓不到回答时，用 --inspect 看新的页面结构（R-02）。
 
 用法：
-  单条（交互登录）：python scripts/run_collect.py --question q-0001 --version v1
-  批量：           python scripts/run_collect.py --version v1
-  官方 API：       python scripts/run_collect.py --version formal --platform deepseek_api
-  无头（需已登录会话）：python scripts/run_collect.py --version v1 --headless
+  单条（交互登录）：python scripts/run_collect.py --product 产品编号 --question q-0001
+  批量：           python scripts/run_collect.py --product 产品编号
+  官方 API：       python scripts/run_collect.py --product 产品编号 --platform deepseek_api
+  无头（需已登录会话）：python scripts/run_collect.py --product 产品编号 --headless
 """
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from geo.jobs.worker import collect_now  # noqa: E402
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--version", default="v1")
+    ap.add_argument("--version", default="formal")
     ap.add_argument("--platform", default="doubao", choices=list(PLATFORMS))
     ap.add_argument("--product", default=None, help="产品编号 product_id（--inspect 时可不填）")
     ap.add_argument("--question", default=None, help="仅采集某 question_id")

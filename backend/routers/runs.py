@@ -5,7 +5,7 @@ import json
 import time
 from typing import Any, Iterator, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
 from geo.collector.doubao import DEFAULT_REPEATS
@@ -63,7 +63,7 @@ def post_job_action(job_id: str, action: Literal["pause", "resume", "cancel"],
 def _current_payload(product_id: str) -> dict[str, Any]:
     """采集任务 + 最近一次运行 + 本轮实时计数（计数一律以 started_at 为界，只数本轮新产出）。"""
     jobs = {"jobs": services.list_jobs(product_id), "worker_alive": store.worker_alive()}
-    run = col("eval_runs").find({"product_id": product_id}).sort("started_at", -1).limit(1)
+    run = col("eval_runs").find({"product_id": product_id, "chain": "collect"}).sort("started_at", -1).limit(1)  # 只重出报表的不算
     r = next(iter(run), None)
     if not r:
         return {"current": None, **jobs}
@@ -86,9 +86,11 @@ def _current_payload(product_id: str) -> dict[str, Any]:
         total_q = job["total"]  # 确认时定下的次数，之后题库增减不影响
     snap_q = {"product_id": product_id, "platform": platform, "collect_round": rnd,
               "question_set_version": version, "collected_at": {"$gte": started}}
-    collected = col("eval_snapshots").count_documents(snap_q)
+    collected = [s["_id"] for s in col("eval_snapshots").find(snap_q, {"_id": 1})]
     mine = {"product_id": product_id, "platform": platform}  # 同一品牌可以同时采两个平台，各数各的
-    scored = col("scores").count_documents({**mine, "rule_version": RULE_VERSION, "computed_at": {"$gte": started}})
+    # 打分会顺带重打以前的轮次，只数这一轮的
+    scored = col("scores").count_documents({"snapshot_id": {"$in": collected}, "rule_version": RULE_VERSION,
+                                            "computed_at": {"$gte": started}})
 
     drun = next(iter(col("diagnose_runs")
                      .find({**mine, "started_at": {"$gte": started}})
@@ -108,7 +110,7 @@ def _current_payload(product_id: str) -> dict[str, Any]:
         "collect_failures": len(r.get("collect_failures") or []),
     }
     return {"current": cur, **jobs,
-            "collect": {"done": collected, "total": total_q},
+            "collect": {"done": len(collected), "total": total_q},
             "score": {"done": scored, "total": total_q},
             "diagnose": ({"diagnose_run_id": drun["diagnose_run_id"], "status": drun["status"],
                           "gaps": drun.get("gaps"), "facts": drun.get("facts")}
@@ -125,15 +127,23 @@ def get_run_current(product_id: str = Query(...),
 
 
 @router.get("/stream")
-def run_stream(product_id: str = Query(...),
+def run_stream(request: Request, product_id: str = Query(...),
                user: dict = Depends(require_role(ADMIN, OPERATOR))) -> StreamingResponse:
     """SSE：只在进度变化时推送；空闲时发心跳注释保持连接。前端 EventSource 增量渲染。"""
     check_product(product_id, user)
 
+    def allowed() -> bool:
+        """连着的时候账号可能被删、登出或取消授权，每次都重新查。"""
+        try:
+            check_product(product_id, require_role(ADMIN, OPERATOR)(request))
+            return True
+        except HTTPException:
+            return False
+
     def gen() -> Iterator[str]:
         last_key: str | None = None
         idle = 0
-        while True:
+        while allowed():
             payload = _current_payload(product_id)
             key = json.dumps(payload, ensure_ascii=False, default=str)
             running = any(j["status"] in store.ACTIVE for j in payload["jobs"])

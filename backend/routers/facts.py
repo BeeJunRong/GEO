@@ -12,7 +12,7 @@ from pydantic import BaseModel
 from geo.db import col
 from geo.evalset.store import outdated_items, use_version
 from geo.facts import triples
-from geo.facts.store import (DuplicateFact, add_fact, keep_fact, list_facts, mark_conflict,
+from geo.facts.store import (DuplicateFact, add_fact, confirm_facts, conflicts, keep_fact, list_facts, mark_conflict,
                              resolve_conflict, update_fact, update_triples)
 from geo.facts.versions import create_version, get_version, list_versions
 from geo.ingest.store import import_document
@@ -66,6 +66,8 @@ def get_facts(entity: str | None = None, product_id: str = Query(...),
     fs = [f for f in fs if (f.get("product_id") or BASELINE_PRODUCT_ID) == product_id]
     for f in fs:
         f["_id"] = str(f["_id"])
+        if f.get("conflict_flag"):
+            f["conflicts"] = [{k: o[k] for k in ("fact_id", "fact")} for o in conflicts(f)]
         if f.get("confirmed") is not False:
             f.setdefault("triples", triples.split(f))  # 早期的事实到下次打分时才存
         f["due"] = triples.due(f)
@@ -172,10 +174,10 @@ async def post_import(file: UploadFile = File(...), entity: str = "",
         tmp.write(await file.read())
         tmp_path = tmp.name
     try:
-        res = import_document(tmp_path, entity=ent, product_id=pid)
+        res = import_document(tmp_path, entity=ent, product_id=pid, filename=file.filename)
         audit("document_imported", actor=user, target=file.filename,
               detail={"entity": ent, "product_id": pid,
-                      "facts": res.get("facts"), "chunks": res.get("chunks")})
+                      "candidate_facts": res["candidate_facts"], "chunks": res["chunks"]})
         return res
     finally:
         os.unlink(tmp_path)
@@ -221,10 +223,9 @@ def post_resolve(fact_id: str, keep_id: str, user: dict = Depends(_REVIEW)) -> d
 
 @router.post("/{fact_id}/confirm")
 def post_confirm(fact_id: str, user: dict = Depends(_REVIEW)) -> dict:
-    doc = check_doc("brand_facts", {"fact_id": fact_id}, user)
-    col("brand_facts").update_one({"fact_id": fact_id}, {"$set": {"confirmed": True}})
+    doc = check_doc("brand_facts", live({"fact_id": fact_id}), user)
     if doc:
-        triples.fill(doc.get("product_id"))
+        confirm_facts(doc.get("product_id"), [doc])
     audit("fact_confirmed", actor=user, target=fact_id)
     return {"ok": True}
 
@@ -234,13 +235,10 @@ def post_confirm_all(product_id: str = Query(...),
                      user: dict = Depends(_REVIEW)) -> dict:
     """批量确认当前产品全部待确认事实（导入一批后免逐条点）。"""
     check_product(product_id, user)
-    r = col("brand_facts").update_many(
-        live({"product_id": product_id, "confirmed": {"$ne": True}}),
-        {"$set": {"confirmed": True}})
-    triples.fill(product_id)
+    done = confirm_facts(product_id, list(col("brand_facts").find(live({"product_id": product_id, "confirmed": {"$ne": True}}))))
     audit("facts_confirmed_all", actor=user, target=product_id,
-          detail={"confirmed": r.modified_count})
-    return {"ok": True, "confirmed": r.modified_count}
+          detail={"confirmed": done})
+    return {"ok": True, "confirmed": done}
 
 
 class AskIn(BaseModel):

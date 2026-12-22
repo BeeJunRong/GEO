@@ -15,6 +15,11 @@ MATCH_THRESHOLD = 0.6  # 模糊匹配阈值（相等/包含优先）
 BASELINE_PRODUCT_ID = "p-huawei-phone"
 
 
+def own(product_id: str) -> Any:
+    """按品牌查数据的条件。早期没有 product_id 的数据只归试点品牌，别的品牌看不到也删不掉。"""
+    return {"$in": [product_id, None]} if product_id == BASELINE_PRODUCT_ID else product_id
+
+
 def product_variants(prod: dict[str, Any] | None) -> list[str]:
     """产品品牌写法集合：名称 + match.names/aliases（去重）。"""
     if not prod:

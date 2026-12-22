@@ -51,7 +51,7 @@ def _score_step(version: str | None, platform: str,
 def run_pipeline(version: str = "formal", platform: str = "doubao",
                  do_collect: bool = True, do_score: bool = True, do_diagnose: bool = True,
                  do_report: bool = True, headless: bool = False, make_pdf: bool = False,
-                 include_sample: bool = False, brand: str | None = None,
+                 include_sample: bool = False, brand: str | None = None, language: str | None = None,
                  *, product_id: str, collect_round: int | None = None,
                  scope: str = "standard", repeats: int = DEFAULT_REPEATS,
                  eval_run_id: str | None = None,
@@ -66,8 +66,9 @@ def run_pipeline(version: str = "formal", platform: str = "doubao",
     if collect_round is None:
         collect_round = (next_round(version, platform, product_id) if do_collect
                          else latest_round(version, platform, product_id, include_sample) or 1)
-    eval_run_id = eval_run_id or start_eval_run(product_id, version, platform, scope=scope,
-                                                collect_round=collect_round, repeats=repeats)["eval_run_id"]
+    steps = {"collect": do_collect, "score": do_score, "diagnose": do_diagnose, "report": do_report}
+    eval_run_id = eval_run_id or start_eval_run(product_id, version, platform, scope=scope, collect_round=collect_round,
+                                                chain=[k for k, on in steps.items() if on], repeats=repeats)["eval_run_id"]
     summary: dict[str, Any] = {"eval_run_id": eval_run_id, "version": version,
                                "platform": platform, "product_id": product_id,
                                "collect_round": collect_round}
@@ -109,7 +110,7 @@ def run_pipeline(version: str = "formal", platform: str = "doubao",
         # 5. 报表
         if do_report:
             stage_eval_run(eval_run_id, "report")
-            summary["report"] = generate_report(version, platform, brand_name=brand,
+            summary["report"] = generate_report(version, platform, language=language, brand_name=brand,
                                                 include_sample=include_sample, make_pdf=make_pdf,
                                                 product_id=product_id, collect_round=collect_round)
         finish_eval_run(eval_run_id, "finished", collect_failures=collect_failures)

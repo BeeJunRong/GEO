@@ -76,9 +76,9 @@ def rank(query: str, texts: list[str], top_k: int) -> list[tuple[float, int]]:
     return vector_first(query, texts, top_k) if found is None else found
 
 
-def retrieve(query: str, top_k: int = 5, entity: str | None = None, *, product_id: str) -> list[dict[str, Any]]:
+def retrieve(query: str, top_k: int = 5, *, product_id: str) -> list[dict[str, Any]]:
     """召回能用的 facts；都没过门槛就是查不到。"""
-    facts = usable_facts(product_id, **({"entity": entity} if entity else {}))
+    facts = usable_facts(product_id)
     if not facts:
         return []
     texts = [f.get("entity", "") + " " + f.get("fact", "") for f in facts]

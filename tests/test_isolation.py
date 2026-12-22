@@ -13,6 +13,7 @@ from geo.db import col
 
 @pytest.fixture()
 def client():
+    col("products").insert_many([{"product_id": p, "name": p} for p in ("p-alpha", "p-beta", "p-gamma", "p-huawei-phone")])
     with TestClient(app) as c:
         yield c
 

@@ -74,7 +74,7 @@
 
 - `ingest/`：parsers + 入库 + （选项B）事实抽取。
 - `rag/`：index + retrieve（embedding 或 BM25）。
-- 后端：`POST /api/facts/import`（multipart）、`GET /api/documents`、`GET /api/chunks`。
+- 后端：`POST /api/facts/import`（multipart）、`GET /api/facts/documents`、`GET /api/facts/chunks`。
 - 前端知识库页：加「导入文件」+ 文档/块列表；内容生成页召回来源可见。
 
 ## 8. 验收标准
@@ -82,7 +82,7 @@
 - W-K01 pdf/docx/xlsx 可导入，落 documents+chunks（定位符正确）。
 - W-K02 缺口生成走 RAG 召回；召回为空→待补队列（不生成）。
 - W-K03 校验数字/来源可追溯到召回事实/块。
-- W-K04 RAG 不进评分；事实抽取/问答生成式等调用点已按白名单登记（`adr/002`）。
+- W-K04 RAG 不进评分；问答（N2）、摘事实（N4）等调用点登记在 `adr/002`。
 - W-K05 导入幂等（同文件不重复入库）。
 
 ## 9. 风险与待确认

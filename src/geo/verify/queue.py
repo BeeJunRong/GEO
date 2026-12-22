@@ -109,12 +109,6 @@ def decide(review_id: str, result: str, actor: dict[str, Any], error_type: str |
           detail={"result": result, "before": old and old["result"], "fact_id": entry["fact_id"]})
 
 
-def decisions(review_ids: list[str]) -> dict[str, dict[str, Any]]:
-    """人工结论 {编号: 结论}，没有结论的不在里面。"""
-    found = col("review_queue").find(live({"_id": {"$in": review_ids}, "decision": {"$ne": None}}), {"decision": 1})
-    return {d["_id"]: d["decision"] for d in found}
-
-
 def sentence(answer: str, span: str, start: int) -> str:
     """那句话所在的整句原文，去掉加粗、标题这些排版符号。太长时只留前后一段。"""
     at = _find(answer, span, start)

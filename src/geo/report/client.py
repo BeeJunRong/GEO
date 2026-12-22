@@ -159,7 +159,7 @@ def _sources_html(rows: list[dict[str, Any]], own_sites: set[str]) -> str:
                   + "".join(f"<tr><td>{e(q)}</td><td>{hosts}</td></tr>" for q, hosts in listed) + "</table>")
     return f"""<section>
 <h2>回答参考了哪些网站</h2>
-<p class="note">{len(known)} 个回答里，{with_links} 个给出了参考链接。{more}</p>
+<p class="note">只算没写品牌名的问题。{len(known)} 个回答里，{with_links} 个给出了参考链接。{more}</p>
 <table><tr><th>网站</th><th>被引用</th><th>反复出现</th><th>品牌内容</th></tr>{site_rows}</table>
 <p class="note">品牌内容：看投放登记里有没有这个网站的链接。没登记过的内容，这里看不出来。</p>
 </section>
@@ -200,7 +200,7 @@ def _notes_html(s: dict[str, int], total: int, period: str, platform: str, colle
         + (f"只出现在{quoted(exclude)}里的不算。" if exclude else ""),
         "为什么给范围：AI 每次回答不完全一样，问的次数有限，所以给出 95% 把握的范围，不只给一个数。"
         + (f"这一轮有 {s['unstable']} 个问题，有时提到、有时没提到。" if s["unstable"] else ""),
-        "来源网站：只统计回答里给出的链接，同一个回答引用同一网站多次只算一次。",
+        "来源网站：只算没写品牌名的问题，只统计回答里给出的链接，同一个回答引用同一网站多次只算一次。",
         "局限：AI 会不断更新，回答也可能受账号和地区影响。本报告只说明采集这几天的情况，不构成效果承诺。",
     ]
     return ("<section><h2>说明</h2><ul>" + "".join(f"<li>{n}</li>" for n in notes) + "</ul></section>")

@@ -18,25 +18,25 @@ def _cleanup() -> None:
 
 def test_match_product_variants() -> None:
     _cleanup()
-    col("products").insert_one({"product_id": PID, "name": "小奥汀", "status": "active",
-                                "match": {"names": ["小奥汀"], "aliases": ["Little Ondine"], "exclude": []}})
-    assert ai_gen.match_product("小奥汀")["product_id"] == PID
-    assert ai_gen.match_product("little ondine")["product_id"] == PID  # 别名大小写不敏感
-    assert ai_gen.match_product("小奥汀眼线液笔")["product_id"] == PID  # 包含式命中
+    col("products").insert_one({"product_id": PID, "name": "星澜", "status": "active",
+                                "match": {"names": ["星澜"], "aliases": ["Little Xinglan"], "exclude": []}})
+    assert ai_gen.match_product("星澜")["product_id"] == PID
+    assert ai_gen.match_product("little xinglan")["product_id"] == PID  # 别名大小写不敏感
+    assert ai_gen.match_product("星澜眼线液笔")["product_id"] == PID  # 包含式命中
     assert ai_gen.match_product("完全不相关的名字qqq") is None
     _cleanup()
 
 
 def test_generate_auto_match_and_contains(monkeypatch) -> None:
     _cleanup()
-    col("products").insert_one({"product_id": PID, "name": "小奥汀", "status": "active",
-                                "match": {"names": ["小奥汀"], "aliases": ["Ondine"], "exclude": []}})
+    col("products").insert_one({"product_id": PID, "name": "星澜", "status": "active",
+                                "match": {"names": ["星澜"], "aliases": ["Xinglan"], "exclude": []}})
 
     def fake_json(system: str, user: str) -> dict:
-        assert "小奥汀" in user and "Ondine" in user  # prompt 含产品名+别名写法
+        assert "星澜" in user and "Xinglan" in user  # prompt 含产品名+别名写法
         return {"questions": [
-            {"text": "小奥汀的唇釉怎么样？", "intent_layer": "A", "contains_brand_word": True},
-            {"text": "Ondine 眼线笔好用吗", "intent_layer": "B", "contains_brand_word": False},
+            {"text": "星澜的唇釉怎么样？", "intent_layer": "A", "contains_brand_word": True},
+            {"text": "Xinglan 眼线笔好用吗", "intent_layer": "B", "contains_brand_word": False},
             {"text": "有什么平价彩妆推荐", "intent_layer": "C", "contains_brand_word": False},
         ]}
 
@@ -48,14 +48,14 @@ def test_generate_auto_match_and_contains(monkeypatch) -> None:
         h = {"Authorization": f"Bearer {t}"}
         # 输入别名写法 → 自动切到真实产品（即使请求体带了别的 product_id）
         r = c.post("/api/questions/generate", headers=h,
-                   json={"brand": "ondine", "count": 3, "product_id": "p-huawei-phone"})
+                   json={"brand": "xinglan", "count": 3, "product_id": "p-huawei-phone"})
         assert r.status_code == 200, r.text
         body = r.json()
-        assert body["matched_product"] == {"product_id": PID, "name": "小奥汀"}
+        assert body["matched_product"] == {"product_id": PID, "name": "星澜"}
         assert body["added"] == 3
         cb = {q["text"]: q["contains_brand_word"] for q in col("questions").find({"product_id": PID})}
         assert len(cb) == 3
-        assert cb["Ondine 眼线笔好用吗"] is True  # 别名写法命中按规则计（不信 LLM 标志）
+        assert cb["Xinglan 眼线笔好用吗"] is True  # 别名写法命中按规则计（不信 LLM 标志）
         assert cb["有什么平价彩妆推荐"] is False
         # 匹配不到真实产品 → 422 中文指引
         r2 = c.post("/api/questions/generate", headers=h,

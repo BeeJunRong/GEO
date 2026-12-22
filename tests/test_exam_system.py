@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import pytest
 
-from geo.config import Settings
 from geo.db import COLLECTIONS, col
 from geo.evalset import system
 from geo.llm import client as llm_client
@@ -113,13 +112,9 @@ def test_any_channel_can_take_the_exam_and_nothing_is_stored(monkeypatch):
 
 
 def test_model_failure_becomes_unavailable(monkeypatch):
-    class Stub(Settings):
-        def __init__(self):
-            self.llm_base_url, self.llm_api_key, self.llm_model = "http://stub:1/v1", "k", "m"
-
     def down(*a, **k):
         raise llm_client.LLMError("超时")
-    monkeypatch.setattr("geo.config.get_settings", lambda: Stub())
+    monkeypatch.setattr("geo.scoring.r4.llm_conf", lambda: ("http://stub:1/v1", "m", "k"))
     for module in (llm_client, extract):
         monkeypatch.setattr(module, "complete_json", down, raising=False)
     out = system.answer_item(ITEM, FACTS)

@@ -1,18 +1,17 @@
-"""认证路由：登录（失败限速）/登出/me + 用户管理（admin）。docs/21 §3。"""
+"""认证路由：登录（失败限速）/登出/me。账号管理在 settings.py。docs/21 §3。"""
 from __future__ import annotations
 
-import secrets
 import time
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
-from geo.auth.passwords import hash_password, verify_password
-from geo.auth.sessions import _now, create_session, delete_session
+from geo.auth.passwords import verify_password
+from geo.auth.sessions import create_session, delete_session
 from geo.db import col
 
-from ..deps import ADMIN, ALL_ROLES, current_user, require_role
+from ..deps import current_user
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -65,35 +64,3 @@ def post_logout(request: Request) -> dict[str, Any]:
 @router.get("/me")
 def get_me(user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
     return user
-
-
-class UserIn(BaseModel):
-    username: str
-    password: str
-    role: str = "client"
-    products: list[str] | None = None
-
-
-@router.get("/users")
-def list_users(user: dict[str, Any] = Depends(require_role(ADMIN))) -> list[dict[str, Any]]:
-    out = []
-    for u in col("users").find({}, {"_id": 0}):
-        u.pop("password_hash", None)
-        out.append(u)
-    return out
-
-
-@router.post("/users")
-def create_user(body: UserIn, user: dict[str, Any] = Depends(require_role(ADMIN))) -> dict[str, Any]:
-    if body.role not in ALL_ROLES:
-        raise HTTPException(status_code=422, detail=f"role 需为 {'/'.join(ALL_ROLES)}")
-    if col("users").find_one({"username": body.username}):
-        raise HTTPException(status_code=409, detail="用户名已存在")
-    doc = {"user_id": f"u-{secrets.token_hex(4)}", "username": body.username,
-           "password_hash": hash_password(body.password), "role": body.role,
-           "products": body.products or [], "created_at": _now()}
-    col("users").insert_one(doc)
-    doc.pop("password_hash")
-    doc.pop("_id", None)
-    doc["created_at"] = str(doc["created_at"])
-    return doc

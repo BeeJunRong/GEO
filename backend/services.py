@@ -8,8 +8,8 @@ from geo.db import col
 from geo.jobs import store
 from geo.jobs.estimate import estimate
 from geo.questions.seed import seed_question_set
-from geo.report.generator import generate_report
 from geo.utils.product_match import BASELINE_PRODUCT_ID, product_name
+from geo.utils.snapshots import finished_rounds
 
 
 def list_questions(version: str) -> list[dict[str, Any]]:
@@ -70,8 +70,13 @@ def list_reports(product_id: str) -> list[dict[str, Any]]:
     return docs
 
 
-def make_report(version: str, platform: str = "doubao", language: str = "zh",
+def make_report(version: str, platform: str = "doubao", language: str | None = None,
                 brand: str | None = None, include_sample: bool = False,
                 *, product_id: str) -> dict[str, Any]:
-    return generate_report(version, platform, language=language, brand_name=brand,
-                           include_sample=include_sample, make_pdf=False, product_id=product_id)
+    """用已经采到的回答重新打分、诊断、出内部报表，不再提问。看最近采完的一轮。"""
+    from geo.pipeline.run import run_pipeline
+    rounds = finished_rounds(version, platform, product_id)
+    if not rounds:
+        raise store.JobError("这个平台还没有采完的一轮，请先到「评测运行」采集")
+    return run_pipeline(version, platform, do_collect=False, language=language, brand=brand, include_sample=include_sample,
+                        product_id=product_id, collect_round=rounds[-1])["report"]

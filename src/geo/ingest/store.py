@@ -23,10 +23,7 @@ _NUM = re.compile(r"\d+(?:\.\d+)?(?:元|万|亿|mm|mAh|fps|Hz|W|GB|TB|英寸)?")
 
 
 def _file_hash(path: Path) -> str:
-    h = hashlib.sha256()
-    h.update(path.name.encode())
-    h.update(str(path.stat().st_size).encode())
-    return h.hexdigest()[:16]
+    return hashlib.sha256(path.read_bytes()).hexdigest()[:16]
 
 
 def _refuse_redlines(path: Path, chunks: list[tuple[str, str]]) -> None:
@@ -39,9 +36,11 @@ def _refuse_redlines(path: Path, chunks: list[tuple[str, str]]) -> None:
 
 
 def import_document(path: str | Path, entity: str | None = None,
-                    *, product_id: str) -> dict[str, Any]:
+                    *, product_id: str, filename: str | None = None) -> dict[str, Any]:
+    """filename 是给人看的文件名：网页上传的先存成临时文件，path 里不是原来的名字。"""
     entity = entity or product_name(product_id)
     p = Path(path)
+    filename = filename or p.name
     fh = _file_hash(p)
     docs = col("documents")
     existing = docs.find_one(live({"file_hash": fh, "product_id": product_id}))
@@ -51,7 +50,7 @@ def import_document(path: str | Path, entity: str | None = None,
     chunks = parse_file(p)
     _refuse_redlines(p, chunks)
     doc_id = f"doc-{uuid.uuid4().hex[:8]}"
-    docs.insert_one({"doc_id": doc_id, "product_id": product_id, "filename": p.name,
+    docs.insert_one({"doc_id": doc_id, "product_id": product_id, "filename": filename,
                      "filetype": p.suffix.lower().lstrip("."), "file_hash": fh,
                      "imported_at": datetime.now(timezone.utc), "status": "imported"})
 
@@ -66,11 +65,11 @@ def import_document(path: str | Path, entity: str | None = None,
     for locator, fact in ((where, s.strip()) for where, text in chunks for s in _SENTENCE.split(text)):
         if not _NUM.search(fact) or len(fact) < 6:
             continue  # 无数字的不作候选事实
-        if facts.find_one(live({"entity": entity, "fact": fact, "product_id": product_id})):
+        if facts.find_one(live({"fact": fact, "product_id": product_id})):
             continue
         facts.insert_one({
             "fact_id": f"f-{uuid.uuid4().hex[:8]}", "entity": entity, "fact": fact,
-            "fact_type": "claim", "source_url": f"doc://{p.name}#{locator}",
+            "fact_type": "claim", "source_url": f"doc://{filename}#{locator}",
             "collected_at": datetime.now(timezone.utc), "conflict_flag": False,
             "input_mode": "doc_extract", "product_id": product_id, "source_type": "doc", "locator": locator,
             "doc_id": doc_id, "confirmed": False,

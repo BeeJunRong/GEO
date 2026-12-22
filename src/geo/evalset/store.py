@@ -18,6 +18,7 @@ from ..db import col
 from ..facts.versions import content
 from ..utils.soft_delete import audit, live, now
 from .agreement import POINTS, agreed, agreement, same_answer
+from .metrics import not_measured
 
 GUIDELINE = "g0.1"  # 标注规则的版本。规则一改就升，已标的题会回到待标
 REPEAT_N, REPEAT_AFTER = 20, timedelta(days=7)
@@ -421,7 +422,7 @@ def list_runs(product_id: str) -> list[dict[str, Any]]:
             m, before = _point(r, p), _point(prev, p)
             points[p] = m and {
                 "value": m.get("value"), "k": m.get("k"), "n": m.get("n"), "ci": m.get("ci"),
-                "unavailable": (m.get("items") or {}).get("unavailable"),
+                "unavailable": (m.get("items") or {}).get("unavailable"), "not_measured": "not_measured" in m,
                 "change": round(m["value"] - before["value"], 4) if same_paper and before
                 and None not in (m.get("value"), before.get("value")) else None}
         out.append({**{k: r.get(k) for k in ("run_id", "at", "set", "llm", "model", "code_version", "rule_version",
@@ -440,4 +441,7 @@ def _gate(run: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _point(run: dict[str, Any] | None, name: str) -> dict[str, Any] | None:
-    return ((run or {}).get("points") or {}).get(name)
+    point = ((run or {}).get("points") or {}).get(name)
+    if point and not_measured(name, point, run.get("llm")):
+        return {"items": point.get("items"), "not_measured": True}  # 分数是按答错算出来的 0，不能给人看
+    return point

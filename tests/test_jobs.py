@@ -17,6 +17,7 @@ from geo.db import col
 from geo.jobs import quota, store, worker
 from geo.jobs.estimate import estimate
 from geo.jobs.store import JobError
+from geo.utils.snapshots import latest_round
 
 PID = "p-jobs"
 API = "deepseek_api"
@@ -322,7 +323,27 @@ def test_product_deleted_before_start(env):
     jid = _job()
     col("products").update_one({"product_id": PID}, {"$set": {"deleted_at": env.now}})
     _run()
-    assert _status(jid) == "failed" and not env.asked
+    assert _status(jid) == "cancelled" and not env.asked
+
+
+def test_product_deleted_while_asking_then_restored(env):
+    """只采了一点的那一轮，恢复品牌后不能当成采完的最新一轮。"""
+    col("eval_snapshots").insert_one({"_id": "old", "question_id": "q1", "question_set_version": "formal", "platform": API,
+                                      "collect_round": 1, "product_id": PID})
+    jid = _job()
+
+    def delete(_):
+        if len(env.asked) == 2:
+            col("products").update_one({"product_id": PID}, {"$set": {"deleted_at": env.now}})
+    env.on_ask = delete
+    _run()
+    col("products").update_one({"product_id": PID}, {"$unset": {"deleted_at": ""}})
+    job = store.get_job(jid)
+    assert (job["status"], job["error"], job["collect_round"]) == ("cancelled", "品牌已经被删除", 2)
+    assert {t["status"] for t in col("collect_tasks").find()} == {"done", "cancelled"}
+    run = col("eval_runs").find_one({"eval_run_id": job["eval_run_id"]})
+    assert (run["status"], run["error"]) == ("cancelled", "品牌已经被删除")
+    assert latest_round("formal", API, PID) == 1
 
 
 @pytest.mark.parametrize("exc", [Killed, AutoReconnect])

@@ -13,20 +13,19 @@ mongodb:
   db: "geo"
 
 llm:
-  # 仅用于「内容生成」与「报表结论撰写」两处单次调用。
+  # 只在 docs/adr/002 登记过的地方调用。
   # base_url / model 非敏感，可留示例；api_key 必须走环境变量 LLM_API_KEY，勿写此处提交。
   base_url: "http://127.0.0.1:47831/v1"
   api_key_env: "LLM_API_KEY"          # 从该环境变量读取，禁止硬编码
   model: "qwen4-35b-a3b-ud-iq4_xs"
 
 collect:
-  # M1 仅启用 C 端网页采集路径；官方 API / RAG 归因暂缓（见 docs/01）。
+  # 平台清单以 src/geo/collector/platforms.py 为准，这里只是示例。
   platforms:
     - id: "doubao"
       name: "豆包"
       entry_url: "https://www.doubao.com/chat/"
-      login_required: true            # 需登录；运行时若需登录 -> 询问用户 -> 交互登录
-      session_store: "mongo"          # 登录后的会话/Cookie 存库复用，过期再提示
+      login_required: true            # 需登录，登录状态在 artifacts/.browser_profile
       verify_tls: true
 
 report:
@@ -34,8 +33,3 @@ report:
   audience: "client_exec"             # 报表交付对象：客户高管
   output: "html_then_pdf"
   brand_kit_dir: "assets/brand"       # 客户品牌/Logo 按客户设定提供（占位）
-
-scheduler:
-  # 定时复测：沿用首版问句集重新提问、对比分数（见 docs/09，M3/M4 细化）。
-  enabled: false
-  retest_cron: "0 9 * * 1"            # 占位：每周一 09:00；周期待你确认

@@ -63,10 +63,14 @@ export interface ReportRun {
   // 以下只有内部账号能拿到；旧报表没有 audience 和 review，按内部版处理
   question_set_version?: string; audience?: 'internal' | 'client'; review?: { status: ReviewStatus; note?: string };
 }
-export interface Rate { k: number; n: number; ci: [number, number] | null }
+export interface Rate { k: number; n: number; ci: [number, number] | null; unmeasured?: number }
+
+/** 能采集的平台，和后端 collector/platforms.py 一致。 */
+export const PLATFORMS = [['doubao', '豆包（网页）'], ['deepseek_api', 'DeepSeek（官方 API）'], ['qwen_api', '通义千问（官方 API）']];
+
 export interface Comparison {
   comparison_id?: string; platform_label: string; base_round: number; cur_round: number; created_at: string;
-  base: Rate; cur: Rate; control?: null | { base: Rate; cur: Rate }; conclusion?: { status: string; text: string };
+  common_questions?: number | null; base: Rate; cur: Rate; control?: null | { base: Rate; cur: Rate }; conclusion?: { status: string; text: string };
   delta_total?: number | null; review?: { status: ReviewStatus };
 }
 // 取整后变成 0% 或 100% 而实际不是的，留一位小数。算法和后端 utils/stats.py 的 percent 一样，两边要一起改
@@ -124,7 +128,7 @@ export interface GoldRun {
   gate?: { ok: boolean; overridden: boolean; reasons: string[] } | null;
   points: Record<string, null | {
     value: number | null; k: number | null; n: number | null; ci: [number, number] | null;
-    unavailable: number | null; change: number | null;
+    unavailable: number | null; change: number | null; not_measured: boolean;
   }>;
 }
 export const FACT_TYPE: Record<string, string> = { spec: '规格', price: '价格', feature: '特点', claim: '说法' };
@@ -197,6 +201,8 @@ export const api = {
   reportViewUrl: (runId: string) =>
     `${BASE}/reports/${encodeURIComponent(runId)}/view?token=${encodeURIComponent(token || '')}`,
   downloadReport: (runId: string) => saveFile(`/reports/${encodeURIComponent(runId)}/download`, `${runId}.html`),
+  // 用已经采到的回答重新打分、出内部报表，不再提问
+  makeReport: (platform: string) => req<{ run_id: string }>(withP(`/reports?platform=${encodeURIComponent(platform)}`), { method: 'POST' }),
   makeClientReport: (version: string, platform: string, round?: number) =>
     req<{ run_id: string; unreviewed: number }>(withP(`/reports/client?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}${round ? `&collect_round=${round}` : ''}`), { method: 'POST' }),
   reviewReport: (runId: string, status: ReviewStatus, note = '') =>
@@ -268,6 +274,9 @@ export const api = {
   saveFactPoints: (factId: string, triples: FactPoint[] | null) =>
     req<{ labels_to_review: number }>(`/facts/${encodeURIComponent(factId)}/triples`, jsonBody('PUT', { triples })),
   keepFact: (factId: string) => req(`/facts/${encodeURIComponent(factId)}/review`, { method: 'POST' }),
+  // 两条事实对不上时，定下用哪一条
+  resolveFact: (factId: string, keepId: string) =>
+    req(`/facts/resolve?fact_id=${encodeURIComponent(factId)}&keep_id=${encodeURIComponent(keepId)}`, { method: 'POST' }),
   factHistory: (factId: string) => req<any[]>(`/facts/${encodeURIComponent(factId)}/history`),
   factVersions: () => req<FactVersion[]>(withP('/facts/versions')),
   factVersion: (id: string) => req<FactVersion & { facts: any[] }>(`/facts/versions/${encodeURIComponent(id)}`),
@@ -328,7 +337,7 @@ export const api = {
     req<{ company_id: string; name: string }>('/settings/company', {
       method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) }),
   users: () => req<any[]>('/settings/users'),
-  userAdd: (b: { username: string; password: string; role: string }) =>
+  userAdd: (b: { username: string; password: string; role: string; products: string[] }) =>
     req('/settings/users', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }),
   userUpd: (id: string, b: { password?: string; role?: string; products?: string[] }) =>
     req(`/settings/users/${encodeURIComponent(id)}`, {

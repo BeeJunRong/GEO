@@ -6,8 +6,9 @@ interface Sampled {
   dimensions: Record<string, any>; acc_items: { category: string; claim: string; verdict: string }[];
   computed_at: string; answer_excerpt: string;
   manual_review?: { agree: boolean; note?: string; reviewed_at?: string };
+  stale: boolean; // 看过之后又重新打过分
 }
-interface Stats { sampled: number; reviewed: number; agree: number; disagree: number; agreement_rate: number | null }
+interface Stats { sampled: number; reviewed: number; agree: number; disagree: number; stale: number; agreement_rate: number | null }
 
 const DIM_LABEL: Record<string, string> = {
   mention: '提及', rank_pr: '位次PR', recommend: '推荐度', acc: '事实准确',
@@ -43,6 +44,7 @@ export default function Inspection() {
           <span className="badge badge-blue">已审 {stats.reviewed}</span>
           <span className="badge badge-green">一致 {stats.agree}</span>
           <span className="badge badge-gray">不一致 {stats.disagree}</span>
+          {stats.stale > 0 && <span className="badge badge-amber">重新打过分，要再看 {stats.stale}</span>}
           <span className="muted">一致率 {stats.agreement_rate === null ? '—' : `${(stats.agreement_rate * 100).toFixed(0)}%`}</span>
         </div>
       )}
@@ -82,8 +84,8 @@ export default function Inspection() {
             <button className="btn btn-primary" onClick={() => review(s.snapshot_id, true)}>一致</button>
             <button className="btn" onClick={() => review(s.snapshot_id, false)}>不一致</button>
             {s.manual_review && (
-              <span className={s.manual_review.agree ? 'badge badge-green' : 'badge badge-gray'}>
-                已审：{s.manual_review.agree ? '一致' : '不一致'}{s.manual_review.note ? `（${s.manual_review.note}）` : ''}
+              <span className={s.stale ? 'badge badge-amber' : s.manual_review.agree ? 'badge badge-green' : 'badge badge-gray'}>
+                {s.stale ? '重新打过分，请再看一次。上次：' : '已审：'}{s.manual_review.agree ? '一致' : '不一致'}{s.manual_review.note ? `（${s.manual_review.note}）` : ''}
               </span>
             )}
           </div>

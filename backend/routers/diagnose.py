@@ -49,35 +49,33 @@ def post_diagnose(version: str = "formal", platform: str = "doubao", entity: str
 @router.get("/gaps/rounds")
 def get_gap_rounds(version: str = "formal", platform: str = "doubao",
                    product_id: str = Query(...),
-                   user: dict = Depends(require_role(ADMIN, OPERATOR))) -> list[dict[str, Any]]:
-    """诊断轮次列表（第几轮/时间/缺口数），新→旧。"""
+                   user: dict = Depends(_READ)) -> list[dict[str, Any]]:
+    """每次诊断一行，新的在前。diagnose_number 是这个品牌第几次诊断，collect_round 是看的哪一轮采集。"""
     check_product(product_id, user)
-    pipe = list(col("gap_reports").aggregate([
-        {"$match": live({"question_set_version": version, "platform": platform,
-                         "product_id": product_id})},
-        {"$group": {"_id": {"n": "$diagnose_number", "r": "$diagnose_run_id"},
-                    "gaps": {"$sum": 1}, "created_at": {"$min": "$created_at"}}},
-        {"$sort": {"_id.n": -1, "created_at": -1}},
-    ]))
-    return [{"diagnose_number": d["_id"].get("n"), "diagnose_run_id": d["_id"].get("r"),
-             "gaps": d["gaps"], "created_at": d["created_at"]} for d in pipe]
+    scope = {"question_set_version": version, "platform": platform, "product_id": product_id}
+    out = [{"diagnose_number": d["diagnose_number"], "diagnose_run_id": d["diagnose_run_id"], "gaps": d.get("gaps", 0),
+            "collect_round": d.get("collect_round")} for d in _diagnose_runs(scope)]
+    if n := col("gap_reports").count_documents(live({**scope, "diagnose_number": None})):  # 早期的缺口没记是第几次
+        out.append({"diagnose_number": None, "diagnose_run_id": None, "gaps": n, "collect_round": None})
+    return out
+
+
+def _diagnose_runs(scope: dict[str, Any]) -> list[dict[str, Any]]:
+    """做完的诊断，新的在前。最新一次可能没有缺口，所以不能从缺口里找。"""
+    return list(col("diagnose_runs").find(live({**scope, "status": "finished"})).sort("diagnose_number", -1))
 
 
 @router.get("/gaps")
 def get_gaps(version: str = "formal", platform: str = "doubao", round: int | None = None,
              product_id: str = Query(...),
              user: dict = Depends(_READ)) -> list[dict[str, Any]]:
-    """缺口列表；round=第几轮诊断（缺省=最新轮）。带问句原文便于展示。"""
+    """缺口列表；round 是第几次诊断，不填就看最新一次。带问句原文便于展示。"""
     check_product(product_id, user)
     q: dict[str, Any] = {"question_set_version": version, "platform": platform,
                          "product_id": product_id}
     if round is None:
-        latest = col("gap_reports").find_one(live(q), sort=[("diagnose_number", -1),
-                                                            ("created_at", -1)])
-        if latest is not None:
-            q["diagnose_number"] = latest.get("diagnose_number")
-    else:
-        q["diagnose_number"] = round
+        round = next((d["diagnose_number"] for d in _diagnose_runs(q)), None)
+    q["diagnose_number"] = round
     gs = list(col("gap_reports").find(live(q), {"own_page": 0}))  # 页面正文太长，列表不带
     qtexts = {d["question_id"]: d.get("text", "")
               for d in col("questions").find({"question_id": {"$in": [g.get("question_id") for g in gs]}})}
@@ -110,10 +108,9 @@ def post_gap_cause(report_id: str, c: CauseIn,
 @router.get("/gaps/{report_id}/detail")
 def get_gap_detail(report_id: str, user: dict = Depends(_READ)) -> dict[str, Any]:
     """诊断详情：完整问题 + 大模型回复全文 + 截图（有则给 URL）+ 证据上下文。"""
-    g = col("gap_reports").find_one({"report_id": report_id})
+    g = check_doc("gap_reports", live({"report_id": report_id}), user)
     if not g:
         raise HTTPException(status_code=404, detail="缺口不存在")
-    check_product(g.get("product_id", ""), user)
     q = col("questions").find_one({"question_id": g.get("question_id")}) or {}
     snap = None
     if g.get("snapshot_id") is not None:
@@ -147,10 +144,9 @@ def get_gap_screenshot(report_id: str, user: dict = Depends(_READ)):
     """出图：仅限 artifacts/screenshots 下的文件（防穿越）。"""
     from fastapi.responses import FileResponse
     from geo.collector.doubao import SCREENSHOT_DIR
-    g = col("gap_reports").find_one({"report_id": report_id})
+    g = check_doc("gap_reports", live({"report_id": report_id}), user)
     if not g or g.get("snapshot_id") is None:
         raise HTTPException(status_code=404, detail="缺口或快照不存在")
-    check_product(g.get("product_id", ""), user)
     from bson import ObjectId
     snap = col("eval_snapshots").find_one({"_id": ObjectId(str(g["snapshot_id"]))})
     sp = (snap or {}).get("screenshot_path")
