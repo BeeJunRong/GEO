@@ -255,7 +255,8 @@ def load_set(product_id: str, split: str) -> tuple[list[dict], dict[str, dict], 
             who["human"] |= {y["labeler"]["name"] for y in _latest(mine, "human")}
     return items, golds, {
         **count, "people": len(who["human"]), "models": len(who["ai"]),
-        "agreement": [r for r in consistency(product_id) if r["a"]["type"] == r["b"]["type"] and who[r["a"]["type"]]]}
+        "agreement": [r for r in consistency(product_id) if r["a"]["type"] == r["b"]["type"]
+                      and {r["a"]["name"], r["b"]["name"]} <= who[r["a"]["type"]]]}
 
 
 # ---------- 哪些要重看 ----------

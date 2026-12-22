@@ -329,6 +329,16 @@ def test_first_three_still_count_when_the_ai_part_is_out_of_date(fact):
     assert store.outdated_items(PID) == ["i1"]
 
 
+def test_only_people_who_labelled_this_half_count_towards_its_consistency():
+    """丙只标过练习份、前后不一致：不能因此拦住封存份的考试。"""
+    practice, sealed = _item("i1"), _item("i2", split="sealed")
+    add_label(sealed, {"type": "human", "name": "甲"}, NOT_MENTIONED)
+    for kind, answer in (("new", NOT_MENTIONED), ("repeat", _answer(None))):
+        add_label(practice, {"type": "human", "name": "丙"}, answer, kind=kind)
+    assert store.load_set(PID, "sealed")[2]["agreement"] == []
+    assert [r["a"]["name"] for r in store.load_set(PID, "practice")[2]["agreement"]] == ["丙"]
+
+
 def test_load_set_says_who_labelled_and_how_consistent(fact):
     """成绩要写明由几个人、几个模型标的，前后有多一致。"""
     vid = _version()
