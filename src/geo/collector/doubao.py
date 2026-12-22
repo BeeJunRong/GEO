@@ -194,29 +194,29 @@ def _last_answer(page: Any) -> str:
     return ""
 
 
-def _extract_answer(page: Any, timeout_s: int = 120, captcha_wait_s: int = 60) -> tuple[str, int]:
-    """等待助手答案流式稳定后提取最后一条。返回（回答，弹了几次验证码）。
+def _extract_answer(page: Any, usage: dict[str, int], timeout_s: int = 120, captcha_wait_s: int = 60) -> str:
+    """等待助手答案流式稳定后提取最后一条。每弹一次验证码，usage["captcha"] 加一。
 
     验证码可能在发送后几秒才弹出，所以等待期间持续检测。
     验证码未过、没有回答、超时仍在输出，都抛 CollectError，由调用方记失败。
     """
-    last, stable, captcha = "", False, 0
+    last, stable = "", False
     deadline = time.time() + timeout_s
     while time.time() < deadline:
         if _captcha_present(page):
-            captcha += 1
+            usage["captcha"] += 1
             if not _wait_captcha(page, captcha_wait_s):
-                raise CollectError("captcha_unresolved_skipped", pause="captcha", usage={"captcha": captcha})
+                raise CollectError("captcha_unresolved_skipped", pause="captcha")
             deadline = time.time() + timeout_s  # 人工处理完，重新计时等回答
         cur = _last_answer(page)
         stable = bool(cur.strip()) and cur == last
         if stable and len(cur) > 20:
-            return cur, captcha
+            return cur
         last = cur
         time.sleep(2)
     if stable:
-        return last, captcha  # 很短但已稳定的回答
-    raise CollectError("answer_incomplete_timeout" if last.strip() else "no_answer_timeout", usage={"captcha": captcha})
+        return last  # 很短但已稳定的回答
+    raise CollectError("answer_incomplete_timeout" if last.strip() else "no_answer_timeout")
 
 
 def _human_pause(lo: float = 4.0, hi: float = 9.0) -> None:
@@ -415,11 +415,15 @@ def _ask(page: Any, task: dict[str, Any]) -> Answer:
     _reset_conversation(page)  # 每题新建会话，避免上下文污染
     _send_question(page, task["text"])
     quota.mark_sent(PLATFORM)
-    raw, captcha = _extract_answer(page)
-    usage = {"captcha": captcha}
-    if _is_rate_notice(raw):
-        raise CollectError("rate_limited", pause="rate_limited", usage=usage)
-    cited = _extract_cited(page)
+    usage = {"captcha": 0}
+    try:
+        raw = _extract_answer(page, usage)
+        if _is_rate_notice(raw):
+            raise CollectError("rate_limited", pause="rate_limited")
+        cited = _extract_cited(page)
+    except Exception as exc:
+        exc.usage = usage  # 不管哪一步出错，弹过的验证码都要记上
+        raise
     if os.environ.get("GEO_DUMP_DEBUG"):
         INSPECT_DIR.mkdir(parents=True, exist_ok=True)
         (INSPECT_DIR / f"batch_{task['question_id']}.html").write_text(page.content(), encoding="utf-8")

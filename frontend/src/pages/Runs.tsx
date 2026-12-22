@@ -92,7 +92,7 @@ function JobCard({ job, busy, act }: { job: RunJob; busy: boolean; act: (a: 'pau
       <div className="muted">
         实际提问 {job.asked} 次 · 失败 {job.failed_asks} 次 · 提问用时 {duration(job.elapsed_s)}
         {job.input_tokens + job.output_tokens > 0 && ` · 用量 ${(job.input_tokens + job.output_tokens).toLocaleString()} token，联网搜索 ${job.search_count} 次`}
-        {job.platform === 'doubao' && job.captcha != null && ` · 弹出验证码 ${job.captcha} 次`}
+        {job.platform === 'doubao' && job.captcha != null && ` · 等回答时弹出验证码 ${job.captcha} 次`}
         {' '}· 费用 {money(job.cost)}
       </div>
     </div>

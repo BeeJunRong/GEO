@@ -72,10 +72,10 @@ def browser(monkeypatch):
     monkeypatch.setattr(doubao, "_send_question", lambda p, text: st.asked.append(text))
     monkeypatch.setattr(doubao, "_extract_cited", lambda p: [])
 
-    def answer(_page):
+    def answer(_page, _usage):
         if st.fail(st.asked[-1]):
             raise doubao.CollectError("captcha_unresolved_skipped")
-        return f"{BRAND}可以看看", 0
+        return f"{BRAND}可以看看"
 
     monkeypatch.setattr(doubao, "_extract_answer", answer)
     return st

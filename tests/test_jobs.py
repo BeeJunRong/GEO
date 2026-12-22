@@ -655,6 +655,10 @@ def browser(env, monkeypatch):
     def fake_playwright():
         yield None
 
+    def extract(page, usage):
+        usage["captcha"] += st.captcha
+        return st.answer()
+
     def open_page(p, headless):
         st.opened += 1
         return SimpleNamespace(close=lambda: setattr(st, "closed", st.closed + 1)), SimpleNamespace(
@@ -666,7 +670,7 @@ def browser(env, monkeypatch):
     monkeypatch.setattr(doubao, "_reset_conversation", lambda p: None)
     monkeypatch.setattr(doubao, "_send_question", lambda p, text: env.asked.append(text))
     monkeypatch.setattr(doubao, "_extract_cited", lambda p: ["https://a.example.com/1"])
-    monkeypatch.setattr(doubao, "_extract_answer", lambda p: (st.answer(), st.captcha))
+    monkeypatch.setattr(doubao, "_extract_answer", extract)
     monkeypatch.setattr(doubao, "SCREENSHOT_DIR", SimpleNamespace(
         mkdir=lambda **k: None, __truediv__=lambda *a: "x"))
     monkeypatch.setattr(doubao, "_screenshot", lambda *a: "shot.png")
@@ -732,18 +736,18 @@ def test_captchas_are_counted_in_the_log(env, browser):
 
     def answer():
         if len(env.asked) == 2:
-            raise CollectError("captcha_unresolved_skipped", pause="captcha", usage={"captcha": 2})
+            raise CollectError("captcha_unresolved_skipped", pause="captcha")
         return "您的操作过于频繁，请稍后再试" if len(env.asked) == 3 else "甲品牌可以看看这一款产品，适合新手。"
     browser.answer = answer
     jid = _job("doubao", repeats=1)
     _run()
-    assert (store.get_job(jid)["pause_kind"], store.get_job(jid)["log"]["captcha"]) == ("captcha", 3)
+    assert (store.get_job(jid)["pause_kind"], store.get_job(jid)["log"]["captcha"]) == ("captcha", 2)
     store.resume(jid, None)
     _run()
-    assert (store.get_job(jid)["pause_kind"], store.get_job(jid)["log"]["captcha"]) == ("rate_limited", 4)
+    assert (store.get_job(jid)["pause_kind"], store.get_job(jid)["log"]["captcha"]) == ("rate_limited", 3)
     store.resume(jid, None)
     _run()
-    assert _status(jid) == "done" and store.get_job(jid)["log"]["captcha"] == 5
+    assert _status(jid) == "done" and store.get_job(jid)["log"]["captcha"] == 4
 
 
 def test_one_browser_at_a_time(env, browser):
