@@ -18,7 +18,7 @@ from ..utils.product_match import find_mentions
 from . import names as naming
 from . import sentences
 from .names import Names
-from .quantities import BASE_UNITS, Quantity, compare, normalize, quantities, same_numbers_text, years
+from .quantities import BASE_UNITS, Quantity, compare, has_number, normalize, quantities, same_numbers_text, years
 from .sentences import CAN, CHARGING, FORM, LIMIT, NEEDS, NOT_ONLY, PAST, PROMOTED, SPLIT, UNSURE, WHEN, is_past
 
 SUPPORTED, CONTRADICTED, UNVERIFIED = "supported", "contradicted", "unverified"
@@ -925,7 +925,7 @@ def _ask(asked: str, claim: str, category: str, facts: list[dict[str, Any]], lis
     if not _same_product(claim, verdict == CONTRADICTED, fact, about, brand, names, subjects):
         return Verdict(UNVERIFIED, basis="模型用了别的产品的资料")
     rest, known = names.strip(claim), names.strip(fact["fact"])  # 「云脊 2」里的 2 不是说法的数字
-    if verdict == CONTRADICTED and _has_number(rest):
+    if verdict == CONTRADICTED and has_number(re.sub("一年(?:到头|四季)", "", rest)):
         return Verdict(UNVERIFIED, basis="说法里有数字，不由模型判矛盾")
     if not same_numbers_text(rest, known):
         return Verdict(UNVERIFIED, basis="说法里的数字在依据里找不到")
@@ -954,11 +954,6 @@ def _same_product(claim: str, opposite: bool, fact: dict[str, Any], about: set[s
     if subjects & theirs or "*" in theirs or "" in subjects and listing:
         return True
     return not opposite and not (subjects and theirs)
-
-
-def _has_number(text: str) -> bool:
-    text = re.sub("一年(?:到头|四季)", "", normalize(text))
-    return bool(re.search(r"\d|pa\+", text) or quantities(text, more=True))
 
 
 _FILLER = re.compile(r"[的了是为有用在由于和也都还能]|采用|使用|支持|具有|具备|可以|能够|材质|材料|功能|目前|现在")

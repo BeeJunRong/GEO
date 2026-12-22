@@ -196,29 +196,38 @@ def quantities(text: str, more: bool = False) -> list[Quantity]:
     return out
 
 
-_THOUSAND = "千(?![克米瓦帕卡赫伏])"  # 「3 千克」是 3，不是 3000
-_TIMES = rf"(?:[百万亿]|{_THOUSAND})"
-_ANY_NUMBER = re.compile(rf"(?P<digits>\d+(?:\.\d+)?)(?P<times>{_TIMES}(?:\d+(?:\.\d+)?{_TIMES})*)?|(?P<cn>(?:[零〇一二两三四五六七八九十百万亿]|{_THOUSAND})+)")
+_TIMES = "(?:[百万亿]|千(?![克米瓦帕卡赫伏]))+"  # 「3 千克」是 3，不是 3000
+_ANY_NUMBER = re.compile(rf"(?P<digits>\d+(?:\.\d+)?)(?P<times>{_TIMES}(?:\d+(?:\.\d+)?{_TIMES})*)?|(?P<cn>(?:[零〇一二两三四五六七八九十]|{_TIMES})+)")
 _SHARED = re.compile(rf"(\d+(?:\.\d+)?)(?=[-~到至](\d+(?:\.\d+)?)({_TIMES}))")
+# 单个中文数字后面跟着单位或这些字才算数量：「三种颜色」「六大功能」；「三文鱼」「四季」不是
+_COUNTED = rf"(?:{_ANY_UNIT}|[种款项档层级段组版类代倍折成张颗粒片支瓶盒袋罐包杯条只件套台辆间节场届批座双对]|大(?![小量多部]))"
+_VAGUE = re.compile(rf"(?!百度)[几十百千万亿][十百千万亿多余]*{_COUNTED}|数[十百千万亿]|半[年月天个价]|[过一大]半|一倍|翻[倍番]|分之")
 
 
 def _numbers(text: str, loose: bool) -> set[float | str]:
-    """文字里出现的数。单个中文数字常常不是数量（「三文鱼」「四季」「一款」），loose 时才全算上。"""
+    """文字里出现的数。单个中文数字常常不是数量，loose 时才全算上。"""
     text = _SHARED.sub(lambda m: m[1] + m[3] if float(m[1]) < float(m[2]) else m[1], normalize(text))  # 「5-10 万」是 5 万到 10 万
     out: set[float | str] = set(re.findall(r"pa\++", text))  # 「PA+++」有几个加号也是数
     for m in _ANY_NUMBER.finditer(text):
         if cn := m["cn"]:
-            if loose or len(cn) > 1 or cn != "一" and re.match(_ANY_UNIT, text[m.end():]):
+            # 「这两款」是代词
+            if loose or len(cn) > 1 or cn != "一" and re.match(_COUNTED, text[m.end():]) and not text[:m.start()].endswith(("这", "那")):
                 out |= set(_cn_number(cn) or ())
             continue
-        parts = re.findall(rf"(\d+(?:\.\d+)?)({_TIMES})", m[0])  # 「1 万 5 千」
-        out.add(round(sum(float(n) * _SCALE[k] for n, k in parts), 6) if parts else float(m["digits"]))
+        parts = re.findall(rf"(\d+(?:\.\d+)?)({_TIMES})", m[0])  # 「1 万 5 千」「1.2 千万」
+        out.add(round(sum(float(n) * math.prod(_SCALE[c] for c in k) for n, k in parts), 6) if parts else float(m["digits"]))
     return out
 
 
 def same_numbers_text(a: str, b: str) -> bool:
     """a 里的数字，换算成同一种写法后 b 里都有：「三十家」和「30 家」、「1.5 万」和「15000」一样。b 可以多出别的数字。只换数字，不换单位。"""
     return _numbers(a, loose=False) <= _numbers(b, loose=True)
+
+
+def has_number(text: str) -> bool:
+    """说到了数量，中文数字和「上百家」「半年」这种大概的也算。"""
+    text = normalize(text)
+    return bool(_numbers(text, loose=False) or _VAGUE.search(text) or quantities(text, more=True))
 
 
 def years(text: str) -> list[Quantity]:
