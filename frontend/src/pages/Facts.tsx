@@ -107,14 +107,14 @@ export default function Facts({ product = '' }: { product?: string }) {
               <button className="btn btn-primary" onClick={confirmAll}>全部确认</button>
             </div>
           )}
-          <div className="toolbar">
-            <input placeholder="实体（自动匹配品牌写法/别名）"
+          <div className="toolbar kb-form">
+            <input placeholder="实体"
                    value={form.entity} onChange={(e) => setForm({ ...form, entity: e.target.value })} />
-            <input placeholder="事实" style={{ minWidth: 200 }} value={form.fact} onChange={(e) => setForm({ ...form, fact: e.target.value })} />
+            <input placeholder="事实" value={form.fact} onChange={(e) => setForm({ ...form, fact: e.target.value })} />
             <select value={form.fact_type} onChange={(e) => setForm({ ...form, fact_type: e.target.value })}>
               {['spec', 'price', 'feature', 'claim'].map((t) => <option key={t}>{t}</option>)}
             </select>
-            <input placeholder="来源URL" style={{ minWidth: 160 }} value={form.source_url} onChange={(e) => setForm({ ...form, source_url: e.target.value })} />
+            <input placeholder="来源URL" value={form.source_url} onChange={(e) => setForm({ ...form, source_url: e.target.value })} />
             <button className="btn btn-primary" onClick={submit}>录入</button>
           </div>
           {list.length === 0 ? <div className="empty">暂无事实</div> : (
@@ -123,7 +123,7 @@ export default function Facts({ product = '' }: { product?: string }) {
               <thead><tr><th>事实</th><th>类型</th><th>确认</th><th /></tr></thead>
               <tbody>{list.map((f) => (
                 <tr key={f.fact_id}>
-                  <td>{f.fact}</td><td>{f.fact_type}</td>
+                  <td className="fact-text" title={f.fact}>{f.fact}</td><td>{f.fact_type}</td>
                   <td>{f.conflict_flag ? <span className="badge badge-gray">冲突</span>
                     : f.confirmed === false ? <span className="badge badge-gray">待确认</span>
                     : <span className="badge badge-blue">已确认</span>}</td>

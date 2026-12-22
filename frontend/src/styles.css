@@ -209,9 +209,15 @@ a { color: var(--accent); }
 .kb-left { flex: 1 1 52%; min-width: 0; display: flex; flex-direction: column; min-height: 0; padding-right: 10px; }
 .kb-left h2, .kb-left .toolbar, .kb-left .empty { flex-shrink: 0; }
 .kb-pane { overflow-y: auto; min-height: 0; }
-.kb-docs { flex: 0 0 auto; max-height: 32%; }
+.kb-docs { flex: 0 0 auto; max-height: 30%; }
 .kb-factlist { flex: 1 1 0; }
 .kb-pane thead th { position: sticky; top: 0; background: var(--bg); z-index: 1; }
+.kb-pane td { padding: 8px 12px; }
+/* 事实两行截断，悬停 title 看全文；录入表单收一行 */
+.kb-factlist .fact-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.45; }
+.kb-form { flex-wrap: nowrap; }
+.kb-form input { flex: 1 1 auto; min-width: 0; }
+.kb-form select, .kb-form .btn { flex-shrink: 0; }
 .kb-right {
   flex: 1 1 48%; min-width: 0; display: flex; flex-direction: column;
   border: 1px solid var(--hairline); border-radius: 18px; background: var(--surface); overflow: hidden;
