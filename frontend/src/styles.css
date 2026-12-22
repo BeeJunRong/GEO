@@ -296,3 +296,15 @@ html[data-theme="dark"] .kb-msg.user { color: #000; }
 .um-tab.active { background: var(--wash-blue); color: var(--accent); font-weight: 600; }
 .um-tab.danger { color: var(--num-red); }
 .um-body { flex: 1; padding: 15px 17px; max-height: 62vh; overflow: auto; }
+
+/* ===== 评测运行：预估和采集任务 ===== */
+.run-estimate, .run-job { margin-bottom: 12px; }
+.run-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px; margin-bottom: 14px; }
+.run-facts b { font-size: 20px; font-weight: 600; }
+.run-check { display: flex; align-items: center; gap: 8px; margin-top: 12px; cursor: pointer; }
+.run-actions { margin: 14px 0 0; }
+.run-job-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.run-job-btns { margin-left: auto; display: flex; gap: 8px; }
+.run-bar { height: 6px; border-radius: 999px; background: var(--hover); margin: 12px 0 8px; overflow: hidden; }
+.run-bar > div { height: 100%; background: var(--accent); }
+.run-note { margin: 8px 0; }

@@ -1,14 +1,101 @@
 import { useEffect, useState, type CSSProperties } from 'react';
-import { api, getProduct, type RunCurrent } from '../api';
+import { api, getProduct, type RunCurrent, type RunEstimate, type RunJob } from '../api';
 
-// 评测运行 = 全流程唯一入口：采集 → 打分 → 诊断 → 报表（固定 DAG，非 Agent）。
-// 后端异步执行；进度经 SSE（/runs/stream）仅变化时推送，前端只更新进度区域。
+// 评测运行 = 全流程唯一入口：先看预估 → 确认 → 采集 → 打分 → 诊断 → 报表（固定 DAG，非 Agent）。
+// 提问由单独的采集程序执行；进度经 SSE（/runs/stream）仅变化时推送。
 const STAGES = [
   { key: 'collect', label: '采集' },
   { key: 'score', label: '打分' },
   { key: 'diagnose', label: '诊断' },
   { key: 'report', label: '报表' },
 ];
+const PLATFORMS = [
+  { id: 'doubao', label: '豆包（网页）' },
+  { id: 'deepseek_api', label: 'DeepSeek（官方 API）' },
+  { id: 'qwen_api', label: '通义千问（官方 API）' },
+];
+const VERSIONS: Record<string, string> = { formal: '标准库', candidate: '备选库' };
+const SCOPES: Record<string, string> = { standard: '标准（全部问题）', quick: '快速（每类随机抽 2 题）' };
+const JOB_STATUS: Record<string, { text: string; badge: string }> = {
+  queued: { text: '排队中', badge: 'badge-gray' },
+  running: { text: '进行中', badge: 'badge-blue' },
+  paused: { text: '已暂停', badge: 'badge-purple' },
+  done: { text: '已完成', badge: 'badge-green' },
+  failed: { text: '失败', badge: 'badge-gray' },
+  cancelled: { text: '已取消', badge: 'badge-gray' },
+};
+const RUN_STATUS: Record<string, string> = { running: '进行中', finished: '已完成', cancelled: '已取消' };
+
+const time = (s?: string | null) => (s ? new Date(`${s.replace(' ', 'T').slice(0, 19)}Z`).toLocaleString('zh-CN', { hour12: false }) : '-');
+const money = (v: number | null) => (v == null ? '未知' : `${v} 元`);
+function duration(s: number) {
+  if (s < 60) return `${Math.round(s)} 秒`;
+  const m = Math.round(s / 60);
+  return m < 60 ? `${m} 分钟` : `${Math.floor(m / 60)} 小时 ${m % 60} 分钟`;
+}
+const pct = (d?: number, t?: number) => (t ? Math.min(100, Math.round(((d || 0) / t) * 100)) : 0);
+
+function Estimate({ est, busy, onStart, onClose }: { est: RunEstimate; busy: boolean; onStart: () => void; onClose: () => void }) {
+  const [costOk, setCostOk] = useState(false);
+  const blocked = est.problems.length > 0;
+  const items = [
+    ['要问多少次', `${est.total} 次`, `${est.questions} 个问题，每个问 ${est.repeats} 次`],
+    ['大约要多久', duration(est.duration_s), est.duration_basis === 'measured' ? '按最近的实际速度算' : '还没有实测过，只是粗算'],
+    ['大约花多少钱', money(est.cost), est.cost == null ? '还没有填价格，或者没有实测用量' : '按填写的价格估算，以账单为准'],
+    ['还能问多少次', `今天 ${est.remaining.day} 次`, `本月 ${est.remaining.month} 次，所有品牌合计`],
+  ];
+  return (
+    <div className="card run-estimate">
+      <div className="k">开始前请核对 · {est.platform_label} · {VERSIONS[est.version]} · {SCOPES[est.scope]}</div>
+      <div className="run-facts">
+        {items.map(([k, v, hint]) => (
+          <div key={k}><div className="muted">{k}</div><b>{v}</b><div className="muted">{hint}</div></div>
+        ))}
+      </div>
+      {est.problems.map((p) => <div className="error" key={p}>{p}</div>)}
+      {est.notes.map((n) => <div className="muted" key={n}>· {n}</div>)}
+      {!blocked && est.cost == null && (
+        <label className="run-check">
+          <input type="checkbox" checked={costOk} onChange={(e) => setCostOk(e.target.checked)} /> 费用未知，我知道，仍然要采集
+        </label>
+      )}
+      <div className="toolbar run-actions">
+        <button className="btn btn-primary" disabled={busy || blocked || (est.cost == null && !costOk)} onClick={onStart}>确认，开始采集</button>
+        <button className="btn" onClick={onClose}>不采了</button>
+      </div>
+    </div>
+  );
+}
+
+function JobCard({ job, busy, act }: { job: RunJob; busy: boolean; act: (a: 'pause' | 'resume' | 'cancel') => void }) {
+  const st = JOB_STATUS[job.status];
+  const reporting = job.stage === 'report' && job.status === 'running';
+  const cancel = () => {
+    if (window.confirm(`取消这次采集？已经采到的 ${job.done} 条回答会留着，剩下的不再问。`)) act('cancel');
+  };
+  return (
+    <div className="card run-job">
+      <div className="run-job-head">
+        <b>{job.platform_label}</b><span className={`badge ${st.badge}`}>{reporting ? '正在打分和出报表' : st.text}</span>
+        <span className="muted">第 {job.collect_round} 轮 · {time(job.confirmed_at)}{job.confirmed_by ? ` · ${job.confirmed_by}` : ''}</span>
+        <span className="run-job-btns">
+          {(job.status === 'queued' || job.status === 'running') && !reporting && <button className="btn" disabled={busy} onClick={() => act('pause')}>暂停</button>}
+          {job.status === 'paused' && <button className="btn btn-primary" disabled={busy} onClick={() => act('resume')}>继续</button>}
+          {['queued', 'running', 'paused'].includes(job.status) && !reporting && <button className="btn" disabled={busy} onClick={cancel}>取消</button>}
+        </span>
+      </div>
+      <div className="run-bar"><div style={{ width: `${pct(job.done, job.total)}%` }} /></div>
+      <div>已采到 {job.done} / {job.total} 条{job.failed > 0 && `，${job.failed} 条没采到`}</div>
+      {job.status === 'paused' && <div className="error run-note">已暂停：{job.pause_reason}。处理好后点「继续」，没采到的会重新问。</div>}
+      {job.error && <div className="error run-note">{job.error}</div>}
+      <div className="muted">
+        实际提问 {job.asked} 次 · 失败 {job.failed_asks} 次 · 提问用时 {duration(job.elapsed_s)}
+        {job.input_tokens + job.output_tokens > 0 && ` · 用量 ${(job.input_tokens + job.output_tokens).toLocaleString()} token，联网搜索 ${job.search_count} 次`}
+        {' '}· 费用 {money(job.cost)}
+      </div>
+    </div>
+  );
+}
 
 export default function Runs() {
   const [cur, setCur] = useState<RunCurrent | null>(null);
@@ -18,6 +105,7 @@ export default function Runs() {
   const [platform, setPlatform] = useState('doubao');
   const [scope, setScope] = useState('standard');
   const [repeats, setRepeats] = useState(5);
+  const [est, setEst] = useState<RunEstimate | null>(null);
   const [prodName, setProdName] = useState('');
   useEffect(() => {
     api.products().then((ps) => {
@@ -33,126 +121,138 @@ export default function Runs() {
     return () => es.close();
   }, []);
 
-  const runInfo = cur?.current ?? null;
-  const running = runInfo?.status === 'running';
-
-  const run = async () => {
+  const doing = async (fn: () => Promise<unknown>) => {
     setBusy(true); setErr('');
-    try { await api.triggerRun(version, platform, scope, repeats); }
-    catch (e) { setErr(String(e)); }
+    try { await fn(); }
+    catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(false); }
   };
+  const refresh = () => api.runCurrent().then(setCur);
+  // 选项一改，之前的预估就不算数了，要重新看
+  const pick = <T,>(set: (v: T) => void) => (v: T) => { set(v); setEst(null); };
+  const look = () => doing(async () => setEst(await api.runEstimate(version, platform, scope, repeats)));
+  const start = () => doing(async () => { await api.runStart(est!.job_id); setEst(null); await refresh(); });
+
+  const runInfo = cur?.current ?? null;
+  const jobs = cur?.jobs ?? [];
+  const job = jobs.find((j) => j.eval_run_id && j.eval_run_id === runInfo?.eval_run_id);
+  const running = runInfo?.status === 'running';
+  const runText = job?.status === 'paused' || job?.status === 'queued' ? JOB_STATUS[job.status].text : RUN_STATUS[runInfo?.status ?? ''] ?? '失败';
+  const waiting = running && (job?.status === 'paused' || job?.status === 'queued');
 
   const stageIdx = runInfo ? STAGES.findIndex((s) => s.key === (runInfo.stage || 'collect')) : -1;
   const stageState = (i: number): 'done' | 'active' | 'failed' | 'pending' => {
     if (!runInfo) return 'pending';
     if (runInfo.status === 'finished') return 'done';
     if (runInfo.status === 'failed') return i < stageIdx ? 'done' : i === stageIdx ? 'failed' : 'pending';
-    return i < stageIdx ? 'done' : i === stageIdx ? 'active' : 'pending';
+    if (runInfo.status === 'cancelled') return 'pending';
+    return i < stageIdx ? 'done' : i === stageIdx && !waiting ? 'active' : 'pending';
   };
-
-  const pct = (d?: number, t?: number) => (t ? Math.min(100, Math.round(((d || 0) / t) * 100)) : 0);
 
   return (
     <div>
       <h1 className="page-title">评测运行</h1>
-      <div className="page-sub">全流程：采集（豆包窗口，noVNC 可视）→ 打分 → 诊断 → 报表；当前产品：<span className="badge badge-blue">{prodName}</span>（数据按产品隔离）</div>
+      <div className="page-sub">先看预估，确认后开始：采集 → 打分 → 诊断 → 报表。当前品牌：<span className="badge badge-blue">{prodName}</span></div>
       {err && <div className="error">{err}</div>}
+      {cur && !cur.worker_alive && <div className="error">采集程序没有在运行。现在确认的任务会先排队，请联系管理员启动采集程序。</div>}
       <div className="toolbar">
-        <select value={version} onChange={(e) => setVersion(e.target.value)}>
-          <option value="formal">标准库</option>
-          <option value="candidate">备选库</option>
+        <select value={version} onChange={(e) => pick(setVersion)(e.target.value)}>
+          {Object.entries(VERSIONS).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
         </select>
-        <select value={platform} onChange={(e) => setPlatform(e.target.value)}><option value="doubao">豆包</option></select>
-        <select value={scope} onChange={(e) => setScope(e.target.value)}>
-          <option value="standard">标准（全量）</option>
-          <option value="quick">快速（子集）</option>
+        <select value={platform} onChange={(e) => pick(setPlatform)(e.target.value)}>
+          {PLATFORMS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
         </select>
-        <select value={repeats} onChange={(e) => setRepeats(Number(e.target.value))} title="同一问句重复提问，用来看结果是否稳定；次数越多，采集时间越长">
+        <select value={scope} onChange={(e) => pick(setScope)(e.target.value)}>
+          {Object.entries(SCOPES).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+        </select>
+        <select value={repeats} onChange={(e) => pick(setRepeats)(Number(e.target.value))} title="同一问句重复提问，用来看结果是否稳定；次数越多，采集时间越长">
           <option value={5}>每题问 5 次</option>
           <option value={3}>每题问 3 次</option>
           <option value={1}>每题问 1 次</option>
         </select>
-        <button className="btn btn-primary" disabled={busy || running} onClick={run}>
-          {running ? '运行中…' : '运行（采集→打分→诊断→报表）'}
-        </button>
+        <button className="btn btn-primary" disabled={busy} onClick={look}>看预估</button>
       </div>
+      {est && <Estimate key={est.job_id} est={est} busy={busy} onStart={start} onClose={() => setEst(null)} />}
+
+      {jobs.map((j) => (
+        <JobCard key={j.job_id} job={j} busy={busy} act={(a) => doing(async () => { await api.runJobAction(j.job_id, a); await refresh(); })} />
+      ))}
+      {cur && jobs.length === 0 && !est && <div className="empty">还没有采集任务。选好平台和次数，点「看预估」。</div>}
 
       {runInfo && (
-        <div className="card" style={{ maxWidth: 860, marginBottom: 12 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <span className="k">第 {runInfo.eval_number ?? '-'} 次运行</span>
-            <span className="muted">{runInfo.eval_run_id} · {runInfo.version === 'formal' ? '标准库' : '备选库'} · {runInfo.scope === 'quick' ? '快速' : '标准'} · 采集第 {runInfo.collect_round} 轮 · 每题 {runInfo.repeats ?? 1} 次</span>
-            <span className="muted" style={{ marginLeft: 'auto' }}>
-              {runInfo.status === 'running' ? '运行中' : runInfo.status === 'finished' ? '已完成' : '失败'}
-              {runInfo.started_at && ` · 开始 ${runInfo.started_at.replace('T', ' ').slice(0, 19)}`}
-            </span>
-          </div>
-          <div style={{ display: 'flex', gap: 0, margin: '14px 0 6px', alignItems: 'center', flexWrap: 'wrap' }}>
-            {STAGES.map((s, i) => {
-              const st = stageState(i);
-              const dot: CSSProperties = {
-                width: 26, height: 26, borderRadius: '50%', display: 'inline-flex',
-                alignItems: 'center', justifyContent: 'center', fontSize: 13,
-                background: st === 'done' ? 'rgba(34,197,94,.15)' : st === 'active' ? 'rgba(59,130,246,.15)' : st === 'failed' ? 'rgba(239,68,68,.15)' : 'rgba(128,128,128,.1)',
-                color: st === 'done' ? '#16a34a' : st === 'active' ? '#2563eb' : st === 'failed' ? '#dc2626' : 'inherit',
-                border: st === 'active' ? '1px solid rgba(59,130,246,.45)' : '1px solid transparent',
-              };
-              return (
-                <span key={s.key} style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                  {i > 0 && <span style={{ width: 34, height: 1, background: stageState(i - 1) === 'done' || st !== 'pending' ? 'rgba(59,130,246,.35)' : 'rgba(128,128,128,.25)' }} />}
-                  <span style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
-                    <span style={dot}>{st === 'done' ? '✓' : st === 'failed' ? '✕' : i + 1}</span>
-                    <span style={{ fontSize: 12, color: st === 'pending' ? 'inherit' : undefined, opacity: st === 'pending' ? 0.55 : 1 }}>
-                      {s.label}{st === 'active' ? '…' : ''}
+        <>
+          <h2>最近一次运行</h2>
+          <div className="card" style={{ marginBottom: 12 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span className="k">第 {runInfo.eval_number ?? '-'} 次运行</span>
+              <span className="muted">{runInfo.eval_run_id} · {PLATFORMS.find((p) => p.id === runInfo.platform)?.label ?? runInfo.platform} · {VERSIONS[runInfo.version] ?? runInfo.version} · {runInfo.scope === 'quick' ? '快速' : '标准'} · 采集第 {runInfo.collect_round} 轮 · 每题 {runInfo.repeats ?? 1} 次</span>
+              <span className="muted" style={{ marginLeft: 'auto' }}>
+                {runText}{runInfo.started_at && ` · 开始 ${time(runInfo.started_at)}`}
+              </span>
+            </div>
+            <div style={{ display: 'flex', gap: 0, margin: '14px 0 6px', alignItems: 'center', flexWrap: 'wrap' }}>
+              {STAGES.map((s, i) => {
+                const st = stageState(i);
+                const dot: CSSProperties = {
+                  width: 26, height: 26, borderRadius: '50%', display: 'inline-flex',
+                  alignItems: 'center', justifyContent: 'center', fontSize: 13,
+                  background: st === 'done' ? 'rgba(34,197,94,.15)' : st === 'active' ? 'rgba(59,130,246,.15)' : st === 'failed' ? 'rgba(239,68,68,.15)' : 'rgba(128,128,128,.1)',
+                  color: st === 'done' ? '#16a34a' : st === 'active' ? '#2563eb' : st === 'failed' ? '#dc2626' : 'inherit',
+                  border: st === 'active' ? '1px solid rgba(59,130,246,.45)' : '1px solid transparent',
+                };
+                return (
+                  <span key={s.key} style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                    {i > 0 && <span style={{ width: 34, height: 1, background: stageState(i - 1) === 'done' || st !== 'pending' ? 'rgba(59,130,246,.35)' : 'rgba(128,128,128,.25)' }} />}
+                    <span style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
+                      <span style={dot}>{st === 'done' ? '✓' : st === 'failed' ? '✕' : i + 1}</span>
+                      <span style={{ fontSize: 12, color: st === 'pending' ? 'inherit' : undefined, opacity: st === 'pending' ? 0.55 : 1 }}>
+                        {s.label}{st === 'active' ? '…' : ''}
+                      </span>
                     </span>
                   </span>
-                </span>
-              );
-            })}
+                );
+              })}
+            </div>
+            {runInfo.error && (
+              <details className="error" style={{ margin: '8px 0 0' }}>
+                <summary>运行失败详情（点击展开）</summary>
+                <pre style={{ fontSize: 11, overflow: 'auto', whiteSpace: 'pre-wrap' }}>{runInfo.error}</pre>
+              </details>
+            )}
           </div>
-          {runInfo.error && (
-            <details className="error" style={{ margin: '8px 0 0' }}>
-              <summary>运行失败详情（点击展开）</summary>
-              <pre style={{ fontSize: 11, overflow: 'auto', whiteSpace: 'pre-wrap' }}>{runInfo.error}</pre>
-            </details>
-          )}
-          {runInfo.collect_failures > 0 && (
-            <div className="muted" style={{ marginTop: 6 }}>本轮采集失败 {runInfo.collect_failures} 次（详情见 eval_runs 记录）</div>
-          )}
-        </div>
-      )}
 
-      <div className="grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12, maxWidth: 860 }}>
-        <div className="card">
-          <div className="k">采集进度</div>
-          <div className="v">{cur?.collect?.done ?? 0}<span className="muted" style={{ fontSize: 13 }}> / {cur?.collect?.total ?? 0}</span></div>
-          <div className="muted">{pct(cur?.collect?.done, cur?.collect?.total)}%{running && runInfo?.stage === 'collect' ? ' · 若弹登录：在 noVNC 窗口点登录并输入手机号/验证码' : ''}</div>
-        </div>
-        <div className="card">
-          <div className="k">打分进度（r4）</div>
-          <div className="v">{cur?.score?.done ?? 0}<span className="muted" style={{ fontSize: 13 }}> / {cur?.score?.total ?? 0}</span></div>
-          <div className="muted">{pct(cur?.score?.done, cur?.score?.total)}%</div>
-        </div>
-        <div className="card">
-          <div className="k">缺口诊断</div>
-          {cur?.diagnose ? (
-            <>
-              <div className="v">{cur.diagnose.gaps ?? 0}<span className="muted" style={{ fontSize: 13 }}> 个缺口</span></div>
-              <div className="muted">{cur.diagnose.status === 'running' ? '诊断中…' : `事实点 ${cur.diagnose.facts ?? 0} · 已完成`}</div>
-            </>
-          ) : <div className="muted">{running ? '等待上游' : '尚未运行'}</div>}
-        </div>
-        <div className="card">
-          <div className="k">报表</div>
-          {cur?.report && cur.report.new_count > 0 ? (
-            <>
-              <div className="v">{cur.report.new_count}<span className="muted" style={{ fontSize: 13 }}> 份新报表</span></div>
-              <div className="muted">最近生成 {cur.report.last_created_at ? cur.report.last_created_at.replace('T', ' ').slice(0, 19) : '-'}</div>
-            </>
-          ) : <div className="muted">{running ? '等待生成' : '本轮无新报表'}</div>}
-        </div>
-      </div>
+          <div className="grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
+            <div className="card">
+              <div className="k">采集进度</div>
+              <div className="v">{cur?.collect?.done ?? 0}<span className="muted" style={{ fontSize: 13 }}> / {cur?.collect?.total ?? 0}</span></div>
+              <div className="muted">{pct(cur?.collect?.done, cur?.collect?.total)}%{job?.status === 'running' && job.platform === 'doubao' && !job.stage ? ' · 如果要登录：在远程窗口里点登录，输入手机号和验证码' : ''}</div>
+            </div>
+            <div className="card">
+              <div className="k">打分进度（r4）</div>
+              <div className="v">{cur?.score?.done ?? 0}<span className="muted" style={{ fontSize: 13 }}> / {cur?.score?.total ?? 0}</span></div>
+              <div className="muted">{pct(cur?.score?.done, cur?.score?.total)}%</div>
+            </div>
+            <div className="card">
+              <div className="k">缺口诊断</div>
+              {cur?.diagnose ? (
+                <>
+                  <div className="v">{cur.diagnose.gaps ?? 0}<span className="muted" style={{ fontSize: 13 }}> 个缺口</span></div>
+                  <div className="muted">{cur.diagnose.status === 'running' ? '诊断中…' : `事实点 ${cur.diagnose.facts ?? 0} · 已完成`}</div>
+                </>
+              ) : <div className="muted">{running ? '等前面的步骤' : '没有诊断'}</div>}
+            </div>
+            <div className="card">
+              <div className="k">报表</div>
+              {cur?.report && cur.report.new_count > 0 ? (
+                <>
+                  <div className="v">{cur.report.new_count}<span className="muted" style={{ fontSize: 13 }}> 份新报表</span></div>
+                  <div className="muted">最近生成 {time(cur.report.last_created_at)}</div>
+                </>
+              ) : <div className="muted">{running ? '等待生成' : '本轮无新报表'}</div>}
+            </div>
+          </div>
+        </>
+      )}
     </div>
   );
 }
