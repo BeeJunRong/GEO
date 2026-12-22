@@ -9,7 +9,7 @@ from pydantic import BaseModel
 
 from geo.db import col
 from geo.content.patch import ADVICE, TEXT_REASONS
-from geo.diagnosis.cause import cause_view, check_gap
+from geo.diagnosis.cause import LABELS, REASONS, cause_view, check_gap, review_cause
 from geo.diagnosis.engine import run_diagnosis
 from geo.utils.soft_delete import audit, live
 
@@ -94,6 +94,28 @@ def post_gap_cause(report_id: str, c: CauseIn,
     return _cause({"cause": cause})
 
 
+class CauseReviewIn(BaseModel):
+    seen: str  # 页面上显示的原因，免得判的是重新查之前的
+    ok: bool
+    reason: str | None = None  # 判为不对时，正确的原因；说不清就不填
+
+
+@router.post("/gaps/{report_id}/cause/review")
+def post_cause_review(report_id: str, r: CauseReviewIn,
+                      user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
+    """抽查：这条原因判得对不对。"""
+    if not check_doc("gap_reports", live({"report_id": report_id}), user):
+        raise HTTPException(status_code=404, detail="缺口不存在")
+    if not r.ok and r.reason and (r.reason not in REASONS or r.reason == r.seen):
+        raise HTTPException(status_code=422, detail="请选一个正确的原因，不能和现在的一样")
+    gap = review_cause(report_id, r.seen, r.ok, r.reason or None, user["username"])
+    if not gap:
+        raise HTTPException(status_code=409, detail="还没有查出原因，或者刚重新查过，请刷新后再判")
+    audit("gap_cause_reviewed", actor=user, target=report_id,
+          detail={"cause": r.seen, "ok": r.ok, "reason": gap["cause"]["review"]["reason"]})
+    return _cause(gap)
+
+
 @router.get("/gaps/{report_id}/detail")
 def get_gap_detail(report_id: str, user: dict = Depends(_READ)) -> dict[str, Any]:
     """诊断详情：完整问题 + 大模型回复全文 + 截图（有则给 URL）+ 证据上下文。"""
@@ -108,6 +130,7 @@ def get_gap_detail(report_id: str, user: dict = Depends(_READ)) -> dict[str, Any
     out = {k: g[k] for k in ("report_id", "question_id", "gap_type", "severity", "evidence",
                              "diagnose_number", "diagnose_run_id", "created_at") if k in g}
     out["cause"], out["own_url"] = _cause(g), g.get("own_url") or ""
+    out["reasons"] = {r: LABELS[r] for r in REASONS}  # 抽查判为不对时，从这里选正确的原因
     if g.get("snapshot_id") is not None:
         out["snapshot_id"] = str(g["snapshot_id"])
     out["question"] = {"question_id": q.get("question_id"), "text": q.get("text", ""),

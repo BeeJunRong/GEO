@@ -66,6 +66,7 @@ CALLS: dict[str, dict] = {
     "POST /api/collect/assist": {"json": {"text": "246810", "keys": ["Enter"]}},
     "POST /api/diagnose": {},
     "POST /api/gaps/{report_id}/cause": {"json": {}},
+    "POST /api/gaps/{report_id}/cause/review": {"json": {"seen": "buried", "ok": True}},
     "POST /api/content/generate": {"params": {"gap_id": "g1"}},
     "POST /api/content/patch": {"params": {"gap_id": "g1"}},
     "PUT /api/content/drafts/{draft_id}": {"json": {**DRAFT, "title": "星澜咖啡机怎么挑"}},
@@ -145,7 +146,8 @@ def library():
         **mine, "_id": "v1", "snapshot_id": SNAP, "fact_id": fact["fact_id"], "fact_mark": fact_marks([fact])[fact["fact_id"]],
         "span": "容量 2 升", "start": answer.index("容量 2 升"), "open": True, "decision": None, "error_type": "数值错误",
         "collect_round": 1, "platform": "doubao"})
-    col("gap_reports").insert_one({**mine, "report_id": "g1", "question_id": "q1", "gap_type": "visibility", "severity": "high"})
+    col("gap_reports").insert_one({**mine, "report_id": "g1", "question_id": "q1", "gap_type": "visibility", "severity": "high",
+                                   "cause": {"stage": "usable", "reason": "buried", "evidence": []}})
     done = {"ok": True, "at": AT}
     col("content_drafts").insert_one({
         **mine, **DRAFT, "draft_id": "dr1", "status": "approved", "used_fact_ids": [],

@@ -230,6 +230,37 @@ def test_check_cause_uses_cited_pages_of_this_round(api, monkeypatch):
     assert (g["cause"]["reason"], g["own_url"]) == ("not_checked", OWN_URL)
 
 
+def _found(rid, reason, stage="usable"):
+    """直接写上查出来的原因。"""
+    col("gap_reports").update_one({"report_id": rid}, {"$set": {"cause": {"stage": stage, "reason": reason, "evidence": []}}})
+
+
+def test_a_person_can_say_whether_the_cause_is_right(api):
+    rid = _seed()
+
+    def judge(user="operator", **body):
+        return api("POST", f"/gaps/{rid}/cause/review", user=user, json=body)
+    assert judge(seen="not_checked", ok=True).status_code == 409  # 还没查出原因
+    _found(rid, "buried")
+    assert judge(seen="missing_info", ok=True).status_code == 409  # 页面上看的是旧结果
+    assert [judge(seen="buried", ok=False, reason=r).status_code for r in ("buried", "not_checked", "乱填")] == [422] * 3
+    assert [judge(user=u, seen="buried", ok=True).status_code for u in ("editor", "client", "other")] == [403] * 3
+
+    assert judge(seen="buried", ok=True).json()["review"]["ok"] is True
+    review = judge(seen="buried", ok=False, reason="missing_info").json()["review"]
+    assert (review["ok"], review["label"], review["by"]) == (False, "缺少回答这个问题的关键信息", "operator") and review["at"]
+    [listed] = [g for g in api("GET", f"/gaps?product_id={PID}&round=1").json() if g["report_id"] == rid]
+    assert listed["cause"]["review"]["ok"] is False and listed["cause"]["reason"] == "buried"
+    logs = list(col("audit_logs").find({"action": "gap_cause_reviewed", "target": rid}))
+    assert [x["detail"] for x in logs] == [{"cause": "buried", "ok": True, "reason": None},
+                                           {"cause": "buried", "ok": False, "reason": "missing_info"}]
+    assert judge(seen="buried", ok=False).json()["review"]["label"] is None  # 说不清是哪一种
+    # 重新查过，以前判的就不算了
+    api("POST", f"/gaps/{rid}/cause", json={"own_url": ""})
+    d = api("GET", f"/gaps/{rid}/detail").json()
+    assert "review" not in d["cause"] and "buried" in d["reasons"] and "not_checked" not in d["reasons"]
+
+
 def test_own_page_already_cited(api, monkeypatch):
     rid = _seed([OWN_URL + "/"])
     monkeypatch.setattr(mod, "fetch_page", lambda u: pytest.fail("不用抓"))

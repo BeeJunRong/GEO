@@ -89,6 +89,7 @@ export interface Evidence { text: string; quote?: string; own_quote?: string; ur
 export interface Cause {
   stage: 'read' | 'answer' | 'usable' | 'external' | 'unknown';
   reason: string; label: string; advice: string; patchable: boolean; evidence: Evidence[]; checked_at?: string;
+  review?: { ok: boolean; reason: string | null; label: string | null; by: string; at: string }; // 人工抽查
 }
 export interface GenResult { status: 'approved' | 'pending_fact' | 'advice'; draft_id?: string; reasons: string[]; message?: string }
 export type ReviewKind = 'editor' | 'fact';
@@ -242,6 +243,8 @@ export const api = {
   checkCause: (reportId: string, ownUrl: string) =>
     req<Cause>(`/gaps/${encodeURIComponent(reportId)}/cause`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ own_url: ownUrl }) }),
+  reviewCause: (reportId: string, seen: string, ok: boolean, reason?: string) =>
+    req<Cause>(`/gaps/${encodeURIComponent(reportId)}/cause/review`, jsonBody('POST', { seen, ok, reason })),
   patchContent: (gapId: string) =>
     req<GenResult>(withP(`/content/patch?gap_id=${encodeURIComponent(gapId)}`), { method: 'POST' }),
   draft: (draftId: string) => req<DraftDetail>(`/content/drafts/${encodeURIComponent(draftId)}`),

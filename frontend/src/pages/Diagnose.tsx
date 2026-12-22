@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, PLATFORMS, type Cause } from '../api';
+import { api, fmtTime, getUser, PLATFORMS, type Cause } from '../api';
 import { usePlatform } from '../usePlatform';
 
 interface Gap {
@@ -29,6 +29,7 @@ export default function Diagnose() {
   const [ownUrl, setOwnUrl] = useState('');
   const [checking, setChecking] = useState(false);
   const [detailErr, setDetailErr] = useState('');
+  const [right, setRight] = useState<string | null>(null); // 判为不对时选的正确原因；null 是还没点「不对」
 
   const last = useRef('');
   const shown = useRef('');
@@ -47,13 +48,13 @@ export default function Diagnose() {
   useEffect(() => { load(); const t = setInterval(load, 5000); return () => clearInterval(t); }, [platform, round]);
 
   const open = async (id: string) => {
-    setErr(''); setDetailErr('');
+    setErr(''); setDetailErr(''); setRight(null);
     try { const d = await api.gapDetail(id); setDetail(d); setOwnUrl(d.own_url || ''); }
     catch (e) { setErr(errText(e)); }
   };
   const check = async () => {
     const id = detail.report_id;
-    setDetailErr(''); setChecking(true);
+    setDetailErr(''); setChecking(true); setRight(null);
     try {
       const cause = await api.checkCause(id, ownUrl);
       setDetail((d: any) => (d?.report_id === id ? { ...d, cause } : d)); // 查的过程中可能已经换了一条
@@ -61,10 +62,23 @@ export default function Diagnose() {
     } catch (e) { setDetailErr(errText(e)); } finally { setChecking(false); }
   };
 
+  const judge = async (ok: boolean, reason?: string) => {
+    const id = detail.report_id;
+    setDetailErr('');
+    try {
+      const cause = await api.reviewCause(id, detail.cause.reason, ok, reason);
+      setDetail((d: any) => (d?.report_id === id ? { ...d, cause } : d));
+      setRight(null); load();
+    } catch (e) { setDetailErr(errText(e)); }
+  };
+
   const name = (r: Round) => r.diagnose_number == null ? '更早的诊断'
     : `第 ${r.diagnose_number} 次诊断${r.collect_round ? `，采集第 ${r.collect_round} 轮` : ''}`;
   const now = rounds.find((r) => round === undefined || r.diagnose_number === round);
   const cause: Cause | undefined = detail?.cause;
+  const review = cause?.review;
+  const judged = (gaps || []).flatMap((g) => g.cause.review || []);
+  const canJudge = ['admin', 'operator'].includes(getUser()?.role || '');
 
   return (
     <div>
@@ -82,7 +96,7 @@ export default function Diagnose() {
             <option key={r.diagnose_run_id || i} value={r.diagnose_number ?? ''}>{name(r)}（{r.gaps} 个缺口）</option>
           ))}
         </select>
-        {gaps && <span className="muted">共 {gaps.length} 个缺口{now && `，${name(now)}`}</span>}
+        {gaps && <span className="muted">共 {gaps.length} 个缺口{now && `，${name(now)}`}。原因已抽查 {judged.length} 条，对 {judged.filter((r) => r.ok).length} 条</span>}
       </div>
 
       {!gaps ? <div className="empty">{err ? '没有取到数据' : '正在读取…'}</div> : gaps.length === 0 ? <div className="empty">{rounds.length ? '这次诊断没有发现缺口' : '这个平台还没有诊断过'}</div> : (
@@ -93,7 +107,7 @@ export default function Diagnose() {
               <td>{questionText(g.question_id, g.question_text)}</td>
               <td style={{ whiteSpace: 'nowrap' }}>{GAP[g.gap_type] || g.gap_type}</td>
               <td><span className={`badge ${SEVERITY[g.severity]?.[1] || 'badge-gray'}`}>{SEVERITY[g.severity]?.[0] || g.severity}</span></td>
-              <td>{causeBadge(g.cause)}</td>
+              <td>{causeBadge(g.cause)}{g.cause.review && <div className="muted" style={{ fontSize: 12 }}>抽查：{g.cause.review.ok ? '对' : '不对'}</div>}</td>
               <td className="muted">{g.cause.evidence[0]?.text || g.evidence}{g.cause.evidence.length > 1 && `（共 ${g.cause.evidence.length} 条）`}</td>
               <td><button className="btn" onClick={() => open(g.report_id)}>查看</button></td>
             </tr>))}
@@ -120,6 +134,26 @@ export default function Diagnose() {
               {causeBadge(cause)}
               <div style={{ marginTop: 6 }}><b>怎么办：</b>{cause.advice}</div>
             </div>
+            {cause.stage !== 'unknown' && (canJudge || review) && (
+              <div className="note-box">
+                <b>抽查：</b>{!review ? '这条原因判得对不对，还没有人看过。'
+                  : `${review.by} ${fmtTime(review.at)} 判为${review.ok ? '对' : `不对，${review.label ? `应该是「${review.label}」` : '说不清应该是哪一种'}`}。`}
+                {canJudge && (
+                  <div style={{ marginTop: 6 }}>
+                    <button className="btn" onClick={() => judge(true)}>判得对</button>{' '}
+                    <button className="btn" onClick={() => setRight('')}>判得不对</button>
+                    {right !== null && <>{' '}
+                      <select aria-label="正确的原因" value={right} onChange={(e) => setRight(e.target.value)}>
+                        <option value="">说不清应该是哪一种</option>
+                        {Object.entries(detail.reasons as Record<string, string>).filter(([k]) => k !== cause.reason)
+                          .map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+                      </select>{' '}
+                      <button className="btn btn-primary" onClick={() => judge(false, right)}>保存</button>
+                    </>}
+                  </div>
+                )}
+              </div>
+            )}
             {cause.evidence.map((e, i) => (
               <div key={i} className="note-box">
                 {e.text}
