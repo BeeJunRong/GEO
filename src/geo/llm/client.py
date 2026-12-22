@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from ipaddress import ip_address, ip_network
 from typing import Any
 
@@ -16,6 +17,22 @@ from ..config import get_settings
 
 class LLMError(RuntimeError):
     pass
+
+
+_failed = threading.local()
+
+
+def service_failures() -> tuple[int, int]:
+    """这个线程里到现在为止，(连不上或服务报错, 超时) 各有几次。前后各取一次相减，就知道中间有没有。
+
+    打分时调用失败都记「没测到」，不往外抛；要靠它区分是服务的问题，还是模型答得不好。
+    """
+    return getattr(_failed, "down", 0), getattr(_failed, "slow", 0)
+
+
+def _count_failure(slow: bool) -> None:
+    down, late = service_failures()
+    _failed.down, _failed.slow = (down, late + 1) if slow else (down + 1, late)
 
 
 def llm_conf() -> tuple[str, str, str]:
@@ -114,8 +131,11 @@ def complete_json(system: str, user: str, model: str | None = None,
         with _client(timeout) as c:
             r = c.post("/chat/completions", json=payload)
     except httpx.HTTPError as e:  # 传输错误包装为 LLMError，避免裸 500
+        _count_failure(isinstance(e, httpx.TimeoutException) and not isinstance(e, httpx.ConnectTimeout))
         raise LLMError(f"LLM 传输错误: {str(e)[:150]}") from e
     if r.status_code != 200:
+        if r.status_code == 429 or r.status_code >= 500:
+            _count_failure(slow=False)
         raise LLMError(f"LLM HTTP {r.status_code}: {r.text[:200]}")
     content = r.json()["choices"][0]["message"]["content"]
     try:

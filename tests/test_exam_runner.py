@@ -1,13 +1,16 @@
 """考试流程和上线检查：封存份只出总分、不写客户的打分数据、变差了要拦下来。"""
 from __future__ import annotations
 
+import contextlib
 import json
 
+import httpx
 import pytest
 
 from geo.db import COLLECTIONS, col
 from geo.evalset.gate import check_release
 from geo.evalset.runner import run_exam
+from geo.llm import client as llm_client
 
 SECRET = "这句是封存题的回答原文"
 META = {"set": "practice", "llm": "off", "model": None, "code_version": "abc1234", "rule_version": "r9",
@@ -82,6 +85,28 @@ def test_unknown_fact_version_is_an_error():
         _run(items)
 
 
+def test_run_counts_items_hit_by_a_dead_model_service(monkeypatch):
+    """打分把调用失败都咽下去、记没测到。考试要数得出来有几题是服务的问题。"""
+    replies = [httpx.ConnectError("拒绝连接"), httpx.ReadTimeout("超时"), httpx.Response(503),
+               httpx.Response(200, json={"choices": [{"message": {"content": "不是 JSON"}}]})]
+
+    def handler(request):
+        out = replies.pop(0)
+        if isinstance(out, Exception):
+            raise out
+        return out
+
+    monkeypatch.setattr(llm_client, "_client", lambda timeout: httpx.Client(
+        transport=httpx.MockTransport(handler), base_url="http://127.0.0.1/v1"))
+
+    def system(item, facts):
+        with contextlib.suppress(llm_client.LLMError):
+            llm_client.complete_json("s", "u")
+        return GOLD
+
+    assert _run(_items(4), system)["no_service"] == 3  # 答得不好的那题不算
+
+
 # ---- 上线检查 ----
 
 def _hard(**changed):
@@ -103,6 +128,15 @@ def test_gate_sees_a_lost_claim_inside_an_already_wrong_item():
     r = check_release(now, before)
     assert not r.ok and len(r.reasons) == 1 and "hard-1" in r.reasons[0] and "第 3 条" in r.reasons[0]
     assert check_release(before, before).ok
+
+
+@pytest.mark.parametrize("set_name", ["hard", "sealed", "practice"])
+def test_gate_refuses_a_run_with_a_dead_model_service(set_name):
+    """2026-12-22 真出过：考到一半服务断了，第一次考没有可比的，照样判了通过。"""
+    run = {**_hard(), "set": set_name, "n_items": 60}
+    assert check_release({**run, "no_service": 3}, None).ok
+    r = check_release({**run, "no_service": 4}, None)
+    assert not r.ok and "4 题" in r.reasons[0] and "不算数" in r.reasons[0]
 
 
 def test_gate_treats_not_measured_as_a_loss():

@@ -10,7 +10,7 @@ from ..utils.product_match import match_key, product_name
 from ..utils.soft_delete import live
 from .r4 import _brand_variants, score_snapshot
 
-MAX_TRIES = 3  # 没测到的最多打几次：多半是模型一时超时，但有的回答怎么问都抽不出来
+MAX_TRIES = 3  # 没测到的最多打几次：多半是模型一时超时，但有的回答怎么问都抽不出来。模型服务连不上的不算次数
 
 
 def load_scoring_inputs(product_id: str) -> tuple[str, list[dict[str, Any]], dict[str, Any]]:
@@ -47,7 +47,7 @@ def score_and_store(snapshot: dict[str, Any], brand_word: str,
                                                  fact_entries=fact_entries, llm_enabled=llm_enabled,
                                                  brand_match=brand_match)
     col("scores").update_one({"snapshot_id": snapshot["_id"], "rule_version": doc["rule_version"]},
-                             {"$set": doc, "$inc": {"tries": 1}}, upsert=True)
+                             {"$set": doc, "$inc": {"tries": 0 if doc["llm_down"] else 1}}, upsert=True)
     if writeback:
         col("eval_snapshots").update_one({"_id": snapshot["_id"]}, {"$set": writeback})
     for p in acc_pending:

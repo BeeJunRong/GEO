@@ -6,6 +6,7 @@ from typing import Any
 
 from .metrics import POINTS
 
+NO_SERVICE_LIMIT = 0.05  # 超过这么多的题碰到模型服务连不上或超时，成绩就不算数
 SEALED_LIMIT = 2  # 封存份任何一个考点多错这么多题，就不许上线
 
 
@@ -34,6 +35,9 @@ def check_release(current: dict[str, Any], previous: dict[str, Any] | None,
 def _problems(current: dict[str, Any], previous: dict[str, Any] | None) -> list[str]:
     if not current["n_items"]:
         return ["一条题都没有，不能算通过"]
+    failed = current.get("no_service") or 0
+    if failed > current["n_items"] * NO_SERVICE_LIMIT:
+        return [f"有 {failed} 题碰到模型服务连不上或超时，这次的成绩不算数，等服务正常了重考"]
     if previous is None:
         return []
     if (current["set"], current["llm"]) != (previous["set"], previous["llm"]):

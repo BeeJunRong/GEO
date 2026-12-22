@@ -23,7 +23,7 @@ from .extract_steps import claim_mode, extract_claims
 from .lexicon import (ACC_CATEGORY_KEYWORDS, ACC_EXCLUSIVE, RUBRIC_VERSION,
                       RS_CATEGORY_SCORES, RS_NOT_MENTIONED, recommend_by_lexicon)
 from ..collector.platforms import CHANNELS
-from ..llm.client import LLMError
+from ..llm.client import LLMError, service_failures
 from ..utils.product_match import find_mentions, match_key
 from .r1 import TraceabilityError, _check_traceability
 
@@ -111,6 +111,7 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
 
     from ..config import get_settings
     llm_on = bool(llm_enabled and get_settings().llm_base_url)
+    down_before = service_failures()[0]
     mode = claim_mode()  # 在读过 .env 之后取
     answer: str = snapshot["raw_answer_full"]
     fact_entries = fact_entries or []
@@ -225,6 +226,7 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
         "rank_status": "ok" if "rank_pr" in dims else "unavailable",
         "recommend_status": "ok" if "recommend" in dims else "unavailable",
         "acc_status": "ok" if facts_ok else "unavailable",
+        "llm_down": service_failures()[0] > down_before,
         "acc_items": acc_items,
         "acc_risk": acc_risk,
         "total_score": total,

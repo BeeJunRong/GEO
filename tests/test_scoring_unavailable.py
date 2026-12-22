@@ -119,6 +119,20 @@ def test_unreadable_attitude_is_not_neutral(reply, out):
     assert "1 条没测到推荐态度，不计入平均" in page
 
 
+def test_service_outage_does_not_use_up_tries(reply):
+    """模型服务断了多少次都不算次数，恢复以后要能补上；上面那种超时才算。"""
+    col("eval_snapshots").insert_one(_snap())
+    snap = col("eval_snapshots").find_one({"_id": "s1"})
+    reply["extract"] = httpx.ConnectError("拒绝连接")
+    for _ in range(4):
+        score_and_store(snap, BRAND, [])
+    prev = col("scores").find_one({"snapshot_id": "s1"})
+    assert prev["llm_down"] is True and prev["tries"] == 0 and needs_scoring(snap, prev, prev["match_key"])
+    reply["extract"] = '{"brands": ["星澜"], "facts": []}'
+    doc = score_and_store(snap, BRAND, [])
+    assert doc["llm_down"] is False and doc["rank_status"] == "ok"
+
+
 def test_unmeasured_is_retried_three_times_at_most(reply):
     snap = _snap()
     col("eval_snapshots").insert_one(snap)
