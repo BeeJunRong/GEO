@@ -6,7 +6,8 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from geo.llm.client import LLMError
-from geo.scoring.claims import judge_claim, parse_triples
+from geo.scoring import extract, r4
+from geo.scoring.claims import _JUDGE_SYSTEM, judge_claim, parse_triples
 
 SUP, CON, UNK = "supported", "contradicted", "unverified"
 PRICE, LINE, YEAR, SHIP, SHOP, INGR, EFFECT, SALE = (
@@ -470,3 +471,55 @@ def test_parse_triples_default_subject():
 def test_fact_without_owner_or_subject_is_not_compared():
     """资料没写说的是谁（集团库里常见），不能当成目标品牌的。"""
     assert judge_claim("甲成立于 2015 年", "成立年份", [{"fact": "成立于 2013 年"}], BRAND).verdict == UNK
+
+
+# ---- 开关 GEO_CLAIM_LLM：这一步会把品牌资料发给模型 ----
+@pytest.fixture()
+def score(monkeypatch):
+    """用指定的开关和模型地址打一次分，返回 (分数, 文字类说法问了几次)。"""
+    def go(value, base, **kw):
+        if value is None:
+            monkeypatch.delenv("GEO_CLAIM_LLM", raising=False)
+        else:
+            monkeypatch.setenv("GEO_CLAIM_LLM", value)
+        asked = []
+
+        def ask(system, user):
+            asked.append(system)
+            return {"basis": "不能用来治疗皮肤病", "verdict": CON, "error_type": "overclaim", "category": "neutral"}
+        monkeypatch.setattr(r4, "llm_conf", lambda: (base, "m", ""))
+        monkeypatch.setattr(extract, "ask_json", ask)
+        monkeypatch.setattr(extract, "extract_from_answer", lambda *a, **k: {
+            "brands": ["甲"], "facts": [{"category": EFFECT, "claim": "甲面霜能治疗皮炎", "span": "甲面霜能治疗皮炎"}]})
+        r4._say_rules_only.cache_clear()
+        snap = {"_id": "s", "question_id": "q", "platform": "doubao", "collect_path": "c_web", "scoring_eligible": True,
+                "model_or_product_version": "x", "raw_answer_full": "甲面霜能治疗皮炎。", "collect_method": "t",
+                "collected_at": "2026-12-22T00:00:00Z"}
+        return r4.score_snapshot(snap, "甲", fact_entries=F(SKIN), **kw)[0], asked.count(_JUDGE_SYSTEM)
+    return go
+
+
+CLOUD = "https://llm.example.com/v1"
+
+
+@pytest.mark.parametrize("value,base,on", [
+    (None, "http://127.0.0.1:8011/v1", True), ("", "http://192.168.1.20:8000/v1", True), (None, "http://host.docker.internal:11434/v1", True),
+    (None, CLOUD, False), ("", "http://8.8.8.8/v1", False), (None, "http://127.0.0.1@llm.example.com/v1", False),
+    ("off", "http://127.0.0.1:8011/v1", False), ("on", CLOUD, True),   # 内网模型用域名访问时要自己写 on
+])
+def test_facts_go_to_the_model_only_when_it_is_local_or_switched_on(score, caplog, value, base, on):
+    doc, asked = score(value, base)
+    assert (doc["claim_llm"], doc["llm_mode"], asked) == ("on" if on else "off", "on", int(on))
+    assert doc["acc_items"][0]["verdict"] == (CON if on else UNK)
+    assert ("GEO_CLAIM_LLM" in caplog.text) is not on   # 关着的时候，考试和服务的日志里看得到
+
+
+def test_switch_without_a_model(score, caplog):
+    assert score("on", "")[0]["claim_llm"] == "off"
+    assert score("on", "http://127.0.0.1/v1", llm_enabled=False)[0]["claim_llm"] == "off"
+    assert caplog.text == ""
+
+
+def test_wrong_switch_value_stops_the_run(score):
+    with pytest.raises(RuntimeError, match="GEO_CLAIM_LLM"):
+        score("关", "http://127.0.0.1/v1")

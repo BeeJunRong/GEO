@@ -14,14 +14,16 @@ r4.6：英文写法不分大小写；推荐分档升为 rs2；规则说不准有
 from __future__ import annotations
 
 import hashlib
+import logging
 import math
 import re
 from dataclasses import asdict
 from datetime import datetime, timezone
+from functools import lru_cache
 from typing import Any
 
 from . import extract
-from .claims import judge_claim, to_day
+from .claims import claim_llm_on, judge_claim, to_day
 from .extract_steps import claim_mode, extract_claims
 from .lexicon import (ACC_CATEGORY_KEYWORDS, ACC_EXCLUSIVE, RUBRIC_VERSION,
                       RS_CATEGORY_SCORES, RS_NOT_MENTIONED, recommend_by_lexicon)
@@ -29,6 +31,8 @@ from ..collector.platforms import CHANNELS
 from ..llm.client import LLMError, llm_conf, service_failures
 from ..utils.product_match import find_mentions, match_key
 from .r1 import TraceabilityError, _check_traceability
+
+log = logging.getLogger(__name__)
 
 RULE_VERSION = "r4.6"
 
@@ -105,6 +109,12 @@ def _brand_variants(brand_word: str, brand_match: dict[str, Any] | None) -> list
     return seen
 
 
+@lru_cache
+def _say_rules_only() -> None:
+    """一个进程只说一次，考试时和服务日志里都看得到。"""
+    log.warning("文字类说法没有交给模型对照品牌资料，只用规则判。开关是 GEO_CLAIM_LLM，没填时只有本机和内网的模型才用")
+
+
 def score_snapshot(snapshot: dict[str, Any], brand_word: str,
                    fact_entries: list[dict[str, Any]] | None = None,
                    llm_enabled: bool = True,
@@ -117,7 +127,11 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
     if snapshot.get("collect_path") not in CHANNELS or not snapshot.get("scoring_eligible", False):
         raise ValueError("通道不明或 scoring_eligible=false 的快照禁止进入评分（A-04）")
 
-    llm_on = bool(llm_enabled and llm_conf()[0])
+    base = llm_conf()[0] if llm_enabled else ""
+    llm_on = bool(base)
+    claim_llm = claim_llm_on(base) and llm_on
+    if llm_on and not claim_llm:
+        _say_rules_only()
     down_before = service_failures()[0]
     mode = claim_mode()  # 在读过 .env 之后取
     answer: str = snapshot["raw_answer_full"]
@@ -201,7 +215,7 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
     asked_on = to_day(snapshot["collected_at"])
     for f in facts:
         verdict = judge_claim(f["claim"], f["category"], fact_entries, variants,
-                              llm=extract.ask_json if llm_on else None, day=asked_on)
+                              llm=extract.ask_json if claim_llm else None, day=asked_on)
         acc_items.append({**f, **asdict(verdict)})
         if verdict.verdict == "supported":
             n_sup += 1
@@ -229,6 +243,7 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
         "match_key": match_key(variants, exclude_words),
         "llm_mode": "on" if llm_on else "off",
         "claim_mode": mode,
+        "claim_llm": "on" if claim_llm else "off",
         "dimensions": dims,
         # 三个状态和 acc_risk 每次都写：重新打分是覆盖更新，只在有的时候写会留下旧标记
         "rank_status": "ok" if "rank_pr" in dims else "unavailable",

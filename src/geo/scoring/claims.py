@@ -6,13 +6,14 @@
 """
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
-from ..llm.client import LLMError
+from ..llm.client import LLMError, is_local
 from ..utils.product_match import find_mentions
 from . import sentences
 from .quantities import BASE_UNITS, Quantity, compare, normalize, quantities, years
@@ -825,6 +826,14 @@ _JUDGE_SYSTEM = (
     "confusion 把别的产品或品牌的特点安过来；overclaim 夸大功效；bad_comparison 比较不成立；fabricated 编造。\n"
     '只输出 JSON：{"basis": "", "verdict": "", "error_type": null}'
 )
+
+
+def claim_llm_on(base: str) -> bool:
+    """文字类说法要不要交给模型（环境变量 GEO_CLAIM_LLM）。这一步会发品牌资料，没填时只有本机和内网的模型才用。"""
+    value = os.environ.get("GEO_CLAIM_LLM") or ("on" if is_local(base) else "off")
+    if value not in ("on", "off"):
+        raise RuntimeError(f"环境变量 GEO_CLAIM_LLM 只能是 on 或 off，现在是「{value}」")
+    return value == "on"
 
 
 def _plain(text: str) -> str:

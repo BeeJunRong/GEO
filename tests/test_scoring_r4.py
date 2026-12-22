@@ -36,7 +36,7 @@ def _snap(answer: str) -> dict:
 
 @pytest.fixture(autouse=True)
 def _stub_model(monkeypatch):
-    monkeypatch.setattr("geo.scoring.r4.llm_conf", lambda: ("http://stub:1/v1", "m", "k"))
+    monkeypatch.setattr("geo.scoring.r4.llm_conf", lambda: ("http://127.0.0.1:1/v1", "m", "k"))
 
 
 def _mock_llm(monkeypatch, brands=None, facts=None, rubric=None, fail_extract=False, fail_rubric=False):
