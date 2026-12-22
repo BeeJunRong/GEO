@@ -46,6 +46,20 @@ def tally(hits: Iterable[tuple[Any, bool]]) -> dict[str, int]:
     }
 
 
+def mean_score(answers: Sequence[tuple[bool, float | None]]) -> float | None:
+    """[(提没提到品牌, 得分)] 的平均。没提到是 0 分；提到了但没测到的得分是 None。
+
+    没测到的都是提到品牌的回答。直接去掉会让没提到的占比变大、平均被拉低，所以先算测到的平均，再乘提及率。
+    """
+    if not answers:
+        return None
+    hits = [v for mentioned, v in answers if mentioned]
+    known = [v for v in hits if v is not None]
+    if hits and not known:
+        return None
+    return round(sum(known) / len(known) * len(hits) / len(answers), 4) if hits else 0.0
+
+
 def ppi_rate(model_all: Sequence[int], model_labeled: Sequence[int],
              human_labeled: Sequence[int], z: float = 1.96) -> dict[str, Any]:
     """用少量人工标注校正模型判出的比例：全部回答的模型比例 +（已标部分的人工比例 − 模型比例）。

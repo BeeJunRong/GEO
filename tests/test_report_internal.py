@@ -34,7 +34,7 @@ def _html(rows):
 # ---- 没测到的维度 ----
 def test_missing_dimension_is_not_counted_as_zero():
     st = generator._stats([_row(1, rank=1), _row(2, rank=2), _row(3, rank=None)])
-    assert st["pr"] == 0.75 and st["rank_missing"] == 1
+    assert st["pr"] == 0.75 and st["pr_missing"] == 1
     assert generator._stats([_row(1, rank=None)])["pr"] is None
 
 

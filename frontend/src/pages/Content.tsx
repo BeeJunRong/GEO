@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { api, getUser, type Cause, type Draft, type DraftDetail, type GenResult, type Pieces, type ReviewKind } from '../api';
+import { useEffect, useRef, useState } from 'react';
+import { api, getUser, PLATFORMS, type Cause, type Draft, type DraftDetail, type GenResult, type Pieces, type ReviewKind } from '../api';
 
 interface Gap { report_id: string; question_text?: string; cause: Cause }
 interface Pending { pending_id: string; missing_desc: string }
@@ -142,6 +142,7 @@ export default function Content() {
   const canPending = role !== 'editor'; // 待补事实归运营、审核员和标注员处理
 
   const [gaps, setGaps] = useState<Gap[]>([]);
+  const [platform, setPlatform] = useState('doubao');
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [pending, setPending] = useState<Pending[]>([]);
   const [err, setErr] = useState('');
@@ -150,13 +151,17 @@ export default function Content() {
   const [openId, setOpenId] = useState('');
   const [all, setAll] = useState(false);
 
+  const shown = useRef('');
+  shown.current = platform;
   const load = () => {
     const fail = (e: unknown) => setErr(errText(e));
-    if (canWrite) api.gaps().then((gs: Gap[]) => setGaps([...gs].sort((a, b) => +b.cause.patchable - +a.cause.patchable))).catch(fail);
+    if (canWrite) api.gaps('formal', platform).then((gs: Gap[]) => { // 换了平台，之前的结果就不要了
+      if (shown.current === platform) setGaps([...gs].sort((a, b) => +b.cause.patchable - +a.cause.patchable));
+    }).catch(fail);
     if (canView) api.drafts().then(setDrafts).catch(fail);
     if (canPending) api.pending().then(setPending).catch(fail);
   };
-  useEffect(load, []);
+  useEffect(load, [platform]);
 
   const write = async (gapId: string, fn: (id: string) => Promise<GenResult>) => {
     setErr(''); setMsg(''); setBusy(gapId);
@@ -180,7 +185,12 @@ export default function Content() {
 
       {canWrite && <>
         <h2>要处理的问题</h2>
-        {gaps.length === 0 ? <div className="empty">最新一轮没有缺口</div> : (
+        <div className="toolbar">
+          <select aria-label="AI 平台" value={platform} onChange={(e) => { setPlatform(e.target.value); setGaps([]); }}>
+            {PLATFORMS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+          </select>
+        </div>
+        {gaps.length === 0 ? <div className="empty">这个平台最近一次诊断没有缺口</div> : (
           <table><thead><tr><th>问题</th><th>没被引用的原因</th><th>怎么办</th><th /></tr></thead>
             <tbody>{gaps.slice(0, all ? undefined : 20).map((g) => (
               <tr key={g.report_id}>

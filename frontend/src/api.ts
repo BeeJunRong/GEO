@@ -63,10 +63,14 @@ export interface ReportRun {
   // 以下只有内部账号能拿到；旧报表没有 audience 和 review，按内部版处理
   question_set_version?: string; audience?: 'internal' | 'client'; review?: { status: ReviewStatus; note?: string };
 }
-export interface Rate { k: number; n: number; ci: [number, number] | null }
+export interface Rate { k: number; n: number; ci: [number, number] | null; unmeasured?: number }
+
+/** 能采集的平台，和后端 collector/platforms.py 一致。 */
+export const PLATFORMS = [['doubao', '豆包（网页）'], ['deepseek_api', 'DeepSeek（官方 API）'], ['qwen_api', '通义千问（官方 API）']];
+
 export interface Comparison {
   comparison_id?: string; platform_label: string; base_round: number; cur_round: number; created_at: string;
-  base: Rate; cur: Rate; control?: null | { base: Rate; cur: Rate }; conclusion?: { status: string; text: string };
+  common_questions?: number | null; base: Rate; cur: Rate; control?: null | { base: Rate; cur: Rate }; conclusion?: { status: string; text: string };
   delta_total?: number | null; review?: { status: ReviewStatus };
 }
 // 取整后变成 0% 或 100% 而实际不是的，留一位小数。算法和后端 utils/stats.py 的 percent 一样，两边要一起改
@@ -124,7 +128,7 @@ export interface GoldRun {
   gate?: { ok: boolean; overridden: boolean; reasons: string[] } | null;
   points: Record<string, null | {
     value: number | null; k: number | null; n: number | null; ci: [number, number] | null;
-    unavailable: number | null; change: number | null;
+    unavailable: number | null; change: number | null; not_measured: boolean;
   }>;
 }
 export const FACT_TYPE: Record<string, string> = { spec: '规格', price: '价格', feature: '特点', claim: '说法' };

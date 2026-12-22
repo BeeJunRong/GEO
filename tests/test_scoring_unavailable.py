@@ -190,7 +190,8 @@ def test_report_average_skips_unmeasured(reply):
     st = generator._stats(rows)
     assert st["pr"] == 0.6309 and st["mr"] == 1.0  # 只平均测到的那一条，不被没测到的拉成一半
     html = generator.render_html(rows, "zh", BRAND, False, {"natural": 2, "branded": 0})
-    assert html.count("<td>没测到</td>") == 1 and "2（0.6309）" in html
+    detail = html[html.index("问句级明细"):]
+    assert detail.count("<td>没测到</td>") == 2 and "2（0.6309）" in detail  # 位次，和少了位次的总分
 
 
 def test_report_all_unmeasured_shows_no_data(reply):

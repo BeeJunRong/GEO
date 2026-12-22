@@ -94,7 +94,7 @@ def _check_conflict(kind: str, doc: dict[str, Any]) -> None:
             live({"file_hash": doc["file_hash"], "product_id": pid})):
         raise RestoreConflict("同一份文件已经重新导入，不能重复恢复")
     if kind == "fact" and col("brand_facts").find_one(
-            live({"entity": doc.get("entity"), "fact": doc.get("fact"), "product_id": pid})):
+            live({"fact": doc.get("fact"), "product_id": pid})):
         raise RestoreConflict("同一条事实已经重新录入，不能重复恢复")
 
 

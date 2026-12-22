@@ -28,6 +28,17 @@ def load_scoring_inputs(product_id: str) -> tuple[str, list[dict[str, Any]], dic
     return brand_word, usable_facts(product_id, expired=True), brand_match
 
 
+def unmeasured(score: dict[str, Any]) -> bool:
+    """位次、推荐、事实点里有没测到的。这时总分只剩一部分，不能和完整的一起平均。"""
+    return any(score.get(f"{k}_status") == "unavailable" for k in ("rank", "recommend", "acc"))
+
+
+def reviewed(score: dict[str, Any]) -> bool:
+    """抽检的人工意见还算不算数：看过之后又重新打过分的，看的是旧结果，要再看一次。"""
+    at = (score.get("manual_review") or {}).get("reviewed_at")
+    return bool(at) and at >= score["computed_at"]
+
+
 def needs_scoring(snapshot: dict[str, Any], prev: dict[str, Any] | None, key: str,
                   marks: dict[str, str] | None = None) -> bool:
     """没打过分、回答比分数新、品牌配置（名称/别名/剔除词）改过，或上次有没测到的，都要重新判定。
@@ -38,8 +49,7 @@ def needs_scoring(snapshot: dict[str, Any], prev: dict[str, Any] | None, key: st
         return True
     if marks is not None and any(marks.get(fid) != mark for fid, mark in prev.get("cited_facts") or []):
         return True
-    missing = any(prev.get(f"{k}_status") == "unavailable" for k in ("rank", "recommend", "acc"))
-    if missing and prev.get("tries", 1) < MAX_TRIES:
+    if unmeasured(prev) and prev.get("tries", 1) < MAX_TRIES:
         return True
     at, collected = prev.get("computed_at"), snapshot.get("collected_at")
     return bool(at and collected and at < collected)

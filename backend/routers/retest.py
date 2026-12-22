@@ -21,13 +21,11 @@ router = APIRouter(tags=["retest"])
 
 @router.post("/retest")
 def post_retest(version: str = "formal", platform: str = "doubao",
-                baseline: str = "previous", do_collect: bool = False,
-                product_id: str = Query(...),
+                baseline: str = "previous", product_id: str = Query(...),
                 user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
     check_product(product_id, user)
     try:
-        return run_retest(version, platform, baseline=baseline, do_collect=do_collect,
-                          product_id=product_id)
+        return run_retest(version, platform, baseline=baseline, product_id=product_id)
     except ProductNotFound:
         raise
     except ValueError as exc:  # 没有数据、平台代号不对：告诉操作的人原因
@@ -61,7 +59,7 @@ def _for_client(c: dict[str, Any]) -> dict[str, Any]:
     ctl = c["control"]
     return {**{k: c[k] for k in ("comparison_id", "platform", "base_round", "cur_round", "conclusion")},
             "platform_label": platform_label(c["platform"]), "created_at": c["created_at"],
-            "base": rate(c["base"]), "cur": rate(c["cur"]),
+            "base": rate(c["base"]), "cur": rate(c["cur"]), "common_questions": c.get("common_questions"),
             "control": ctl and {"base": rate(ctl["base"]), "cur": rate(ctl["cur"])}}
 
 

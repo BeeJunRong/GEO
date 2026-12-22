@@ -34,10 +34,10 @@ def _check(fact: str, fact_type: str, source_url: str) -> None:
         raise ValueError("事实内容不能为空")
 
 
-def _conflicts(entity: str, fact: str, fact_type: str, product_id: str, skip_id: str | None = None) -> bool:
-    """同实体、同类型、现在还能用的事实里，有没有数字完全对不上的。"""
+def _conflicts(fact: str, fact_type: str, product_id: str, skip_id: str | None = None) -> bool:
+    """同一个产品、同类型、现在还能用的事实里，有没有数字完全对不上的。不看 entity：品牌改过名，旧事实里还是旧名。"""
     fn = _numbers(fact)
-    for other in col("brand_facts").find(live({"entity": entity, "fact_type": fact_type, "product_id": product_id})):
+    for other in col("brand_facts").find(live({"fact_type": fact_type, "product_id": product_id})):
         if other["fact"] == fact or other.get("fact_id") == skip_id or not (usable(other) and in_force(other)):
             continue
         on = _numbers(other["fact"])
@@ -49,10 +49,10 @@ def _conflicts(entity: str, fact: str, fact_type: str, product_id: str, skip_id:
 def add_fact(entity: str, fact: str, fact_type: str, source_url: str,
              input_mode: str = "manual", collected_at: Any = None,
              *, product_id: str) -> dict[str, Any]:
-    """录入事实卡。幂等：同 entity+fact 不重复。冲突：同 entity+fact_type 数字集不相交则标记。"""
+    """录入事实卡。同一个产品里内容相同的不重复录；同类型、数字对不上的标冲突。"""
     _check(fact, fact_type, source_url)
     coll = col("brand_facts")
-    existing = coll.find_one(live({"entity": entity, "fact": fact, "product_id": product_id}))  # 删掉的可以重新录
+    existing = coll.find_one(live({"fact": fact, "product_id": product_id}))  # 删掉的可以重新录
     if existing:
         return existing  # 幂等
     doc = {
@@ -62,7 +62,7 @@ def add_fact(entity: str, fact: str, fact_type: str, source_url: str,
         "fact_type": fact_type,
         "source_url": source_url,
         "collected_at": collected_at or datetime.now(timezone.utc),
-        "conflict_flag": _conflicts(entity, fact, fact_type, product_id),
+        "conflict_flag": _conflicts(fact, fact_type, product_id),
         "input_mode": input_mode, "product_id": product_id,
         "created_at": datetime.now(timezone.utc),
     }
@@ -101,8 +101,8 @@ def update_fact(fact_id: str, changes: dict[str, Any], actor: dict[str, Any]) ->
     _check(new["fact"], new["fact_type"], new["source_url"])
     if new.get("product_list_complete") and not new.get("products"):
         raise ValueError("标成完整的产品清单前，要先填清单里有哪些产品")
-    scope = {"entity": old.get("entity"), "product_id": old.get("product_id")}
-    if coll.find_one(live({**scope, "fact": new["fact"], "fact_id": {"$ne": fact_id}})):
+    pid = old.get("product_id")
+    if coll.find_one(live({"product_id": pid, "fact": new["fact"], "fact_id": {"$ne": fact_id}})):
         raise DuplicateFact("已经有一条内容相同的事实")
     fields = sorted(changes)
     if not old.get("triples_edited"):
@@ -114,7 +114,7 @@ def update_fact(fact_id: str, changes: dict[str, Any], actor: dict[str, Any]) ->
     _remember(old, actor)
     coll.update_one({"fact_id": fact_id}, {"$set": {
         **changes, "confirmed": True, "reviewed": _reviewed(actor, "edited"),
-        "conflict_flag": _conflicts(fact=new["fact"], fact_type=new["fact_type"], skip_id=fact_id, **scope)}})
+        "conflict_flag": _conflicts(new["fact"], new["fact_type"], pid, skip_id=fact_id)}})
     audit("fact_edited", actor=actor, target=fact_id, detail={"fields": fields})
     return coll.find_one({"fact_id": fact_id})
 

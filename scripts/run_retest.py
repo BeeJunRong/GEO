@@ -1,6 +1,6 @@
 """定时复测脚本（M4）。用法：
-  无采集对比：python scripts/run_retest.py --version v1 --platform doubao
-  带采集(需登录)：python scripts/run_retest.py --version v1 --collect --round 2
+  只对比：python scripts/run_retest.py --product 产品编号 --platform doubao
+  先采一轮再对比（豆包要登录）：python scripts/run_retest.py --product 产品编号 --platform doubao --collect
 """
 from __future__ import annotations
 
@@ -16,15 +16,18 @@ from geo.scheduler.retest import run_retest  # noqa: E402
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--version", default="v1")
+    ap.add_argument("--version", default="formal")
     ap.add_argument("--platform", default="doubao")
     ap.add_argument("--product", required=True, help="产品编号 product_id")
     ap.add_argument("--baseline", default="previous", choices=["previous", "first"])
-    ap.add_argument("--collect", action="store_true", help="触发新 round 采集（需登录）")
+    ap.add_argument("--collect", action="store_true", help="先采新的一轮再对比，会先打印预估、等你确认")
     ap.add_argument("--round", type=int, default=None)
     args = ap.parse_args()
-    result = run_retest(args.version, args.platform, baseline=args.baseline,
-                        do_collect=args.collect, collect_round=args.round, product_id=args.product)
+    try:
+        result = run_retest(args.version, args.platform, baseline=args.baseline,
+                            do_collect=args.collect, collect_round=args.round, product_id=args.product)
+    except ValueError as exc:
+        sys.exit(str(exc))
     print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
 
 

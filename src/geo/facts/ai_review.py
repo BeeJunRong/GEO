@@ -38,7 +38,7 @@ def save_extracted(product_id: str, rows: list[dict[str, Any]], models: list[str
     for row in rows:
         chunk = col("doc_chunks").find_one(live({"product_id": product_id, "chunk_id": row["chunk_id"]}))
         for f in row["facts"] if chunk else []:
-            old = col("brand_facts").find_one(live({"entity": entity, "fact": f["fact"], "product_id": product_id}))
+            old = col("brand_facts").find_one(live({"fact": f["fact"], "product_id": product_id}))
             if old:  # 别的段落里已经摘过同一句
                 continue
             doc = add_fact(entity, f["fact"], f["fact_type"], f"doc://{docs.get(chunk['doc_id'], '')}#{chunk['locator']}",

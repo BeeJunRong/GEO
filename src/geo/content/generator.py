@@ -57,7 +57,7 @@ def generate_for_gap(gap_id: str, entity: str | None = None,
 
     # 缺问题、缺品牌、缺事实都不生成（铁律）。只用原问题检索，不混入快照编号和缺口类型。
     ready = bool(question and entity)
-    facts = retrieve(question, top_k=5, entity=entity, product_id=product_id) if ready else []
+    facts = retrieve(question, top_k=5, product_id=product_id) if ready else []
     if not facts:
         reason, why = (("no question", "找不到这个缺口对应的问题，没法围绕问题写") if not question
                        else ("no brand", f"产品 {product_id} 不存在或没有名称") if not entity

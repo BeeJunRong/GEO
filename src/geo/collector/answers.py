@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from ..db import col
-from ..scoring.r1 import dim_sentiment  # 采集期临时提示（r4 打分回写覆盖）
+from ..scoring.r1 import dim_sentiment  # 只数褒贬词、不看说的是谁，仅留作参考；诊断和报表用打分写回的 recommend
 from ..scoring.r4 import MAX_SPANS
 from ..utils.product_match import brand_config, find_mentions
 from ..utils.snapshots import next_repeat_idx

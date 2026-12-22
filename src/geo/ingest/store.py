@@ -65,7 +65,7 @@ def import_document(path: str | Path, entity: str | None = None,
     for locator, fact in ((where, s.strip()) for where, text in chunks for s in _SENTENCE.split(text)):
         if not _NUM.search(fact) or len(fact) < 6:
             continue  # 无数字的不作候选事实
-        if facts.find_one(live({"entity": entity, "fact": fact, "product_id": product_id})):
+        if facts.find_one(live({"fact": fact, "product_id": product_id})):
             continue
         facts.insert_one({
             "fact_id": f"f-{uuid.uuid4().hex[:8]}", "entity": entity, "fact": fact,

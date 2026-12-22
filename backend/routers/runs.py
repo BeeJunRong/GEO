@@ -86,9 +86,11 @@ def _current_payload(product_id: str) -> dict[str, Any]:
         total_q = job["total"]  # 确认时定下的次数，之后题库增减不影响
     snap_q = {"product_id": product_id, "platform": platform, "collect_round": rnd,
               "question_set_version": version, "collected_at": {"$gte": started}}
-    collected = col("eval_snapshots").count_documents(snap_q)
+    collected = [s["_id"] for s in col("eval_snapshots").find(snap_q, {"_id": 1})]
     mine = {"product_id": product_id, "platform": platform}  # 同一品牌可以同时采两个平台，各数各的
-    scored = col("scores").count_documents({**mine, "rule_version": RULE_VERSION, "computed_at": {"$gte": started}})
+    # 打分会顺带重打以前的轮次，只数这一轮的
+    scored = col("scores").count_documents({"snapshot_id": {"$in": collected}, "rule_version": RULE_VERSION,
+                                            "computed_at": {"$gte": started}})
 
     drun = next(iter(col("diagnose_runs")
                      .find({**mine, "started_at": {"$gte": started}})
@@ -108,7 +110,7 @@ def _current_payload(product_id: str) -> dict[str, Any]:
         "collect_failures": len(r.get("collect_failures") or []),
     }
     return {"current": cur, **jobs,
-            "collect": {"done": collected, "total": total_q},
+            "collect": {"done": len(collected), "total": total_q},
             "score": {"done": scored, "total": total_q},
             "diagnose": ({"diagnose_run_id": drun["diagnose_run_id"], "status": drun["status"],
                           "gaps": drun.get("gaps"), "facts": drun.get("facts")}
