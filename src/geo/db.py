@@ -51,6 +51,8 @@ COLLECTIONS = {
     "doc_chunks": "doc_chunks",
     "companies": "companies",
     "products": "products",
+    "eval_runs": "eval_runs",
+    "diagnose_runs": "diagnose_runs",
 }
 
 

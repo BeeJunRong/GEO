@@ -5,8 +5,9 @@ from typing import Any
 
 from fastapi import APIRouter
 
+from geo.db import col
+
 from .. import services
-from ..deps import db
 
 router = APIRouter(prefix="/runs", tags=["runs"])
 
@@ -18,6 +19,11 @@ def post_run(version: str = "v1", platform: str = "doubao", brand: str = "华为
 
 
 @router.get("")
-def get_runs() -> list[dict[str, Any]]:
-    # 运行历史以 report_runs 近似（首期）
-    return services.list_reports()
+def get_runs(product_id: str = "p-huawei-phone") -> list[dict[str, Any]]:
+    rs = list(col("eval_runs").find({"product_id": product_id}).sort("started_at", -1).limit(50))
+    for r in rs:
+        r["_id"] = str(r["_id"])
+        for k in ("started_at", "ended_at"):
+            if r.get(k):
+                r[k] = str(r[k])
+    return rs

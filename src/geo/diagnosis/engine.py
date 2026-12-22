@@ -39,12 +39,13 @@ def _gap(qid: str, gap_type: str, severity: str, evidence: str,
 
 
 def diagnose(version: str = "v1", platform: str = "doubao",
-             entity: str = DEFAULT_ENTITY) -> dict[str, Any]:
+             entity: str = DEFAULT_ENTITY, product_id: str = "p-huawei-phone") -> dict[str, Any]:
     snaps = list(col("eval_snapshots").find({
         "question_set_version": version, "platform": platform,
         "collect_path": "c_web", "scoring_eligible": True, "is_sample": {"$ne": True},
+        "product_id": product_id,
     }))
-    facts = list(col("brand_facts").find({"entity": entity}))
+    facts = list(col("brand_facts").find({"entity": entity, "product_id": product_id}))
     fn = _fact_numbers(facts)
 
     gaps: list[dict[str, Any]] = []
@@ -72,18 +73,23 @@ def diagnose(version: str = "v1", platform: str = "doubao",
     if not facts:
         gaps.append(_gap("-", "coverage", "high", f"知识库无实体「{entity}」的事实", None))
 
-    # 幂等写：同 version+platform 覆盖
-    col("gap_reports").delete_many({"question_set_version": version, "platform": platform})
+    # 幂等写：同 product+version+platform 覆盖
+    col("gap_reports").delete_many({"question_set_version": version, "platform": platform,
+                                    "product_id": product_id})
     now = datetime.now(timezone.utc)
     for g in gaps:
         g["report_id"] = f"gap-{uuid.uuid4().hex[:8]}"
         g["question_set_version"] = version
         g["platform"] = platform
+        g["product_id"] = product_id
         g["created_at"] = now
         col("gap_reports").insert_one(g)
 
     by_type: dict[str, int] = {}
     for g in gaps:
         by_type[g["gap_type"]] = by_type.get(g["gap_type"], 0) + 1
-    return {"version": version, "platform": platform, "entity": entity,
-            "snapshots": len(snaps), "facts": len(facts), "gaps": len(gaps), "by_type": by_type}
+    gaps_detail = [{k: g[k] for k in ("report_id", "question_id", "gap_type", "severity",
+                                      "evidence", "snapshot_id", "missing_fact_ids")} for g in gaps]
+    return {"version": version, "platform": platform, "entity": entity, "product_id": product_id,
+            "snapshots": len(snaps), "facts": len(facts), "gaps": len(gaps),
+            "by_type": by_type, "gaps_detail": gaps_detail}

@@ -7,13 +7,23 @@ from fastapi import APIRouter
 
 from geo.db import col
 from geo.diagnosis.engine import diagnose
+from geo.runs.trace import finish_diagnose_run, format_exc, start_diagnose_run
 
 router = APIRouter(tags=["diagnose"])
 
 
 @router.post("/diagnose")
-def post_diagnose(version: str = "v1", platform: str = "doubao", entity: str = "华为手机") -> dict[str, Any]:
-    return diagnose(version, platform, entity)
+def post_diagnose(version: str = "v1", platform: str = "doubao", entity: str = "华为手机",
+                  product_id: str = "p-huawei-phone") -> dict[str, Any]:
+    run = start_diagnose_run(product_id, version, platform, entity)
+    try:
+        result = diagnose(version, platform, entity, product_id=product_id)
+    except Exception as exc:  # noqa: BLE001
+        finish_diagnose_run(run["diagnose_run_id"], {}, error=format_exc(exc))
+        raise
+    finish_diagnose_run(run["diagnose_run_id"], result)
+    return {"diagnose_run_id": run["diagnose_run_id"], "diagnose_number": run["diagnose_number"],
+            **result}
 
 
 @router.get("/gaps")

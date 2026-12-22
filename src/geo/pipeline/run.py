@@ -1,6 +1,6 @@
 """固定工作流编排（DAG，非 Agent）。
 
-顺序：seed_questions -> collect -> score -> report。
+顺序：seed_questions -> collect -> score -> diagnose -> report（每次运行写 eval_runs 追踪文档）。
 每步幂等、可重跑；禁止模型决定下一步（铁律：非 Agent）。
 """
 from __future__ import annotations
@@ -8,8 +8,11 @@ from __future__ import annotations
 from typing import Any
 
 from ..collector.doubao import collect_batch
+from ..diagnosis.engine import diagnose
 from ..questions.seed import seed_question_set
 from ..report.generator import generate_report
+from ..runs.trace import (finish_diagnose_run, finish_eval_run, format_exc,
+                          start_diagnose_run, start_eval_run)
 from ..db import col
 from ..scoring.engine import RULE_VERSION, TraceabilityError
 from ..scoring.persist import load_scoring_inputs, score_and_store
@@ -41,27 +44,53 @@ def _score_step(version: str | None, platform: str,
 
 
 def run_pipeline(version: str = "v1", platform: str = "doubao",
-                 do_collect: bool = True, do_score: bool = True, do_report: bool = True,
-                 headless: bool = False, make_pdf: bool = False,
+                 do_collect: bool = True, do_score: bool = True, do_diagnose: bool = True,
+                 do_report: bool = True, headless: bool = False, make_pdf: bool = False,
                  include_sample: bool = False, brand: str = "华为手机",
-                 product_id: str = "p-huawei-phone") -> dict[str, Any]:
-    summary: dict[str, Any] = {"version": version, "platform": platform, "product_id": product_id}
+                 product_id: str = "p-huawei-phone", collect_round: int = 1,
+                 scope: str = "standard") -> dict[str, Any]:
+    """固定 DAG 一次运行；eval_runs 记录 chain/状态/采集失败（每运行一文档）。"""
+    run = start_eval_run(product_id, version, platform, scope=scope, collect_round=collect_round)
+    eval_run_id = run["eval_run_id"]
+    summary: dict[str, Any] = {"eval_run_id": eval_run_id, "version": version,
+                               "platform": platform, "product_id": product_id}
+    collect_failures: list[dict[str, Any]] = []
+    try:
+        # 1. 问句集入库（幂等）
+        summary["seed"] = seed_question_set()
 
-    # 1. 问句集入库（幂等）
-    summary["seed"] = seed_question_set()
+        # 2. 采集（⚠️ 未验证：需登录 + 选择器实测）
+        if do_collect:
+            results = collect_batch(version, collect_round=collect_round, headless=headless,
+                                    scope=scope, product_id=product_id)
+            collect_failures = [{"question_id": r["question_id"], "error": r.get("error", "")}
+                                for r in results if not r["ok"]]
+            summary["collect"] = {"ok": sum(1 for r in results if r["ok"]), "total": len(results)}
 
-    # 2. 采集（⚠️ 未验证：需登录 + 选择器实测）
-    if do_collect:
-        results = collect_batch(version, headless=headless, product_id=product_id)
-        summary["collect"] = {"ok": sum(1 for r in results if r["ok"]), "total": len(results)}
+        # 3. 规则打分（r4）
+        if do_score:
+            summary["score"] = _score_step(version, platform, product_id)
 
-    # 3. 规则打分
-    if do_score:
-        summary["score"] = _score_step(version, platform, product_id)
+        # 4. 缺口诊断（纯规则，每运行一文档 diagnose_runs）
+        if do_diagnose:
+            drun = start_diagnose_run(product_id, version, platform, brand)
+            try:
+                dres = diagnose(version, platform, entity=brand, product_id=product_id)
+            except Exception as exc:  # noqa: BLE001
+                finish_diagnose_run(drun["diagnose_run_id"], {}, error=format_exc(exc))
+                raise
+            finish_diagnose_run(drun["diagnose_run_id"], dres)
+            summary["diagnose"] = dres
 
-    # 4. 报表
-    if do_report:
-        summary["report"] = generate_report(version, platform, brand_name=brand,
-                                            include_sample=include_sample, make_pdf=make_pdf,
-                                            product_id=product_id)
+        # 5. 报表
+        if do_report:
+            summary["report"] = generate_report(version, platform, brand_name=brand,
+                                                include_sample=include_sample, make_pdf=make_pdf,
+                                                product_id=product_id)
+        finish_eval_run(eval_run_id, "finished", collect_failures=collect_failures)
+        summary["status"] = "finished"
+    except Exception as exc:  # noqa: BLE001
+        finish_eval_run(eval_run_id, "failed", collect_failures=collect_failures,
+                        error=format_exc(exc))
+        raise
     return summary
