@@ -137,6 +137,13 @@ def test_qwen_without_search_info_is_unavailable(server):
     assert (a.cited_urls, a.cited_urls_status) == ([], "unavailable")
 
 
+def test_qwen_empty_search_results_is_unavailable(server):
+    """官方文档：搜索被限流时，search_info 可能照样返回，只是 search_results 是空的。"""
+    server.reply = _json(200, _changed("qwen_api", lambda c, d: d["output"]["search_info"].update(search_results=[])))
+    a = api_engines.ask("qwen_api", "问")
+    assert (a.cited_urls, a.cited_urls_status) == ([], "unavailable")
+
+
 def test_deepseek_failed_search_is_unavailable(server):
     def change(c, d):
         c["message"].pop("annotations")
@@ -163,6 +170,12 @@ def test_http_errors(server, platform, status, pause):
     server.reply = _json(status, {"error": {"message": "Your api key: test-key is invalid", "code": "some_code"}})
     err = _fails(platform)
     assert (err.pause, str(err)) == (pause, f"http_{status}:some_code")  # 不带原话：里面可能有密钥
+
+
+@BOTH
+def test_key_in_error_code_is_dropped(server, platform):
+    server.reply = _json(500, {"error": {"code": "abcd1234efgh"}, "code": "abcd1234efgh"})
+    assert str(_fails(platform)) == "http_500"
 
 
 def test_qwen_arrears_pauses(server):
@@ -240,7 +253,8 @@ def test_empty_answer(server, platform, text):
 @pytest.mark.parametrize("reason", ["length", "content_filter", "aborted"])
 def test_unfinished_answer_is_not_kept(server, platform, reason):
     server.reply = _json(200, _changed(platform, lambda c, d: c.update(finish_reason=reason)))
-    assert str(_fails(platform)) == f"unfinished_{reason}"
+    err = _fails(platform)
+    assert str(err) == f"unfinished_{reason}" and err.usage["output_tokens"] == 300  # 不能用，但也收费
 
 
 def test_deepseek_error_with_http_200(server):

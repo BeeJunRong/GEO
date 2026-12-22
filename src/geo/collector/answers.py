@@ -17,11 +17,13 @@ class CollectError(RuntimeError):
     """本题没采到可用回答：记为采集失败，不落快照。
 
     pause 有值表示再问也没用（没登录、密钥不对、被限流），整个任务要停下来等人处理。
+    usage 是这次的用量：截断、被拦下的回答不能用，但对方照样收费。
     """
 
-    def __init__(self, code: str, pause: str | None = None):
+    def __init__(self, code: str, pause: str | None = None, usage: dict[str, Any] | None = None):
         super().__init__(code)
         self.pause = pause
+        self.usage = usage or {}
 
 
 @dataclass

@@ -24,18 +24,18 @@ def _deepseek_body(model: str, question: str) -> dict[str, Any]:
             "tools": [{"type": "deepseek_web_search"}]}  # 搜不搜由模型自己定，官方不支持强制
 
 
-def _deepseek_parse(model: str, data: dict[str, Any]) -> Answer:
+def _deepseek_parse(model: str, data: dict[str, Any]) -> tuple[Answer, str | None]:
+    """返回（回答，结束原因）。"""
     choice = data["choices"][0]
     msg, usage = choice["message"], data.get("usage") or {}
-    _check_finished(choice)
     calls = [c for step in msg.get("server_tool_calls") or [] for c in step.get("calls") or []]
     all_failed = bool(calls) and all(c.get("status") == "failed" for c in calls)
     return Answer(
-        text=msg["content"] or "", model=data.get("model") or model,
+        text=msg.get("content") or "", model=data.get("model") or model,
         cited_urls=[a["url_citation"]["url"] for a in msg.get("annotations") or [] if a.get("type") == "url_citation"],
         cited_urls_status="unavailable" if all_failed else "ok",
         usage={"input_tokens": usage.get("prompt_tokens"), "output_tokens": usage.get("completion_tokens"),
-               "search_count": (usage.get("server_tool_use") or {}).get("tool_search", 0)})
+               "search_count": (usage.get("server_tool_use") or {}).get("tool_search", 0)}), choice.get("finish_reason")
 
 
 def _qwen_body(model: str, question: str) -> dict[str, Any]:
@@ -44,21 +44,20 @@ def _qwen_body(model: str, question: str) -> dict[str, Any]:
                            "search_options": {"forced_search": True, "enable_source": True}}}
 
 
-def _qwen_parse(model: str, data: dict[str, Any]) -> Answer:
+def _qwen_parse(model: str, data: dict[str, Any]) -> tuple[Answer, str | None]:
     out = data["output"]
     choice = out["choices"][0]
-    content, usage = choice["message"]["content"], data.get("usage") or {}
-    _check_finished(choice)
+    content, usage = choice["message"].get("content"), data.get("usage") or {}
     if isinstance(content, list):
         content = "".join(part.get("text") or "" for part in content)
-    # 搜索超过每秒次数时，接口不报错，只是不搜；这时没有 search_info
-    info = out.get("search_info")
+    # 这里强制搜索，没有结果就是没搜成：被限流时接口不报错，search_info 没有或者是空的
+    found = (out.get("search_info") or {}).get("search_results") or []
     return Answer(
         text=content or "", model=model,
-        cited_urls=[r["url"] for r in (info or {}).get("search_results") or []],
-        cited_urls_status="unavailable" if info is None else "ok",
+        cited_urls=[r["url"] for r in found],
+        cited_urls_status="ok" if found else "unavailable",
         usage={"input_tokens": usage.get("input_tokens"), "output_tokens": usage.get("output_tokens"),
-               "search_count": ((usage.get("plugins") or {}).get("search") or {}).get("count", 0)})
+               "search_count": ((usage.get("plugins") or {}).get("search") or {}).get("count", 0)}), choice.get("finish_reason")
 
 
 class Engine(NamedTuple):
@@ -66,7 +65,7 @@ class Engine(NamedTuple):
     key_env: str
     model: str
     body: Callable[[str, str], dict[str, Any]]
-    parse: Callable[[str, dict[str, Any]], Answer]
+    parse: Callable[[str, dict[str, Any]], tuple[Answer, str | None]]
 
 
 ENGINES = {
@@ -83,13 +82,6 @@ def api_key(platform: str) -> str:
     if not key:
         raise CollectError("no_api_key", pause="auth")
     return key
-
-
-def _check_finished(choice: dict[str, Any]) -> None:
-    """只收说完的回答。截断、被审核拦下的，都算没采到。"""
-    reason = choice.get("finish_reason")
-    if reason != "stop":
-        raise CollectError(f"unfinished_{reason}")
 
 
 @lru_cache
@@ -116,11 +108,11 @@ def _post(url: str, key: str, body: dict[str, Any]) -> tuple[int, bytes]:
 
 
 def _raise_api_error(status: int, data: Any) -> None:
-    """只留状态码和错误代码。对方的原话里可能带着密钥，不往下传。"""
+    """只留状态码和错误代码。对方的原话里可能带着密钥，不往下传；错误代码里有数字的也不要。"""
     data = data if isinstance(data, dict) else {}
     err = data.get("error")
     code = str((err.get("code") if isinstance(err, dict) else data.get("code")) or "")
-    code = code if re.fullmatch(r"[\w.\-]{1,60}", code) else ""
+    code = code if re.fullmatch(r"[A-Za-z_.\-]{1,60}", code) else ""
     pause = None
     if status == 429:
         pause = "rate_limited"
@@ -144,11 +136,13 @@ def ask(platform: str, question: str) -> Answer:
     if status != 200 or (isinstance(data, dict) and data.get("error")):  # DeepSeek 生成失败时也返回 200
         _raise_api_error(status, data)
     try:
-        ans = e.parse(e.model, data)
+        ans, reason = e.parse(e.model, data)
     except (KeyError, IndexError, TypeError, AttributeError):
         raise CollectError("bad_response") from None
+    if reason != "stop":  # 只收说完的回答。截断、被审核拦下的，都算没采到
+        raise CollectError(f"unfinished_{reason}", usage=ans.usage)
     if not ans.text.strip():
-        raise CollectError("empty_answer")
+        raise CollectError("empty_answer", usage=ans.usage)
     ans.cited_urls = list(dict.fromkeys(ans.cited_urls))
     ans.latency_s = round(time.monotonic() - t0, 2)
     ans.raw = data
