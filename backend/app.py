@@ -9,7 +9,7 @@ from geo.auth.sessions import ensure_admin
 from geo.config import get_settings
 from geo.utils.product_match import ProductNotFound
 
-from .routers import (auth, collect, content, deploy, diagnose, facts, health,
+from .routers import (auth, collect, content, deploy, diagnose, facts, goldset, health,
                       inspection, products, publish, questions, reports, retest,
                       runs, settings, trash)
 
@@ -53,6 +53,7 @@ app.include_router(settings.router, prefix="/api")
 app.include_router(products.router, prefix="/api")
 app.include_router(inspection.router, prefix="/api")
 app.include_router(trash.router, prefix="/api")
+app.include_router(goldset.router, prefix="/api")
 
 
 @app.get("/")

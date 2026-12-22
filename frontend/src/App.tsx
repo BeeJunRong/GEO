@@ -13,23 +13,26 @@ import Publish from './pages/Publish';
 import Retest from './pages/Retest';
 import Deploy from './pages/Deploy';
 import Inspection from './pages/Inspection';
+import GoldSet from './pages/GoldSet';
+import GoldRuns from './pages/GoldRuns';
 
 export type PageKey =
   | 'dashboard' | 'questions' | 'runs' | 'reports'
   | 'facts' | 'diagnose' | 'content'
-  | 'publish' | 'retest' | 'deploy' | 'inspection';
+  | 'publish' | 'retest' | 'deploy' | 'inspection' | 'goldset' | 'goldruns';
 
 export const PAGE_LABEL: Record<PageKey, string> = {
   dashboard: '仪表盘', questions: '问句集', runs: '评测运行', reports: '报表',
   facts: '知识库', diagnose: '缺口诊断', content: '内容生成',
   publish: '投放登记', retest: '复测对比', deploy: '官网部署', inspection: '打分抽检',
+  goldset: '评测集', goldruns: '考试成绩',
 };
 
 // 主导航四组：主栏显组名，子导航显组内页面（角色过滤后无可见页的组整组隐藏）
 export const NAV_GROUPS: { key: string; label: string; pages: PageKey[] }[] = [
   { key: 'overview', label: '概览', pages: ['dashboard'] },
   { key: 'data', label: '数据', pages: ['questions', 'facts'] },
-  { key: 'eval', label: '评测', pages: ['runs', 'reports', 'inspection'] },
+  { key: 'eval', label: '评测', pages: ['runs', 'reports', 'inspection', 'goldset', 'goldruns'] },
   { key: 'loop', label: '优化', pages: ['diagnose', 'content', 'publish', 'deploy', 'retest'] },
 ];
 
@@ -53,6 +56,8 @@ export const PAGE_ROLES: Record<PageKey, string[]> = {
   retest: ['admin', 'operator', 'client'],
   deploy: ['admin', 'editor'],
   inspection: ['admin', 'fact_reviewer', 'annotator'],
+  goldset: ['admin', 'annotator'],
+  goldruns: ['admin', 'annotator'],
 };
 
 export default function App() {
@@ -115,6 +120,8 @@ export default function App() {
           {page === 'retest' && <Retest key={product} />}
           {page === 'deploy' && <Deploy key={product} />}
         {page === 'inspection' && <Inspection key={product} />}
+        {page === 'goldset' && <GoldSet key={product} />}
+        {page === 'goldruns' && <GoldRuns key={product} />}
         </Fragment>}
       </div>
     </div>

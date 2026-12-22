@@ -296,3 +296,50 @@ html[data-theme="dark"] .kb-msg.user { color: #000; }
 .um-tab.active { background: var(--wash-blue); color: var(--accent); font-weight: 600; }
 .um-tab.danger { color: var(--num-red); }
 .um-body { flex: 1; padding: 15px 17px; max-height: 62vh; overflow: auto; }
+
+/* ===== 评测集 ===== */
+.badge-amber { background: rgba(154, 103, 0, .1); color: var(--num-amber); }
+.gold-split { display: grid; grid-template-columns: 3fr 2fr; gap: 16px; align-items: start; }
+.gold-split > .card:first-child { position: sticky; top: 0; }
+@media (max-width: 900px) {
+  .gold-split { grid-template-columns: 1fr; }
+  .gold-split > .card:first-child { position: static; }
+}
+.gold-q { font-weight: 600; font-size: 15px; margin-bottom: 6px; }
+.gold-tip { font-size: 12.5px; margin-bottom: 10px; }
+.gold-answer { white-space: pre-wrap; word-break: break-word; line-height: 1.75; max-height: 56vh; overflow: auto; }
+.gold-answer mark { background: rgba(255, 204, 0, .38); color: inherit; border-radius: 3px; }
+.gold-facts { margin-top: 14px; border-top: 1px solid var(--hairline); padding-top: 10px; }
+.gold-facts summary, .gold-guide summary { cursor: pointer; font-weight: 600; }
+.gold-facts ul { max-height: 240px; overflow: auto; padding-left: 18px; line-height: 1.6; }
+.gold-guide { margin-bottom: 16px; }
+.gold-guide ul { padding-left: 18px; line-height: 1.8; margin: 10px 0 0; }
+.gold-why { margin-bottom: 14px; padding: 10px 16px; }
+.gold-field { margin-bottom: 16px; }
+.gold-field > b { display: block; margin-bottom: 6px; }
+.gold-choice { display: inline-flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; }
+.gold-choice label, label.gold-choice { display: inline-flex; gap: 5px; align-items: center; cursor: pointer; }
+.gold-form input[type="number"], .gold-form select, .gold-note, .gold-facts input, .modal textarea {
+  padding: 7px 12px; border: 1px solid var(--hairline-strong); border-radius: 10px;
+  font-size: 13px; background: var(--surface); color: var(--text); max-width: 100%;
+}
+.gold-form select, .gold-note, .modal textarea { width: 100%; }
+.gold-rank { width: 80px; }
+.gold-picked { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-bottom: 8px; }
+.gold-claim { border-top: 1px solid var(--hairline); padding: 10px 0; display: flex; flex-direction: column; gap: 7px; align-items: flex-start; }
+.gold-claim-head { display: flex; justify-content: space-between; gap: 10px; width: 100%; word-break: break-word; }
+.gold-actions { display: flex; justify-content: space-between; align-items: center; gap: 14px; margin-top: 16px; }
+.gold-actions span { flex: 1; text-align: right; font-size: 12.5px; }
+.gold-label { margin-bottom: 12px; }
+.gold-tabs { border-bottom: 1px solid var(--hairline); padding-bottom: 14px; }
+.gold-scroll { overflow-x: auto; }
+.gold-scroll td { vertical-align: top; white-space: nowrap; }
+.gold-up { color: var(--num-green); }
+.gold-down { color: var(--num-red); }
+
+/* 事实库：修改和固定版本 */
+.kb-pane td.fact-ops { white-space: normal; min-width: 130px; }
+.fact-ops .btn { padding: 4px 11px; margin: 2px 4px 2px 0; font-size: 12px; }
+.fact-edit { display: flex; flex-direction: column; gap: 10px; }
+.fact-edit > label { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
+.fact-list { max-height: 50vh; overflow: auto; }

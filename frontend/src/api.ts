@@ -30,6 +30,10 @@ async function req<T = any>(path: string, opts: RequestInit = {}): Promise<T> {
   return (await r.json()) as T;
 }
 
+/** 后端存的是世界标准时间，但有的没带时区标记，补上再换成本地时间。 */
+export const fmtTime = (s: string) =>
+  new Date(/(Z|[+-]\d\d:\d\d)$/.test(s) ? s : `${s}Z`).toLocaleString('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
+
 let curProduct = '';  // 登录后取产品列表的第一个
 export const setProduct = (id: string) => { curProduct = id; };
 export const getProduct = () => curProduct;
@@ -47,6 +51,34 @@ export interface ReportRun {
   html_path: string; pdf_path: string | null; row_count: number; created_at: string;
 }
 export interface TrashItem { kind: string; id: string; title: string; deleted_at: string; deleted_by: string | null }
+// 评测集：答案格式和后端 K2 一致
+export interface GoldClaim {
+  span: string; start: number; end: number; verdict: string;
+  error_type: string | null; fact_id: string | null; time_sensitive: boolean;
+}
+export interface GoldAnswer { mentioned: boolean; recommend: string | null; rank: number | null; facts: GoldClaim[] | null }
+export interface GoldItem {
+  item_id: string; question: string; answer: string; brand: string; facts_version: string | null;
+  brand_match: { names: string[]; aliases: string[]; exclude: string[] };
+  facts: { fact_id: string; fact: string; fact_type: string; product_list_complete: boolean }[] | null;
+}
+export interface GoldProgress {
+  total: number; todo: number; done: number; skipped: number; repeat_left: number; repeat_ready: number; repeat_done: number;
+  repeat_from: string | null; outdated: number; needs_human: number | null; by_human: number; by_ai: number | null;
+}
+export type Agreement = { kind: string; a: { type: string; name: string }; b: { type: string; name: string }; n: number }
+  & Record<string, any>;
+export interface GoldRun {
+  run_id: string; at?: string | null; set?: string | null; llm?: string | null; model?: string | null;
+  code_version?: string | null; rule_version?: string | null; fact_versions?: string[] | null;
+  n_items?: number | null; n_groups?: number | null; label_source?: { ai?: number; human?: number } | null; paper_changed: boolean;
+  points: Record<string, null | {
+    value: number | null; k: number | null; n: number | null; ci: [number, number] | null;
+    unavailable: number | null; change: number | null;
+  }>;
+}
+export const FACT_TYPE: Record<string, string> = { spec: '规格', price: '价格', feature: '特点', claim: '说法' };
+export interface FactVersion { version_id: string; created_at: string; created_by: string; count: number }
 export interface RunSummary { [k: string]: unknown }
 export interface RunCurrent {
   current: null | {
@@ -131,6 +163,24 @@ export const api = {
     fd.append('file', file);
     return req(withP(`/facts/import${entity ? `?entity=${encodeURIComponent(entity)}` : ''}`), { method: 'POST', body: fd });
   },
+  editFact: (factId: string, b: Record<string, unknown>) =>
+    req<{ labels_to_review: number }>(`/facts/${encodeURIComponent(factId)}`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }),
+  keepFact: (factId: string) => req(`/facts/${encodeURIComponent(factId)}/review`, { method: 'POST' }),
+  factHistory: (factId: string) => req<any[]>(`/facts/${encodeURIComponent(factId)}/history`),
+  factVersions: () => req<FactVersion[]>(withP('/facts/versions')),
+  factVersion: (id: string) => req<FactVersion & { facts: any[] }>(`/facts/versions/${encodeURIComponent(id)}`),
+  saveFactVersion: () =>
+    req<{ version_id: string; count: number; reused: boolean; goldset_items: number }>(withP('/facts/versions'), { method: 'POST' }),
+  // ---- 评测集 ----
+  goldNext: (mode: 'new' | 'repeat') => req<{ item: GoldItem | null; why: string | null }>(withP(`/goldset/next?mode=${mode}`)),
+  goldSave: (b: { item_id: string; answer: GoldAnswer | null; skipped: boolean; note: string }) =>
+    req('/goldset/labels', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }),
+  goldProgress: () => req<GoldProgress>(withP('/goldset/progress')),
+  goldItems: () => req<{ item_id: string; question: string; labelled: boolean; can_open: boolean; differs: boolean | null; outdated: boolean | null; needs_human?: boolean }[]>(withP('/goldset/items')),
+  goldOpen: (id: string, confirm: boolean) => req(`/goldset/items/${encodeURIComponent(id)}/open?confirm=${confirm}`, { method: 'POST' }),
+  goldAgreement: () => req<Agreement[]>(withP('/goldset/agreement')),
+  goldRuns: () => req<GoldRun[]>(withP('/goldset/runs')),
   confirmFact: (factId: string) => req(`/facts/${encodeURIComponent(factId)}/confirm`, { method: 'POST' }),
   confirmFactsAll: () => req<{ ok: boolean; confirmed: number }>(withP('/facts/confirm_all'), { method: 'POST' }),
   documents: () => req(withP('/facts/documents')),
