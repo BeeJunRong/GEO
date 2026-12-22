@@ -1,4 +1,4 @@
-// 后端 API 客户端（FastAPI /api）。参数放在网址上还是请求体里以后端为准，tests/test_frontend_api.py 会逐个对。
+// 后端 API 客户端（FastAPI /api）。参数放在网址上还是请求体里以后端为准，写接口由 tests/test_frontend_api.py 逐个对。
 const BASE = '/api';
 
 export interface AuthUser { username: string; role: string }

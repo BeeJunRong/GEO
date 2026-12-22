@@ -1,7 +1,7 @@
 """页面发的请求要和后端对得上：网址、方法、每个参数放在网址上还是请求体里。
 
-前端的写法从 api.ts 的原文里读，后端以 openapi 为准。只对名字和位置，不对值的类型；
-请求体的类型写成 Record<string, unknown> 的（改事实、改产品），读不出有哪些字段，只对网址和有没有请求体。
+前端的写法从 api.ts 的原文里读，后端以 openapi 为准。只对名字和位置，不对值的类型。读不懂的写法算不通过，不能当成没有问题；
+只有 UNTYPED 里的两个，请求体的类型是 Record<string, unknown>，看不出有哪些字段，只对网址和有没有请求体。
 """
 from __future__ import annotations
 
@@ -18,8 +18,9 @@ from backend.app import app
 
 SRC = Path(__file__).resolve().parents[1] / "frontend" / "src"
 API = re.sub(r"(?m)^\s*//.*", "", (SRC / "api.ts").read_text(encoding="utf-8"))
-OBJECT = API[API.index("export const api = {"):]
-WRITES = ("POST", "PUT", "PATCH", "DELETE")
+BEFORE, OBJECT = API.split("export const api = {")
+SEND = re.compile(r"\b(?:req|fetch)(?:<.*?>)?\(")
+UNTYPED = ("editFact", "updateProduct")
 QUOTES = "'\"`"
 SPEC = app.openapi()
 ROUTES = {(method.upper(), re.sub(r"\{\w+\}", "{}", path)): op
@@ -65,8 +66,8 @@ def _parts(s: str) -> list[str]:
     return [p.strip() for p in [*out, s[start:]] if p.strip()]
 
 
-def _text(expr: str) -> str:
-    """表达式里的字符串连起来。`/a/${id}${x ? `?b=${x}` : ''}` 读成 /a/{}?b={}，可有可无的参数也算上。"""
+def _text(expr: str, sometimes: bool = True) -> str:
+    """表达式里的字符串连起来。`/a/${id}${x ? `?b=${x}` : ''}` 读成 /a/{}?b={}；sometimes=False 时不算有时才带的 b。"""
     out, i = "", 0
     while i < len(expr):
         if expr[i] not in QUOTES:
@@ -77,7 +78,7 @@ def _text(expr: str) -> str:
         while i < end - 1:
             if expr.startswith("${", i):
                 close = _close(expr, i + 1)
-                out += _text(expr[i + 2:close - 1]) or "{}"
+                out += sometimes and _text(expr[i + 2:close - 1]) or "{}"
                 i = close
             else:
                 out += expr[i]
@@ -102,16 +103,17 @@ def _fields(expr: str, entry: str) -> dict[str, bool] | None:
     return out
 
 
-def _calls() -> list[dict]:
+def _calls(api: str) -> list[dict]:
     found = []
-    for entry in re.split(r"\n  (?=\w+:)", OBJECT)[1:]:
-        for m in re.finditer(r"\b(?:req|fetch)(?:<.*?>)?\(", entry):
+    for entry in re.split(r"\n  (?=\w+:)", api)[1:]:
+        for m in SEND.finditer(entry):
             url, *opts = _parts(entry[m.end():_close(entry, m.end() - 1) - 1])
             opts = opts[0] if opts else ""
-            path = "/api" + _text(url).removeprefix("{}") + ("?product_id={}" if "withP(" in url else "")
+            path = "/api" + _text(url).removeprefix("{}")
+            names, always = (re.findall(r"[?&](\w+)=", x) + ["product_id"] * ("withP(" in url) for x in (path, _text(url, False)))
             method = re.search(r"(?:method: |jsonBody\()'(\w+)'", opts)
-            call = {"name": entry.split(":")[0], "method": method.group(1) if method else "GET",
-                    "path": path.split("?")[0], "query": set(re.findall(r"[?&](\w+)=", path)), "kind": None, "fields": {}}
+            call = {"name": entry.split(":")[0], "method": method.group(1) if method else "看不出的方法" if opts else "GET",
+                    "path": path.split("?")[0], "query": {k: k in always for k in names}, "kind": None, "fields": {}}
             if opts.startswith("jsonBody("):
                 call |= {"kind": "application/json", "fields": _fields(_parts(opts[len("jsonBody("):-1])[1], entry)}
             elif at := opts.find("JSON.stringify(") + 1:
@@ -124,7 +126,7 @@ def _calls() -> list[dict]:
     return found
 
 
-CALLS = [c for c in _calls() if c["method"] in WRITES]
+CALLS = [c for c in _calls(OBJECT) if c["method"] != "GET"]
 
 
 # ---- 对照后端 ----
@@ -134,8 +136,8 @@ def _problems(call: dict) -> list[str]:
     if not op:
         return ["后端没有这个接口"]
     query = {p["name"]: p["required"] for p in op.get("parameters", []) if p["in"] == "query"}
-    out = [f"网址上缺 {k}" for k, needed in query.items() if needed and k not in call["query"]]
-    out += [f"网址上的 {k} 后端不认" for k in call["query"] - set(query)]
+    out = [f"网址上缺 {k}" for k, needed in query.items() if needed and not call["query"].get(k)]
+    out += [f"网址上的 {k} 后端不认" for k in call["query"] if k not in query]
     body = op.get("requestBody")
     if not body:
         return out + (["后端不收请求体"] if call["kind"] else [])
@@ -144,14 +146,15 @@ def _problems(call: dict) -> list[str]:
     schema = body["content"][call["kind"]]["schema"]
     schema = SPEC["components"]["schemas"][schema["$ref"].rsplit("/", 1)[1]]
     if call["fields"] is None:
-        return out
+        return out + ([] if call["name"] in UNTYPED else ["看不出请求体里有哪些字段"])
     out += [f"请求体里缺 {k}" for k in schema.get("required", []) if not call["fields"].get(k)]
     return out + [f"请求体里的 {k} 后端不认" for k in call["fields"] if k not in schema["properties"]]
 
 
 def test_every_write_call_was_read():
-    """api.ts 换了写法、上面读不出来时，在这里发现，不能悄悄少查几个。"""
-    assert len(CALLS) == len(re.findall(rf"(?:method: |jsonBody\()'(?:{'|'.join(WRITES)})'", OBJECT)) > 50
+    """在 api 外面另写函数发请求、或给 req 再包一层，上面就读不到了，不能悄悄少查几个。"""
+    assert len(SEND.findall(BEFORE)) == 3, "api 外面只能有 req 的定义，和 req、saveFile 里的两处 fetch"
+    assert len(CALLS) > 50
 
 
 def test_pages_do_not_send_requests_on_their_own():
@@ -163,6 +166,22 @@ def test_pages_do_not_send_requests_on_their_own():
 @pytest.mark.parametrize("call", CALLS, ids=[c["name"] for c in CALLS])
 def test_write_call_matches_the_backend(call):
     assert _problems(call) == []
+
+
+@pytest.mark.parametrize("line", [
+    "() => req('/facts', jsonBody('POST', { fact, fact_type, source_url, product_id }))",  # 产品编号放错了地方
+    "(id: string) => req(`/deploy?draftId=${id}`, { method: 'POST' })",
+    "(id: string) => req(`/deploy${id ? `?draft_id=${id}` : ''}`, { method: 'POST' })",  # 必填的有时不带
+    "(id: string) => req(`/deploy?draft_id=${id}`, { method: 'PUT' })",
+    "(id: string, method: string) => req(`/deploy?draft_id=${id}`, { method })",  # 看不出是什么方法
+    "(id: string, on: boolean) => req(`/deploy?draft_id=${id}`, jsonBody(on ? 'POST' : 'DELETE', {}))",
+    "(b: { fact?: string; fact_type: string; source_url: string }) => req(withP('/facts'), jsonBody('POST', b))",
+    "(b: Record<string, unknown>) => req(withP('/facts'), jsonBody('POST', b))",  # 看不出有哪些字段
+])
+def test_a_wrong_call_is_caught(line):
+    """上面全过不等于查得出错，所以拿写错的、读不懂的各试一遍。"""
+    [call] = _calls("\n  x: " + line + ",\n};")
+    assert _problems(call)
 
 
 # ---- 真的执行 api.ts ----
