@@ -129,17 +129,19 @@ def parse_triples(text: str, default_subject: str) -> list[Triple]:
         ctx.year = ""
         if not re.search(r"\w", clause):
             continue
+        limited |= bool(_LIMIT.search(clause)) and not quantities(clause)
         if _UNSURE.search(clause) or m[0] == "?":
             out.append(_unknown(clause))
             ctx.subject = ""
         elif years(clause) and not re.sub(r"[\d年月日约于在 ]", "", clause):
             ctx.year = clause  # 「2013 年，甲品牌成立」：年份单独成句，并到下一句
         else:
-            fragment = len(clause) <= 6 and any(t.quantity for t in out) and not (_STRONG.search(clause) or _WEAK.search(clause))
-            limited |= not quantities(clause) and bool(fragment or _LIMIT.search(clause))
+            limited |= (len(clause) <= 6 and any(t.quantity for t in out)  # 「199 元，旧款」
+                        and not (quantities(clause) or _STRONG.search(clause) or _WEAK.search(clause)))
             out.extend(_parse_clause(clause, ctx))
     if _LISTED.search(text):
         out = [_unknown(t.value) if t.attribute == "上市年份" else t for t in out]
+    limited |= bool(re.search(r"充电?\d+(?:分钟|min)", text))  # 「充电 10 分钟，续航 2 小时」
     if ctx.year:  # 「售价 199 元，2020 年」
         out.append(_unknown(ctx.year))
         limited = True
@@ -312,7 +314,7 @@ def _year(clause: str, ctx: _Context) -> list[Triple]:
 
 
 _PROMOTED = r"活动价|促销价|到手价?|券后价?|折后价?|优惠后|优惠价|秒杀价?|直播间?价?|特价|会员价|团购价|大促|双11|双十一"
-_LIMIT = re.compile(rf"{_PROMOTED}|限时|促销|^(?:仅限|按)|(?:时|后|(?:情况|条件|模式)下|计算|除外|为准)$|^(?:大货|样品|现货|预售|定制)款?$|"
+_LIMIT = re.compile(rf"{_PROMOTED}|限时|促销|^(?:仅限|按|会员|最[低大高]|建议|计划)|(?:时|后|(?:情况|条件|模式)下|计算|除外|为准)$|^(?:大货|样品|现货|预售|定制)款?$|"
                     r"^不?含(?:\S*盒|包装|电池|配件|税|运费)$")
 _PRICE_WORDS = [
     ("活动价", _PROMOTED),
