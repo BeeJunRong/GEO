@@ -11,6 +11,7 @@ import pytest
 
 from geo.db import col
 from geo.llm import client as llm_client
+from geo.pipeline.run import _score_step
 from geo.report import generator
 from geo.scoring.persist import needs_scoring, score_and_store
 from geo.scoring import r4
@@ -74,7 +75,7 @@ def test_rank_unavailable(reply, out):
 def test_rank_ok_when_measured(reply):
     reply["extract"] = '{"brands": ["云岫", "星澜"], "facts": []}'
     doc, _, back = score_snapshot(_snap(), BRAND)
-    assert doc["rule_version"] == RULE_VERSION == "r4.6"
+    assert doc["rule_version"] == RULE_VERSION == "r4.7"
     assert (doc["rank_status"], back["brand_rank"], doc["dimensions"]["rank_pr"]["rank"]) == ("ok", 2, 2)
 
 
@@ -180,6 +181,17 @@ def test_failed_judgement_is_filled_in_later(reply, broken, tries):
     assert (prev["tries"], prev["acc_status"]) == (tries, "unavailable") and needs_scoring(snap, prev, prev["match_key"])
     reply["judge"] = WRONG_SIZE
     assert score_and_store(snap, BRAND, WIDE)["dimensions"]["acc"]["score"] == 0
+
+
+def test_scores_from_the_previous_rule_are_made_again(reply):
+    """抽取说明和「没测到」的口径都变了：r4.6 的分数不能和现在的混在一起，下次打分要重打。"""
+    col("products").insert_one({"product_id": PID, "name": BRAND})
+    col("questions").insert_one({"question_id": "q1", "text": "问", "question_set_version": "formal", "product_id": PID, "frozen": True})
+    col("eval_snapshots").insert_one(_snap(question_set_version="formal", is_sample=False))
+    reply["extract"] = '{"brands": ["星澜"], "facts": []}'
+    assert [_score_step("formal", "doubao", PID)["scored"] for _ in range(2)] == [1, 0]
+    col("scores").update_one({}, {"$set": {"rule_version": "r4.6"}})
+    assert _score_step("formal", "doubao", PID)["scored"] == 1
 
 
 def test_unmeasured_is_retried_three_times_at_most(reply):
