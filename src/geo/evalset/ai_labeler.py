@@ -10,7 +10,7 @@ import re
 from difflib import SequenceMatcher
 from typing import Any, Callable
 
-GUIDELINE = "g0.1"  # 和评测集页面的标注规则版本一致
+GUIDELINE = "g0.1"  # 标注规则的版本，人和 AI 共用。规则一改就升，已标的题会回到待标
 CATEGORIES = ("recommend", "mentioned_only", "negative")
 VERDICTS = ("supported", "contradicted", "unverified")
 ERROR_TYPES = ("factual", "outdated", "confusion", "overclaim", "bad_comparison", "fabricated")

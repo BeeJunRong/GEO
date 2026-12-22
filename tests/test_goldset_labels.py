@@ -241,6 +241,49 @@ def test_half_done_items_come_back_after_facts_are_fixed(fact):
     assert (item["item_id"], why) == ("i1", "facts_ready")  # 没提到品牌的那题不用再标
 
 
+# ---- 标注规则改了 ----
+
+def test_new_guideline_sends_opened_items_back_too(monkeypatch):
+    """试标后讨论分歧要打开详情。规则改好以后，这些题也要按新规则再标一遍。"""
+    for i in ("i1", "i2", "i3"):
+        _item(i)
+    get = lambda i: col("gold_items").find_one({"item_id": i})  # noqa: E731
+    for name in ("甲", "乙"):
+        for i in ("i1", "i2"):
+            store.save_answer(get(i), name, NOT_MENTIONED)
+    store.open_item(get("i1"), {"username": "甲"})
+    store.save_answer(get("i1"), "甲", NOT_MENTIONED, note="商量后定的")
+    store.open_item(get("i3"), {"username": "甲"})  # 没标过就看了的，规则改了也不再给他标
+    assert store.next_item(PID, "甲") is None and len(store.load_set(PID, "practice")[0]) == 2
+
+    monkeypatch.setattr(store, "GUIDELINE", "g0.2")
+    assert store.load_set(PID, "practice")[0] == []  # 按旧规则标的不拿去考试
+    assert store.consistency(PID) == []              # 一致率也按新规则重新算
+    seen = []
+    while got := store.next_item(PID, "甲"):
+        assert got[1] == "guideline_changed"
+        seen.append(got[0]["item_id"])
+        store.save_answer(got[0], "甲", _answer(None))
+    assert seen == ["i1", "i2"]
+    assert [x["kind"] for x in col("gold_labels").find({"guideline": "g0.2"})] == ["final", "new"]
+    # 商量定的那次是按旧规则定的，盖不住新规则下标的
+    items, golds, _ = store.load_set(PID, "practice")
+    assert len(items) == 2 and all(g["mentioned"] for g in golds.values())
+
+
+def test_repeat_check_starts_over_after_a_new_guideline(monkeypatch):
+    """前后不一致就要改规则。改完还按旧规则那次算，就永远过不去了。"""
+    _item("i1")
+    who = {"type": "human", "name": "甲"}
+    add_label(_item("i2"), who, NOT_MENTIONED)
+    add_label(col("gold_items").find_one({"item_id": "i2"}), who, _answer(None), kind="repeat")
+    assert store.consistency(PID)[0]["mention"]["rate"] == 0
+    monkeypatch.setattr(store, "GUIDELINE", "g0.2")
+    assert store.consistency(PID) == []
+    p = store.progress(PID, "甲")
+    assert (p["repeat_done"], p["repeat_left"]) == (0, 2)
+
+
 # ---- 给考试用 ----
 
 def test_answer_based_on_a_changed_fact_is_not_used_in_exams(fact):

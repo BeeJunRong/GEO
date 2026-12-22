@@ -19,9 +19,9 @@ from ..facts.store import usable_facts
 from ..facts.versions import content
 from ..utils.soft_delete import audit, live, now
 from .agreement import POINTS, agreed, agreement, same_answer
+from .ai_labeler import GUIDELINE
 from .metrics import not_measured
 
-GUIDELINE = "g0.1"  # 标注规则的版本。规则一改就升，已标的题会回到待标
 REPEAT_N, REPEAT_AFTER = 20, timedelta(days=7)
 
 RECOMMEND = ("recommend", "mentioned_only", "negative")
@@ -172,8 +172,8 @@ def _labels(product_id: str) -> dict[str, list[dict[str, Any]]]:
 # ---------- 以谁为准 ----------
 
 def _latest(labels: list[dict[str, Any]], kind: str) -> list[dict[str, Any]]:
-    """人工或 AI 每个标注者最近一次的答案，新的在后。跳过的不算。"""
-    done = [x for x in labels if x["labeler"]["type"] == kind and not x["skipped"]]
+    """人工或 AI 每个标注者最近一次的答案，新的在后。跳过的、按旧规则标的不算。"""
+    done = [x for x in labels if x["labeler"]["type"] == kind and not x["skipped"] and x["guideline"] == GUIDELINE]
     by_name = {x["labeler"]["name"]: x for x in sorted(done, key=lambda x: x["at"])}
     return sorted(by_name.values(), key=lambda x: x["at"])
 
@@ -285,7 +285,7 @@ def _board(product_id: str, name: str) -> dict[str, Any]:
         finished = [x for x in mine if not x["skipped"]]
         why = _redo_reason(finished[-1], item, versions) if finished else None
         opened = name in item.get("opened_by", [])
-        again = any(x["kind"] == "repeat" for x in finished)
+        again = any(x["kind"] == "repeat" and x["guideline"] == GUIDELINE for x in finished)
         repeated += again
         if finished:
             own.add(item["item_id"])
@@ -294,7 +294,7 @@ def _board(product_id: str, name: str) -> dict[str, Any]:
             may_open.add(item["item_id"])
         if finished and not why:
             done[item["item_id"]] = finished[-1]
-        elif not opened:
+        elif not opened or why:  # 看过详情的不再盲标，但标过的要重标时照样回来
             if mine and mine[-1]["skipped"]:
                 later.append((mine[-1]["at"], item, why or "skipped"))
             else:  # 按题号排。不能把 AI 有分歧的插到前面，和题目清单一对就看得出来
@@ -394,14 +394,14 @@ def item_list(product_id: str, name: str, admin: bool) -> list[dict[str, Any]]:
 # ---------- 一致性 ----------
 
 def consistency(product_id: str) -> list[dict[str, Any]]:
-    """同一个人前后两次、以及每两个标注者之间的一致率。看过别人答案后再定的不算。"""
+    """同一个人前后两次、以及每两个标注者之间的一致率。看过别人答案后再定的、按旧规则标的不算。"""
     first: dict[tuple, dict[str, dict]] = defaultdict(dict)  # 最近一次盲标
     before: dict[tuple, dict[str, dict]] = defaultdict(dict)  # 重标之前的那一次
     again: dict[tuple, dict[str, dict]] = defaultdict(dict)
     for item_id, labels in _labels(product_id).items():
         for x in labels:
             who = (x["labeler"]["type"], x["labeler"]["name"])
-            if x["skipped"]:
+            if x["skipped"] or x["guideline"] != GUIDELINE:
                 continue
             if x["kind"] == "new":
                 first[who][item_id] = x

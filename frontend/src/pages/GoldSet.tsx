@@ -226,7 +226,7 @@ function AnswerView({ answer, facts }: { answer: GoldAnswer; facts: GoldItem['fa
   );
 }
 
-const KIND: Record<string, string> = { repeat: '隔几天重标', final: '商量后定的' };
+const KIND: Record<string, string> = { repeat: '隔几天重标', final: '看过详情后定的' };
 
 function Detail({ id, onBack }: { id: string; onBack: () => void }) {
   const [data, setData] = useState<any>(null);
@@ -388,7 +388,7 @@ export default function GoldSet() {
           <span className="badge badge-blue">待标 {progress.todo}</span>
           <span className="badge badge-green">已标 {progress.done}</span>
           <span className="badge badge-gray">待重标 {progress.repeat_left}</span>
-          {progress.outdated > 0 && <span className="badge badge-amber" title="答案引用的事实改过了。先在知识库存一个新的固定版本，这些题就会回到待标；商量定过的，在题目清单里打开，重新定答案">需要重看 {progress.outdated}</span>}
+          {progress.outdated > 0 && <span className="badge badge-amber" title="答案引用的事实改过了。先在知识库存一个新的固定版本，这些题就会回到待标">需要重看 {progress.outdated}</span>}
           {!!progress.needs_human && <span className="badge badge-amber" title="两个 AI 的答案不一样，要人来定">AI 不一致，等人来定 {progress.needs_human}</span>}
           <span className="muted">共 {progress.total} 题；现在的答案：人工 {progress.by_human} 题{progress.by_ai !== null && `，AI ${progress.by_ai} 题`}</span>
         </div>
