@@ -193,3 +193,34 @@ def test_a_careless_model_cannot_cross_products(row):
 def test_number_in_the_product_name_is_not_a_value(claim, basis, want):
     facts = [*facts_of("沐野"), {"fact_id": "f-x", "entity": "沐野", "fact": basis}]
     assert judge_claim(claim, "主营产品线", facts, ["沐野"], llm=lambda *_: {"basis": basis, "verdict": SUP}, day=DAY).verdict == want
+
+
+# 说法|类别|品牌|模型抄的依据。模型一律说矛盾
+MODEL_CONTRADICTS = """
+沐野 K1 可以存 5 种口味|线|沐野|水压 9 帕，噪音 62 分贝，不锈钢锅体
+沐野 K1 可以存 9 种口味|线|沐野|水压 9 帕，噪音 62 分贝，不锈钢锅体
+沐野 K1 运转起来噪音测到 62 分贝|线|沐野|水压 9 帕，噪音 62 分贝，不锈钢锅体
+沐野 K1 适合两周清洗一次|线|沐野|机身没有屏幕
+沐野 K1 的锅体三年不生锈|线|沐野|不锈钢锅体，机身没有屏幕
+浮岑松烟面霜用二十八天能治好皮肤病|效|浮岑|不能治疗皮肤病
+沐野 K1 的锅体材质是不锈钢|线|沐野|噪音 62 分贝，不锈钢锅体
+沐野岚屿 2 不能用于商用|线|沐野|不适合商用
+栈鹭专业版可以私有化部署|线|栈鹭|栈鹭专业版支持私有化部署，标准版只有云端版。
+"""
+
+
+@pytest.mark.parametrize("row", MODEL_CONTRADICTS.strip().splitlines())
+def test_model_contradiction_is_not_trusted(row):
+    """说法里有数字的，或者依据说的就是同样的意思，模型判矛盾都不采信。"""
+    claim, category, brand, basis = row.split("|")
+    v = judge(claim, category, brand, lambda *_: {"basis": basis, "verdict": CON, "error_type": "factual"})
+    assert v.verdict != CON, v
+
+
+def test_model_contradiction_without_numbers_is_kept():
+    """「岚屿 2」「一年到头」都不算数字；资料里另一个版本的话，不能证明说法和依据是同样的意思。"""
+    for claim, brand, basis in (("沐野岚屿 2 的刀盘是不锈钢材质", "沐野", "刀盘是陶瓷的"),
+                                ("沐野岚屿 2 可以放在店里用，一年到头不用休息", "沐野", "沐野岚屿 2 适合家用，不适合商用。"),
+                                ("栈鹭标准版也支持私有化部署", "栈鹭", "栈鹭专业版支持私有化部署，标准版只有云端版。")):
+        v = judge(claim, "线", brand, lambda *_: {"basis": basis, "verdict": CON, "error_type": "factual"})
+        assert v.verdict == CON, (claim, v)
