@@ -226,20 +226,31 @@ def resolve(labels: list[dict[str, Any]]) -> dict[str, Any] | None:
     return chosen["answer"] if chosen else None
 
 
-def load_set(product_id: str, split: str) -> tuple[list[dict], dict[str, dict], dict[str, int]]:
-    """考试用的一份题：(题目, {题号: 答案}, 答案来源各多少题)。
+def load_set(product_id: str, split: str) -> tuple[list[dict], dict[str, dict], dict[str, Any]]:
+    """考试用的一份题：(题目, {题号: 答案}, 答案是谁标的)。
 
-    没标完的，和答案引用的事实在题目用的这一版里已经改掉的，都不算在内。
+    没标的，和答案引用的事实在题目用的这一版里已经改掉的，都不算在内。
+    答案是谁标的：human、ai 各几题，half 是 AI 的题里前三项由人标的，people、models 是几个人、几个模型，agreement 是一致率。
     """
     labels, versions = _labels(product_id), _versions(product_id)
-    items, chosen = [], {}
+    items, golds, count, who = [], {}, {"human": 0, "ai": 0, "half": 0}, {"human": set(), "ai": set()}
     for i in _items(product_id, split=split):
-        x = pick(labels[i["item_id"]])
-        if x and not _cites_changed(x, versions, versions.get(i.get("facts_version")) or {}):
-            items.append({k: v for k, v in i.items() if k != "opened_by"})
-            chosen[i["item_id"]] = x
-    source = {t: sum(x["labeler"]["type"] == t for x in chosen.values()) for t in ("human", "ai")}
-    return items, {k: x["answer"] for k, x in chosen.items()}, source
+        mine = labels[i["item_id"]]
+        x = pick(mine)
+        if not x or _cites_changed(x, versions, versions.get(i.get("facts_version")) or {}):
+            continue
+        items.append({k: v for k, v in i.items() if k != "opened_by"})
+        golds[i["item_id"]] = x["answer"]
+        kind, half = x["labeler"]["type"], "half" in x
+        count[kind] += 1
+        count["half"] += half
+        if kind == "ai":
+            who["ai"] |= {y["labeler"]["name"] for y in _latest(mine, "ai")[-2:]}
+        if kind == "human" or half:
+            who["human"] |= {y["labeler"]["name"] for y in _latest(mine, "human")}
+    return items, golds, {
+        **count, "people": len(who["human"]), "models": len(who["ai"]),
+        "agreement": [r for r in consistency(product_id) if r["a"]["type"] == r["b"]["type"] and who[r["a"]["type"]]]}
 
 
 # ---------- 哪些要重看 ----------
@@ -427,8 +438,8 @@ def list_runs(product_id: str) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     last: dict[tuple, dict[str, Any]] = {}
     for r in col("gold_runs").find(query).sort([("at", 1), ("_id", 1)]):
-        prev = last.get((r.get("set"), r.get("llm")))
-        last[(r.get("set"), r.get("llm"))] = r
+        kind = (r.get("set"), r.get("llm"), r.get("claim_mode"))
+        prev, last[kind] = last.get(kind), r
         same_paper = bool(prev) and prev.get("items_sha256") == r.get("items_sha256")
         points = {}
         for p in POINTS:
@@ -438,10 +449,20 @@ def list_runs(product_id: str) -> list[dict[str, Any]]:
                 "unavailable": (m.get("items") or {}).get("unavailable"), "not_measured": "not_measured" in m,
                 "change": round(m["value"] - before["value"], 4) if same_paper and before
                 and None not in (m.get("value"), before.get("value")) else None}
-        out.append({**{k: r.get(k) for k in ("run_id", "at", "set", "llm", "model", "code_version", "rule_version",
-                                             "fact_versions", "n_items", "n_groups", "label_source")},
-                    "paper_changed": bool(prev) and not same_paper, "gate": _gate(r), "points": points})
+        out.append({**{k: r.get(k) for k in ("run_id", "at", "set", "llm", "model", "claim_mode", "code_version",
+                                             "rule_version", "fact_versions", "n_items", "n_groups")},
+                    "label_source": _source(r), "paper_changed": bool(prev) and not same_paper, "gate": _gate(r), "points": points})
     return out[::-1]
+
+
+def _source(run: dict[str, Any]) -> dict[str, Any]:
+    """答案是谁标的。一致率不带名字，每组只给最低的那个考点。"""
+    source = dict(run.get("label_source") or {})
+    if "agreement" in source:
+        source["agreement"] = [{"type": r["a"]["type"], "kind": r["kind"], "n": r["n"], "lowest": min(
+            ({"point": p, **{k: r[p][k] for k in ("rate", "agree", "n")}} for p in POINTS if r[p]["n"]),
+            key=lambda x: x["rate"])} for r in source["agreement"]]
+    return source
 
 
 def _gate(run: dict[str, Any]) -> dict[str, Any] | None:

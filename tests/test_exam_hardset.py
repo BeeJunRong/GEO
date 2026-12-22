@@ -232,6 +232,21 @@ def test_cli_save_compares_with_the_last_release(monkeypatch, capsys):
     assert all(col(c).count_documents({}) == 0 for c in COLLECTIONS if c != "gold_runs")
 
 
+def test_exams_with_different_extraction_modes_are_not_compared(monkeypatch):
+    """三步抽取和一次抽取的成绩差别来自做法本身，不能当成「比上次好了或差了」。"""
+    monkeypatch.setattr(tool, "llm_conf", lambda: ("http://stub:1/v1", "m", "k"))
+    monkeypatch.setattr(tool, "answer_item", lambda item, facts: {
+        "mentioned": False, "recommend": None, "rank": None, "facts": []})
+    seen = []
+    monkeypatch.setattr(tool, "check_release", lambda run, previous, why: seen.append(previous) or tool.GateResult(True))
+    for mode in ("single", "steps", "single"):
+        monkeypatch.setenv("GEO_CLAIM_MODE", mode)
+        assert _cli("--set", "hard", "--save") == 0
+    runs = list(col("gold_runs").find())
+    assert [r["claim_mode"] for r in runs] == ["single", "steps", "single"]
+    assert seen[:2] == [None, None] and seen[2]["run_id"] == runs[0]["run_id"]
+
+
 def test_cli_needs_a_model_address_unless_llm_off():
     with pytest.raises(SystemExit) as e:
         _cli("--set", "hard")
@@ -241,6 +256,7 @@ def test_cli_needs_a_model_address_unless_llm_off():
 # ---- 数据库里的练习份和封存份 ----
 
 SECRET = "这是只有封存份才有的回答，檬栗挺好"
+NOTHING = {"mentioned": False, "recommend": None, "rank": None, "facts": []}
 
 
 @pytest.fixture
@@ -250,11 +266,64 @@ def real_set(monkeypatch):
               "case_type": None, "question": "哪个面霜好", "answer": SECRET, "engine": "x", "channel": "desktop",
               "date": "未知", "model": "未知", "brand": "檬栗", "brand_match": {"names": ["檬栗"]},
               "facts_version": "fv-9"} for n in range(5)]
-    gold = {"mentioned": False, "recommend": None, "rank": None, "facts": []}  # 故意全错，看会不会漏出来
+    gold = NOTHING  # 故意全错，看会不会漏出来
     col("fact_versions").insert_one({"version_id": "fv-9", "product_id": "p-1", "facts": []})
-    monkeypatch.setattr(tool, "load_labelled", lambda pid, split: (items, {i["item_id"]: gold for i in items},
-                                                                   {"human": 0, "ai": 5}))
+    monkeypatch.setattr(tool, "load_set", lambda pid, split: (items, {i["item_id"]: gold for i in items}, SOURCE))
     return items
+
+
+POINT = {"n": 20, "agree": 19, "rate": 0.95, "kappa": None}
+AI = [{"type": "ai", "name": "模型甲"}, {"type": "ai", "name": "模型乙"}]
+SOURCE = {"human": 0, "ai": 5, "half": 0, "people": 0, "models": 2,
+          "agreement": [{"kind": "between", "a": AI[0], "b": AI[1], "n": 20, **dict.fromkeys(tool.POINTS, POINT)}]}
+
+
+def _by_people(monkeypatch, *agreement, **source):
+    """同一份题，换成人标的。"""
+    items, golds, _ = tool.load_set("p-1", "practice")
+    source = {"human": 5, "ai": 0, "half": 0, "people": 1, "models": 0, "agreement": list(agreement), **source}
+    monkeypatch.setattr(tool, "load_set", lambda pid, split: (items, golds, source))
+
+
+def _repeat(agree):
+    me = {"type": "human", "name": "甲"}
+    return {"kind": "repeat", "a": me, "b": me, "n": 20, **dict.fromkeys(tool.POINTS, POINT),
+            "recommend": {"n": 20, "agree": agree, "rate": agree / 20, "kappa": None}}
+
+
+@pytest.mark.parametrize("set_name", ["sealed", "practice"])
+def test_unsteady_labels_stop_the_exam_until_a_reason_is_given(real_set, monkeypatch, set_name):
+    run = ("--set", set_name, "--product", "p-1", "--llm", "off", "--save")
+    _by_people(monkeypatch, _repeat(15))
+    real = tool.run_exam
+    monkeypatch.setattr(tool, "run_exam", lambda *a, **k: pytest.fail("还没写理由就开始考了"))
+    for reason in ((), ("--override", "  ")):
+        with pytest.raises(SystemExit) as e:
+            _cli(*run, *reason)
+        assert all(x in str(e.value) for x in ("甲", "推荐", "15/20", "--override"))
+    assert col("gold_runs").count_documents({}) == 0
+
+    monkeypatch.setattr(tool, "run_exam", real)
+    assert _cli(*run, "--override", "只看个大概") == 0
+    gate = col("gold_runs").find_one()["gate"]
+    assert gate["ok"] and "15/20" in gate["reasons"][0] and "只看个大概" in gate["reasons"][-1]
+
+
+def test_the_report_says_who_labelled_and_how_consistent(real_set, monkeypatch, capsys):
+    run = ("--set", "sealed", "--product", "p-1", "--llm", "off", "--save")
+    assert _cli(*run) == 0
+    out = capsys.readouterr().out
+    assert "2 个模型" in out and "模型甲 和 模型乙" in out and "推荐 95%（19/20）" in out
+    _by_people(monkeypatch, _repeat(16), people=2, ai=2, half=1, models=1)
+    assert _cli(*run) == 0
+    out = capsys.readouterr().out
+    assert "2 个人" in out and "1 个模型" in out and "甲 前后两次" in out and "推荐 80%（16/20）" in out
+    assert "有 1 条的提及、推荐、位次是人标的" in out
+    assert "AI 标注还没有做过一致性检查" in out  # 只有一个模型标过，没得比
+    _by_people(monkeypatch)
+    assert _cli(*run) == 0
+    assert "人工标注还没有做过一致性检查" in capsys.readouterr().out
+    assert [r["label_source"]["people"] for r in col("gold_runs").find()] == [0, 2, 1]
 
 
 def test_sealed_prints_and_stores_totals_only(real_set, capsys):
@@ -286,6 +355,16 @@ def test_changed_sealed_set_can_be_compared_again_after_the_documented_steps(rea
     assert _cli(*run) == 0
 
 
+def test_item_without_claims_yet_is_only_asked_the_first_three(real_set, monkeypatch):
+    """事实还没固定版本、人只标了前三项的题：照样能考，说法那两项不计。"""
+    items, golds, source = tool.load_set("p-1", "sealed")
+    half = {"mentioned": True, "recommend": "recommend", "rank": None, "facts": None}
+    monkeypatch.setattr(tool, "load_set", lambda pid, split: (items, dict.fromkeys(golds, half), source))
+    assert _cli("--set", "sealed", "--product", "p-1", "--llm", "off", "--save") == 0
+    points = col("gold_runs").find_one()["points"]
+    assert points["mention"]["k"] == 5 and points["fact_verdict"]["n"] == points["fact_extract"]["n"] == 0
+
+
 def test_only_hard_items_can_be_written_as_a_baseline(real_set, tmp_path):
     for name in ("sealed", "practice"):
         with pytest.raises(SystemExit) as e:
@@ -301,7 +380,7 @@ def test_deleted_fact_version_is_not_used(real_set):
 
 
 def test_no_labelled_items_is_reported_not_scored(monkeypatch, capsys):
-    monkeypatch.setattr(tool, "load_labelled", lambda pid, split: ([], {}, {"human": 0, "ai": 0}))
+    monkeypatch.setattr(tool, "load_set", lambda pid, split: ([], {}, {**SOURCE, "ai": 0, "models": 0, "agreement": []}))
     assert _cli("--set", "practice", "--product", "p-1", "--llm", "off") == 1
     out = capsys.readouterr().out
     assert "没有" in out and "0.0%" not in out

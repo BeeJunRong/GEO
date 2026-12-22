@@ -21,7 +21,7 @@ def _paper_sha(items: list[dict[str, Any]], golds: dict[str, K2]) -> str:
 
 def run_exam(items: list[dict[str, Any]], golds: dict[str, K2], facts_by_version: dict[str, list[dict[str, Any]]],
              system: Callable[[dict[str, Any], list[dict[str, Any]]], K2], meta: dict[str, Any]) -> dict[str, Any]:
-    """meta 由调用方给：set、llm、model、code_version、rule_version、label_source。
+    """meta 由调用方给：set、llm、model、claim_mode、code_version、rule_version、label_source。
 
     封存份（或混进了真实的封存题）只返回总分：不带题号、答案和报错内容。
     """

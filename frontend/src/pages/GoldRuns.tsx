@@ -5,6 +5,7 @@ const SET: Record<string, string> = { practice: '练习份', sealed: '封存份'
 const POINTS: [string, string][] = [
   ['mention', '提及'], ['recommend', '推荐'], ['rank', '位次'], ['fact_extract', '事实抽取'], ['fact_verdict', '事实判定'],
 ];
+const MODE: Record<string, string> = { single: '一次抽取', steps: '分三步抽取', vote: '分三步、多次投票' };
 const pct = (v: number) => `${(v * 100).toFixed(1)}%`;
 
 function Score({ p }: { p?: GoldRun['points'][string] }) {
@@ -25,16 +26,34 @@ function Score({ p }: { p?: GoldRun['points'][string] }) {
   );
 }
 
-/** 答案是谁标的。没核对过的 AI 标注，分数只能叫「和 AI 标注的一致率」。 */
+/** 答案是谁标的、标得有多一致。没核对过的 AI 标注，分数只能叫「和 AI 标注的一致率」。 */
 function Source({ s }: { s: GoldRun['label_source'] }) {
-  if (!s || !(s.ai || s.human)) return <span className="muted">没有记录</span>;
-  if (!s.ai) return <span className="badge badge-green">人工标注</span>;
+  if (!(s.ai || s.human)) return <span className="muted">没有记录</span>;
+  const who = [s.people && `${s.people} 个人`, s.models && `${s.models} 个模型`].filter(Boolean).join('、');
   return (
     <>
-      <span className="badge badge-amber">{s.human ? `AI 标注 ${s.ai} 题，人工 ${s.human} 题` : 'AI 标注'}</span>
-      <div className="muted">{s.human ? '其中 AI 标的部分' : '分数'}只是和 AI 标注的一致率</div>
+      {s.ai ? <span className="badge badge-amber">{s.human ? `AI 标注 ${s.ai} 题，人工 ${s.human} 题` : 'AI 标注'}</span>
+        : <span className="badge badge-green">人工标注</span>}
+      {who && <div className="muted">由 {who}标</div>}
+      {!!s.half && <div className="muted">AI 标的题里，有 {s.half} 题的提及、推荐、位次是人标的</div>}
+      {!!s.ai && <div className="muted">{s.human ? '其中 AI 标的部分' : '分数'}只是和 AI 标注的一致率</div>}
+      <Agree s={s} />
     </>
   );
+}
+
+function Agree({ s }: { s: GoldRun['label_source'] }) {
+  if (!s.agreement) return <div className="muted">没有记录一致率</div>;
+  const lines = ([['human', '人工', s.people], ['ai', 'AI ', s.models]] as const).flatMap(([type, name, used]) => {
+    const rows = s.agreement!.filter((r) => r.type === type);
+    if (used && !rows.length) return [`${name}标注还没有做过一致性检查`];
+    return rows.map((r) => {
+      const between = type === 'ai' ? '两个模型之间' : '两个人之间';
+      const point = POINTS.find(([k]) => k === r.lowest.point)?.[1];
+      return `${r.kind === 'repeat' ? '同一个人前后两次' : between}：最低的是${point}，${pct(r.lowest.rate)} 一致（${r.lowest.agree}/${r.lowest.n}）`;
+    });
+  });
+  return <>{lines.map((x, i) => <div key={i} className="muted">{x}</div>)}</>;
 }
 
 export default function GoldRuns() {
@@ -47,7 +66,7 @@ export default function GoldRuns() {
   return (
     <div>
       <h1 className="page-title">考试成绩</h1>
-      <div className="page-sub">系统每次在评测集上考的分数。“比上次”只和同一份题的上一次比</div>
+      <div className="page-sub">系统每次在评测集上考的分数。“比上次”只和同一份题、同一种抽取方式的上一次比</div>
       {err && <div className="error">{err}</div>}
       <div className="toolbar">
         {[['', '全部'], ...Object.entries(SET)].map(([k, label]) => (
@@ -63,6 +82,7 @@ export default function GoldRuns() {
               <tr key={r.run_id}>
                 <td>{r.at ? fmtTime(r.at) : '时间没有记录'}
                   <div className="muted">模型：{r.llm === 'off' ? '没用' : r.model || '没有记录'}</div>
+                  {r.llm !== 'off' && <div className="muted">抽取说法：{MODE[r.claim_mode || ''] || '没有记录'}</div>}
                   <div className="muted">规则 {r.rule_version || '—'} · 代码 {(r.code_version || '—').slice(0, 7)}</div>
                   {!!r.fact_versions?.length && <div className="muted">事实库 {r.fact_versions.join('、')}</div>}
                 </td>

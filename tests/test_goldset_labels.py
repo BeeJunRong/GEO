@@ -293,7 +293,32 @@ def test_answer_based_on_a_changed_fact_is_not_used_in_exams(fact):
     update_fact(fact, {"fact": "精华容量 50ml"}, WHO)
     assert len(store.load_set(PID, "practice")[0]) == 1  # 还没存新版本，题目和答案对的都是旧版，照常考
     store.use_version(PID, _version())
-    assert store.load_set(PID, "practice") == ([], {}, {"human": 0, "ai": 0})
+    items, golds, source = store.load_set(PID, "practice")
+    assert (items, golds, source["human"], source["people"]) == ([], {}, 0, 0)
+
+
+def test_load_set_says_who_labelled_and_how_consistent(fact):
+    """成绩要写明由几个人、几个模型标的，前后有多一致。"""
+    vid = _version()
+    i1, i2, i3 = (_item(i, facts_version=vid) for i in ("i1", "i2", "i3"))
+    a, b = {"type": "human", "name": "甲"}, {"type": "human", "name": "乙"}
+    m1, m2 = {"type": "ai", "name": "模型甲"}, {"type": "ai", "name": "模型乙"}
+    for who in (a, b, m1, m2):
+        add_label(i1, who, _answer())
+    for who in (m1, m2):
+        add_label(i2, who, _answer(rank=2))
+        add_label(i3, who, _answer(rank=2))
+    add_label({**i3, "facts_version": None}, a, _answer(None))  # 事实固定以前标的，只有前三项
+    source = store.load_set(PID, "practice")[2]
+    assert {k: source[k] for k in ("human", "ai", "half", "people", "models")} == {
+        "human": 1, "ai": 2, "half": 1, "people": 2, "models": 2}
+    # 人和 AI 之间差多少，说明不了标注可不可靠，不列
+    assert [(r["kind"], r["a"]["name"], r["b"]["name"]) for r in source["agreement"]] == [
+        ("between", "甲", "乙"), ("between", "模型甲", "模型乙")]
+    col("gold_items").update_one({"item_id": "i2"}, {"$set": {"split": "sealed"}})
+    source = store.load_set(PID, "sealed")[2]
+    assert (source["people"], source["models"]) == (0, 2)
+    assert [r["a"]["type"] for r in source["agreement"]] == ["ai"]  # 这份题没用到人的答案
 
 
 def test_load_set_gives_only_finished_items_of_one_half(fact):
@@ -305,5 +330,5 @@ def test_load_set_gives_only_finished_items_of_one_half(fact):
     add_label(i3, {"type": "human", "name": "甲"}, _answer())
     items, golds, source = store.load_set(PID, "sealed")
     assert [i["item_id"] for i in items] == ["i1", "i2"] and set(golds) == {"i1", "i2"}
-    assert source == {"human": 1, "ai": 1}
+    assert (source["human"], source["ai"], source["half"]) == (1, 1, 0)
     assert "_id" not in items[0] and "opened_by" not in items[0]

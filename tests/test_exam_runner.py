@@ -200,6 +200,34 @@ def test_gate_refuses_to_compare_different_papers():
     assert not check_release({**_hard(), "n_items": 0, "status": {}}, None).ok
 
 
+def _repeat(agree, n=20):
+    """一个人重标 n 题，推荐这一项有 agree 题前后一致。"""
+    point = {"n": n, "agree": n, "rate": 1.0, "kappa": None}
+    who = {"type": "human", "name": "甲"}
+    return {"kind": "repeat", "a": who, "b": who, "n": n, **dict.fromkeys(("mention", "rank", "fact_extract", "fact_verdict"), point),
+            "recommend": {"n": n, "agree": agree, "rate": agree / n, "kappa": None}}
+
+
+@pytest.mark.parametrize("set_name", ["sealed", "practice"])
+def test_labels_that_change_on_relabelling_cannot_be_used_for_scoring(set_name):
+    def run(*rows):
+        return {**_sealed(), "set": set_name, "label_source": {"human": 50, "ai": 0, "agreement": list(rows)}}
+    assert check_release(run(_repeat(16)), None).ok  # 正好 80%
+    r = check_release(run(_repeat(15)), None)
+    assert not r.ok and len(r.reasons) == 1 and all(x in r.reasons[0] for x in ("甲", "推荐", "15/20"))
+    r = check_release(run(_repeat(15)), None, override_reason="先看个大概")
+    assert r.ok and "先看个大概" in r.reasons[-1]
+    assert check_release(run(), None).ok  # 没重标过的不拦
+    assert check_release(run({**_repeat(3), "kind": "between"}), None).ok  # 两个人之间不一致，是商量定答案，不拦
+
+
+def test_gate_does_not_compare_different_ways_of_extracting():
+    one, steps = {**_sealed(1), "claim_mode": "single"}, {**_sealed(1), "claim_mode": "steps"}
+    assert check_release(one, one).ok
+    r = check_release(steps, one)
+    assert not r.ok and "抽取" in r.reasons[0]
+
+
 def test_override_needs_a_written_reason():
     now, prev = _sealed(5), _sealed(1)
     assert not check_release(now, prev, override_reason="  ").ok

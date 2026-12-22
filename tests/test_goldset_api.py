@@ -441,6 +441,29 @@ def test_runs_do_not_compare_different_papers(client):
     assert c["paper_changed"] is False and c["points"]["mention"]["change"] is None  # 一次用模型一次不用，不能比
 
 
+def test_runs_do_not_compare_different_extraction_modes(client):
+    col("gold_runs").insert_many([_run("a", 1, 0.9, claim_mode="single"), _run("b", 2, 0.5, claim_mode="steps"),
+                                  _run("c", 3, 0.92, claim_mode="single")])
+    c, b, _ = _runs(client)
+    assert (b["claim_mode"], b["points"]["mention"]["change"], b["paper_changed"]) == ("steps", None, False)
+    assert c["points"]["mention"]["change"] == 0.02  # 和第一次比，不和中间那次比
+
+
+def test_runs_show_who_labelled_and_the_lowest_agreement(client):
+    same = {"n": 20, "agree": 20, "rate": 1.0, "kappa": None}
+    who = {"type": "human", "name": "NAME-甲"}
+    row = {"kind": "repeat", "a": who, "b": who, "n": 20, **dict.fromkeys(("mention", "recommend", "fact_extract", "fact_verdict"), same),
+           "rank": {"n": 10, "agree": 9, "rate": 0.9, "kappa": 0.5}}
+    source = {"human": 50, "ai": 0, "half": 0, "people": 1, "models": 0}
+    col("gold_runs").insert_many([_run("a", 1, 0.9, label_source={**source, "agreement": [row]}),
+                                  _run("b", 2, 0.9, label_source={**source, "agreement": []})])
+    b, a = _runs(client)
+    assert b["label_source"] == {**source, "agreement": []}
+    assert a["label_source"]["agreement"] == [
+        {"type": "human", "kind": "repeat", "n": 20, "lowest": {"point": "rank", "rate": 0.9, "agree": 9, "n": 10}}]
+    assert "NAME-" not in str(a)
+
+
 def test_runs_never_leak_wrong_items(client):
     secret = {"status": {"i-secret": {"mention": "wrong"}}, "answers": {"i-secret": {"gold": "SECRET-原文"}},
               "wrong_items": ["i-secret"], "gate": {"reasons": ["i-secret 答错了"]}}

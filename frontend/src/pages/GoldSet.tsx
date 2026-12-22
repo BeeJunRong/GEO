@@ -316,7 +316,7 @@ function AgreementTab() {
   return (
     <>
       <p className="muted">一致率是两次答案相同的比例。κ 去掉了碰巧相同的部分：1 是完全一致，0 和瞎猜差不多。看过别人答案后再定的不算在内。</p>
-      {low && <div className="error">同一个人前后两次有超过两成不一样。请先把标注规则写清楚，这批标注暂时不要拿来考试。</div>}
+      {low && <div className="error">同一个人前后两次有超过两成不一样。请先把标注规则写清楚，再按新规则重标。这批标注现在拿去考试会被拦下，写了理由才能考。</div>}
       {rows.length === 0 ? <div className="empty">没有数据。要有人隔 7 天重标，或者有两个人（或两个模型）标过同一题，才能比。</div> : (
         <table>
           <thead><tr><th>谁和谁比</th><th>比了几题</th>{POINTS.map(([k, label]) => <th key={k}>{label}</th>)}</tr></thead>
