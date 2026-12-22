@@ -221,6 +221,19 @@ def test_cli_exits_1_when_worse_and_0_with_reason(tmp_path, monkeypatch, capsys)
     assert "只是演示" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("switch", ["on", "off"])
+def test_a_baseline_written_with_the_model_passes_against_itself(tmp_path, monkeypatch, capsys, switch):
+    monkeypatch.setattr(tool, "llm_conf", lambda: ("http://127.0.0.1:1/v1", "m", "k"))
+    monkeypatch.setattr(tool, "answer_item", lambda item, facts: GOLDS[item["item_id"]])
+    monkeypatch.setenv("GEO_CLAIM_LLM", switch)
+    base = tmp_path / "base.json"
+    assert _cli("--set", "hard", "--write-baseline", base) == 0
+    assert _cli("--set", "hard", "--baseline", base) == 0
+    monkeypatch.setenv("GEO_CLAIM_LLM", {"on": "off", "off": "on"}[switch])  # 真的换了开关，还是不能比
+    assert _cli("--set", "hard", "--baseline", base) == 1
+    assert "GEO_CLAIM_LLM" in capsys.readouterr().out
+
+
 def test_cli_save_compares_with_the_last_release(monkeypatch, capsys):
     assert _cli("--set", "hard", "--llm", "off", "--save") == 0
     monkeypatch.setattr(system, "judge", _always("unverified"))

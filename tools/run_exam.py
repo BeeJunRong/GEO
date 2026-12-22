@@ -86,7 +86,7 @@ def last_release(run: dict[str, Any]) -> dict[str, Any] | None:
 def write_baseline(run: dict[str, Any], path: Path) -> None:
     head = {"note": "这是当前规则做难题的底账，用来发现退步，不是合格线，也不是都答对了："
                     "right 对，wrong 错，unavailable 没有测到；claims 是每条说法判得对不对，1 对 0 不对。用 tools/run_exam.py --write-baseline 更新，不要手改。",
-            **{k: run[k] for k in ("set", "llm", "claim_mode", "rule_version", "n_items", "items_sha256")},
+            **{k: run[k] for k in ("set", "llm", "claim_mode", "claim_llm", "rule_version", "n_items", "items_sha256")},
             "summary": {**{p: m["items"] for p, m in run["points"].items()},
                         "time_sensitive": run["time_sensitive"]["items"]}}
     lines = [f'  {json.dumps(i)}: {json.dumps({p: s for p, s in st.items() if s})}' for i, st in run["status"].items()]
