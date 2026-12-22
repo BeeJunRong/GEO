@@ -15,8 +15,10 @@ from typing import Any
 
 from ..llm.client import LLMError, is_local
 from ..utils.product_match import find_mentions
+from . import names as naming
 from . import sentences
-from .quantities import BASE_UNITS, Quantity, compare, normalize, quantities, years
+from .names import Names
+from .quantities import BASE_UNITS, Quantity, compare, normalize, quantities, same_numbers_text, years
 from .sentences import CAN, CHARGING, LIMIT, NEEDS, NOT_ONLY, PAST, PROMOTED, SPLIT, UNSURE, WHEN, is_past
 
 SUPPORTED, CONTRADICTED, UNVERIFIED = "supported", "contradicted", "unverified"
@@ -555,16 +557,22 @@ def _in_full_line(subject: str, brand: list[str]) -> bool:
     return bool(re.search(rf"(?:^|\*|产品|{_NOUN})$", _key(subject, brand) or "?"))
 
 
-def _fact_triples(fact: dict[str, Any], brand: list[str]) -> list[Triple]:
-    """事实拆成三元组，主体换成 _key。存好的 triples 优先；原文改过、还没人重看的那些先不用。"""
+def _who(subject: str, brand: list[str], names: Names) -> str | None:
+    """主体换成 _key，产品再统一叫法：「s3 扫拖机器人」「s3」是一个；「三文鱼主食罐每罐」就是「三文鱼主食罐」。"""
+    key = _key(subject, brand)
+    return re.sub(r"(?<=(.))[每一]\1$", "", names.one(key)) if key else key
+
+
+def _fact_triples(fact: dict[str, Any], brand: list[str], names: Names) -> list[Triple]:
+    """事实拆成三元组，主体换成 _who。存好的 triples 优先；原文改过、还没人重看的那些先不用。"""
     if fact.get("triples_stale"):
         return []
     entity = normalize(str(fact.get("entity") or ""))
     rows = [_from_stored(t) for t in fact["triples"]] if fact.get("triples") is not None else \
         parse_triples(str(fact.get("fact") or ""), entity)  # 没写是谁的，就当不知道
     other = entity if entity and not find_mentions(entity, brand) else ""
-    return [replace(t, subject=_key(other + t.subject if other and t.subject and other not in t.subject
-                                    and not find_mentions(t.subject, brand) else t.subject, brand)) for t in rows]
+    return [replace(t, subject=_who(other + t.subject if other and t.subject and other not in t.subject
+                                    and not find_mentions(t.subject, brand) else t.subject, brand, names)) for t in rows]
 
 
 TEXT_ATTRIBUTES = ("成分", "全成分", "产品", "渠道", "网点", "描述")  # 值是文字，里面有数字也不当数值比
@@ -651,11 +659,13 @@ def judge_claim(claim: str, category: str, facts: list[dict[str, Any]], brand_wo
     """
     brand = [w for w in map(normalize, brand_words) if w] or [""]
     today = (day or to_day(datetime.now(timezone.utc))).isoformat()
+    names = naming.learn(facts, brand, _MAIN_KINDS)
+    claim, asked = names.full(claim), claim
     parsed = [_unknown(t.value) if _when(t, today) == "future" else t for t in parse_triples(claim, brand[0])]
     mine = [t for t in parsed if _category(t) == category]
-    focus = [(replace(t, subject=_key(t.subject, brand)), _in_full_line(t.subject, brand)) for t in mine or parsed]
+    focus = [(replace(t, subject=_who(t.subject, brand, names)), _in_full_line(t.subject, brand)) for t in mine or parsed]
     timely = category == "价格区间" or not mine and bool(_PROMOTION.search(claim))
-    dated = [(f, t, _when(t, today)) for f in facts for t in _fact_triples(f, brand)]
+    dated = [(f, t, _when(t, today)) for f in facts for t in _fact_triples(f, brand, names)]
     known, past, coming = ([(f, t) for f, t, at in dated if at == when] for when in ("now", "past", "future"))
     # 有一项不在有效期内，或者要点等人重看，整条原文和产品清单都不能当依据
     off = {id(f) for f, _ in (*past, *coming)} | {id(f) for f in facts if f.get("triples_stale")}
@@ -712,7 +722,7 @@ def judge_claim(claim: str, category: str, facts: list[dict[str, Any]], brand_wo
         return Verdict(verdict, f.get("fact_id"), error, "rule", str(f.get("fact") or ""), timely)
     if llm is None or category in _RULE_ONLY or any(c.quantity for c, _ in focus):
         return Verdict(UNVERIFIED, basis="资料里没有能直接对照的内容", time_sensitive=timely)
-    return replace(_ask(claim, category, facts, unsettled, brand, {c.subject for c, _ in focus}, llm), time_sensitive=timely)
+    return replace(_ask(asked, claim, category, facts, unsettled, brand, names, {c.subject for c, _ in focus} - {None}, llm), time_sensitive=timely)
 
 
 def _only(claim: str, fact: dict[str, Any]) -> bool:
@@ -848,9 +858,12 @@ def _pairs(text: str, brand: list[str]) -> set[str]:
     return {s[i:i + 2] for i in range(len(s) - 1) if " " not in s[i:i + 2]}
 
 
-def _ask(claim: str, category: str, facts: list[dict[str, Any]], lists: list[dict[str, Any]], brand: list[str],
-         subjects: set[str | None], llm: LLM) -> Verdict:
-    """只给模型看和说法有两个相连的字相同的资料，一条都没有就不问。lists 是完整的产品清单，不看字面，都给。"""
+def _ask(asked: str, claim: str, category: str, facts: list[dict[str, Any]], lists: list[dict[str, Any]], brand: list[str], names: Names,
+         subjects: set[str], llm: LLM) -> Verdict:
+    """只给模型看和说法有两个相连的字相同的资料，一条都没有就不问。lists 是完整的产品清单，不看字面，都给。
+
+    asked 是原来的说法，给模型看；claim 是产品名换成全名以后的，用来检查模型的结论。
+    """
     want = _pairs(claim, brand)
     ranked = sorted(((len(want & _pairs(str(f.get("fact") or ""), brand)), i, f) for i, f in enumerate(facts)),
                     key=lambda x: (-x[0], x[1]))
@@ -861,42 +874,54 @@ def _ask(claim: str, category: str, facts: list[dict[str, Any]], lists: list[dic
         return Verdict(UNVERIFIED, basis="资料里没有相关内容")
     listed = "\n".join(f"{i}. {f['fact']}" for i, f in enumerate(near, 1))
     try:
-        out = llm(_JUDGE_SYSTEM, f"类别：{category}\n说法：{claim}\n\n资料：\n{listed}")
+        out = llm(_JUDGE_SYSTEM, f"类别：{category}\n说法：{asked}\n\n资料：\n{listed}")
     except LLMError:
         return Verdict(UNVERIFIED, basis="模型没有返回可用的结果")
     verdict, basis = out.get("verdict"), out.get("basis")
     if verdict == UNVERIFIED:
         return Verdict(UNVERIFIED, method="llm", basis="资料里没有相关内容")
-    fact = _quoted(basis, near, brand) if verdict in (SUPPORTED, CONTRADICTED) and isinstance(basis, str) else None
-    if fact is None:
+    found = _quoted(basis, near, brand) if verdict in (SUPPORTED, CONTRADICTED) and isinstance(basis, str) else None
+    if found is None:
         return Verdict(UNVERIFIED, basis="模型给的依据在资料里找不到")
-    theirs = {t.subject for t in _fact_triples(fact, brand)} - {None}
-    ours = subjects - {None}
-    same_thing = bool(ours & theirs) or "*" in theirs or "" in ours and isinstance(fact.get("products"), list)
-    if not same_thing and (verdict == CONTRADICTED or ours and theirs):
+    fact, about = found[0], names.about_quote(*found[1:])
+    if not _same_product(claim, verdict == CONTRADICTED, fact, about, brand, names, subjects):
         return Verdict(UNVERIFIED, basis="模型用了别的产品的资料")
-    if not _digits(claim, brand) <= _digits(fact["fact"], brand):
+    rest, known = names.strip(claim), names.strip(fact["fact"])  # 「云脊 2」里的 2 不是说法的数字
+    if not same_numbers_text(rest, known):
         return Verdict(UNVERIFIED, basis="说法里的数字在依据里找不到")
     error = out.get("error_type")
     error = error if isinstance(error, str) and error in ERROR_TYPES else "factual"
     return Verdict(verdict, fact.get("fact_id"), error if verdict == CONTRADICTED else None, "llm", basis.strip())
 
 
-def _digits(text: str, brand: list[str]) -> set[str]:
-    s = normalize(text)
-    for w in brand:
-        s = s.replace(w, "") if w else s
-    return set(re.findall(r"\d+(?:\.\d+)?", s))
+def _same_product(claim: str, opposite: bool, fact: dict[str, Any], about: set[str | None], brand: list[str], names: Names, subjects: set[str]) -> bool:
+    """说法和依据说的是同一个产品。about 是依据那一段提到的产品；opposite 是要判矛盾，得更有把握。"""
+    theirs = {t.subject for t in _fact_triples(fact, brand, names)} - {None}
+    listing = isinstance(fact.get("products"), list)
+    if said := names.about(claim):
+        if listing:  # 清单只说明有哪些产品，说不了某个产品怎么样
+            return False
+        return said in about if about else any(t in ("*", said) or names.covers(t, said) for t in theirs)
+    mentioned = names.mentions(claim)
+    if naming.VERSUS.search(claim) and (listing or not mentioned <= about):  # 比较的话，依据里得两边都有
+        return False
+    if not listing and mentioned and about and (not mentioned & (about - {None}) or len(mentioned - {None}) > 1 and not mentioned <= about):
+        return False
+    if subjects & theirs or "*" in theirs or "" in subjects and listing:
+        return True
+    return not opposite and not (subjects and theirs)
 
 
-def _quoted(basis: str, facts: list[dict[str, Any]], brand: list[str]) -> dict[str, Any] | None:
-    """依据必须是资料原文。抄漏了前面的否定词，意思就反了，也不算。"""
+def _quoted(basis: str, facts: list[dict[str, Any]], brand: list[str]) -> tuple[dict[str, Any], str, int, int] | None:
+    """依据必须是资料原文。抄漏了前面的否定词，意思就反了，也不算。返回（事实, 统一写法后的原文, 依据的起止位置）。"""
     quote = _plain(basis)
     if len(_pairs(basis, brand)) < 3:
         return None
     for f in facts:
-        text = _plain(str(f["fact"]))
-        at = text.find(quote)
-        if at >= 0 and not re.search(r"[不没未无非]$|没有$", text[:at]):
-            return f
+        text = normalize(str(f["fact"]))
+        kept = [i for i, c in enumerate(text) if re.match(r"[^\W_]", c)]  # 对照时去掉标点，位置要换算回来
+        plain = "".join(text[i] for i in kept)
+        at = plain.find(quote)
+        if at >= 0 and not re.search(r"[不没未无非]$|没有$", plain[:at]):
+            return f, text, kept[at], kept[at + len(quote) - 1] + 1
     return None

@@ -128,7 +128,7 @@ def _clean(text: str, unit: str | None = None) -> str:
     return re.sub({"%": r"含量|占比?|比例|浓度", "元": r"售价|价格|定价|标价|卖价?"}.get(unit, "$^"), "", s)
 
 
-def _drop_kind(s: str, words: Words) -> str:
+def drop_kind(s: str, words: Words) -> str:
     """「s3 扫拖机器人」就是「s3」；「s3 旅行版」「s3 底座」不是。
 
     资料给这个型号写过类别的，要和那个一样，或者是它的后半截（「s3 推车」和「s3 婴儿推车」）：「s3 滚刷」「s3 商用咖啡机」是别的东西。
@@ -166,7 +166,7 @@ class _Reader:
                 title = _TITLE_NOTE.sub("", re.sub(r"(?<=.)是.+", "", m[1]))  # 「K1 是半自动咖啡机：」
                 if y := re.search(_YEAR, title):  # 「2025 年价格：」
                     old, title = int(y[0][:4]) < self.year, title.replace(y[0], "")
-                self.head, own, starts, titled = _clean(_drop_kind((self.head or "") + title, self.words)), m[2], False, True
+                self.head, own, starts, titled = _clean(drop_kind((self.head or "") + title, self.words)), m[2], False, True
             got = self._clause(own, starts)
             if out and not starts and (NEEDS.search(own) or out[-1].number and self._trails(own, out[-1].number.unit)):
                 out[-1] = replace(out[-1], trailed=True)
@@ -211,7 +211,7 @@ class _Reader:
             first = found[0].start if found else len(clause)
             stop = min((m.start() for m in (verb, edge) if m), default=len(clause) + 1)
             name = _lead(clause[:stop]) if stop <= first else self._name(clause, first)
-            base, self.head = "", None if name is None else _clean(_drop_kind(name, self.words))
+            base, self.head = "", None if name is None else _clean(drop_kind(name, self.words))
             # 「团队版的配件 10 件起订，每件 36 元」：后一句说的多半是配件
             part = re.match(r"的(.*?)[为是有约]?$", clause[len(name or ""):first]) if found else None
             self.drift = bool(part) and not _MEASURE.search(part[1])
@@ -234,7 +234,7 @@ class _Reader:
         return out
 
     def _full(self, base: str, text: str, unit: str | None = None) -> str:
-        return _clean(base + text if base else _drop_kind(text, self.words), unit)  # base 里的类别已经去掉了
+        return _clean(base + text if base else drop_kind(text, self.words), unit)  # base 里的类别已经去掉了
 
     def _words(self, clause: str, before: str, part: str, verb: re.Match[str] | None, past: bool) -> Point:
         label = _clean(part)
@@ -257,6 +257,11 @@ class _Reader:
         point = Point(clause, head if full.startswith(head) else "", label, number=q, tail=tail, named=named, past=past)
         old = quantities(note[0], more=True) if note else []
         return [point, *(replace(point, number=n, past=True) for n in old[-1:])]
+
+
+def is_predicate(text: str) -> bool:
+    """「支持…」「没有…」「适合…」：前面的主体到这里为止。"""
+    return bool(_VERB.match(text) or _START.match(text))
 
 
 def _own_subject(clause: str) -> bool:
