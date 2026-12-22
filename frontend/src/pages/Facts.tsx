@@ -12,7 +12,6 @@ export default function Facts({ product = '' }: { product?: string }) {
   const [err, setErr] = useState('');
   const [msg, setMsg] = useState('');
   const [form, setForm] = useState({ entity: '', fact: '', fact_type: 'spec', source_url: '' });
-  const [prodName, setProdName] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
 
   const [msgs, setMsgs] = useState<Msg[]>([]);
@@ -28,7 +27,8 @@ export default function Facts({ product = '' }: { product?: string }) {
   useEffect(() => {
     api.products().then((ps) => {
       const p = (ps as any[]).find((x) => x.product_id === product);
-      setProdName(p?.name || '');
+      const nm = p?.name || '';
+      if (nm) setForm((f) => (f.entity ? f : { ...f, entity: nm }));  // 自动预填当前品牌，可改写
     }).catch(() => {});
   }, [product]);
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [msgs]);
@@ -95,7 +95,7 @@ export default function Facts({ product = '' }: { product?: string }) {
           )}
           <h2 style={{ fontSize: 15 }}>事实条目</h2>
           <div className="toolbar">
-            <input placeholder={prodName ? `实体（自动匹配；留空=「${prodName}」）` : '实体（自动匹配真实产品）'}
+            <input placeholder="实体（自动匹配品牌写法/别名）"
                    value={form.entity} onChange={(e) => setForm({ ...form, entity: e.target.value })} />
             <input placeholder="事实" style={{ minWidth: 200 }} value={form.fact} onChange={(e) => setForm({ ...form, fact: e.target.value })} />
             <select value={form.fact_type} onChange={(e) => setForm({ ...form, fact_type: e.target.value })}>

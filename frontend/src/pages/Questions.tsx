@@ -16,7 +16,6 @@ export default function Questions({ role = 'admin', product = '' }: { role?: str
   const [gen, setGen] = useState({ brand: '', competitor: '', count: 10 });
   const [genRes, setGenRes] = useState<any>(null);
   const [batchText, setBatchText] = useState('');
-  const [prodName, setProdName] = useState('');
 
   const canAdd = role === 'admin' || role === 'operator';
   const canDel = role === 'admin';
@@ -26,7 +25,8 @@ export default function Questions({ role = 'admin', product = '' }: { role?: str
   useEffect(() => {
     api.products().then((ps) => {
       const p = (ps as any[]).find((x) => x.product_id === product);
-      setProdName(p?.name || '');
+      const nm = p?.name || '';
+      if (nm) setGen((g) => (g.brand ? g : { ...g, brand: nm }));  // 自动预填当前品牌，可改写
     }).catch(() => {});
   }, [product]);
 
@@ -102,7 +102,7 @@ export default function Questions({ role = 'admin', product = '' }: { role?: str
 
       <h2 style={{ fontSize: 15 }}>AI 生成基准问句（进备选库）</h2>
       <div className="toolbar">
-        <input placeholder={prodName ? `品牌写法（自动匹配；留空=「${prodName}」）` : '品牌写法（自动匹配真实产品）'}
+        <input placeholder="品牌写法（自动匹配真实产品）"
                value={gen.brand} onChange={(e) => setGen({ ...gen, brand: e.target.value })} />
         <input placeholder="竞品(可选)" value={gen.competitor} onChange={(e) => setGen({ ...gen, competitor: e.target.value })} />
         <input type="number" placeholder="数量" style={{ width: 80 }} value={gen.count} onChange={(e) => setGen({ ...gen, count: +e.target.value })} />
