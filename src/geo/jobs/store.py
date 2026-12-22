@@ -22,7 +22,7 @@ from ..alerts import send_alert
 from ..collector.platforms import platform_label
 from ..db import col
 from ..runs.trace import finish_eval_run, start_eval_run
-from ..utils.snapshots import next_repeat_idx, next_round
+from ..utils.snapshots import is_brand_question, next_repeat_idx, next_round
 from ..utils.soft_delete import audit, live
 from . import quota
 
@@ -30,6 +30,7 @@ ACTIVE = ("queued", "running")  # 执行进程会去做的
 OPEN = (*ACTIVE, "paused")      # 还没结束的，同一品牌同一平台只能有一个
 LEASE = timedelta(minutes=2)
 DRAFT_TTL = timedelta(hours=1)  # 看了预估没确认的，过期作废
+SCOPES = ("standard", "quick", "no_brand")  # 全部问题、每个意图层随机抽几题、不含品牌名的问题
 QUICK_K = 2                     # 快速范围：每个意图层随机抽几题
 
 PAUSE_REASONS = {
@@ -73,6 +74,8 @@ def _pick_questions(version: str, product_id: str, scope: str, only: str | None)
             by_layer[q.get("intent_layer") or "A"].append(q)
         qs = [q for layer in sorted(by_layer)
               for q in random.sample(by_layer[layer], min(QUICK_K, len(by_layer[layer])))]
+    if scope == "no_brand":
+        qs = [q for q in qs if not is_brand_question(q)]
     return [{"question_id": q["question_id"], "text": q["text"]} for q in qs
             if only in (None, q["question_id"])]
 

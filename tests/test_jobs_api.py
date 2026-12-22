@@ -96,6 +96,12 @@ def test_bad_estimate_parameters(client, kw, status):
     assert _estimate(client, _login(client), **kw).status_code == status
 
 
+def test_scope_without_brand_questions(client):
+    col("questions").update_one({"question_id": "p-a-q0"}, {"$set": {"contains_brand_word": True}})
+    e = _estimate(client, _login(client), scope="no_brand").json()
+    assert (e["scope"], e["questions"], e["total"]) == ("no_brand", 2, 4)
+
+
 def test_wrong_price_config_is_told(client, monkeypatch):
     monkeypatch.setenv("COLLECT_PRICE_DEEPSEEK_API", "两块")
     r = _estimate(client, _login(client))

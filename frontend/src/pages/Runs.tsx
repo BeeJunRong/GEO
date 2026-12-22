@@ -16,7 +16,7 @@ const PLATFORMS = [
   { id: 'qwen_api', label: '通义千问（官方 API）' },
 ];
 const VERSIONS: Record<string, string> = { formal: '标准库', candidate: '备选库' };  // 只采标准库；备选库只在以前的记录里有
-const SCOPES: Record<string, string> = { standard: '标准（全部问题）', quick: '快速（每类随机抽 2 题）' };
+const SCOPES: Record<string, string> = { standard: '标准（全部问题）', no_brand: '不含品牌名的问题', quick: '快速（每类随机抽 2 题）' };
 const JOB_STATUS: Record<string, { text: string; badge: string }> = {
   queued: { text: '排队中', badge: 'badge-gray' },
   running: { text: '进行中', badge: 'badge-blue' },
@@ -182,7 +182,7 @@ export default function Runs() {
           <div className="card" style={{ marginBottom: 12 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <span className="k">第 {runInfo.eval_number ?? '-'} 次运行</span>
-              <span className="muted">{runInfo.eval_run_id} · {PLATFORMS.find((p) => p.id === runInfo.platform)?.label ?? runInfo.platform} · {VERSIONS[runInfo.version] ?? runInfo.version} · {runInfo.scope === 'quick' ? '快速' : '标准'} · 采集第 {runInfo.collect_round} 轮 · 每题 {runInfo.repeats ?? 1} 次</span>
+              <span className="muted">{runInfo.eval_run_id} · {PLATFORMS.find((p) => p.id === runInfo.platform)?.label ?? runInfo.platform} · {VERSIONS[runInfo.version] ?? runInfo.version} · {SCOPES[runInfo.scope ?? 'standard']} · 采集第 {runInfo.collect_round} 轮 · 每题 {runInfo.repeats ?? 1} 次</span>
               <span className="muted" style={{ marginLeft: 'auto' }}>
                 {runText}{runInfo.started_at && ` · 开始 ${time(runInfo.started_at)}`}
               </span>

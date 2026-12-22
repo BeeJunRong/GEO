@@ -494,6 +494,24 @@ def test_log_after_finish(env):
 
 
 # ---- 预估和确认 ----
+def test_first_trial_round_fits_the_limit(env):
+    """首轮试跑：25 道不含品牌名的题 × 5 次 × 2 个平台，正好 250 次；含品牌名的题不问。"""
+    col("questions").delete_many({})
+    for i in range(41):
+        col("questions").insert_one({"question_id": f"q{i}", "text": f"问{i}", "question_set_version": "formal",
+                                     "frozen": True, "product_id": PID, "contains_brand_word": i >= 25})
+    jobs = [store.create_draft("formal", p, product_id=PID, scope="no_brand") for p in (API, "qwen_api")]
+    for job in jobs:
+        e = estimate(job)
+        assert (e["questions"], e["total"], e["problems"]) == (25, 125, [])
+        store.confirm(job["job_id"], None)
+    _run()
+    assert [_status(j["job_id"]) for j in jobs] == ["done", "done"]
+    assert len(env.asked) == 250 and set(env.asked) == {f"问{i}" for i in range(25)}
+    assert col("collect_tasks").count_documents({"status": "done"}) == 250
+    assert "单轮最多问 250 次" in estimate(store.create_draft("formal", "doubao", product_id=PID, repeats=1))["problems"][0]
+
+
 def test_estimate_without_history_or_price(env):
     e = estimate(store.create_draft("formal", API, product_id=PID, repeats=5))
     assert (e["questions"], e["repeats"], e["total"]) == (2, 5, 10)
