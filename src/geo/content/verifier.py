@@ -1,8 +1,10 @@
-"""事实校验 + 绝对化过滤（M3）。确定性规则，非模型。docs/08 §4。"""
+"""事实校验 + 绝对化过滤 + 内容红线（M3）。确定性规则，非模型。docs/08 §4。"""
 from __future__ import annotations
 
 import re
 from typing import Any
+
+from .redlines import blocked
 
 # 示例词表（M3-R3 待你提供/确认完整词表）
 ABSOLUTISM_WORDS = [
@@ -46,5 +48,7 @@ def verify_draft(draft: dict[str, Any], used_facts: list[dict[str, Any]],
     hits = [w for w in words if w in body]
     if hits:
         reasons.append(f"命中绝对化用语: {hits}")
+
+    reasons += [f"{h.message}：{h.quote}" for h in blocked(body)]
 
     return (len(reasons) == 0, reasons)
