@@ -20,23 +20,33 @@ _UNITS = [
     ("家", "家", 1), ("个", "个", 1), ("mah 毫安 毫安时", "mah", 1), ("英寸 寸", "英寸", 1), ("w 瓦", "瓦", 1),
     ("mm 毫米", "mm", 1), ("cm 厘米", "mm", 10),
 ]
+# 逐句对照（sentences.py）才认的单位。拆三元组时不认：那边要先知道是哪一项参数，认了也没法比
+_MORE_UNITS = [
+    ("pa 帕", "帕", 1), ("kpa 千帕", "帕", 1000), ("mpa 兆帕", "帕", 10 ** 6), ("bar 巴", "帕", 10 ** 5), ("分贝 db", "分贝", 1),
+    ("秒 秒钟", "小时", 1 / 3600), ("米 m", "mm", 1000), ("公里 千米 km", "mm", 10 ** 6), ("平方米 平米 m2", "平方米", 1), ("吨", "g", 10 ** 6),
+    ("v 伏", "伏", 1), ("kw 千瓦", "瓦", 1000), ("wh 瓦时", "瓦时", 1), ("kwh 千瓦时 度电", "瓦时", 1000), ("hz 赫兹", "赫兹", 1), ("khz 千赫", "赫兹", 1000),
+    ("lm 流明", "流明", 1), ("nit nits 尼特", "尼特", 1), ("rpm 转 转/分", "转", 1), ("度 摄氏度 °c", "度", 1), ("kcal 千卡 大卡", "千卡", 1),
+    ("人 个人 名 位", "人", 1), ("次", "次", 1),
+]
 _UNIT = {w: (unit, k) for words, unit, k in _UNITS for w in words.split()}
+_MORE = {w: (unit, k) for words, unit, k in _MORE_UNITS for w in words.split()}
 BASE_UNITS = {unit for _, unit, _ in _UNITS}
 # 后面跟着这些字就不是单位：「元素」「天猫」「升级」「90 年代」
 _NOT_BEFORE = {"升": "级高至", "克": "服拉隆制", "元": "素宵旦气", "天": "猫然花际", "周": "年岁边", "年": "代前后初末底",
-               "家": "用具居电", "个": "月工星"}
+               "家": "用具居电", "个": "月工星人", "人": "民工造均", "次": "抛日元", "米": "饭粉面线色黄", "度": "过假", "位": "于置", "转": "换化"}
 
 
 def _unit_pattern(word: str) -> str:
     if word == "块":  # 「3 块面膜」是量词，不是钱
         return r"块(?=$|[,;。!?、/的起左右以到至~-])"
     if word[0].isascii():
-        return word + "(?![a-z])"
+        return word + ("(?![a-z+])" if word == "pa" else "(?![a-z])")  # 「SPF50 PA+++」是防晒等级，不是帕
     return word + (f"(?![{_NOT_BEFORE[word]}])" if word in _NOT_BEFORE else "")
 
 
 # 长的写法先认：「美元」排在「元」前面
-_ANY_UNIT = "(?:" + "|".join(_unit_pattern(w) for w in sorted(_UNIT, key=len, reverse=True)) + ")"
+def _any_of(units: dict[str, tuple[str, float]]) -> str:
+    return "(?:" + "|".join(_unit_pattern(w) for w in sorted(units, key=len, reverse=True)) + ")"
 
 
 def _num(name: str) -> str:
@@ -44,14 +54,19 @@ def _num(name: str) -> str:
             rf"(?P<{name}_more>[多余几+])?(?P<{name}_m2>[千万亿])?")
 
 
-_QUANTITY = re.compile(
-    rf"(?<![\d.])(?<!\d )(?<!\d/)(?<![第几数百千万亿]){_num('a')} ?"
-    rf"(?:(?P<ua>{_ANY_UNIT})?(?:-|~|—+|–|到|至|(?:和|与)(?=[^,;。]*之间)) ?{_num('b')} ?)?"
-    rf"(?P<u>{_ANY_UNIT})(?P<tail>多|以上|以下|以内|之内|之间|内|起(?![来到始])|左右|上下|出头|封顶|都?不到|\+(?!\d))?(?!档|价位|级)")
+def _quantity(unit: str, start: str) -> re.Pattern[str]:
+    return re.compile(
+        rf"(?<![\d.])(?<!\d )(?<!\d/)(?:(?<![第几数百千万亿])|(?<=数)(?=\d)){_num('a')} ?"
+        rf"(?:(?P<ua>{unit})?(?:-|~|—+|–|到|至|(?:和|与)(?=[^,;。]*之间)) ?{_num('b')} ?)?"
+        rf"(?P<u>{unit})(?P<tail>多|以上|以下|以内|之内|之间|内|{start}|左右|上下|出头|封顶|都?不到|\+(?!\d))?(?!档|价位|级)")
+
+
+_QUANTITY = _quantity(_any_of(_UNIT), "起(?![来到始])")
+_QUANTITY_MORE = _quantity(_any_of(_UNIT | _MORE), "起(?![来到始售订购批])")  # 「5 人起售」说的就是 5 人
 _BEFORE = re.compile(r"(?P<upper>不到|不足|低于|少于|小于|不超过|不高于|至多|最多|最高)$"
                      r"|(?P<lower>超过|超|高于|大于|多于|至少|最少|不低于|不少于|逾|突破)$"
                      r"|(?P<start>最低|低至)$|(?P<approx>大约|大概|大致|约|将近|接近|近|差不多|~)[是为在要]?$")
-_YEAR = re.compile(r"(?<![\d.~-])(?<![到至])(?P<y>(?:19|20)\d{2})(?:年(?!代|(?:\d{1,2}月(?:\d{1,2}[日号])?)?[之以]?[前后](?!后|来))(?:\d{1,2}月(?:\d{1,2}[日号])?)?|(?<=[于在:是为]\d{4})(?![\d.年%-]|" + _ANY_UNIT + "))")
+_YEAR = re.compile(r"(?<![\d.~-])(?<![到至])(?P<y>(?:19|20)\d{2})(?:年(?!代|(?:\d{1,2}月(?:\d{1,2}[日号])?)?[之以]?[前后](?!后|来))(?:\d{1,2}月(?:\d{1,2}[日号])?)?|(?<=[于在:是为]\d{4})(?![\d.年%-]|" + _any_of(_UNIT) + "))")
 
 
 @dataclass(frozen=True)
@@ -136,22 +151,23 @@ def _percent(m: re.Match[str]) -> str:
     return f"{pair[0]:g}%" if pair else m[0]
 
 
-def quantities(text: str) -> list[Quantity]:
-    """读出带单位的数值，按位置排序。text 要先过 normalize。"""
+def quantities(text: str, more: bool = False) -> list[Quantity]:
+    """读出带单位的数值，按位置排序。text 要先过 normalize。more 连 _MORE_UNITS 里的单位一起读。"""
+    pattern, units = (_QUANTITY_MORE, _UNIT | _MORE) if more else (_QUANTITY, _UNIT)
     out: list[Quantity] = []
     pos = 0
-    while m := _QUANTITY.search(text, pos):
-        a, (unit, k) = _value(m, "a"), _UNIT[m["u"]]
+    while m := pattern.search(text, pos):
+        a, (unit, k) = _value(m, "a"), units[m["u"]]
         end, tail = m.end(), m["tail"] or ""
         b = _value(m, "b") if m["b"] else a
         if m["b"] and a and b and not (m["ua"] or m["a_m1"] or m["a_m2"]):
             shared = math.prod(_SCALE[c] for c in re.search("[百千万亿]*$", m["b"] + (m["b_m1"] or "") + (m["b_m2"] or ""))[0])
             if a[1] < b[0] / shared:  # 「5-10 万」是 5 万到 10 万，「100 到 1 万」不是
                 a = a[0] * shared, a[1] * shared
-        if m["b"] and m["ua"] and _UNIT[m["ua"]] != (unit, k):  # 「30ml-299元」是两个数
-            (unit, k), b, end, tail = _UNIT[m["ua"]], a, m.end("ua"), ""
+        if m["b"] and m["ua"] and units[m["ua"]] != (unit, k):  # 「30ml-299元」是两个数
+            (unit, k), b, end, tail = units[m["ua"]], a, m.end("ua"), ""
         pos = end
-        indefinite = m["a"] == "一" and unit in ("家", "个", "元") and not m["b"]  # 「一家品牌」「一个系列」
+        indefinite = m["a"] == "一" and unit in ("家", "个", "元", "人", "次") and not m["b"]  # 「一家品牌」「一个系列」
         if (a is None or b is None or a[0] > b[1] or a[1] == 0 or indefinite
                 or re.match(r"(?:19|20)\d{2}年", text[m.start("a"):])):  # 2013 年是年份，不是 2013 年之久
             continue
@@ -187,10 +203,13 @@ def compare(claim: Quantity, fact: Quantity) -> str:
         return "same" if gap == 0 else "unsure" if claim.approx or fact.approx else "different"
     if gap > size * 1e-6:
         if claim.approx or fact.approx:
-            return "same" if gap <= size * 0.1 else "unsure" if gap <= size * 0.3 else "different"
+            bounded = all(map(math.isfinite, (claim.lo, claim.hi, fact.lo, fact.hi)))  # 「低于 50」对「约 55」，不能算相符
+            return "same" if gap <= size * 0.1 and bounded else "unsure" if gap <= size * 0.3 else "different"
         return "unsure" if gap <= size * 0.02 else "different"  # 差 2% 以内多半是四舍五入
     if claim.starts_from or fact.starts_from:
         return "same" if math.isclose(claim.lo, fact.lo) else "unsure"
+    if not math.isfinite(claim.hi - fact.lo) and not math.isfinite(fact.hi - claim.lo):  # 都只说了上限，或者都只说了下限：「50 以上」不是「30 以上」
+        return "same" if math.isclose(*((claim.lo, fact.lo) if claim.hi == math.inf else (claim.hi, fact.hi))) else "unsure"
     if claim.lo <= fact.lo and fact.hi <= claim.hi:
         return "same"
     inside = fact.lo <= claim.lo and claim.hi <= fact.hi

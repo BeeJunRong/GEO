@@ -1,4 +1,4 @@
-"""r4 打分引擎（现行 r4.4；ADR-001/002、docs/04 §3）。
+"""r4 打分引擎（现行 r4.5；ADR-001/002、docs/04 §3）。
 
 维度：mention 0.35 / rank_pr 0.25（PR=1/log2(rank+1)）/ recommend 0.25（rubric rs1）/ acc 0.15。
 总分 = Σ(参与维度×权重)/Σ(参与维度权重)。没测到的维度不出现在 dimensions 里，不当 0 分也不当满分。
@@ -8,6 +8,7 @@ r4.2：剔除词对提及判定生效（此前只用于品牌名单）；品牌�
 r4.3：名单没抽到或缺目标品牌时位次记「没测到」（此前记第 1 位）；词表兜底只看说目标品牌的话、否定先判；
       事实点改为逐项比较（claims.py），主体、属性、单位都对上才比数值，拿不准记查不到。
 r4.4：事实可以有有效期，按回答采集那天（北京时间）判；对得上过期的旧值、又有新值时判矛盾，错误类型记「过时」。
+r4.5：拆不成要点的说法，再和资料逐句对照（sentences.py），不认识的行业和参数也能比；带条件的说法不下结论，屏幕尺寸、功率等规格不同的价格不再互相比。
 """
 from __future__ import annotations
 
@@ -28,7 +29,7 @@ from ..llm.client import LLMError, service_failures
 from ..utils.product_match import find_mentions, match_key
 from .r1 import TraceabilityError, _check_traceability
 
-RULE_VERSION = "r4.4"
+RULE_VERSION = "r4.5"
 
 MAX_SPANS = 20  # 快照上最多留多少个命中片段
 
