@@ -72,6 +72,12 @@ def test_pairing_needs_more_than_half_and_is_one_to_one():
     assert len(pair_claims([_claim(0, 40)], [_claim(0, 8), _claim(20, 30)])) == 1
 
 
+def test_pairing_finds_as_many_pairs_as_possible():
+    """只挑重叠最大的先配，会占掉别人唯一能配的那条，把一致算成不一致。"""
+    a, b = [_claim(0, 10), _claim(6, 20)], [_claim(4, 12), _claim(0, 5)]
+    assert [(x["start"], y["start"]) for x, y in pair_claims(a, b)] == [(0, 0), (6, 4)]
+
+
 def test_same_answer():
     one = _label("1", facts=[_claim(0, 10), _claim(20, 30)])["answer"]
     moved = _label("1", facts=[_claim(20, 30), _claim(0, 9)])["answer"]
