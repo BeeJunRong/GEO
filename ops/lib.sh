@@ -60,7 +60,8 @@ cron_line() { echo "${CRON[$1]} cd $ROOT && ops/$1.sh >> runtime/$1.log 2>&1"; }
 has_cron() { # backup|watch：当前用户有没有加这个目录的这一条，注释掉的不算
   local line
   while read -r line; do
-    [[ "$line" != \#* && "${line//\~\//$HOME/}" == *"$ROOT"[!A-Za-z0-9_.-]*"ops/$1.sh"* ]] && return
+    line="${line//\~\//$HOME/}"; line="${line//\$HOME/$HOME}"
+    [[ "$line" != \#* && "$line" == *"$ROOT"[!A-Za-z0-9_.-]*"ops/$1.sh"* ]] && return
   done < <(crontab -l 2>/dev/null)
   return 1
 }

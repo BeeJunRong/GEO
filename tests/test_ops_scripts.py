@@ -163,6 +163,7 @@ def test_setup_prints_the_cron_lines_and_where_to_keep_the_password(tmp_path):
     ("10 3 * * * cd $ROOT && ops/backup.sh\n*/5 * * * * cd $ROOT && ops/watch.sh >> runtime/watch.log 2>&1", []),
     ("10 3 * * * $ROOT/ops/backup.sh\n*/5 * * * * $ROOT/ops/watch.sh", []),
     ("10 3 * * * cd ~/geo && ops/backup.sh\n*/5 * * * * cd ~/geo && ops/watch.sh", []),
+    ("10 3 * * * cd \\$HOME/geo && ops/backup.sh\n*/5 * * * * cd \\$HOME/geo && ops/watch.sh", []),
     ("10 3 * * * cd $ROOT && ops/backup.sh", ["ops/watch.sh"]),
     ("#10 3 * * * cd $ROOT && ops/backup.sh\n*/5 * * * * cd $ROOT && ops/watch.sh", ["ops/backup.sh"]),  # 注释掉的不算
     ("10 3 * * * cd ${ROOT}2 && ops/backup.sh\n*/5 * * * * cd ${ROOT}2 && ops/watch.sh", ["ops/backup.sh", "ops/watch.sh"]),  # 是另一套的
