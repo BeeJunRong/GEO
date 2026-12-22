@@ -147,6 +147,20 @@ def test_second_batch_follows_the_earlier_split():
     assert {i["split"] for i in second if i["group"] == opened["group"]} <= {"practice"}
 
 
+def test_new_questions_go_to_the_smaller_half_first():
+    """封存份被看掉以后补题：先补少的那份，不能还是各补一半。"""
+    save_items(import_answers(_rows(), PID, seed=1))
+    col("gold_items").update_many({}, {"$set": {"split": "practice"}})
+    more = [{**r, "question": "又" + r["question"]} for r in _rows()]
+    second = import_answers(more, PID, per_engine=6, mentioned=20, seed=2)
+    assert {i["split"] for i in second} == {"sealed"}
+    save_items(second)
+    where = defaultdict(set)
+    for i in [*col("gold_items").find(), *import_answers(_rows(yes=30) + more, PID, seed=3)]:
+        where[i["group"]].add(i["split"])
+    assert all(len(s) == 1 for s in where.values())  # 新旧问题混着补，同一个问题也只在一份里
+
+
 # ---- 命令行工具 ----
 
 def _write(path: Path, rows: list[dict]) -> Path:

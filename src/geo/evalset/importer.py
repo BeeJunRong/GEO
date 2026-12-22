@@ -13,7 +13,7 @@ from typing import Any
 from ..db import col
 from ..facts.versions import list_versions
 from ..scoring.claims import to_day
-from ..utils.product_match import product_name
+from ..utils.product_match import brand_config, find_mentions, product_name
 from ..utils.soft_delete import live
 
 CHANNELS = ("official_api", "c_web", "desktop", "synthetic")
@@ -94,10 +94,12 @@ def _quota(have: dict[str, tuple[int, int]], per_engine: int, mentioned: int) ->
     return quota
 
 
-def _split(groups: dict[str, list[bool]], fixed: dict[str, str]) -> dict[str, str]:
-    """按问题分两份，提到品牌的条数和总条数都尽量各一半。以前分过的问题保持原样。"""
+def _split(groups: dict[str, list[bool]], fixed: dict[str, str], load: dict[str, list[int]]) -> dict[str, str]:
+    """按问题分两份，提到品牌的条数和总条数都尽量各一半。以前分过的问题保持原样。
+
+    load 是库里两份各有 [提到品牌的, 全部] 几条，新问题先补少的那份。
+    """
     out = {g: fixed[g] for g in groups if g in fixed}
-    load = {s: [0, 0] for s in SPLITS}
     # 大的先分，剩下的小问题正好用来找平
     for g in sorted(groups, key=lambda g: (g not in fixed, -sum(groups[g]), -len(groups[g]))):
         hits = sum(groups[g])
@@ -147,5 +149,10 @@ def import_answers(rows: list[dict[str, Any]], product_id: str, per_engine: int 
         groups[item["group"]].append(pool[item["item_id"]][1])
     # 删掉的题也算分过：同一个问题以前露过答案，就不能再进封存份
     fixed = {d["group"]: d["split"] for d in col("gold_items").find({"product_id": product_id})}
-    split = _split(groups, fixed)
+    words, exclude = brand_config(product_id)
+    load = {s: [0, 0] for s in SPLITS}
+    for d in col("gold_items").find(live({"product_id": product_id, "item_id": {"$nin": [i["item_id"] for i in items]}})):
+        load[d["split"]][0] += bool(find_mentions(d["answer"], words, exclude))
+        load[d["split"]][1] += 1
+    split = _split(groups, fixed, load)
     return [{**item, "split": split[item["group"]]} for item in items]
