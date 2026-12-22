@@ -23,6 +23,14 @@ def content(fact: dict[str, Any] | None) -> tuple | None:
     return (*(fact.get(k) or None for k in CONTENT), fact.get("triples") if fact.get("triples_edited") else None)
 
 
+def fingerprint(fact: dict[str, Any] | None) -> str:
+    return hashlib.sha1(json.dumps(content(fact), ensure_ascii=False, default=str).encode()).hexdigest()[:12]
+
+
+def fact_marks(facts: list[dict[str, Any]]) -> dict[str, str]:
+    return {f["fact_id"]: fingerprint(f) for f in facts if f.get("fact_id")}
+
+
 def create_version(product_id: str, actor: dict[str, Any]) -> dict[str, Any]:
     """存一个固定版本。没确认的、裁决后不用的不存。内容和最近一版相同时直接用那一版。"""
     triples.fill(product_id)

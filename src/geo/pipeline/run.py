@@ -16,6 +16,7 @@ from ..report.generator import generate_report
 from ..runs.trace import (finish_diagnose_run, finish_eval_run, format_exc,
                           stage_eval_run, start_diagnose_run, start_eval_run)
 from ..db import col
+from ..facts.versions import fact_marks
 from ..scoring.engine import RULE_VERSION, TraceabilityError
 from ..scoring.persist import load_scoring_inputs, needs_scoring, score_and_store, scoring_key
 from ..utils.product_match import BASELINE_PRODUCT_ID, product_name
@@ -30,12 +31,12 @@ def _score_step(version: str | None, platform: str,
     if version:
         query["question_set_version"] = version
     brand_word, fact_entries, brand_match = load_scoring_inputs(product_id)
-    key = scoring_key(brand_word, brand_match)
+    key, marks = scoring_key(brand_word, brand_match), fact_marks(fact_entries)
     scored = {s["snapshot_id"]: s for s in
               col("scores").find({"rule_version": RULE_VERSION, "product_id": product_id})}
     done = trace_bad = path_bad = 0
     for snap, _ in valid_snapshots(query):
-        if not needs_scoring(snap, scored.get(snap["_id"]), key):
+        if not needs_scoring(snap, scored.get(snap["_id"]), key, marks):
             continue
         try:
             score_and_store(snap, brand_word, fact_entries, brand_match=brand_match)
