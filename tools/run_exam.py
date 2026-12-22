@@ -78,9 +78,9 @@ def _code_version() -> str:
 
 
 def last_release(run: dict[str, Any]) -> dict[str, Any] | None:
-    """同一种题、同样的抽取方式和模型开关，上一次放行的成绩。"""
+    """同一种题、同样的抽取方式和模型开关，上一次放行的成绩。提前结束的不算：大多数题没有考，拿它当底什么都比得过。"""
     same = {k: run[k] for k in ("set", "llm", "product_id", "claim_mode", "claim_llm")}
-    return col("gold_runs").find_one(live({**same, "gate.ok": True}), sort=[("at", -1)])
+    return col("gold_runs").find_one(live({**same, "gate.ok": True, "skipped": {"$in": [0, None]}}), sort=[("at", -1)])
 
 
 def write_baseline(run: dict[str, Any], path: Path) -> None:

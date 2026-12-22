@@ -247,6 +247,26 @@ def test_exams_with_different_extraction_modes_are_not_compared(monkeypatch):
     assert seen[:2] == [None, None] and seen[2]["run_id"] == runs[0]["run_id"]
 
 
+def test_an_exam_that_ended_early_is_not_the_one_to_compare_with(monkeypatch):
+    """模型断开时写理由放行的那次，大多数题没有考。拿它当底，以后变差多少都看不出来。"""
+    monkeypatch.setattr(tool, "llm_conf", lambda: ("http://127.0.0.1:1/v1", "m", "k"))
+    service = ["好", "断开", "好"]
+
+    def answer(item, facts):
+        if service[0] == "断开":
+            llm_client._count_failure(slow=False)
+        return {"mentioned": False, "recommend": None, "rank": None, "facts": []}
+    monkeypatch.setattr(tool, "answer_item", answer)
+    seen = []
+    monkeypatch.setattr(tool, "check_release", lambda run, previous, why: seen.append(previous) or tool.GateResult(True))
+    while service:
+        assert _cli("--set", "hard", "--save") == 0
+        service.pop(0)
+    runs = list(col("gold_runs").find())
+    assert [bool(r["skipped"]) for r in runs] == [False, True, False]
+    assert seen[2]["run_id"] == runs[0]["run_id"]
+
+
 def test_exam_records_whether_claims_go_to_the_model(monkeypatch):
     monkeypatch.setattr(tool, "answer_item", lambda item, facts: {
         "mentioned": False, "recommend": None, "rank": None, "facts": []})
