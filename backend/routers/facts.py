@@ -101,7 +101,7 @@ def put_fact(fact_id: str, f: FactEdit, user: dict = Depends(_REVIEW)) -> dict[s
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return {**doc, "_id": str(doc["_id"]), "labels_to_review": len(outdated_items(doc["product_id"]))}
+    return {**doc, "_id": str(doc["_id"]), "labels_to_review": len(outdated_items(doc.get("product_id") or BASELINE_PRODUCT_ID))}
 
 
 @router.post("/{fact_id}/review")

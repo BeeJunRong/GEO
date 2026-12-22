@@ -68,6 +68,25 @@ def test_edit_without_change_leaves_no_history(client):
     assert col("fact_history").count_documents({}) == 0
 
 
+def test_saving_the_edit_form_unchanged_leaves_no_history(client):
+    """页面上点「修改」再点「保存」，会把全部字段都交上来。"""
+    fid = _fact()
+    form = {"fact": "精华容量 30ml", "fact_type": "spec", "source_url": "https://example.com/a", "products": [""],
+            "product_list_complete": False}
+    r = client.put(f"/api/facts/{fid}", headers=_h(client), json=form)
+    assert r.status_code == 200 and "reviewed" not in r.json() and col("fact_history").count_documents({}) == 0
+    client.put(f"/api/facts/{fid}", headers=_h(client), json={**form, "fact": "精华容量 50ml"})
+    assert col("audit_logs").find_one({"action": "fact_edited"})["detail"] == {"fields": ["fact"]}
+
+
+def test_edit_fact_from_before_products_existed(client):
+    """早期的事实没有 product_id，页面上归在基线产品下，也要能改。"""
+    col("brand_facts").insert_one({"fact_id": "f-old", "entity": "云杉", "fact": "容量 10ml", "fact_type": "spec",
+                                   "source_url": "https://example.com/a"})
+    r = client.put("/api/facts/f-old", headers=_h(client, "admin"), json={"fact": "容量 20ml"})
+    assert r.status_code == 200 and r.json()["labels_to_review"] == 0
+
+
 @pytest.mark.parametrize("body", [{"fact": "  "}, {"source_url": ""}, {"fact_type": "别的"}, {"fact": None}])
 def test_edit_rejects_bad_content(client, body):
     fid = _fact()

@@ -77,9 +77,11 @@ def update_fact(fact_id: str, changes: dict[str, Any], actor: dict[str, Any]) ->
         raise KeyError(fact_id)
     if "products" in changes:
         changes = {**changes, "products": [p.strip() for p in changes["products"] or [] if p.strip()]}
-    new = {**old, **changes}
-    if new == old:
+    # 页面每次把全部字段都交上来，只留真的改了的；清单没填过和填了空的一样
+    changes = {k: v for k, v in changes.items() if v != old.get(k) and (v or old.get(k))}
+    if not changes:
         return old
+    new = {**old, **changes}
     _check(new["fact"], new["fact_type"], new["source_url"])
     if new.get("product_list_complete") and not new.get("products"):
         raise ValueError("标成完整的产品清单前，要先填清单里有哪些产品")
