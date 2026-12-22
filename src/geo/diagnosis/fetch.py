@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import ipaddress
 import socket
-import time
+import threading
 from dataclasses import dataclass
 from urllib.parse import urljoin
 
@@ -58,49 +58,52 @@ def _checked(url: str) -> tuple[httpx.URL, httpx.URL]:
     return u.copy_with(host=ips[0]), u
 
 
-def _read(r: httpx.Response, deadline: float) -> bytes:
+def _read(r: httpx.Response) -> bytes:
     buf = bytearray()
     for chunk in r.iter_bytes():
         buf += chunk
         if len(buf) >= MAX_BYTES:
             break
-        if time.monotonic() > deadline:
-            raise _Stop("页面打开太慢，没有读完")
     return bytes(buf[:MAX_BYTES])
+
+
+def _fetch(client: httpx.Client, url: str) -> Page:
+    try:
+        for _ in range(MAX_REDIRECTS + 1):
+            target, origin = _checked(url)
+            req = client.build_request("GET", target, headers={"Host": origin.netloc.decode("ascii")},
+                                       extensions={"sni_hostname": origin.raw_host.decode("ascii")})
+            r = client.send(req, stream=True)
+            try:
+                if r.has_redirect_location:
+                    url = urljoin(url, r.headers["location"])
+                    continue
+                if r.status_code >= 400:
+                    return Page(url, r.status_code)
+                kind = r.headers.get("content-type", "text/html").lower()
+                if "html" not in kind and "text/plain" not in kind:
+                    raise _Stop(f"这个地址不是网页（{kind.split(';')[0]}）")
+                return Page(url, r.status_code, _read(r), r.charset_encoding)
+            finally:
+                r.close()
+        raise _Stop("页面跳转次数太多")
+    except _Stop as exc:
+        return Page(url, error=str(exc))
+    except (httpx.HTTPError, httpx.InvalidURL, OSError, ValueError, RuntimeError):  # RuntimeError：到点后连接已被关掉
+        return Page(url, error="没能连上这个网址")
 
 
 def fetch_page(url: str, transport: httpx.BaseTransport | None = None) -> Page:
     """抓一个网页，不执行脚本。永不抛错，没抓到的原因写在 error 里。"""
     url = url.strip()
-    deadline = time.monotonic() + MAX_SECONDS
     # 不走系统代理、不复用连接：两者都会让实际连接的地址和查过的不一致
-    client = httpx.Client(transport=transport, trust_env=False, headers=_HEADERS,
+    client = httpx.Client(transport=transport, trust_env=False, headers=_HEADERS, timeout=_STEP_SECONDS,
                           limits=httpx.Limits(max_keepalive_connections=0))
-    try:
-        with client:
-            for _ in range(MAX_REDIRECTS + 1):
-                left = deadline - time.monotonic()
-                if left <= 0:
-                    raise _Stop("页面打开太慢，没有读完")
-                target, origin = _checked(url)
-                req = client.build_request("GET", target, headers={"Host": origin.netloc.decode("ascii")},
-                                           timeout=min(_STEP_SECONDS, left),
-                                           extensions={"sni_hostname": origin.raw_host.decode("ascii")})
-                r = client.send(req, stream=True)
-                try:
-                    if r.has_redirect_location:
-                        url = urljoin(url, r.headers["location"])
-                        continue
-                    if r.status_code >= 400:
-                        return Page(url, r.status_code)
-                    kind = r.headers.get("content-type", "text/html").lower()
-                    if "html" not in kind and "text/plain" not in kind:
-                        raise _Stop(f"这个地址不是网页（{kind.split(';')[0]}）")
-                    return Page(url, r.status_code, _read(r, deadline), r.charset_encoding)
-                finally:
-                    r.close()
-        raise _Stop("页面跳转次数太多")
-    except _Stop as exc:
-        return Page(url, error=str(exc))
-    except (httpx.HTTPError, httpx.InvalidURL, OSError, ValueError):
-        return Page(url, error="没能连上这个网址")
+    # 单次收发的超时管不住每秒只给一个字的网站，所以另开线程，到点就断开、不再等
+    done: list[Page] = []
+    worker = threading.Thread(target=lambda: done.append(_fetch(client, url)), daemon=True)
+    worker.start()
+    worker.join(MAX_SECONDS)
+    page = done[0] if done else Page(url, error="页面打开太慢，没有读完")
+    client.close()
+    return page

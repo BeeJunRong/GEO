@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import socket
+import threading
+import time
 
 import httpx
 import pytest
@@ -17,14 +19,14 @@ DNS = {"shop.example": [PUBLIC], "www.shop.example": ["93.184.216.35"], "inner.e
 
 @pytest.fixture(autouse=True)
 def dns(monkeypatch):
-    def lookup(host, port, **_):
+    def lookup(host, port, *_, **__):
         try:
             ips = [str(fetch.ipaddress.ip_address(host.strip("[]")))]
         except ValueError:
             ips = DNS.get(host) or []
         if not ips:
             raise socket.gaierror("no such host")
-        return [(0, 0, 0, "", (ip, port)) for ip in ips]
+        return [(socket.AF_INET6 if ":" in ip else socket.AF_INET, socket.SOCK_STREAM, 0, "", (ip, port)) for ip in ips]
 
     monkeypatch.setattr(fetch.socket, "getaddrinfo", lookup)
 
@@ -108,13 +110,38 @@ def test_status_size_type_and_network_errors():
     assert page(timeout).error and page(timeout).status is None
 
 
-def test_slow_page_is_cut_off(monkeypatch):
-    now = iter(range(0, 1000, 6))
-    monkeypatch.setattr(fetch.time, "monotonic", lambda: next(now))
+@pytest.mark.parametrize("start", [
+    b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n",                                    # 正文一个字一个字给
+    b"HTTP/1.1 200 OK\r\nX-A: ",                                                             # 响应头永远不结束
+    b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nTransfer-Encoding: chunked\r\n\r\n5;",  # 分块长度那一行永远不结束
+])
+def test_slow_site_is_cut_off(monkeypatch, start):
+    """真的开一个慢网站：每次都在超时之前给一个字，只能靠总时间拦住。"""
+    server = socket.create_server(("127.0.0.1", 0))
+    server.settimeout(10)
+    stopped = threading.Event()
 
-    def drip(r):
-        return httpx.Response(200, headers={"content-type": "text/html"}, content=(b"x" for _ in range(500)))
-    assert "太慢" in fetch_page("http://shop.example/", transport=_site(drip)[0]).error
+    def drip():
+        conn, _ = server.accept()
+        with conn:
+            conn.recv(4096)
+            try:
+                conn.sendall(start)
+                for _ in range(200):
+                    conn.sendall(b"a")
+                    time.sleep(0.05)
+            except OSError:
+                stopped.set()
+
+    threading.Thread(target=drip, daemon=True).start()
+    target = httpx.URL(f"http://127.0.0.1:{server.getsockname()[1]}/")
+    monkeypatch.setattr(fetch, "_checked", lambda url: (target, httpx.URL(url)))
+    monkeypatch.setattr(fetch, "MAX_SECONDS", 0.5)
+    begin = time.monotonic()
+    p = fetch_page("http://shop.example/")
+    assert "太慢" in p.error and p.status is None and time.monotonic() - begin < 3
+    assert stopped.wait(5)  # 到点真的断开，不在后台一直连着
+    server.close()
 
 
 # ---- 正文提取 ----
@@ -142,6 +169,22 @@ def test_parse_page_keeps_body_only():
 ])
 def test_parse_page_encodings(html, declared):
     assert parse_page(html, declared).paragraphs == ["中文正文"]
+
+
+@pytest.mark.parametrize("html", [
+    "<table><tr><th>容量</th><td>30ml</td></tr><tr><th>售价</th><td>299 元</td></tr></table>",
+    "<dl><dt>容量</dt><dd>30ml</dd><dt>售价</dt><dd>299 元</dd></dl>",
+])
+def test_parameter_table_keeps_name_and_value_together(html):
+    """参数表一行算一段：拆开的话，「售价 299 元」这句原文就对不上了。"""
+    assert parse_page(html.encode()).paragraphs == ["容量 30ml", "售价 299 元"]
+
+
+@pytest.mark.parametrize("style", ["font-size:1.2em", "font-size:1rem", "color:#fff"])
+def test_visible_text_is_kept(style):
+    """深色横幅上的白字，底色常写在别处，不能当成看不见。"""
+    html = f"<div class='dark'><p style='{style}'>售价 299 元</p></div>"
+    assert parse_page(html.encode()).paragraphs == ["售价 299 元"]
 
 
 def test_parse_page_without_body_tag():

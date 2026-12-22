@@ -151,6 +151,17 @@ def test_prompt_drops_injected_text_and_keeps_relevant_part_of_long_pages():
     assert "通勤可用" in llm.calls[0] and len(llm.calls[0]) < 9000
 
 
+def test_missing_from_a_long_page_says_it_was_not_read_in_full():
+    """太长的页面只送一部分给模型，这时说「缺少」要讲清楚，不能当成整页都看过。"""
+    own = _page(OWN_URL, *["甲精华多少钱、多大容量，通勤用什么。" + "门店环境介绍" * 30] * 40, "三十毫升装")
+    llm = _llm(("容量", "甲精华容量 30ml。", "", "missing"))
+    reason, ev = _run(own, llm)[1:]
+    assert "三十毫升装" not in llm.calls[0]
+    assert reason == "missing_info" and "没有看全" in ev[0]["text"] and ev[0]["need"] == "容量"
+    short = _run(_page(OWN_URL, FILL), llm)[2]
+    assert "没有看全" not in short[0]["text"]
+
+
 # ---- 接到缺口上 ----
 PID = "p-cause"
 P = {"product_id": PID}

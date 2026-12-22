@@ -13,7 +13,7 @@ _SKIP = {"script", "style", "noscript", "template", "svg", "iframe", "title", "b
 _NAV = {"nav", "footer", "aside"}
 _NAV_ROLES = {"navigation", "contentinfo", "banner", "menu", "menubar"}
 _INLINE = {"a", "abbr", "b", "bdi", "bdo", "cite", "code", "data", "del", "dfn", "em", "font", "i", "ins", "kbd", "label",
-           "mark", "q", "s", "small", "span", "strong", "sub", "sup", "time", "u", "var", "wbr", "img"}
+           "mark", "q", "s", "small", "span", "strong", "sub", "sup", "time", "u", "var", "wbr", "img", "td", "th"}
 _META_CHARSET = re.compile(rb"charset\s*=\s*[\"']?([\w-]+)", re.I)
 
 
@@ -93,13 +93,15 @@ def parse_page(html: bytes, encoding: str | None = None) -> PageText:
             continue
         block, is_nav, is_link = el.tag not in _INLINE, _is_nav(el), el.tag == "a"
         if event == "start":
-            if block:
+            if block and el.tag != "dd":  # 参数名和参数值连成一段：表格按行，dt 接着 dd
                 flush()
             nav += is_nav
             links += is_link
             add(el.text)
         else:
-            if block:
+            if el.tag in ("td", "th", "dt"):
+                add(" ")
+            elif block:
                 flush()
             nav -= is_nav
             links -= is_link

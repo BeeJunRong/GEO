@@ -152,6 +152,7 @@ def diagnose_cause(own_page: Page | None, cited_pages: list[Page], question: str
                         f"我们的页面：\n{_excerpt(own, question, OWN_CHARS)}", _TASK])
     points = ask(llm, SYSTEM, user).get("points")
     own_lines = _lines(own)
+    cut = "（页面太长，没有看全，请人工再找一下）" if sum(map(len, own_lines)) > OWN_CHARS else ""
     missing, outdated, same, dropped = [], [], [], 0
     for p in points if isinstance(points, list) else []:
         p = p if isinstance(p, dict) else {}
@@ -168,7 +169,7 @@ def diagnose_cause(own_page: Page | None, cited_pages: list[Page], question: str
         at = find_quote(own_quote, own_lines)
         ev = {"need": need, "quote": p["cited_quote"].strip(), "url": url}
         if status == "missing" and not _norm(own_quote):
-            missing.append({"text": f"缺少：{need}", **ev})
+            missing.append({"text": f"缺少：{need}{cut}", **ev})
         elif status in ("same", "outdated") and at is not None:
             nums = _numbers(own_quote)
             if status == "outdated" and nums and nums != _numbers(p["cited_quote"]):
