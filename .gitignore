@@ -35,3 +35,6 @@ frontend/vite.config.js
 frontend/vite.config.d.ts
 artifacts/collect_status.json
 frontend/.vite/
+frontend/tsconfig.tsbuildinfo
+frontend/tsconfig.app.tsbuildinfo
+frontend/tsconfig.node.tsbuildinfo
