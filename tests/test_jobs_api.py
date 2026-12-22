@@ -1,0 +1,170 @@
+"""采集任务的接口：先预估再确认、暂停继续取消、权限和品牌隔离。"""
+from __future__ import annotations
+
+import pytest
+from fastapi.testclient import TestClient
+
+from backend.app import app
+from geo.auth.passwords import hash_password
+from geo.collector import api_engines
+from geo.collector.answers import Answer
+from geo.db import col
+from geo.jobs import quota, store, worker
+
+
+@pytest.fixture()
+def client(monkeypatch):
+    for pid, name in (("p-a", "甲品牌"), ("p-b", "乙品牌")):
+        col("products").insert_one({"product_id": pid, "name": name})
+        for i in range(3):
+            col("questions").insert_one({"question_id": f"{pid}-q{i}", "text": f"{pid} 问{i}", "product_id": pid,
+                                         "question_set_version": "formal", "frozen": True, "intent_layer": "A"})
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    monkeypatch.setattr(api_engines, "ask", lambda p, t: Answer("甲品牌可以看看", "m", latency_s=1.0,
+                                                                cited_urls_status="ok"))
+    monkeypatch.setattr("geo.pipeline.run.run_pipeline", lambda *a, **k: None)
+    with TestClient(app) as c:
+        yield c
+
+
+def _login(c, username="admin", role="admin", products=()):
+    if role != "admin":
+        col("users").insert_one({"user_id": f"u-{username}", "username": username, "role": role,
+                                 "password_hash": hash_password("pw"), "products": list(products)})
+    pw = "test-admin-pw" if role == "admin" else "pw"
+    t = c.post("/api/auth/login", json={"username": username, "password": pw}).json()["token"]
+    return {"Authorization": f"Bearer {t}"}
+
+
+def _estimate(c, h, pid="p-a", **kw):
+    params = {"version": "formal", "platform": "deepseek_api", "repeats": 2, "product_id": pid, **kw}
+    return c.post("/api/runs/estimate", params=params, headers=h)
+
+
+def _confirm(c, h, job_id, pid="p-a", confirm="true"):
+    return c.post("/api/runs", params={"job_id": job_id, "confirm": confirm, "product_id": pid}, headers=h)
+
+
+def _current(c, h, pid="p-a"):
+    return c.get("/api/runs/current", params={"product_id": pid}, headers=h).json()
+
+
+def test_estimate_then_confirm_then_run(client):
+    h = _login(client)
+    e = _estimate(client, h).json()
+    assert (e["platform_label"], e["channel_label"]) == ("DeepSeek（官方 API）", "官方 API")
+    assert (e["questions"], e["repeats"], e["total"], e["cost"]) == (3, 2, 6, None)
+    assert e["remaining"] == {"day": 300, "month": 2500} and e["duration_s"] > 0
+    assert "问0" not in str(e)
+
+    assert _confirm(client, h, e["job_id"], confirm="false").status_code == 409  # 没有确认标记
+    assert _confirm(client, h, "").status_code == 409  # 没看过预估
+    assert not worker.work_once("w")
+    r = _confirm(client, h, e["job_id"])
+    assert r.status_code == 200 and r.json()["status"] == "queued"
+    assert _confirm(client, h, e["job_id"]).status_code == 409  # 不能确认两次
+
+    while worker.work_once("w"):
+        pass
+    cur = _current(client, h)
+    job = cur["jobs"][0]
+    assert (job["status"], job["done"], job["total"], job["asked"], job["cost"]) == ("done", 6, 6, 6, None)
+    assert cur["collect"] == {"done": 6, "total": 6}
+    assert {a["action"] for a in col("audit_logs").find()} >= {"collect_start"}
+
+
+def test_plain_post_without_estimate_is_refused(client):
+    r = client.post("/api/runs", params={"product_id": "p-a", "version": "formal", "confirm": "true"},
+                    headers=_login(client))
+    assert r.status_code == 409 and "预估" in r.json()["detail"]
+
+
+def test_problems_block_confirm(client, monkeypatch):
+    h = _login(client)
+    e = _estimate(client, h).json()
+    monkeypatch.setattr(quota, "ROUND_MAX_NO_CAP", 5)  # 看完预估之后情况变了，确认时要再查一遍
+    r = _confirm(client, h, e["job_id"])
+    assert r.status_code == 409 and "单轮最多" in r.json()["detail"]
+    assert _estimate(client, h).json()["problems"]
+
+
+@pytest.mark.parametrize("kw,status", [({"platform": "没有这个平台"}, 422), ({"repeats": 11}, 422), ({"repeats": 0}, 422),
+                                       ({"scope": "x"}, 422), ({"product_id": "p-none"}, 404)])
+def test_bad_estimate_parameters(client, kw, status):
+    assert _estimate(client, _login(client), **kw).status_code == status
+
+
+def test_wrong_price_config_is_told(client, monkeypatch):
+    monkeypatch.setenv("COLLECT_PRICE_DEEPSEEK_API", "两块")
+    r = _estimate(client, _login(client))
+    assert r.status_code == 409 and "COLLECT_PRICE_DEEPSEEK_API" in r.json()["detail"]
+
+
+def test_pause_resume_cancel(client):
+    h = _login(client)
+    jid = _estimate(client, h).json()["job_id"]
+    _confirm(client, h, jid)
+
+    def act(action):
+        return client.post(f"/api/runs/jobs/{jid}/{action}", headers=h)
+    assert act("resume").status_code == 409
+    assert act("pause").json()["status"] == "paused"
+    job = _current(client, h)["jobs"][0]
+    assert (job["status"], job["pause_reason"]) == ("paused", "已手动暂停")
+    assert not worker.work_once("w")
+    assert act("resume").json()["status"] == "queued"
+    assert act("cancel").json()["status"] == "cancelled"
+    assert act("cancel").status_code == 409 and act("pause").status_code == 409
+    assert client.post("/api/runs/jobs/cj-none/pause", headers=h).status_code == 404
+    assert client.post(f"/api/runs/jobs/{jid}/delete", headers=h).status_code == 422
+    assert {"collect_pause", "collect_resume", "collect_cancel"} <= {a["action"] for a in col("audit_logs").find()}
+
+
+def test_roles_and_product_isolation(client):
+    admin = _login(client)
+    jid = _estimate(client, admin, pid="p-b").json()["job_id"]
+    op = _login(client, "op", "operator", ["p-a"])
+    assert _estimate(client, op, pid="p-b").status_code == 403
+    assert _confirm(client, op, jid, pid="p-b").status_code == 403
+    assert _confirm(client, op, jid, pid="p-a").status_code == 403  # 用自己的品牌编号也打不开别家的任务
+    _confirm(client, admin, jid, pid="p-b")
+    assert client.post(f"/api/runs/jobs/{jid}/cancel", headers=op).status_code == 403
+    assert _current(client, op)["jobs"] == []
+    for i, role in enumerate(("client", "annotator", "editor", "fact_reviewer")):
+        h = _login(client, f"u{i}", role, ["p-a"])
+        assert _estimate(client, h).status_code == 403
+        assert client.post(f"/api/runs/jobs/{jid}/pause", headers=h).status_code == 403
+    assert client.post("/api/runs/estimate", params={"product_id": "p-a"}).status_code == 401
+
+
+def test_two_platforms_at_once_are_counted_separately(client, monkeypatch):
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "test-key")
+    h = _login(client)
+    for platform, repeats in (("deepseek_api", 2), ("qwen_api", 1)):
+        assert _confirm(client, h, _estimate(client, h, platform=platform, repeats=repeats).json()["job_id"]).is_success
+    while worker.work_once("w"):
+        pass
+    cur = _current(client, h)
+    assert (cur["current"]["platform"], cur["collect"]) == ("qwen_api", {"done": 3, "total": 3})
+    assert {(j["platform"], j["done"]) for j in cur["jobs"]} == {("deepseek_api", 6), ("qwen_api", 3)}
+
+
+def test_page_is_told_when_worker_is_not_running(client):
+    h = _login(client)
+    assert _current(client, h) == {"current": None, "jobs": [], "worker_alive": False}
+    store.renew("w1")
+    assert _current(client, h)["worker_alive"] is True
+
+
+def test_web_cannot_collect_without_a_job(client):
+    """旧入口：网页服务自己开采集进程，绕过确认和限额，已经去掉。"""
+    h = _login(client)
+    assert client.post("/api/collect", params={"product_id": "p-a"}, headers=h).status_code in (404, 405)
+    r = client.post("/api/retest", params={"product_id": "p-a", "do_collect": "true"}, headers=h)
+    assert r.status_code == 409 and not col("eval_snapshots").count_documents({})
+
+
+def test_remote_input_endpoint_reaches_the_worker(client):
+    r = client.post("/api/collect/assist", json={"text": "123", "keys": ["Enter"]}, headers=_login(client))
+    assert r.json() == {"queued": 2}
+    assert [d["value"] for d in col("assist_inputs").find()] == ["123", "Enter"]

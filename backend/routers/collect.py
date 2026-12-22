@@ -1,40 +1,18 @@
-"""采集路由：Web 触发（异步 spawn，弹浏览器+无TTY登录）+ 进度（读库计数）。"""
+"""采集路由：远程输入 + 进度（读库计数）。发起采集走 /runs，先预估再确认。"""
 from __future__ import annotations
 
-import subprocess
-import sys
-from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 
-from geo.collector.doubao import DEFAULT_REPEATS
 from geo.collector.platforms import channel_of
 from geo.db import col
-from geo.utils.snapshots import latest_round, next_round, round_filter
+from geo.utils.snapshots import latest_round, round_filter
 
 from ..deps import ADMIN, OPERATOR, check_product, require_role
 
 router = APIRouter(prefix="/collect", tags=["collect"])
-ROOT = Path(__file__).resolve().parents[2]
-
-
-@router.post("")
-def post_collect(version: str = "formal", collect_round: int | None = None, scope: str = "standard",
-                 repeats: int = Query(DEFAULT_REPEATS, ge=1, le=10),
-                 product_id: str = Query(...),
-                 user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
-    check_product(product_id, user)
-    collect_round = collect_round or next_round(version, "doubao", product_id)
-    script = ROOT / "scripts" / "run_collect_web.py"
-    subprocess.Popen(
-        [sys.executable, str(script), "--version", version, "--round", str(collect_round),
-         "--scope", scope, "--product", product_id, "--repeats", str(repeats)],
-        cwd=str(ROOT),
-    )
-    return {"started": True, "version": version, "round": collect_round, "scope": scope,
-            "repeats": repeats, "product_id": product_id}
 
 
 class AssistIn(BaseModel):

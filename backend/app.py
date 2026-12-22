@@ -7,6 +7,8 @@ from fastapi.responses import JSONResponse
 
 from geo.auth.sessions import ensure_admin
 from geo.config import get_settings
+from geo.jobs.cost import ConfigError
+from geo.jobs.store import JobError
 from geo.utils.product_match import ProductNotFound
 
 from .routers import (auth, collect, content, deploy, diagnose, facts, health,
@@ -29,6 +31,12 @@ app.add_middleware(
 @app.exception_handler(ProductNotFound)
 def product_not_found(_: Request, exc: ProductNotFound) -> JSONResponse:
     return JSONResponse(status_code=404, content={"detail": str(exc)})
+
+
+@app.exception_handler(JobError)
+@app.exception_handler(ConfigError)
+def cannot_collect(_: Request, exc: ValueError) -> JSONResponse:
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
 
 
 @app.on_event("startup")
