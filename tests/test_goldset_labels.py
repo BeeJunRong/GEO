@@ -8,7 +8,7 @@ import pytest
 from geo.db import col
 from geo.evalset import store
 from geo.evalset.store import LabelError, add_label, check_answer, load_set, needs_human, resolve
-from geo.facts.store import add_fact, update_fact
+from geo.facts.store import add_fact, resolve_conflict, update_fact
 from geo.facts.versions import create_version
 from geo.utils.soft_delete import soft_delete
 
@@ -191,6 +191,17 @@ def test_editing_a_cited_fact_marks_labels(fact):
     update_fact(fact, {"fact": "精华容量 30ml"}, WHO)           # 改回去就不用重看了
     assert store.outdated_items(PID) == []
     soft_delete("brand_facts", {"fact_id": fact})
+    assert store.outdated_items(PID) == ["i1"]
+
+
+def test_fact_dropped_after_settling_a_conflict_marks_labels(fact):
+    """两条事实冲突，裁决后不用的那条还在库里，但打分已经不看它：引用它的标注要重看。"""
+    other = add_fact("星澜", "精华容量 50ml", "spec", "https://example.com/b", product_id=PID)["fact_id"]
+    add_label(_item("i1", facts_version=_version()), {"type": "human", "name": "甲"}, _answer([_claim("容量 30ml", fact_id=fact)]))
+    assert store.outdated_items(PID) == []
+    resolve_conflict(other, fact)  # 不用的是另一条，没影响
+    assert store.outdated_items(PID) == []
+    resolve_conflict(fact, other)
     assert store.outdated_items(PID) == ["i1"]
 
 

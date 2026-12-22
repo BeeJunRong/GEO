@@ -15,6 +15,7 @@ from typing import Any
 from pymongo.errors import DuplicateKeyError
 
 from ..db import col
+from ..facts.store import usable_facts
 from ..facts.versions import content
 from ..utils.soft_delete import audit, live, now
 from .agreement import POINTS, agreed, agreement, same_answer
@@ -239,9 +240,9 @@ def _cites_changed(label: dict[str, Any], versions: dict[str, dict], current: di
 
 
 def outdated_items(product_id: str) -> list[str]:
-    """答案引用的事实现在已经改了或删了的题。"""
+    """答案引用的事实现在已经改了、删了或裁决后不用了的题。"""
     versions = _versions(product_id)
-    current = {f["fact_id"]: f for f in col("brand_facts").find(live({"product_id": product_id}))}
+    current = {f["fact_id"]: f for f in usable_facts(product_id, expired=True)}
     known = {i["item_id"] for i in _items(product_id)}
     return sorted(i for i, labels in _labels(product_id).items()
                   if i in known and (x := pick(labels)) and _cites_changed(x, versions, current))

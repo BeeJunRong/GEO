@@ -292,7 +292,7 @@ function ItemList() {
               <td>{r.question}</td>
               <td>{r.labelled ? '已标' : '没标'}</td>
               <td>
-                {r.outdated && <span className="badge badge-amber" title="引用的事实改过了">需要重看</span>}{' '}
+                {r.outdated && <span className="badge badge-amber" title="引用的事实改过，或者不再使用了">需要重看</span>}{' '}
                 {r.differs && <span className="badge badge-amber" title="几个人标的答案不一样，请商量后重新定答案">人工答案不一致</span>}{' '}
                 {r.needs_human && <span className="badge badge-amber" title="两个 AI 的答案不一样，还没有人标完">AI 不一致，等人来定</span>}
               </td>
