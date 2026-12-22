@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import sys
 from collections import Counter
 from datetime import datetime, timezone
 
@@ -12,6 +13,7 @@ import pytest
 from geo.db import COLLECTIONS, col
 from geo.evalset import system
 from geo.evalset.gate import check_release
+from geo.facts.triples import today
 from geo.llm import client as llm_client
 from geo.scoring import extract, r4
 from geo.scoring.lexicon import ACC_CATEGORIES
@@ -94,6 +96,23 @@ def test_fact_versions_are_unchanged():
 
 # ---- 不用模型的考试 ----
 
+@pytest.fixture(params=[None, 2027, 2030], ids=["今天", "2027年", "2030年"])
+def any_year(request, monkeypatch):
+    """题目写着「2026 年价格」。哪一年来考，成绩都要一样，不然过了年 CI 会无故变红。"""
+    if not request.param:
+        return
+
+    class Later(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(request.param, 1, 1, 12, tzinfo=tz)
+
+    for name, module in list(sys.modules.items()):
+        if name.startswith("geo.") and getattr(module, "datetime", None) is datetime:
+            monkeypatch.setattr(module, "datetime", Later)
+    assert today().year == request.param
+
+
 @pytest.fixture(scope="module")
 def baseline():
     return json.loads(tool.HARD_BASELINE.read_text(encoding="utf-8"))
@@ -103,6 +122,7 @@ def _exam():
     return tool.exam("hard", ITEMS, GOLDS, FACTS, llm=False, label_source={"ai": len(ITEMS), "human": 0})
 
 
+@pytest.mark.usefixtures("any_year")
 def test_baseline_covers_every_item_and_is_honest(baseline):
     run = _exam()
     assert baseline["items_sha256"] == run["items_sha256"], "题目或答案改过，要用 --write-baseline 重新存基线"
@@ -115,6 +135,7 @@ def test_baseline_covers_every_item_and_is_honest(baseline):
     assert "不是" in baseline["note"]
 
 
+@pytest.mark.usefixtures("any_year")
 def test_current_rules_are_no_worse_than_baseline(baseline):
     assert check_release(_exam(), baseline).reasons == []
 
@@ -123,6 +144,7 @@ def _always(verdict):
     return lambda claim, facts, words: system._fact(claim["span"], claim["start"], {"verdict": verdict})
 
 
+@pytest.mark.usefixtures("any_year")
 def test_a_broken_fact_rule_is_caught(baseline, monkeypatch):
     """故意让事实比对永远说「支持」：上线检查要拦下来，并指出是哪几题。"""
     monkeypatch.setattr(system, "judge", _always("supported"))
@@ -130,6 +152,7 @@ def test_a_broken_fact_rule_is_caught(baseline, monkeypatch):
     assert not r.ok and any("事实判定" in x for x in r.reasons)
 
 
+@pytest.mark.usefixtures("any_year")
 def test_breaking_one_right_claim_in_an_already_wrong_item_is_caught(baseline, monkeypatch):
     """多数题本来就有判错的说法。只把其中一条判对的改错，整题还是「错」，也要拦下来。"""
     item_id, claims = next((i, s["claims"]) for i, s in baseline["status"].items()
@@ -141,6 +164,7 @@ def test_breaking_one_right_claim_in_an_already_wrong_item_is_caught(baseline, m
     assert not r.ok and all(item_id in x for x in r.reasons)
 
 
+@pytest.mark.usefixtures("any_year")
 def test_a_broken_mention_rule_is_caught(baseline, monkeypatch):
     """故意改坏打分程序里的提及判定：不看剔除词。"""
     real = r4.find_mentions
@@ -178,6 +202,7 @@ def _cli(*args):
     return tool.main([str(a) for a in args])
 
 
+@pytest.mark.usefixtures("any_year")
 def test_cli_passes_against_repo_baseline_without_a_database(monkeypatch, capsys):
     monkeypatch.setattr("geo.db.get_db", lambda: pytest.fail("CI 上没有数据库"))
     assert _cli("--set", "hard", "--llm", "off", "--baseline", tool.HARD_BASELINE) == 0

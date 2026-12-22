@@ -41,7 +41,9 @@ def load_hard() -> tuple[list[dict], dict[str, dict], dict[str, list[dict]]]:
     lines = HARD_ITEMS.read_text(encoding="utf-8").splitlines()
     items = [json.loads(line) for line in lines if line.strip()]
     golds = {i["item_id"]: i.pop("gold") for i in items}
-    facts = {v["version_id"]: v["facts"] for v in json.loads(HARD_FACTS.read_text(encoding="utf-8"))}
+    # 难题都没写日期，有效期按事实版本的日期算；不带上就会按运行当天算，过了年成绩会变
+    facts = {v["version_id"]: [{**f, "as_of": v["created_at"]} for f in v["facts"]]
+             for v in json.loads(HARD_FACTS.read_text(encoding="utf-8"))}
     return items, golds, facts
 
 
