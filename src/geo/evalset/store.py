@@ -15,12 +15,13 @@ from typing import Any
 from pymongo.errors import DuplicateKeyError
 
 from ..db import col
+from ..facts.store import usable_facts
 from ..facts.versions import content
 from ..utils.soft_delete import audit, live, now
 from .agreement import POINTS, agreed, agreement, same_answer
+from .ai_labeler import GUIDELINE
 from .metrics import not_measured
 
-GUIDELINE = "g0.1"  # 标注规则的版本。规则一改就升，已标的题会回到待标
 REPEAT_N, REPEAT_AFTER = 20, timedelta(days=7)
 
 RECOMMEND = ("recommend", "mentioned_only", "negative")
@@ -122,7 +123,10 @@ def _next_seq(item_id: str, labeler: dict[str, str]) -> int:
 
 def add_label(item: dict[str, Any], labeler: dict[str, str], answer: dict[str, Any] | None = None, *,
               skipped: bool = False, note: str = "", kind: str = "new", seq: int | None = None) -> dict[str, Any]:
-    """记一次标注。labeler = {type: human|ai, name}。kind：new 盲标，repeat 隔几天重标，final 看过别人答案后再定。"""
+    """记一次标注。labeler = {type: human|ai, name}。
+
+    kind：new 盲标，repeat 隔几天重标，final 看过别人答案后再定，redo 看过答案的人因为规则或事实改了再标一次。
+    """
     version = item.get("facts_version")
     if skipped:
         answer = None
@@ -171,16 +175,16 @@ def _labels(product_id: str) -> dict[str, list[dict[str, Any]]]:
 # ---------- 以谁为准 ----------
 
 def _latest(labels: list[dict[str, Any]], kind: str) -> list[dict[str, Any]]:
-    """人工或 AI 每个标注者最近一次的答案，新的在后。跳过的不算。"""
-    done = [x for x in labels if x["labeler"]["type"] == kind and not x["skipped"]]
+    """人工或 AI 每个标注者最近一次的答案，新的在后。跳过的、按旧规则标的不算。"""
+    done = [x for x in labels if x["labeler"]["type"] == kind and not x["skipped"] and x["guideline"] == GUIDELINE]
     by_name = {x["labeler"]["name"]: x for x in sorted(done, key=lambda x: x["at"])}
     return sorted(by_name.values(), key=lambda x: x["at"])
 
 
-def _complete(labels: list[dict[str, Any]], kind: str) -> list[dict[str, Any]]:
-    """说法也标了的才算标完。商量后定的排最后，后来的盲标盖不掉它。"""
-    done = [x for x in _latest(labels, kind) if x["answer"]["facts"] is not None]
-    return sorted(done, key=lambda x: x.get("kind") == "final")
+def _by_people(labels: list[dict[str, Any]], complete: bool) -> list[dict[str, Any]]:
+    """说法也标了的才算标完（complete）。商量后定的排最后，后来的盲标盖不掉它。"""
+    done = [x for x in _latest(labels, "human") if (x["answer"]["facts"] is not None) == complete]
+    return sorted(done, key=lambda x: x["kind"] == "final")
 
 
 def _people_differ(labels: list[dict[str, Any]]) -> bool:
@@ -192,14 +196,26 @@ def _people_differ(labels: list[dict[str, Any]]) -> bool:
 
 def needs_human(labels: list[dict[str, Any]]) -> bool:
     """两个 AI 的答案不一致，又还没有人标完。"""
-    return not _complete(labels, "human") and any(
+    return not _by_people(labels, complete=True) and any(
         not same_answer(x["answer"], y["answer"]) for x, y in combinations(_latest(labels, "ai"), 2))
 
 
 def pick(labels: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """这题以哪条标注为准：人工优先，取最新；没有人工时，用两个 AI 一致的部分。"""
-    if done := _complete(labels, "human"):
+    """这题以哪条标注为准：人工优先，取最新；没有人工时，用两个 AI 一致的部分。
+
+    人只标了提及、推荐、位次的，这三项用人的，说法用 AI 的；AI 也给不出时说法为空值，考试不考说法。
+    """
+    if done := _by_people(labels, complete=True):
         return done[-1]
+    by_ai = _by_ai(labels)
+    if not (half := _by_people(labels, complete=False)):
+        return by_ai
+    if not by_ai or not by_ai["answer"]["mentioned"]:
+        return half[-1]
+    return {**by_ai, "answer": {**half[-1]["answer"], "facts": by_ai["answer"]["facts"]}, "half": half[-1]}
+
+
+def _by_ai(labels: list[dict[str, Any]]) -> dict[str, Any] | None:
     done = _latest(labels, "ai")[-2:]
     # 有一个还没标说法，或两个对着不同版本的事实标，都没法合
     if not done or any(x["answer"]["facts"] is None or x["facts_version"] != done[-1]["facts_version"] for x in done):
@@ -213,20 +229,34 @@ def resolve(labels: list[dict[str, Any]]) -> dict[str, Any] | None:
     return chosen["answer"] if chosen else None
 
 
-def load_set(product_id: str, split: str) -> tuple[list[dict], dict[str, dict], dict[str, int]]:
-    """考试用的一份题：(题目, {题号: 答案}, 答案来源各多少题)。
+def load_set(product_id: str, split: str) -> tuple[list[dict], dict[str, dict], dict[str, Any]]:
+    """考试用的一份题：(题目, {题号: 答案}, 答案是谁标的)。
 
-    没标完的，和答案引用的事实在题目用的这一版里已经改掉的，都不算在内。
+    没标的，和答案引用的事实在题目用的这一版里已经改掉的，都不算在内；前三项是人标的，只去掉说法。
+    答案是谁标的：human、ai 各几题，half 是 AI 的题里前三项由人标的，people、models 是几个人、几个模型，agreement 是一致率。
     """
     labels, versions = _labels(product_id), _versions(product_id)
-    items, chosen = [], {}
+    items, golds, count, who = [], {}, {"human": 0, "ai": 0, "half": 0}, {"human": set(), "ai": set()}
     for i in _items(product_id, split=split):
-        x = pick(labels[i["item_id"]])
-        if x and not _cites_changed(x, versions, versions.get(i.get("facts_version")) or {}):
-            items.append({k: v for k, v in i.items() if k != "opened_by"})
-            chosen[i["item_id"]] = x
-    source = {t: sum(x["labeler"]["type"] == t for x in chosen.values()) for t in ("human", "ai")}
-    return items, {k: x["answer"] for k, x in chosen.items()}, source
+        mine = labels[i["item_id"]]
+        x = pick(mine)
+        if x and _cites_changed(x, versions, versions.get(i.get("facts_version")) or {}):
+            x = x.get("half")
+        if not x:
+            continue
+        items.append({k: v for k, v in i.items() if k != "opened_by"})
+        golds[i["item_id"]] = x["answer"]
+        kind, half = x["labeler"]["type"], "half" in x
+        count[kind] += 1
+        count["half"] += half
+        if kind == "ai":
+            who["ai"] |= {y["labeler"]["name"] for y in _latest(mine, "ai")[-2:]}
+        if kind == "human" or half:
+            who["human"] |= {y["labeler"]["name"] for y in _latest(mine, "human")}
+    return items, golds, {
+        **count, "people": len(who["human"]), "models": len(who["ai"]),
+        "agreement": [r for r in consistency(product_id) if r["a"]["type"] == r["b"]["type"]
+                      and {r["a"]["name"], r["b"]["name"]} <= who[r["a"]["type"]]]}
 
 
 # ---------- 哪些要重看 ----------
@@ -239,9 +269,9 @@ def _cites_changed(label: dict[str, Any], versions: dict[str, dict], current: di
 
 
 def outdated_items(product_id: str) -> list[str]:
-    """答案引用的事实现在已经改了或删了的题。"""
+    """答案引用的事实现在已经改了、删了或裁决后不用了的题。"""
     versions = _versions(product_id)
-    current = {f["fact_id"]: f for f in col("brand_facts").find(live({"product_id": product_id}))}
+    current = {f["fact_id"]: f for f in usable_facts(product_id, expired=True)}
     known = {i["item_id"] for i in _items(product_id)}
     return sorted(i for i, labels in _labels(product_id).items()
                   if i in known and (x := pick(labels)) and _cites_changed(x, versions, current))
@@ -272,7 +302,7 @@ def _board(product_id: str, name: str) -> dict[str, Any]:
         finished = [x for x in mine if not x["skipped"]]
         why = _redo_reason(finished[-1], item, versions) if finished else None
         opened = name in item.get("opened_by", [])
-        again = any(x["kind"] == "repeat" for x in finished)
+        again = any(x["kind"] == "repeat" and x["guideline"] == GUIDELINE for x in finished)
         repeated += again
         if finished:
             own.add(item["item_id"])
@@ -281,7 +311,7 @@ def _board(product_id: str, name: str) -> dict[str, Any]:
             may_open.add(item["item_id"])
         if finished and not why:
             done[item["item_id"]] = finished[-1]
-        elif not opened:
+        elif not opened or why:  # 看过详情的不再盲标，但标过的要重标时照样回来
             if mine and mine[-1]["skipped"]:
                 later.append((mine[-1]["at"], item, why or "skipped"))
             else:  # 按题号排。不能把 AI 有分歧的插到前面，和题目清单一对就看得出来
@@ -312,14 +342,13 @@ def save_answer(item: dict[str, Any], name: str, answer: dict[str, Any] | None, 
     """存一个人标的结果。算第一次、重标还是商量后定的，由系统判断，不由页面说了算。"""
     who = {"type": "human", "name": name}
     seq = _next_seq(item["item_id"], who)  # 先占好次数再检查：两个请求同时来，后存的会撞号
+    board = _board(item["product_id"], name)
+    kind = next((k for k, key in (("new", "todo"), ("repeat", "repeat"))
+                 if any(i["item_id"] == item["item_id"] for i, _ in board[key])), None)
     if name in item.get("opened_by", []):
-        kind = "final"
-    else:
-        board = _board(item["product_id"], name)
-        kind = next((k for k, key in (("new", "todo"), ("repeat", "repeat"))
-                     if any(i["item_id"] == item["item_id"] for i, _ in board[key])), None)
-        if not kind:
-            raise NotYourTurn("这题你已经标过了")
+        kind = "redo" if kind else "final"  # 要重标的先各标各的，不一样再商量
+    elif not kind:
+        raise NotYourTurn("这题你已经标过了")
     return add_label(item, who, answer, skipped=skipped, note=note, kind=kind, seq=seq)
 
 
@@ -381,14 +410,14 @@ def item_list(product_id: str, name: str, admin: bool) -> list[dict[str, Any]]:
 # ---------- 一致性 ----------
 
 def consistency(product_id: str) -> list[dict[str, Any]]:
-    """同一个人前后两次、以及每两个标注者之间的一致率。看过别人答案后再定的不算。"""
+    """同一个人前后两次、以及每两个标注者之间的一致率。看过别人答案后再定的、按旧规则标的不算。"""
     first: dict[tuple, dict[str, dict]] = defaultdict(dict)  # 最近一次盲标
     before: dict[tuple, dict[str, dict]] = defaultdict(dict)  # 重标之前的那一次
     again: dict[tuple, dict[str, dict]] = defaultdict(dict)
     for item_id, labels in _labels(product_id).items():
         for x in labels:
             who = (x["labeler"]["type"], x["labeler"]["name"])
-            if x["skipped"]:
+            if x["skipped"] or x["guideline"] != GUIDELINE:
                 continue
             if x["kind"] == "new":
                 first[who][item_id] = x
@@ -414,8 +443,8 @@ def list_runs(product_id: str) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     last: dict[tuple, dict[str, Any]] = {}
     for r in col("gold_runs").find(query).sort([("at", 1), ("_id", 1)]):
-        prev = last.get((r.get("set"), r.get("llm")))
-        last[(r.get("set"), r.get("llm"))] = r
+        kind = (r.get("set"), r.get("llm"), r.get("claim_mode"))
+        prev, last[kind] = last.get(kind), r
         same_paper = bool(prev) and prev.get("items_sha256") == r.get("items_sha256")
         points = {}
         for p in POINTS:
@@ -423,12 +452,23 @@ def list_runs(product_id: str) -> list[dict[str, Any]]:
             points[p] = m and {
                 "value": m.get("value"), "k": m.get("k"), "n": m.get("n"), "ci": m.get("ci"),
                 "unavailable": (m.get("items") or {}).get("unavailable"), "not_measured": "not_measured" in m,
+                "contradicted": _real_contradictions(m),
                 "change": round(m["value"] - before["value"], 4) if same_paper and before
                 and None not in (m.get("value"), before.get("value")) else None}
-        out.append({**{k: r.get(k) for k in ("run_id", "at", "set", "llm", "model", "code_version", "rule_version",
-                                             "fact_versions", "n_items", "n_groups", "label_source")},
-                    "paper_changed": bool(prev) and not same_paper, "gate": _gate(r), "points": points})
+        out.append({**{k: r.get(k) for k in ("run_id", "at", "set", "llm", "model", "claim_mode", "code_version",
+                                             "rule_version", "fact_versions", "n_items", "n_groups")},
+                    "label_source": _source(r), "paper_changed": bool(prev) and not same_paper, "gate": _gate(r), "points": points})
     return out[::-1]
+
+
+def _source(run: dict[str, Any]) -> dict[str, Any]:
+    """答案是谁标的。一致率不带名字，每组只给最低的那个考点。"""
+    source = dict(run.get("label_source") or {})
+    if "agreement" in source:
+        source["agreement"] = [{"type": r["a"]["type"], "kind": r["kind"], "n": r["n"], "lowest": min(
+            ({"point": p, **{k: r[p][k] for k in ("rate", "agree", "n")}} for p in POINTS if r[p]["n"]),
+            key=lambda x: x["rate"])} for r in source["agreement"]]
+    return source
 
 
 def _gate(run: dict[str, Any]) -> dict[str, Any] | None:
@@ -445,3 +485,9 @@ def _point(run: dict[str, Any] | None, name: str) -> dict[str, Any] | None:
     if point and not_measured(name, point, run.get("llm")):
         return {"items": point.get("items"), "not_measured": True}  # 分数是按答错算出来的 0，不能给人看
     return point
+
+
+def _real_contradictions(point: dict[str, Any]) -> dict[str, Any] | None:
+    """判为矛盾的里，有几条确实矛盾。"""
+    m = (point.get("contradicted") or {}).get("precision")
+    return m and {"k": m["k"], "n": m["n"]}

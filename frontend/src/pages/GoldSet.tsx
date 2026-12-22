@@ -226,7 +226,7 @@ function AnswerView({ answer, facts }: { answer: GoldAnswer; facts: GoldItem['fa
   );
 }
 
-const KIND: Record<string, string> = { repeat: '隔几天重标', final: '商量后定的' };
+const KIND: Record<string, string> = { repeat: '隔几天重标', final: '看过详情后定的', redo: '规则或事实改了，再标一次' };
 
 function Detail({ id, onBack }: { id: string; onBack: () => void }) {
   const [data, setData] = useState<any>(null);
@@ -292,7 +292,7 @@ function ItemList() {
               <td>{r.question}</td>
               <td>{r.labelled ? '已标' : '没标'}</td>
               <td>
-                {r.outdated && <span className="badge badge-amber" title="引用的事实改过了">需要重看</span>}{' '}
+                {r.outdated && <span className="badge badge-amber" title="引用的事实改过，或者不再使用了">需要重看</span>}{' '}
                 {r.differs && <span className="badge badge-amber" title="几个人标的答案不一样，请商量后重新定答案">人工答案不一致</span>}{' '}
                 {r.needs_human && <span className="badge badge-amber" title="两个 AI 的答案不一样，还没有人标完">AI 不一致，等人来定</span>}
               </td>
@@ -316,7 +316,7 @@ function AgreementTab() {
   return (
     <>
       <p className="muted">一致率是两次答案相同的比例。κ 去掉了碰巧相同的部分：1 是完全一致，0 和瞎猜差不多。看过别人答案后再定的不算在内。</p>
-      {low && <div className="error">同一个人前后两次有超过两成不一样。请先把标注规则写清楚，这批标注暂时不要拿来考试。</div>}
+      {low && <div className="error">同一个人前后两次有超过两成不一样。请先把标注规则写清楚，再按新规则重标。这批标注现在拿去考试会被拦下，写了理由才能考。</div>}
       {rows.length === 0 ? <div className="empty">没有数据。要有人隔 7 天重标，或者有两个人（或两个模型）标过同一题，才能比。</div> : (
         <table>
           <thead><tr><th>谁和谁比</th><th>比了几题</th>{POINTS.map(([k, label]) => <th key={k}>{label}</th>)}</tr></thead>
@@ -388,7 +388,7 @@ export default function GoldSet() {
           <span className="badge badge-blue">待标 {progress.todo}</span>
           <span className="badge badge-green">已标 {progress.done}</span>
           <span className="badge badge-gray">待重标 {progress.repeat_left}</span>
-          {progress.outdated > 0 && <span className="badge badge-amber" title="答案引用的事实改过了。先在知识库存一个新的固定版本，这些题就会回到待标；商量定过的，在题目清单里打开，重新定答案">需要重看 {progress.outdated}</span>}
+          {progress.outdated > 0 && <span className="badge badge-amber" title="答案引用的事实改过，或者不再使用了。先在知识库存一个新的固定版本，这些题就会回到待标">需要重看 {progress.outdated}</span>}
           {!!progress.needs_human && <span className="badge badge-amber" title="两个 AI 的答案不一样，要人来定">AI 不一致，等人来定 {progress.needs_human}</span>}
           <span className="muted">共 {progress.total} 题；现在的答案：人工 {progress.by_human} 题{progress.by_ai !== null && `，AI ${progress.by_ai} 题`}</span>
         </div>

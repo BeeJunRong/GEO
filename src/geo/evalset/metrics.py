@@ -128,6 +128,9 @@ def score_exam(items: list[dict[str, Any]], golds: dict[str, K2], outputs: dict[
             add("recommend.precision", both, out["recommend"] == "recommend")
             add("recommend.recall", both, gold["recommend"] == "recommend")
 
+        if gold["facts"] is None:  # 说法还没有标准答案，后两项不考
+            continue
+
         # 事实抽取
         measured = out["facts"] != UNAVAILABLE
         sys_facts = out["facts"] if measured else []

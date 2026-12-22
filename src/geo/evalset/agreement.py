@@ -4,9 +4,9 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any
 
-from .metrics import pair_spans
+from .metrics import POINTS, pair_spans
 
-POINTS = ("mention", "recommend", "rank", "fact_extract", "fact_verdict")
+REPEAT_LIMIT = 0.8  # 同一个人重标，有考点一致率低于它，这批标注就不能拿来打分
 
 
 def pair_claims(a: list[dict[str, Any]], b: list[dict[str, Any]]) -> list[tuple[dict, dict]]:
@@ -38,6 +38,14 @@ def agreed(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any] | None:
     facts += [{**f, "disputed": True} for f in a["facts"] + b["facts"] if id(f) not in both]
     return {**a, "facts": sorted(facts, key=lambda f: f["start"]),
             "skip": [k for k in ("recommend", "rank") if a[k] != b[k]]}
+
+
+def unsteady(rows: list[dict[str, Any]]) -> list[str]:
+    """同一个人重标时，前后不够一致的考点，写成给人看的话。rows 是 store.consistency 的结果。"""
+    return [f"{r['a']['name']} 重标 {r['n']} 题，{name}前后一致的只有 {r[p]['rate']:.1%}（{r[p]['agree']}/{r[p]['n']}），"
+            f"不到 {REPEAT_LIMIT:.0%}，这批标注不能拿来打分"
+            for r in rows if r["kind"] == "repeat" for p, name in POINTS.items()
+            if r[p]["rate"] is not None and r[p]["rate"] < REPEAT_LIMIT]
 
 
 def _point(pairs: list[tuple[Any, Any]]) -> dict[str, Any]:

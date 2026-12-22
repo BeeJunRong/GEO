@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from .agreement import unsteady
 from .metrics import NEED_MODEL, POINTS
 
 NO_SERVICE_LIMIT = 0.05  # 超过这么多的题碰到模型服务连不上或超时，成绩就不算数
@@ -26,7 +27,7 @@ def right_ones(status: dict[str, Any]) -> list[str | int]:
 def check_release(current: dict[str, Any], previous: dict[str, Any] | None,
                   override_reason: str | None = None) -> GateResult:
     """previous 为 None 表示第一次考。写了理由可以放行，但问题仍然列在 reasons 里。"""
-    problems = _problems(current, previous)
+    problems = unsteady((current.get("label_source") or {}).get("agreement") or []) + _problems(current, previous)
     reason = (override_reason or "").strip()
     if problems and reason:
         return GateResult(True, [*problems, f"负责人放行，理由：{reason}"])
@@ -49,6 +50,8 @@ def _problems(current: dict[str, Any], previous: dict[str, Any] | None) -> list[
         return []
     if (current["set"], current["llm"]) != (previous["set"], previous["llm"]):
         return ["两次考的不是同一种题，或者一次用了模型、一次没用，不能比"]
+    if current.get("claim_mode") != previous.get("claim_mode"):
+        return ["两次抽取说法的方式不同，不能比"]
     if current["set"] == "hard":
         return _hard_problems(current["status"], previous["status"])
     if current["set"] == "sealed":

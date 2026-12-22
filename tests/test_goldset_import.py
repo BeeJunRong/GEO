@@ -147,6 +147,20 @@ def test_second_batch_follows_the_earlier_split():
     assert {i["split"] for i in second if i["group"] == opened["group"]} <= {"practice"}
 
 
+def test_new_questions_go_to_the_smaller_half_first():
+    """封存份被看掉以后补题：先补少的那份，不能还是各补一半。"""
+    save_items(import_answers(_rows(), PID, seed=1))
+    col("gold_items").update_many({}, {"$set": {"split": "practice"}})
+    more = [{**r, "question": "又" + r["question"]} for r in _rows()]
+    second = import_answers(more, PID, per_engine=6, mentioned=20, seed=2)
+    assert {i["split"] for i in second} == {"sealed"}
+    save_items(second)
+    where = defaultdict(set)
+    for i in [*col("gold_items").find(), *import_answers(_rows(yes=30) + more, PID, seed=3)]:
+        where[i["group"]].add(i["split"])
+    assert all(len(s) == 1 for s in where.values())  # 新旧问题混着补，同一个问题也只在一份里
+
+
 # ---- 命令行工具 ----
 
 def _write(path: Path, rows: list[dict]) -> Path:
@@ -192,6 +206,27 @@ def test_tool_reports_bad_lines(tmp_path, bad, word, capsys):
     conf.write_text(json.dumps(MAPPING, ensure_ascii=False), encoding="utf-8")
     assert tool.main([str(data), "--product", PID, "--map", str(conf), "--seed", "7"]) == 1
     assert word in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("written,day", [
+    ("2026-12-05", "2026-12-05"), ("2026/12/05", "2026-12-05"), ("2026年12月5日", "2026-12-05"), ("2026-12-5", "2026-12-05"),
+    ("2026.12.5", "2026-12-05"), (" 2026/1/9 8:30 ", "2026-01-09"), ("2026-12-05 23:30:00", "2026-12-05"),
+    ("2026-12-05T20:00:00Z", "2026-12-06"), ("2026-12-31 20:00:00+00:00", "2027-01-01"),  # 写明了时区的，换成北京时间
+    ("2026/12/5 8:30:00Z", "2026-12-05"),
+    (None, "未知"), ("", "未知"), ("未知", "未知")])
+def test_dates_in_common_formats_are_understood(tmp_path, written, day):
+    rows = _vendor_rows()[:1]
+    rows[0]["when"] = written
+    assert read_rows(_write(tmp_path / "a.jsonl", rows), MAPPING)[0]["date"] == day
+
+
+@pytest.mark.parametrize("written", ["上周五", "12月5日", "2026-13-40", "2026-12", "05/12/2026", "2026-12-05 至 2026-12-08", 1765000000])
+def test_unreadable_date_is_an_error_not_unknown(tmp_path, written):
+    """当成没有日期的话，考试会悄悄改用事实版本的日期来判新旧。"""
+    rows = _vendor_rows()[:2]
+    rows[1]["when"] = written
+    with pytest.raises(ValueError, match=f"第 2 行.*{written}"):
+        read_rows(_write(tmp_path / "a.jsonl", rows), MAPPING)
 
 
 def test_unclear_mention_flag_is_an_error(tmp_path):

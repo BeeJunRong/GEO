@@ -8,7 +8,7 @@ import pytest
 from geo.db import col
 from geo.evalset import store
 from geo.evalset.store import LabelError, add_label, check_answer, load_set, needs_human, resolve
-from geo.facts.store import add_fact, update_fact
+from geo.facts.store import add_fact, resolve_conflict, update_fact
 from geo.facts.versions import create_version
 from geo.utils.soft_delete import soft_delete
 
@@ -127,9 +127,9 @@ def test_two_saves_at_the_same_moment_leave_one_label(monkeypatch):
 
 # ---- 以谁为准 ----
 
-def _label(kind: str, name: str, answer: dict | None, day: int = 0, skipped: bool = False) -> dict:
-    return {"item_id": "i1", "labeler": {"type": kind, "name": name}, "answer": answer, "skipped": skipped,
-            "at": T0 + timedelta(days=day), "seq": 1, "facts_version": None}
+def _label(kind: str, name: str, answer: dict | None, day: int = 0, skipped: bool = False, **extra) -> dict:
+    return {"item_id": "i1", "labeler": {"type": kind, "name": name}, "answer": answer, "skipped": skipped, "kind": "new",
+            "at": T0 + timedelta(days=day), "seq": 1, "facts_version": None, "guideline": store.GUIDELINE, **extra}
 
 
 def test_resolve_prefers_human_then_newest():
@@ -165,11 +165,21 @@ def test_two_ais_without_common_ground_give_no_answer():
     assert resolve([one, {**_label("ai", "模型乙", _answer(), 2), "facts_version": "fv-2"}]) is None  # 对着不同版本的事实
 
 
-def test_unfinished_label_is_not_an_answer():
-    """说法还没标的只算标了一半，不能拿去考试。"""
-    half = _label("human", "甲", _answer(facts=None), 3)
-    assert resolve([half]) is None
-    assert resolve([half, _label("ai", "模型甲", _answer(), 1)]) == {**_answer(), "skip": []}
+def test_half_done_human_label_still_decides_the_first_three():
+    """事实还没固定版本时，人只标了提及、推荐、位次：这三项以人为准，说法用两个 AI 一致的。"""
+    half = _label("human", "甲", _answer(None, recommend="mentioned_only", rank=3), 3)
+    one = _label("ai", "模型甲", _answer([_claim("容量 30ml"), _claim("售价 299 元")]), 1)
+    two = _label("ai", "模型乙", _answer([_claim("容量 30ml"), _claim("售价 299 元", "unverified")], rank=2), 2)
+    got = resolve([half, one, two])
+    assert (got["mentioned"], got["recommend"], got["rank"]) == (True, "mentioned_only", 3)
+    assert [f["disputed"] for f in got["facts"]] == [False, True]
+    assert "skip" not in got  # 位次两个 AI 说不拢，但人已经定了，照常计分
+    # AI 给不出能用的说法时，说法没有标准答案，不能当成「没有说法」
+    no = _label("ai", "模型丙", NOT_MENTIONED, 4)
+    for others in ([], [no], [one, no], [_label("ai", "模型甲", _answer(None))]):
+        assert resolve([half, *others]) == half["answer"]
+    # 人标完整以后只看人的
+    assert resolve([half, one, _label("human", "甲", _answer(rank=4), 5)]) == _answer(rank=4)
 
 
 # ---- 事实改了要重看 ----
@@ -191,6 +201,17 @@ def test_editing_a_cited_fact_marks_labels(fact):
     update_fact(fact, {"fact": "精华容量 30ml"}, WHO)           # 改回去就不用重看了
     assert store.outdated_items(PID) == []
     soft_delete("brand_facts", {"fact_id": fact})
+    assert store.outdated_items(PID) == ["i1"]
+
+
+def test_fact_dropped_after_settling_a_conflict_marks_labels(fact):
+    """两条事实冲突，裁决后不用的那条还在库里，但打分已经不看它：引用它的标注要重看。"""
+    other = add_fact("星澜", "精华容量 50ml", "spec", "https://example.com/b", product_id=PID)["fact_id"]
+    add_label(_item("i1", facts_version=_version()), {"type": "human", "name": "甲"}, _answer([_claim("容量 30ml", fact_id=fact)]))
+    assert store.outdated_items(PID) == []
+    resolve_conflict(other, fact)  # 不用的是另一条，没影响
+    assert store.outdated_items(PID) == []
+    resolve_conflict(fact, other)
     assert store.outdated_items(PID) == ["i1"]
 
 
@@ -220,6 +241,66 @@ def test_half_done_items_come_back_after_facts_are_fixed(fact):
     assert (item["item_id"], why) == ("i1", "facts_ready")  # 没提到品牌的那题不用再标
 
 
+# ---- 标注规则改了 ----
+
+def test_new_guideline_sends_opened_items_back_too(monkeypatch):
+    """试标后讨论分歧要打开详情。规则改好以后，这些题也要按新规则再标一遍。"""
+    for i in ("i1", "i2", "i3"):
+        _item(i)
+    get = lambda i: col("gold_items").find_one({"item_id": i})  # noqa: E731
+    for name in ("甲", "乙"):
+        for i in ("i1", "i2"):
+            store.save_answer(get(i), name, NOT_MENTIONED)
+    store.open_item(get("i1"), {"username": "甲"})
+    store.save_answer(get("i1"), "甲", NOT_MENTIONED, note="商量后定的")
+    store.open_item(get("i3"), {"username": "甲"})  # 没标过就看了的，规则改了也不再给他标
+    assert store.next_item(PID, "甲") is None and len(store.load_set(PID, "practice")[0]) == 2
+
+    monkeypatch.setattr(store, "GUIDELINE", "g0.2")
+    assert store.load_set(PID, "practice")[0] == []  # 按旧规则标的不拿去考试
+    assert store.consistency(PID) == []              # 一致率也按新规则重新算
+    seen = []
+    while got := store.next_item(PID, "甲"):
+        assert got[1] == "guideline_changed"
+        seen.append(got[0]["item_id"])
+        store.save_answer(got[0], "甲", _answer(None))
+    assert seen == ["i1", "i2"]
+    assert [x["kind"] for x in col("gold_labels").find({"guideline": "g0.2"})] == ["redo", "new"]
+    # 商量定的那次是按旧规则定的，盖不住新规则下标的
+    items, golds, _ = store.load_set(PID, "practice")
+    assert len(items) == 2 and all(g["mentioned"] for g in golds.values())
+
+
+def test_relabelling_an_opened_item_is_not_a_settled_answer(monkeypatch):
+    """看过详情的人按新规则重标，是他自己的答案，不是商量的结果：和别人不一样时照样要提示。"""
+    _item("i1")
+    get = lambda: col("gold_items").find_one({"item_id": "i1"})  # noqa: E731
+    differs = lambda: store.item_list(PID, "甲", admin=True)[0]["differs"]  # noqa: E731
+    for name in ("甲", "乙"):
+        store.save_answer(get(), name, NOT_MENTIONED)
+    store.open_item(get(), {"username": "甲"})
+    monkeypatch.setattr(store, "GUIDELINE", "g0.2")
+    store.save_answer(get(), "甲", _answer(None, rank=1))
+    store.save_answer(get(), "乙", _answer(None, rank=2))
+    assert differs() is True and store.resolve(store.item_labels(get()))["rank"] == 2
+    assert store.consistency(PID) == []  # 甲看过答案，不算进一致率
+    store.save_answer(get(), "甲", _answer(None, rank=1), note="商量后定的")
+    assert differs() is False and store.resolve(store.item_labels(get()))["rank"] == 1
+
+
+def test_repeat_check_starts_over_after_a_new_guideline(monkeypatch):
+    """前后不一致就要改规则。改完还按旧规则那次算，就永远过不去了。"""
+    _item("i1")
+    who = {"type": "human", "name": "甲"}
+    add_label(_item("i2"), who, NOT_MENTIONED)
+    add_label(col("gold_items").find_one({"item_id": "i2"}), who, _answer(None), kind="repeat")
+    assert store.consistency(PID)[0]["mention"]["rate"] == 0
+    monkeypatch.setattr(store, "GUIDELINE", "g0.2")
+    assert store.consistency(PID) == []
+    p = store.progress(PID, "甲")
+    assert (p["repeat_done"], p["repeat_left"]) == (0, 2)
+
+
 # ---- 给考试用 ----
 
 def test_answer_based_on_a_changed_fact_is_not_used_in_exams(fact):
@@ -229,7 +310,57 @@ def test_answer_based_on_a_changed_fact_is_not_used_in_exams(fact):
     update_fact(fact, {"fact": "精华容量 50ml"}, WHO)
     assert len(store.load_set(PID, "practice")[0]) == 1  # 还没存新版本，题目和答案对的都是旧版，照常考
     store.use_version(PID, _version())
-    assert store.load_set(PID, "practice") == ([], {}, {"human": 0, "ai": 0})
+    items, golds, source = store.load_set(PID, "practice")
+    assert (items, golds, source["human"], source["people"]) == ([], {}, 0, 0)
+
+
+def test_first_three_still_count_when_the_ai_part_is_out_of_date(fact):
+    """说法是 AI 标的，它引用的事实改了：人标的前三项不受影响，只有说法不考。"""
+    half = _answer(None, recommend="negative")
+    add_label(_item("i1"), {"type": "human", "name": "甲"}, half)
+    store.use_version(PID, _version())
+    for m in ("模型甲", "模型乙"):
+        add_label(col("gold_items").find_one(), {"type": "ai", "name": m}, _answer([_claim("容量 30ml", fact_id=fact)]))
+    assert store.load_set(PID, "practice")[1]["i1"]["facts"]
+    update_fact(fact, {"fact": "精华容量 50ml"}, WHO)
+    store.use_version(PID, _version())
+    _, golds, source = store.load_set(PID, "practice")
+    assert golds == {"i1": half} and (source["human"], source["ai"], source["half"], source["models"]) == (1, 0, 0, 0)
+    assert store.outdated_items(PID) == ["i1"]
+
+
+def test_only_people_who_labelled_this_half_count_towards_its_consistency():
+    """丙只标过练习份、前后不一致：不能因此拦住封存份的考试。"""
+    practice, sealed = _item("i1"), _item("i2", split="sealed")
+    add_label(sealed, {"type": "human", "name": "甲"}, NOT_MENTIONED)
+    for kind, answer in (("new", NOT_MENTIONED), ("repeat", _answer(None))):
+        add_label(practice, {"type": "human", "name": "丙"}, answer, kind=kind)
+    assert store.load_set(PID, "sealed")[2]["agreement"] == []
+    assert [r["a"]["name"] for r in store.load_set(PID, "practice")[2]["agreement"]] == ["丙"]
+
+
+def test_load_set_says_who_labelled_and_how_consistent(fact):
+    """成绩要写明由几个人、几个模型标的，前后有多一致。"""
+    vid = _version()
+    i1, i2, i3 = (_item(i, facts_version=vid) for i in ("i1", "i2", "i3"))
+    a, b = {"type": "human", "name": "甲"}, {"type": "human", "name": "乙"}
+    m1, m2 = {"type": "ai", "name": "模型甲"}, {"type": "ai", "name": "模型乙"}
+    for who in (a, b, m1, m2):
+        add_label(i1, who, _answer())
+    for who in (m1, m2):
+        add_label(i2, who, _answer(rank=2))
+        add_label(i3, who, _answer(rank=2))
+    add_label({**i3, "facts_version": None}, a, _answer(None))  # 事实固定以前标的，只有前三项
+    source = store.load_set(PID, "practice")[2]
+    assert {k: source[k] for k in ("human", "ai", "half", "people", "models")} == {
+        "human": 1, "ai": 2, "half": 1, "people": 2, "models": 2}
+    # 人和 AI 之间差多少，说明不了标注可不可靠，不列
+    assert [(r["kind"], r["a"]["name"], r["b"]["name"]) for r in source["agreement"]] == [
+        ("between", "甲", "乙"), ("between", "模型甲", "模型乙")]
+    col("gold_items").update_one({"item_id": "i2"}, {"$set": {"split": "sealed"}})
+    source = store.load_set(PID, "sealed")[2]
+    assert (source["people"], source["models"]) == (0, 2)
+    assert [r["a"]["type"] for r in source["agreement"]] == ["ai"]  # 这份题没用到人的答案
 
 
 def test_load_set_gives_only_finished_items_of_one_half(fact):
@@ -241,5 +372,5 @@ def test_load_set_gives_only_finished_items_of_one_half(fact):
     add_label(i3, {"type": "human", "name": "甲"}, _answer())
     items, golds, source = store.load_set(PID, "sealed")
     assert [i["item_id"] for i in items] == ["i1", "i2"] and set(golds) == {"i1", "i2"}
-    assert source == {"human": 1, "ai": 1}
+    assert (source["human"], source["ai"], source["half"]) == (1, 1, 0)
     assert "_id" not in items[0] and "opened_by" not in items[0]

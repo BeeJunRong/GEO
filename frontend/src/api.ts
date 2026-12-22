@@ -123,12 +123,19 @@ export type Agreement = { kind: string; a: { type: string; name: string }; b: { 
   & Record<string, any>;
 export interface GoldRun {
   run_id: string; at?: string | null; set?: string | null; llm?: string | null; model?: string | null;
-  code_version?: string | null; rule_version?: string | null; fact_versions?: string[] | null;
-  n_items?: number | null; n_groups?: number | null; label_source?: { ai?: number; human?: number } | null; paper_changed: boolean;
+  claim_mode?: string | null; code_version?: string | null; rule_version?: string | null; fact_versions?: string[] | null;
+  n_items?: number | null; n_groups?: number | null; paper_changed: boolean;
+  /** half：AI 标的题里，前三项由人标的有几题。agreement：每组标注者一致率最低的那个考点，只给管理员；没有这一项是没记。 */
+  label_source: {
+    ai?: number; human?: number; half?: number; people?: number; models?: number;
+    agreement?: { type: 'human' | 'ai'; kind: 'repeat' | 'between'; n: number;
+      lowest: { point: string; rate: number; agree: number; n: number } }[];
+  };
   gate?: { ok: boolean; overridden: boolean; reasons: string[] } | null;
   points: Record<string, null | {
     value: number | null; k: number | null; n: number | null; ci: [number, number] | null;
     unavailable: number | null; change: number | null; not_measured: boolean;
+    contradicted: { k: number; n: number } | null;
   }>;
 }
 export const FACT_TYPE: Record<string, string> = { spec: '规格', price: '价格', feature: '特点', claim: '说法' };

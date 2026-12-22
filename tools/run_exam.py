@@ -23,17 +23,21 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from geo.config import get_settings  # noqa: E402
 from geo.db import col  # noqa: E402
+from geo.evalset.agreement import unsteady  # noqa: E402
 from geo.evalset.gate import GateResult, check_release, right_ones  # noqa: E402
-from geo.evalset.metrics import POINTS, not_measured  # noqa: E402
+from geo.evalset.metrics import POINTS, not_measured, pair_spans  # noqa: E402
 from geo.evalset.runner import run_exam  # noqa: E402
+from geo.evalset.store import load_set  # noqa: E402
 from geo.evalset.system import answer_item, rule_only  # noqa: E402
 from geo.llm.client import llm_conf  # noqa: E402
 from geo.scoring.engine import RULE_VERSION  # noqa: E402
+from geo.scoring.extract_steps import claim_mode  # noqa: E402
 from geo.utils.soft_delete import live  # noqa: E402
 
 DATA = ROOT / "tests" / "data"
 HARD_ITEMS, HARD_FACTS, HARD_BASELINE = (DATA / f"gold_hard{x}" for x in (".jsonl", "_facts.json", "_baseline.json"))
 SET_NAMES = {"hard": "难题", "practice": "练习份", "sealed": "封存份"}
+VERDICTS = {"supported": "支持", "contradicted": "矛盾", "unverified": "查不到"}
 
 
 def load_hard() -> tuple[list[dict], dict[str, dict], dict[str, list[dict]]]:
@@ -41,27 +45,22 @@ def load_hard() -> tuple[list[dict], dict[str, dict], dict[str, list[dict]]]:
     lines = HARD_ITEMS.read_text(encoding="utf-8").splitlines()
     items = [json.loads(line) for line in lines if line.strip()]
     golds = {i["item_id"]: i.pop("gold") for i in items}
-    facts = {v["version_id"]: v["facts"] for v in json.loads(HARD_FACTS.read_text(encoding="utf-8"))}
+    # 难题都没写日期，有效期按事实版本的日期算；不带上就会按运行当天算，过了年成绩会变
+    facts = {v["version_id"]: [{**f, "as_of": v["created_at"]} for f in v["facts"]]
+             for v in json.loads(HARD_FACTS.read_text(encoding="utf-8"))}
     return items, golds, facts
 
 
-def load_labelled(product_id: str, split: str) -> tuple[list[dict], dict[str, dict], dict[str, int]]:
-    """数据库里标好答案的真实回答。以谁的标注为准，由评测集那一块决定。"""
-    try:
-        from geo.evalset.store import load_set
-    except ImportError:
-        sys.exit("练习份和封存份要等评测集页面（计划 4.3）合进来才能考，现在只能考难题")
-    return load_set(product_id, split)
-
-
 def exam(set_name: str, items: list[dict], golds: dict[str, dict], facts: dict[str, list[dict]], *, llm: bool,
-         label_source: dict[str, int], product_id: str | None = None) -> dict[str, Any]:
+         label_source: dict[str, Any], product_id: str | None = None) -> dict[str, Any]:
     if llm:
         system = answer_item
     else:  # 说法带了类别的题（难题）可以不靠模型，只考判定
-        system = rule_only({i: g["facts"] for i, g in golds.items() if all("category" in f for f in g["facts"])})
+        system = rule_only({i: g["facts"] for i, g in golds.items()
+                            if g["facts"] is not None and all("category" in f for f in g["facts"])})
     return run_exam(items, golds, facts, system, {
         "set": set_name, "product_id": product_id, "llm": "on" if llm else "off", "model": llm_conf()[1] if llm else None,
+        "claim_mode": claim_mode() if llm else None,
         "code_version": _code_version(), "rule_version": RULE_VERSION, "label_source": label_source})
 
 
@@ -76,15 +75,15 @@ def _code_version() -> str:
 
 
 def last_release(run: dict[str, Any]) -> dict[str, Any] | None:
-    """同一种题上一次放行的成绩。"""
-    same = {k: run[k] for k in ("set", "llm", "product_id")}
+    """同一种题、同一种抽取方式，上一次放行的成绩。"""
+    same = {k: run[k] for k in ("set", "llm", "product_id", "claim_mode")}
     return col("gold_runs").find_one(live({**same, "gate.ok": True}), sort=[("at", -1)])
 
 
 def write_baseline(run: dict[str, Any], path: Path) -> None:
     head = {"note": "这是当前规则做难题的底账，用来发现退步，不是合格线，也不是都答对了："
                     "right 对，wrong 错，unavailable 没有测到；claims 是每条说法判得对不对，1 对 0 不对。用 tools/run_exam.py --write-baseline 更新，不要手改。",
-            **{k: run[k] for k in ("set", "llm", "rule_version", "n_items", "items_sha256")},
+            **{k: run[k] for k in ("set", "llm", "claim_mode", "rule_version", "n_items", "items_sha256")},
             "summary": {**{p: m["items"] for p, m in run["points"].items()},
                         "time_sensitive": run["time_sensitive"]["items"]}}
     lines = [f'  {json.dumps(i)}: {json.dumps({p: s for p, s in st.items() if s})}' for i, st in run["status"].items()]
@@ -101,15 +100,33 @@ def _score(m: dict[str, Any]) -> str:
     return f"{m['value']:.1%}（{m['k']}/{m['n']}）{ci}"
 
 
+def _show_labels(source: dict[str, Any]) -> None:
+    """答案是谁标的、有多一致。"""
+    people, models = (f"（{source[k]} {unit}标）" if source.get(k) else "" for k, unit in (("people", "个人"), ("models", "个模型")))
+    print(f"标准答案：人工 {source['human']} 条{people}，AI {source['ai']} 条{models}。"
+          + (f"AI 的这些里，有 {source['half']} 条的提及、推荐、位次是人标的。" if source.get("half") else "")
+          + ("AI 的答案还没有人核对，这次的分数只能叫「和 AI 答案的一致率」。" if source["ai"] else "")
+          + ("" if "agreement" in source else "没有记录一致率。"))
+    for kind, name, used in (("human", "人工", people), ("ai", "AI ", models)):
+        rows = [r for r in source.get("agreement", []) if r["a"]["type"] == kind]
+        if used and not rows:
+            print(f"{name}标注还没有做过一致性检查。")
+        for r in rows:
+            who = f"{r['a']['name']} 前后两次" if r["kind"] == "repeat" else f"{r['a']['name']} 和 {r['b']['name']}"
+            print(f"一致率：{who}，比了 {r['n']} 题，" + "、".join(
+                f"{label} {r[p]['rate']:.0%}（{r[p]['agree']}/{r[p]['n']}）" for p, label in POINTS.items() if r[p]["n"]))
+
+
 def show(run: dict[str, Any], previous: dict[str, Any] | None) -> None:
-    ai, human = (run["label_source"][k] for k in ("ai", "human"))
+    model = f"模型 {run['model']}，说法抽取方式 {run['claim_mode']}" if run["model"] else "没有用模型"
     print(f"{SET_NAMES[run['set']]} {run['n_items']} 条，来自 {run['n_groups']} 个问题；规则 {run['rule_version']}，"
-          f"代码 {run['code_version']}，{'模型 ' + run['model'] if run['model'] else '没有用模型'}")
+          f"代码 {run['code_version']}，{model}")
     if not run["n_items"]:
         print("还没有标好答案的题，没有成绩。")
         return
-    print(f"标准答案：人工 {human} 条，AI {ai} 条。"
-          + ("AI 的答案还没有人核对，这次的分数只能叫「和 AI 答案的一致率」。" if ai else ""))
+    _show_labels(run["label_source"])
+    if run["set"] != "hard":
+        print("真实回答里矛盾很少，矛盾判得准不准主要看难题。")
     if run["errors"]:
         print(f"有 {run['errors']} 条作答时出错，按没有测到算。")
     print()
@@ -137,14 +154,34 @@ def show(run: dict[str, Any], previous: dict[str, Any] | None) -> None:
 
 
 def _show_mistakes(run: dict[str, Any]) -> None:
-    by_type: dict[str, list[str]] = {}
+    """难题按题型列，真实回答没有题型，按考点列。都是错得多的在前。"""
+    groups: dict[str, list[str]] = {}
     for item_id, st in run["status"].items():
         wrong = [POINTS.get(p, "会过期的说法") for p, s in st.items() if s == "wrong"]
-        if wrong:
-            by_type.setdefault(run["answers"][item_id]["case_type"] or "未分类", []).append(f"{item_id}（{'、'.join(wrong)}）")
-    print("\n答错的题：" if by_type else "\n没有答错的题。")
-    for case_type, rows in sorted(by_type.items(), key=lambda x: -len(x[1])):
-        print(f"  {case_type} {len(rows)} 题：{'，'.join(rows)}")
+        if wrong and run["set"] == "hard":
+            groups.setdefault(run["answers"][item_id]["case_type"], []).append(f"{item_id}（{'、'.join(wrong)}）")
+        elif wrong:
+            for name in wrong:
+                groups.setdefault(name, []).append(item_id)
+    print("\n答错的题：" if groups else "\n没有答错的题。")
+    for name, rows in sorted(groups.items(), key=lambda x: -len(x[1])):
+        print(f"  {name} {len(rows)} 题：{'，'.join(rows)}")
+        if name == POINTS["fact_verdict"]:
+            for change, ids in sorted(_wrong_verdicts(run, rows).items(), key=lambda x: -len(x[1])):
+                print(f"    {change} {len(ids)} 条：{'，'.join(dict.fromkeys(ids))}")
+
+
+def _wrong_verdicts(run: dict[str, Any], item_ids: list[str]) -> dict[str, list[str]]:
+    """事实判定错在哪：{"标准答案→系统答案": [每条说法所在的题号]}。会过期的、AI 说不拢的不算。"""
+    out: dict[str, list[str]] = {}
+    for item_id in item_ids:
+        gold, system = (run["answers"][item_id][k]["facts"] for k in ("gold", "output"))
+        pairs = pair_spans(gold, system)
+        for i, ok in enumerate(run["status"][item_id]["claims"]):
+            if ok == "0" and not gold[i]["time_sensitive"]:
+                got = VERDICTS[system[pairs[i]]["verdict"]] if i in pairs else "没抽到"
+                out.setdefault(f"{VERDICTS[gold[i]['verdict']]}→{got}", []).append(item_id)
+    return out
 
 
 def show_gate(run: dict[str, Any], previous: dict[str, Any] | None, gate: GateResult) -> None:
@@ -171,7 +208,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--baseline", type=Path, help="和这份基线文件比；不填就和数据库里上次放行的成绩比")
     ap.add_argument("--write-baseline", type=Path, help="把这次难题的对错存成基线文件")
     ap.add_argument("--save", action="store_true", help="成绩存进数据库，成绩页能看到")
-    ap.add_argument("--override", help="变差了仍要放行时写理由，会和成绩一起保存")
+    ap.add_argument("--override", help="变差了仍要放行，或标注前后不一致仍要考时写理由，会和成绩一起保存")
     a = ap.parse_args(argv)
     hard, llm = a.set_name == "hard", a.llm == "on"
     if not hard and not a.product:
@@ -186,7 +223,9 @@ def main(argv: list[str] | None = None) -> int:
         by_ai = sum(i["labeled_by"] == "ai" for i in items)
         source = {"human": len(items) - by_ai, "ai": by_ai}
     else:
-        items, golds, source = load_labelled(a.product, a.set_name)
+        items, golds, source = load_set(a.product, a.set_name)
+        if (bad := unsteady(source["agreement"])) and not (a.override or "").strip():
+            sys.exit("\n".join([*bad, "先改好标注规则、按新规则重标，再来考。确实要现在考，加上 --override 写明理由，理由会和成绩一起保存。"]))
         versions = {i["facts_version"] for i in items if i.get("facts_version")}
         facts = {v["version_id"]: v["facts"] for v in col("fact_versions").find(live({"version_id": {"$in": sorted(versions)}}))}
     run = exam(a.set_name, items, golds, facts, llm=llm, label_source=source, product_id=None if hard else a.product)

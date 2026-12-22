@@ -108,5 +108,10 @@ def get_agreement(product_id: str = Query(...), user: dict = Depends(_LABEL)) ->
 
 @router.get("/runs")
 def get_runs(product_id: str = Query(...), user: dict = Depends(_LABEL)) -> list[dict[str, Any]]:
+    """一致率只给管理员：标注员知道一共有几题不一致，就能猜出眼前这题。"""
     check_product(product_id, user)
-    return store.list_runs(product_id)
+    runs = store.list_runs(product_id)
+    if user["role"] != ADMIN:
+        for r in runs:
+            r["label_source"].pop("agreement", None)
+    return runs

@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import random
+import re
 import unicodedata
 from collections import defaultdict
 from pathlib import Path
@@ -11,7 +12,8 @@ from typing import Any
 
 from ..db import col
 from ..facts.versions import list_versions
-from ..utils.product_match import product_name
+from ..scoring.claims import to_day
+from ..utils.product_match import brand_config, find_mentions, product_name
 from ..utils.soft_delete import live
 
 CHANNELS = ("official_api", "c_web", "desktop", "synthetic")
@@ -19,6 +21,7 @@ SPLITS = ("practice", "sealed")
 FIELDS = ("question", "answer", "engine", "channel", "date", "model", "mentioned")
 OPTIONAL = ("date", "model")  # 没有就记「未知」
 _YES, _NO = {"true", "1", "是", "yes"}, {"false", "0", "否", "no"}
+_DATE = re.compile(r"(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?(?:(?:T|\s+)(\d{1,2})(:.*))?")
 
 
 def _flag(value: Any) -> bool:
@@ -26,6 +29,18 @@ def _flag(value: Any) -> bool:
     if text in _YES or text in _NO:
         return text in _YES
     raise ValueError("看不懂「是否提到品牌」这一项，只能是 是/否、true/false、1/0")
+
+
+def _date(value: Any) -> str:
+    """统一写成 2026-12-05。没有日期是「未知」；写了却认不出的要报错，不然考试会悄悄改用事实版本的日期。"""
+    text = "" if value is None else str(value).strip()
+    if text in ("", "未知"):
+        return "未知"
+    m = _DATE.fullmatch(text)
+    day = to_day(f"{m[1]}-{m[2]:0>2}-{m[3]:0>2}" + (f"T{m[4]:0>2}{m[5]}" if m[4] else "")) if m else None
+    if not day:
+        raise ValueError(f"看不懂日期「{text[:25]}」，请写成 2026-12-05、2026/12/5 或 2026年12月5日")
+    return day.isoformat()
 
 
 def read_rows(path: str | Path, mapping: dict[str, Any] | None = None) -> list[dict[str, Any]]:
@@ -44,7 +59,7 @@ def read_rows(path: str | Path, mapping: dict[str, Any] | None = None) -> list[d
                 if v is None and f not in OPTIONAL:
                     raise ValueError(f"缺少「{mapping.get(f, f)}」")
                 row[f] = values.get(f, {}).get(str(v), v)
-            row["mentioned"] = _flag(row["mentioned"])
+            row["mentioned"], row["date"] = _flag(row["mentioned"]), _date(row["date"])
         except (ValueError, AttributeError) as exc:
             what = "不是完整的 JSON" if isinstance(exc, json.JSONDecodeError) else exc
             raise ValueError(f"第 {no} 行：{what}") from exc
@@ -79,10 +94,12 @@ def _quota(have: dict[str, tuple[int, int]], per_engine: int, mentioned: int) ->
     return quota
 
 
-def _split(groups: dict[str, list[bool]], fixed: dict[str, str]) -> dict[str, str]:
-    """按问题分两份，提到品牌的条数和总条数都尽量各一半。以前分过的问题保持原样。"""
+def _split(groups: dict[str, list[bool]], fixed: dict[str, str], load: dict[str, list[int]]) -> dict[str, str]:
+    """按问题分两份，提到品牌的条数和总条数都尽量各一半。以前分过的问题保持原样。
+
+    load 是库里两份各有 [提到品牌的, 全部] 几条，新问题先补少的那份。
+    """
     out = {g: fixed[g] for g in groups if g in fixed}
-    load = {s: [0, 0] for s in SPLITS}
     # 大的先分，剩下的小问题正好用来找平
     for g in sorted(groups, key=lambda g: (g not in fixed, -sum(groups[g]), -len(groups[g]))):
         hits = sum(groups[g])
@@ -132,5 +149,10 @@ def import_answers(rows: list[dict[str, Any]], product_id: str, per_engine: int 
         groups[item["group"]].append(pool[item["item_id"]][1])
     # 删掉的题也算分过：同一个问题以前露过答案，就不能再进封存份
     fixed = {d["group"]: d["split"] for d in col("gold_items").find({"product_id": product_id})}
-    split = _split(groups, fixed)
+    words, exclude = brand_config(product_id)
+    load = {s: [0, 0] for s in SPLITS}
+    for d in col("gold_items").find(live({"product_id": product_id, "item_id": {"$nin": [i["item_id"] for i in items]}})):
+        load[d["split"]][0] += bool(find_mentions(d["answer"], words, exclude))
+        load[d["split"]][1] += 1
+    split = _split(groups, fixed, load)
     return [{**item, "split": split[item["group"]]} for item in items]

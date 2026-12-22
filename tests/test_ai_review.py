@@ -127,7 +127,7 @@ def test_export_then_import(facts, tmp_path, capsys):
     out.write_text(json.dumps(row, ensure_ascii=False), encoding="utf-8")
     assert gold_ai.main(["import", "--product", PID, "--labels", str(out)]) == 0
     _, golds, source = load_set(PID, "practice")
-    assert golds["i1"]["facts"][0]["disputed"] is True and source == {"human": 0, "ai": 1}
+    assert golds["i1"]["facts"][0]["disputed"] is True and (source["human"], source["ai"], source["models"]) == (0, 1, 2)
 
 
 def test_labels_against_another_fact_version_are_refused(facts):

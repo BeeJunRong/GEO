@@ -53,6 +53,15 @@ def test_rank_must_match_exactly_and_unavailable_counts_as_wrong():
     assert r["status"]["i3"]["rank"] == "unavailable"
 
 
+def test_answer_without_claims_yet_is_not_scored_on_facts():
+    """人只标了前三项：说法没有标准答案，系统找出了几条都不算对也不算错。"""
+    r = _exam([("a", {**_k2(rank=1), "facts": None}, _k2(rank=1, facts=[_fact(0, 4, "contradicted")]))])
+    assert r["points"]["rank"]["k"] == 1
+    for p in ("fact_extract", "fact_verdict"):
+        assert r["points"][p]["n"] == 0 and r["points"][p]["items"] == {"right": 0, "wrong": 0, "unavailable": 0}
+    assert r["points"]["fact_verdict"]["contradicted"]["precision"]["n"] == 0
+
+
 def test_missed_brand_does_not_earn_the_rank_point():
     r = _exam([("a", _k2(rank=None), _k2(False))])
     assert r["status"]["i0"] == {"mention": "wrong", "recommend": "wrong", "rank": "wrong", "fact_extract": "right",

@@ -418,8 +418,8 @@ def _run(run_id: str, day: int, value: float | None, **extra) -> dict:
             "points": {p: dict(point) for p in ("mention", "recommend", "rank", "fact_extract", "fact_verdict")}, **extra}
 
 
-def _runs(client) -> list[dict]:
-    r = client.get("/api/goldset/runs", headers=_h(client), params=P)
+def _runs(client, role: str = "annotator") -> list[dict]:
+    r = client.get("/api/goldset/runs", headers=_h(client, f"x-{role}", role), params=P)
     assert r.status_code == 200, r.text
     return r.json()
 
@@ -441,6 +441,31 @@ def test_runs_do_not_compare_different_papers(client):
     assert c["paper_changed"] is False and c["points"]["mention"]["change"] is None  # 一次用模型一次不用，不能比
 
 
+def test_runs_do_not_compare_different_extraction_modes(client):
+    col("gold_runs").insert_many([_run("a", 1, 0.9, claim_mode="single"), _run("b", 2, 0.5, claim_mode="steps"),
+                                  _run("c", 3, 0.92, claim_mode="single")])
+    c, b, _ = _runs(client)
+    assert (b["claim_mode"], b["points"]["mention"]["change"], b["paper_changed"]) == ("steps", None, False)
+    assert c["points"]["mention"]["change"] == 0.02  # 和第一次比，不和中间那次比
+
+
+def test_runs_show_who_labelled_and_the_lowest_agreement(client):
+    same = {"n": 20, "agree": 20, "rate": 1.0, "kappa": None}
+    who = {"type": "human", "name": "NAME-甲"}
+    row = {"kind": "repeat", "a": who, "b": who, "n": 20, **dict.fromkeys(("mention", "recommend", "fact_extract", "fact_verdict"), same),
+           "rank": {"n": 10, "agree": 9, "rate": 0.9, "kappa": 0.5}}
+    source = {"human": 50, "ai": 0, "half": 0, "people": 1, "models": 0}
+    col("gold_runs").insert_many([_run("a", 1, 0.9, label_source={**source, "agreement": [row]}),
+                                  _run("b", 2, 0.9, label_source={**source, "agreement": []})])
+    b, a = _runs(client, "admin")
+    assert b["label_source"] == {**source, "agreement": []}
+    assert a["label_source"]["agreement"] == [
+        {"type": "human", "kind": "repeat", "n": 20, "lowest": {"point": "rank", "rate": 0.9, "agree": 9, "n": 10}}]
+    assert "NAME-" not in str(a)
+    # 标注员知道 AI 或别人一共有几题不一致，就能猜出眼前这题；和「一致性」那一页同样处理
+    assert [r["label_source"] for r in _runs(client)] == [source, source]
+
+
 def test_runs_never_leak_wrong_items(client):
     secret = {"status": {"i-secret": {"mention": "wrong"}}, "answers": {"i-secret": {"gold": "SECRET-原文"}},
               "wrong_items": ["i-secret"], "gate": {"reasons": ["i-secret 答错了"]}}
@@ -459,6 +484,16 @@ def test_runs_survive_missing_fields(client):
     rows = {r["run_id"]: r for r in _runs(client)}
     assert len(rows) == 5 and rows["x"]["points"]["mention"] is None
     assert rows["none"]["points"]["mention"]["value"] is None  # 没有数据就是空，不是 0
+
+
+def test_runs_show_how_many_contradictions_are_real(client):
+    run = _run("a", 1, 0.9)
+    run["points"]["fact_verdict"]["contradicted"] = {
+        "precision": {"value": 0.95, "k": 19, "n": 20, "ci": [0.8, 1.0]}, "recall": {"value": 0.5, "k": 19, "n": 38, "ci": None}}
+    col("gold_runs").insert_one(run)
+    points = _runs(client)[0]["points"]
+    assert points["fact_verdict"]["contradicted"] == {"k": 19, "n": 20}
+    assert points["mention"]["contradicted"] is None
 
 
 def test_runs_of_other_products_are_hidden(client):
