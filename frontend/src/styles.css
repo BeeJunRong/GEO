@@ -121,6 +121,7 @@ tr:hover td { background: #fcfcfc; }
 .badge-purple { background: var(--badge-purple); color: var(--badge-purple-text); }
 .badge-blue { background: var(--accent-soft); color: var(--accent); }
 .badge-gray { background: #f3f4f6; color: var(--muted); }
+.badge-green { background: #dcfce7; color: #15803d; }
 
 .toolbar { display: flex; gap: 10px; align-items: center; margin-bottom: 16px; flex-wrap: wrap; }
 .toolbar select, .toolbar input {

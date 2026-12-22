@@ -12,16 +12,17 @@ import Content from './pages/Content';
 import Publish from './pages/Publish';
 import Retest from './pages/Retest';
 import Deploy from './pages/Deploy';
+import Inspection from './pages/Inspection';
 
 export type PageKey =
   | 'dashboard' | 'questions' | 'runs' | 'reports'
   | 'facts' | 'diagnose' | 'content'
-  | 'publish' | 'retest' | 'deploy';
+  | 'publish' | 'retest' | 'deploy' | 'inspection';
 
 export const PAGE_LABEL: Record<PageKey, string> = {
   dashboard: '仪表盘', questions: '问句集', runs: '评测运行', reports: '报表',
   facts: '知识库', diagnose: '缺口诊断', content: '内容生成',
-  publish: '投放登记', retest: '复测对比', deploy: '官网部署',
+  publish: '投放登记', retest: '复测对比', deploy: '官网部署', inspection: '打分抽检',
 };
 
 export default function App() {
@@ -45,6 +46,7 @@ export default function App() {
           {page === 'publish' && <Publish key={product} />}
           {page === 'retest' && <Retest key={product} />}
           {page === 'deploy' && <Deploy key={product} />}
+          {page === 'inspection' && <Inspection key={product} />}
         </div>
       </div>
     </div>

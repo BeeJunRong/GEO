@@ -17,6 +17,7 @@ const SECTIONS: { title: string; items: NavItem[] }[] = [
     items: [
       { key: 'runs', label: '评测运行', icon: '▶' },
       { key: 'reports', label: '报表', icon: '▤' },
+      { key: 'inspection', label: '打分抽检', icon: '✓' },
     ],
   },
   {

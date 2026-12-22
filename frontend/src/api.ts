@@ -88,6 +88,14 @@ export const api = {
   createProduct: (b: { name: string; category?: string; company_id?: string }) =>
     req('/products', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }),
   settingsLlm: () => req('/settings/llm'),
+  // ---- 抽检（ADR-002） ----
+  inspection: () => req(withP('/inspection')),
+  inspectionStats: () => req(withP('/inspection/stats')),
+  reviewSample: (snapshotId: string, agree: boolean, note = '', category?: string) =>
+    req(`/inspection/${encodeURIComponent(snapshotId)}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ agree, note, category }),
+    }),
   // ---- 流式问答（SSE） ----
   askStream: (question: string, onDelta: (t: string) => void, onSources: (s: any[]) => void) =>
     fetch(`${BASE}/facts/ask/stream`, {
