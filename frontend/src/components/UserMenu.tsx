@@ -85,7 +85,7 @@ export default function UserMenu({ user, company, onCompany, onLogout, product, 
     try { await api.userUpd(id, { password: p }); setMsg('口令已重置'); } catch (e) { setMsg(String(e)); }
   };
   const delUsr = async (id: string, name: string) => {
-    if (!window.confirm(`停用账号「${name}」？停用后马上登不上。以后可以用同一个名字重新开。`)) return;
+    if (!window.confirm(`停用账号「${name}」？停用后马上登不上。审核和标注按用户名认人，换了人请用新的名字。`)) return;
     try { await api.userDel(id); setMsg('账号已停用'); loadUsers(); }
     catch (e) { setMsg(String(e)); }
   };
