@@ -18,11 +18,11 @@ def _now():
     return datetime.now(timezone.utc)
 
 
-def _add_pending(gap: dict, entity: str, desc: str) -> None:
+def _add_pending(gap: dict, entity: str, desc: str, product_id: str) -> None:
     col("pending_facts").insert_one({
         "pending_id": f"pf-{uuid.uuid4().hex[:8]}", "gap_id": gap["report_id"],
         "entity": entity, "missing_desc": desc[:300], "status": "pending",
-        "created_at": _now(),
+        "product_id": product_id, "created_at": _now(),
     })
 
 
@@ -35,11 +35,11 @@ def generate_for_gap(gap_id: str, entity: str = "华为手机",
     query = f"{gap.get('question_id', '')} {gap.get('evidence', '')} {gap.get('gap_type', '')}"
     facts = retrieve(query, top_k=5, entity=entity, product_id=product_id)
     base = {"draft_id": f"d-{uuid.uuid4().hex[:8]}", "gap_id": gap_id, "entity": entity,
-            "prompt_version": PROMPT_VERSION, "created_at": _now()}
+            "product_id": product_id, "prompt_version": PROMPT_VERSION, "created_at": _now()}
 
     # 缺事实不生成（铁律）
     if not facts:
-        _add_pending(gap, entity, "RAG 召回无支撑事实，待人工补录/确认")
+        _add_pending(gap, entity, "RAG 召回无支撑事实，待人工补录/确认", product_id)
         col("content_drafts").insert_one({**base, "status": "pending_fact", "attempt": 0,
                                           "fact_check_status": "not_run", "absolutism_check": "not_run"})
         return {"status": "pending_fact", "draft_id": base["draft_id"], "reasons": ["no facts"]}
@@ -66,7 +66,7 @@ def generate_for_gap(gap_id: str, entity: str = "华为手机",
         last_reasons = reasons
 
     # 仍不过 → 待补事实/人工，不产脏草稿
-    _add_pending(gap, entity, "; ".join(last_reasons)[:300])
+    _add_pending(gap, entity, "; ".join(last_reasons)[:300], product_id)
     col("content_drafts").insert_one({**base, "status": "pending_fact", "attempt": max_attempts,
                                       "fact_check_status": "fail", "absolutism_check": "fail",
                                       "last_reasons": last_reasons})

@@ -8,7 +8,7 @@ from pydantic import BaseModel
 
 from geo.publish.records import register_publish
 
-from ..deps import ADMIN, EDITOR, require_role
+from ..deps import ADMIN, EDITOR, check_product, require_role
 
 router = APIRouter(prefix="/publish", tags=["publish"])
 _PUB = require_role(ADMIN, EDITOR)
@@ -27,16 +27,22 @@ def post_publish(p: PubIn, user: dict = Depends(_PUB)) -> dict[str, Any]:
 
 
 @router.delete("/{record_id}")
-def delete_publish(record_id: str, user: dict = Depends(_PUB)) -> dict:
+def delete_publish(record_id: str, product_id: str = "p-huawei-phone",
+                   user: dict = Depends(_PUB)) -> dict:
     from geo.db import col
-    col("publish_records").delete_one({"record_id": record_id})
-    return {"ok": True}
+    check_product(product_id, user)
+    res = col("publish_records").delete_one(
+        {"record_id": record_id, "product_id": {"$in": [product_id, None]}})
+    return {"ok": res.deleted_count > 0}
 
 
 @router.get("")
-def list_publish(user: dict = Depends(_PUB)) -> list[dict[str, Any]]:
+def list_publish(product_id: str = "p-huawei-phone",
+                 user: dict = Depends(_PUB)) -> list[dict[str, Any]]:
     from geo.db import col
-    rs = list(col("publish_records").find().sort("published_at", -1))
+    check_product(product_id, user)
+    rs = list(col("publish_records").find({"product_id": {"$in": [product_id, None]}})
+              .sort("published_at", -1))
     for r in rs:
         r["_id"] = str(r["_id"])
     return rs

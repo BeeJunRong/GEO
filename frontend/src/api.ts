@@ -55,8 +55,8 @@ export const api = {
     req(withP(`/gaps?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}`)),
   genContent: (gapId: string, entity = '华为手机') =>
     req(withP(`/content/generate?gap_id=${encodeURIComponent(gapId)}&entity=${encodeURIComponent(entity)}`), { method: 'POST' }),
-  drafts: () => req('/content/drafts'),
-  pending: () => req('/content/pending'),
+  drafts: () => req(withP('/content/drafts')),
+  pending: () => req(withP('/content/pending')),
   publish: (b: { draft_id: string; channel: string; published_url: string; owner: string }) =>
     req('/publish', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }),
   retest: (version = 'formal', platform = 'doubao', baseline = 'previous') =>
@@ -78,11 +78,11 @@ export const api = {
   delFact: (factId: string) => req(`/facts/${encodeURIComponent(factId)}`, { method: 'DELETE' }),
   delQuestion: (qid: string) => req(`/questions/${encodeURIComponent(qid)}`, { method: 'DELETE' }),
   delReport: (runId: string) => req(`/reports/${encodeURIComponent(runId)}`, { method: 'DELETE' }),
-  delDraft: (draftId: string) => req(`/content/${encodeURIComponent(draftId)}`, { method: 'DELETE' }),
-  delPending: (pid: string) => req(`/content/pending/${encodeURIComponent(pid)}`, { method: 'DELETE' }),
-  delPublish: (rid: string) => req(`/publish/${encodeURIComponent(rid)}`, { method: 'DELETE' }),
+  delDraft: (draftId: string) => req(withP(`/content/${encodeURIComponent(draftId)}`), { method: 'DELETE' }),
+  delPending: (pid: string) => req(withP(`/content/pending/${encodeURIComponent(pid)}`), { method: 'DELETE' }),
+  delPublish: (rid: string) => req(withP(`/publish/${encodeURIComponent(rid)}`), { method: 'DELETE' }),
   delComparison: (cid: string) => req(`/retest/${encodeURIComponent(cid)}`, { method: 'DELETE' }),
-  publishList: () => req('/publish'),
+  publishList: () => req(withP('/publish')),
   products: () => req('/products'),
   delProduct: (id: string) => req(`/products/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   createProduct: (b: { name: string; category?: string; company_id?: string;

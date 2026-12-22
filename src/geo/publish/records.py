@@ -9,13 +9,16 @@ from ..db import col
 
 
 def register_publish(draft_id: str, channel: str, published_url: str, owner: str) -> dict[str, Any]:
+    draft = col("content_drafts").find_one({"draft_id": draft_id}) or {}
     rec = {
         "record_id": f"pub-{uuid.uuid4().hex[:8]}",
         "draft_id": draft_id,
+        "product_id": draft.get("product_id"),  # B4 隔离：随草稿继承
         "channel": channel,
         "published_url": published_url,
         "published_at": datetime.now(timezone.utc),
         "owner": owner,
     }
     col("publish_records").insert_one(rec)
+    rec.pop("_id", None)
     return rec
