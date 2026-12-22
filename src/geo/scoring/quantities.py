@@ -46,10 +46,10 @@ def _num(name: str) -> str:
 _QUANTITY = re.compile(
     rf"(?<![\d.])(?<!\d )(?<!\d/)(?<![第几数百千万亿]){_num('a')} ?"
     rf"(?:(?P<ua>{_ANY_UNIT})?(?:-|~|—+|–|到|至|(?:和|与)(?=[^,;。]*之间)) ?{_num('b')} ?)?"
-    rf"(?P<u>{_ANY_UNIT})(?P<tail>多|以上|以下|以内|之内|之间|内|起(?![来到始])|左右|上下|出头|封顶|\+)?(?!档|价位|级)")
+    rf"(?P<u>{_ANY_UNIT})(?P<tail>多|以上|以下|以内|之内|之间|内|起(?![来到始])|左右|上下|出头|封顶|都?不到|\+(?!\d))?(?!档|价位|级)")
 _BEFORE = re.compile(r"(?P<upper>不到|不足|低于|少于|小于|不超过|不高于|至多|最多|最高)$"
                      r"|(?P<lower>超过|超|高于|大于|多于|至少|最少|不低于|不少于|逾|突破)$"
-                     r"|(?P<start>最低|低至)$|(?P<approx>大约|大概|大致|约|将近|接近|近|差不多|~)$")
+                     r"|(?P<start>最低|低至)$|(?P<approx>大约|大概|大致|约|将近|接近|近|差不多|~)[是为在要]?$")
 _YEAR = re.compile(r"(?<![\d.~-])(?<![到至])(?P<y>(?:19|20)\d{2})(?:年(?!代)(?:\d{1,2}月(?:\d{1,2}[日号])?)?|(?<=[于在:是为]\d{4})(?![\d.年%-]|" + _ANY_UNIT + "))")
 
 
@@ -115,7 +115,7 @@ def _value(m: re.Match[str], name: str) -> tuple[float, float] | None:
 def normalize(text: str) -> str:
     """统一写法：全角转半角、去掉排版符号和多余空格、补全货币写法。全角逗号只用来断句，和千分位逗号分开。"""
     s = unicodedata.normalize("NFKC", (text or "").replace("，", ";")).replace("\n", "。").replace("|", ";")
-    s = re.sub(r"(?<![\d.])([2-6])G(?![A-Za-z])", r"第\1代移动网", s).lower()  # 5G 网络不是 5 克
+    s = re.sub(r"(\d) ?G(?=$|\+|[^A-Za-z])", r"\1gb", s).lower()  # 大写的 G 是网络或内存：5G、256G
     s = re.sub(r"\*\*|[#`「」『』《》【】“”\"]", "", s)
     s = re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", s)
     s = re.sub(r"(?<![\d.] )(?<![\d.])\d(?: +\d){2,}(?![\d.]| +\d)", lambda m: re.sub(" ", "", m[0]), s)
@@ -143,6 +143,10 @@ def quantities(text: str) -> list[Quantity]:
         a, (unit, k) = _value(m, "a"), _UNIT[m["u"]]
         end, tail = m.end(), m["tail"] or ""
         b = _value(m, "b") if m["b"] else a
+        if m["b"] and a and b and not (m["ua"] or m["a_m1"] or m["a_m2"]):
+            shared = math.prod(_SCALE[c] for c in re.search("[百千万亿]*$", m["b"] + (m["b_m1"] or "") + (m["b_m2"] or ""))[0])
+            if a[1] < b[0] / shared:  # 「5-10 万」是 5 万到 10 万，「100 到 1 万」不是
+                a = a[0] * shared, a[1] * shared
         if m["b"] and m["ua"] and _UNIT[m["ua"]] != (unit, k):  # 「30ml-299元」是两个数
             (unit, k), b, end, tail = _UNIT[m["ua"]], a, m.end("ua"), ""
         pos = end
@@ -157,7 +161,7 @@ def quantities(text: str) -> list[Quantity]:
             start = head.start()
         approx = kind == "approx" or tail in ("左右", "上下", "出头")
         starts_from = kind == "start" or tail == "起"
-        if kind == "upper" or tail in ("以下", "以内", "之内", "内", "封顶"):
+        if kind == "upper" or tail in ("以下", "以内", "之内", "内", "封顶", "不到", "都不到"):
             lo = -math.inf
         elif kind == "lower" or starts_from or tail in ("以上", "+", "多"):
             hi = math.inf

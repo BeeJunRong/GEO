@@ -53,6 +53,14 @@ A = ["甲品牌", "甲"]
     ("要不要推荐甲？", "neutral"),
     ("是否推荐甲要看肤质。", "neutral"),
     ("并不是不推荐甲。", "neutral"),
+    ("没有理由不推荐甲。", "neutral"),
+    ("不得不推荐甲。", "neutral"),
+    ("不要买到假的甲。", "neutral"),
+    # 拿甲做比较、找甲的替代品，推荐的是别人
+    ("比甲更值得推荐的是乙。", "neutral"),
+    ("甲平替推荐：乙、丙。", "neutral"),
+    ("推荐甲的平替乙。", "neutral"),
+    ("推荐甲的竞品乙。", "neutral"),
 ])
 def test_only_sentences_about_the_brand(text, want):
     assert recommend_by_lexicon(text, A)[0] == want

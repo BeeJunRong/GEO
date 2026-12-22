@@ -50,7 +50,7 @@ def _products(names, complete):
 
 @pytest.mark.parametrize("complete,want,error", [(True, CON, "fabricated"), (False, UNK, None), (None, UNK, None)])
 def test_plan_product_list(complete, want, error):
-    v = judge_claim("甲推出了星云面霜", LINE, _products(["甲精华", "甲面霜"], complete), BRAND)
+    v = judge_claim("甲推出了星云面霜", LINE, _products(["甲精华", "甲口红"], complete), BRAND)
     assert (v.verdict, v.error_type) == (want, error)
 
 
@@ -257,15 +257,34 @@ def test_partial_list_cannot_prove_absence(fact):
 
 # ---- 产品清单 ----
 @pytest.mark.parametrize("claim,want", [
-    ("甲推出了星云面霜", CON), ("甲旗下有星云面霜", CON), ("甲推出了精华", SUP), ("甲旗下有精华和水润面霜", SUP),
-    ("甲推出了新款面霜", UNK), ("甲推出了保湿面霜", UNK),                 # 只是形容，不是产品名
-    ("甲推出了水润保湿面霜", UNK), ("甲推出了水润面霜礼盒", UNK),         # 和清单里的名字接近
+    ("甲推出了星云香水", CON), ("甲旗下有星云香水", CON), ("甲推出了精华和星云香水", CON), ("甲推出了精华", SUP), ("甲旗下有精华和水润面霜", SUP),
+    ("甲推出了星云面霜", UNK), ("甲推出了哑光面霜", UNK),                 # 清单里有面霜：分不清是编的，还是那款的俗名或形容
+    ("甲推出了水润保湿面霜", UNK), ("甲推出了水润面霜礼盒", UNK),
+    ("甲推出了星云香水，现已停产", UNK),
     ("甲推出了星云计划", UNK), ("甲推出了一系列新品", UNK),               # 看不出是不是产品
-    ("乙推出了星云面霜", UNK), ("甲即将推出星云面霜", UNK),
-    ("甲没有推出水润面霜", CON), ("甲没有推出星云面霜", SUP),
+    ("乙推出了星云香水", UNK), ("甲即将推出星云香水", UNK),
+    ("甲没有推出水润面霜", CON), ("甲没有推出星云香水", SUP),
 ])
 def test_complete_product_list(claim, want):
     assert judge_claim(claim, LINE, _products(["甲精华", "甲水润面霜"], True), BRAND).verdict == want
+
+
+@pytest.mark.parametrize("claim,names", [
+    ("甲推出了丝绒口红", ["甲丝绒唇膏"]),       # 同一类产品有几种叫法
+    ("甲推出了星云礼盒", ["甲修护面霜"]),       # 产品清单一般不收套装
+    ("甲推出了折叠屏手机", ["甲 X5", "甲 Fold"]),   # 清单里只写型号，看不出是什么产品
+    ("甲推出了降噪耳机", ["甲 X5 手机", "甲 Buds"]),
+])
+def test_another_name_is_not_fabricated(claim, names):
+    assert judge_claim(claim, LINE, _products(names, True), BRAND).verdict == UNK
+
+
+def test_llm_decides_when_the_list_has_the_same_kind():
+    fact = "甲在售产品完整清单：甲精华、甲水润面霜，没有其他产品"
+    facts = [{**_products(["甲精华", "甲水润面霜"], True)[0], "fact": fact}]
+    llm = _llm(basis="甲精华、甲水润面霜，没有其他产品", verdict=CON, error_type="fabricated")
+    v = judge_claim("甲推出了星云面霜", LINE, facts, BRAND, llm=llm)
+    assert (v.verdict, v.error_type, v.method) == (CON, "fabricated", "llm")
 
 
 # ---- 一条说法里有好几点 ----
@@ -349,7 +368,7 @@ def test_llm_verdict_needs_a_real_quote():
 
 
 @pytest.mark.parametrize("out", [
-    {}, {"verdict": "矛盾", "basis": "不能用来治疗皮肤病"}, {"verdict": None, "basis": "不能用来治疗皮肤病"}, {"basis": ["x"], "verdict": CON}])
+    {}, {"verdict": ["contradicted"], "basis": "不能用来治疗皮肤病"}, {"verdict": "矛盾", "basis": "不能用来治疗皮肤病"}, {"verdict": None, "basis": "不能用来治疗皮肤病"}, {"basis": ["x"], "verdict": CON}])
 def test_llm_bad_output(out):
     assert judge("甲面霜能治疗皮炎", EFFECT, SKIN, llm=_llm(**out)).verdict == UNK
 
@@ -374,8 +393,9 @@ def test_llm_cannot_judge_numbers():
     assert judge("甲眼影盘有 12 种颜色", LINE, "甲眼影盘有 9 种颜色", llm=llm).verdict == UNK
 
 
-def test_llm_unknown_error_type_falls_back():
-    v = judge("甲面霜能治疗皮炎", EFFECT, SKIN, llm=_llm(basis="不能用来治疗皮肤病", verdict=CON, error_type="严重错误"))
+@pytest.mark.parametrize("error", ["严重错误", None, ["overclaim"]])
+def test_llm_unknown_error_type_falls_back(error):
+    v = judge("甲面霜能治疗皮炎", EFFECT, SKIN, llm=_llm(basis="不能用来治疗皮肤病", verdict=CON, error_type=error))
     assert v.error_type == "factual"
 
 
