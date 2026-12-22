@@ -200,13 +200,17 @@ def diagnose_cause(own_page: Page | None, cited_pages: list[Page], question: str
 
 
 # ---- 接到缺口上 ----
+def _parts(url: str) -> tuple[str, str, str]:
+    """网站、路径、参数，用来比两个网址是不是同一页；写坏的网址全是空的。"""
+    try:
+        u = urlsplit(url)
+        return (u.hostname or "").lower().removeprefix("www."), u.path.rstrip("/"), u.query
+    except ValueError:
+        return "", "", ""
+
+
 def _host(url: str) -> str:
-    return (urlsplit(url).hostname or "").lower().removeprefix("www.")
-
-
-def _same_page(a: str, b: str) -> bool:
-    x, y = urlsplit(a), urlsplit(b)
-    return (_host(a), x.path.rstrip("/"), x.query) == (_host(b), y.path.rstrip("/"), y.query)
+    return _parts(url)[0]
 
 
 def _cited_urls(gap: dict[str, Any]) -> list[str]:
@@ -224,7 +228,7 @@ def _check(gap: dict[str, Any], own_url: str) -> tuple[Cause, Page | None]:
     if not own_url:
         return unknown("no_own_page"), None
     cited = _cited_urls(gap)
-    if any(_same_page(u, own_url) for u in cited):
+    if _parts(own_url) in map(_parts, cited):
         return unknown("already_cited"), None
     by_site = {_host(u): u for u in reversed(cited)}  # 每个网站取引用最多的一页
     urls = [u for u in cited if by_site[_host(u)] == u][:MAX_CITED]

@@ -213,6 +213,17 @@ def test_own_page_already_cited(api, monkeypatch):
     assert api("POST", f"/gaps/{rid}/cause", json={"own_url": OWN_URL}).json()["reason"] == "already_cited"
 
 
+@pytest.mark.parametrize("own", ["https://[abc", "jia.example/p", "javascript:alert(1)", "https://127.0.0.1/"])
+def test_bad_own_url_is_unknown_not_a_crash(api, monkeypatch, own):
+    """网址写错时说清楚没抓到；被引用的网址里混进坏的，也不能影响别的。"""
+    rid = _seed([CITED_URL, "https://[bad"])
+    real = mod.fetch_page
+    monkeypatch.setattr(mod, "fetch_page", lambda u: CITED if u == CITED_URL else real(u))
+    monkeypatch.setattr(mod, "complete_json", _never)
+    r = api("POST", f"/gaps/{rid}/cause", json={"own_url": own})
+    assert r.status_code == 200 and r.json()["reason"] == "own_page_error" and r.json()["evidence"][0]["text"]
+
+
 def test_gap_without_sources_or_question(api, monkeypatch):
     rid = _seed([])
     monkeypatch.setattr(mod, "fetch_page", lambda u: _page(u, FILL))
