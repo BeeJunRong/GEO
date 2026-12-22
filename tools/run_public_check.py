@@ -76,20 +76,33 @@ def check(rows: list[dict[str, Any]], llm: Callable | None) -> tuple[dict[tuple[
     """逐句对照参考资料：每一句都有依据才算一致。返回混淆表和判错的题（只记编号，不存原文）。"""
     table = {(a, b): 0 for a in ("一致", "不一致") for b in ("判为一致", "判为不一致", "没有测到")}
     mistakes = []
+    failed: list[str] = []
+
+    def ask(system: str, user: str) -> dict[str, Any]:  # 模型出错时比对会写「查不到」，在这里记下来，免得算成判错
+        try:
+            return llm(system, user)
+        except Exception as e:
+            failed.append(str(e))
+            raise
+
     for r in rows:
+        failed.clear()
         facts = [{"fact_id": f"r-{i}", "fact": s, "confirmed": True} for i, s in enumerate(_sentences(r["reference"]), 1)]
         want = "一致" if r["label"] == "正确" else "不一致"
         verdicts: set[str] = set()
         try:
             for s in _sentences(r["answer"]):
-                verdicts.add(judge({"span": s, "start": 0, "claim": s, "category": ""}, facts, [], llm=llm)["verdict"])
+                verdicts.add(judge({"span": s, "start": 0, "claim": s, "category": ""}, facts, [],
+                                   llm=ask if llm else None)["verdict"])
             got = "判为一致" if verdicts == {"supported"} else "判为不一致"
+            if failed and "contradicted" not in verdicts:
+                got = "没有测到"
         except Exception:  # noqa: BLE001  一题出错只算没有测到
             verdicts, got = set(), "没有测到"
         table[want, got] += 1
         if got != f"判为{want}":
             mistakes.append({"id": r["id"], "type": r["type"], "want": want, "got": got,
-                             "unverified_only": "unverified" in verdicts and "contradicted" not in verdicts})
+                             "unverified_only": got == "判为不一致" and "contradicted" not in verdicts})
     return table, mistakes
 
 

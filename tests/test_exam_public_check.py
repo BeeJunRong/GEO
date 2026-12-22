@@ -7,6 +7,7 @@ import json
 
 import pytest
 
+from geo.llm.client import LLMError
 from tools import run_public_check as tool
 
 FIELDS = ["id", "question", "reference", "answer", "answer_segment", "evaluation_process", "label", "type"]
@@ -49,6 +50,22 @@ def test_table_only_has_two_answers_and_keeps_not_measured_apart(monkeypatch):
                      ("不一致", "判为一致"): 1, ("不一致", "判为不一致"): 2, ("不一致", "没有测到"): 0}
     assert [(m["id"], m["unverified_only"]) for m in mistakes] == [(4, True), (5, False), (6, False)]
     assert not any("answer" in m or "reference" in m for m in mistakes)
+
+
+def test_model_failure_is_not_counted_as_a_wrong_answer(monkeypatch):
+    """逐项比较遇到模型超时会写「查不到」，这里要看出来是没测到。"""
+    def swallow(claim, facts, words, llm=None):
+        try:
+            llm("", "")
+        except LLMError:
+            pass
+        return {"verdict": "unverified"}
+
+    def down(system, user):
+        raise LLMError("超时")
+    monkeypatch.setattr(tool, "judge", swallow)
+    table, _ = tool.check([_row(1), _row(2, label="不正确")], llm=down)
+    assert table["一致", "没有测到"] == table["不一致", "没有测到"] == 1
 
 
 def test_wrong_file_is_refused(tmp_path):
