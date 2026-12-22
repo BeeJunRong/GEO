@@ -141,7 +141,7 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
                                               exclude_words=exclude_words)
             brands = out["brands"]
             if mode == "single":
-                facts, facts_ok = out["facts"], True
+                facts, facts_ok = out["facts"] or [], out["facts"] is not None
         except LLMError:
             pass
         if mode != "single":
@@ -220,16 +220,15 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
         "llm_mode": "on" if llm_on else "off",
         "claim_mode": mode,
         "dimensions": dims,
-        # 两个状态每次都写：重新打分是覆盖更新，只在失败时写会留下旧标记
+        # 两个状态和 acc_risk 每次都写：重新打分是覆盖更新，只在有的时候写会留下旧标记
         "rank_status": "ok" if "rank_pr" in dims else "unavailable",
         "acc_status": "ok" if facts_ok else "unavailable",
         "acc_items": acc_items,
+        "acc_risk": acc_risk,
         "total_score": total,
         "sample_flag": _sample_flag(snapshot.get("_id")),
         "computed_at": datetime.now(timezone.utc),
     }
-    if acc_risk:
-        doc["acc_risk"] = acc_risk
 
     # 没提到也要回写：品牌配置改动后，旧的「提到了」必须能改回来
     writeback: dict[str, Any] = {"recommend": category, "recommend_method": method,

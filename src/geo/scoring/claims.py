@@ -45,11 +45,11 @@ class Verdict:
 
 # ---------------------------------------------------------------- 词表
 # 产品类别名：用来认出「甲精华温和保湿」里哪一段是产品。竖线之间是同一类，回答和清单常混着叫
-_KINDS = [kind.split() for kind in """精华液 精华水 精华油 精华 安瓶 次抛 | 面霜 乳霜 日霜 晚霜 | 乳液 | 眼霜 眼膜 | 护手霜 | 身体乳
-| 防晒霜 防晒乳 防晒喷雾 隔离霜 素颜霜 | 爽肤水 化妆水 柔肤水 喷雾 | 洗面奶 洁面乳 洁面 | 卸妆水 卸妆油 卸妆膏 | 面膜 | 唇膜 唇膏 口红 唇釉 唇泥 唇蜜
+_KINDS = [kind.split() for kind in """精华液 精华水 精华油 精华 安瓶 次抛 | 面霜 乳霜 日霜 晚霜 | 乳液 | 眼霜 眼膜 | 护手霜 | 身体乳 身体乳液
+| 防晒霜 防晒乳 防晒乳液 防晒喷雾 隔离霜 素颜霜 | 爽肤水 化妆水 柔肤水 喷雾 | 洗面奶 洁面乳 洁面 | 卸妆水 卸妆油 卸妆膏 | 面膜 | 唇膜 唇膏 口红 唇釉 唇泥 唇蜜
 | 唇线笔 | 眼线液笔 眼线胶笔 眼线笔 眼线膏 | 眼影盘 眼影 | 睫毛膏 | 眉笔 眉粉 染眉膏 | 腮红 高光 修容盘 修容 | 粉底液 粉底 气垫 | 散粉 粉饼 蜜粉
 | 遮瑕膏 遮瑕 | 指甲油 甲油胶 | 香水 香薰 | 沐浴露 | 洗发水 | 护发素 发膜 | 牙膏 | 牙刷 电动牙刷 | 化妆刷
-| 饮料 奶茶 茶饮 果汁 汽水 气泡水 矿泉水 | 酸奶 牛奶 奶粉 | 咖啡 | 饼干 薯片 | 面包 蛋糕 | 巧克力 | 啤酒 白酒 红酒 | 方便面 | 坚果
+| 饮料 奶茶 茶饮 果汁 汽水 气泡水 矿泉水 酸奶 牛奶 奶粉 咖啡 | 饼干 薯片 面包 蛋糕 巧克力 坚果 | 啤酒 白酒 红酒 | 方便面
 | 手机 | 平板 笔记本 电脑 显示器 | 耳机 | 手表 手环 | 音箱 | 充电宝 充电器 | 路由器 | 相机 | 键盘 | 鼠标 | 电视 | 冰箱 | 洗衣机 | 空调
 | 净化器 | 吸尘器 扫地机器人 机器人 | 风扇 | 吹风机 | 剃须刀 | 电饭煲 | 汽车 轿车 | 衬衫 | 外套 羽绒服 | 运动鞋 跑鞋 | 背包 | 床垫 | 沙发
 | 套装 礼盒 套盒 小样 替换装 旅行装 补充装""".split("|")]
@@ -129,10 +129,19 @@ def parse_triples(text: str, default_subject: str) -> list[Triple]:
         elif years(clause) and not re.sub(r"[\d年月日约于在 ]", "", clause):
             ctx.year = clause  # 「2013 年，甲品牌成立」：年份单独成句，并到下一句
         else:
+            fragment = len(clause) <= 6 and any(t.quantity for t in out) and not (_STRONG.search(clause) or _WEAK.search(clause))
+            limited |= not quantities(clause) and bool(fragment or _LIMIT.search(clause))
             out.extend(_parse_clause(clause, ctx))
-            limited |= bool(_LIMIT.search(clause)) and not quantities(clause)
-    # 「199 元，限时活动」「续航 30 小时，开启 GPS 时」：条件写在另一句里，管的还是前面的数值
-    return [replace(t, rest=t.rest or "有条件") if limited and t.quantity else t for t in out]
+    if _LISTED.search(text):
+        out = [_unknown(t.value) if t.attribute == "上市年份" else t for t in out]
+    if ctx.year:  # 「售价 199 元，2020 年」
+        out.append(_unknown(ctx.year))
+        limited = True
+    sizes = {(t.subject, f"{t.quantity.lo:g}{t.unit}") for t in out if t.attribute in ("容量", "重量")}
+    out = [replace(t, scope=frozenset(size for who, size in sizes if who == t.subject)) if t.attribute == "价格" and not t.scope else t
+           for t in out]  # 「售价 459 元，50ml」：规格写在价格后面
+    # 「199 元，限时活动」「续航 30 小时，开启 GPS 时」：条件写在另一句里，管的还是前面的数值。成立年份没有条件可言
+    return [replace(t, rest=t.rest or "有条件") if limited and t.quantity and t.unit != "年" else t for t in out]
 
 
 def _unknown(clause: str) -> Triple:
@@ -258,8 +267,9 @@ def _products(clause: str, ctx: _Context) -> list[Triple]:
 
 
 _FOUND = r"成立|创立|创办|创建|诞生|始创"
-_RELEASE = r"上市|推出|发布|发售|首发|面世|问世|开售"  # 「发布」单算：手机、汽车常常先发布，过几个月才上市
-_BRANDISH = re.compile(r"\S*(?:品牌|牌子|公司|企业|集团)$|$")
+_RELEASE = r"上市|推出|发布|发售|首发|面世|问世|开售"
+_LISTED = re.compile(r"股|交易所|[港深上北]交所|ipo|敲钟|挂牌|纽交|纳斯达克|募资|市值")  # 公司股票上市，不是产品上市
+_BRANDISH = re.compile(r"(?!\S*(?:[母子分]公司|[子副]品牌|[中日韩美英法]\S?公司|的))\S*(?:品牌|牌子|公司|企业|集团)$|$")
 
 
 def _year(clause: str, ctx: _Context) -> list[Triple]:
@@ -269,7 +279,7 @@ def _year(clause: str, ctx: _Context) -> list[Triple]:
     y = found[0]
     rest = clause[:y.start] + clause[y.end:]
     verbs = list(re.finditer(f"{_FOUND}|{_RELEASE}", rest))
-    if len(found) > 1 or len(verbs) != 1 or re.search(r"股|交易所|ipo|敲钟|挂牌|纽交|纳斯达克", rest):
+    if len(found) > 1 or len(verbs) != 1:
         return [_unknown(clause)]
     founding = bool(re.fullmatch(_FOUND, verbs[0][0]))
     before, after = rest[:verbs[0].start()], rest[verbs[0].end():]
@@ -282,19 +292,22 @@ def _year(clause: str, ctx: _Context) -> list[Triple]:
     if founding and (kind := re.search(r"公司|集团|企业|品牌|牌子", before[-2:])):  # 先有公司后有品牌，两个年份可以不同
         scope.add("品牌" if "牌" in kind[0] else "公司")
     after = re.sub(r"^(?:了|时间|年份|日期|[为是:]|至今|以来|左右|前后)+", "", after)
-    if after[:1] in ("于", "在"):  # 「成立于上海」
-        after = ""
+    if after[:1] in ("于", "在"):  # 「成立于上海」；「成立于 2018 年（母公司）」说的是母公司
+        after = after[after.index("("):] if "(" in after else ""
     elif after.startswith("的") and _BRANDISH.fullmatch(after[1:]):  # 「2013 年成立的国货品牌」
         after = ""
     # 后面跟着别的东西，说的就是那个东西：「2018 年推出面霜」「2015 年成立研发中心」
+    if founding and after and after == ctx.default:  # 「2013 年张三创立了甲」
+        before, after = after, ""
     target = before + after.removeprefix("的")
     subject = ctx.resolve(target) if not after else (_TRAIL.sub("", target) if before else ctx.subject + after.removeprefix("的"))
-    attribute = "成立年份" if founding else "发布年份" if verbs[0][0] == "发布" else "上市年份"
+    attribute = "成立年份" if founding else "发布年份" if verbs[0][0] == "发布" else "上市年份"  # 手机、汽车常常先发布，过几个月才上市
     return [_with_quantity(subject, attribute, y, frozenset(scope))]
 
 
 _PROMOTED = r"活动价|促销价|到手价?|券后价?|折后价?|优惠后|优惠价|秒杀价?|直播间?价?|特价|会员价|团购价|大促|双11|双十一"
-_LIMIT = re.compile(rf"{_PROMOTED}|限时|促销|^(?:仅限|按|需|当|以)|(?:时|后|下|后?计算|除外|为准)$|大货|样品|现货|预售|定制")
+_LIMIT = re.compile(rf"{_PROMOTED}|限时|促销|^(?:仅限|按)|(?:时|后|(?:情况|条件|模式)下|计算|除外|为准)$|^(?:大货|样品|现货|预售|定制)款?$|"
+                    r"^不?含(?:\S*盒|包装|电池|配件|税|运费)$")
 _PRICE_WORDS = [
     ("活动价", _PROMOTED),
     ("原价", r"原价|划线价|吊牌价|日常价|市场价|正价"),
@@ -306,7 +319,8 @@ _SIZE_WORDS = {
     "ml": ("容量", r"净含量|容量|规格|体积"), "g": ("重量", r"净含量|净重|重量|规格|克重"), "mah": ("电池容量", r"电池容量|电池"),
     "英寸": ("屏幕尺寸", r"屏幕尺寸|屏幕"), "瓦": ("功率", r"充电功率|功率"), "mm": ("尺寸", r"尺寸|直径|厚度"),
 }
-_TIME_WORDS = {"交货周期": "交期", "交货期": "交期", "交货": "交期", "交期": "交期", "发货": "发货时间", "出货": "发货时间", "到货": "到货时间", "送达": "到货时间", "送到": "到货时间", "保质期": "保质期",
+_TIME_WORDS = {"交货周期": "交期", "交货期": "交期", "交货": "交期", "交期": "交期", "发货": "发货时间", "出货": "发货时间",
+               "到货": "到货时间", "送达": "到货时间", "送到": "到货时间", "保质期": "保质期",
                "有效期": "保质期", "质保": "质保期", "保修": "质保期", "退货": "退货期", "退换": "退货期",
                **{w: f"{w}时长" for w in ("持妆", "续航", "防水", "保湿", "锁水", "留香")}}
 _TIME = "|".join(_TIME_WORDS)
@@ -316,10 +330,8 @@ _PER = re.compile(r"(?:/|每|一(?=个月|[片盒袋杯张颗条粒包罐箱只�
 _WHOLE = "瓶支件台部辆双"
 _PIECES = re.compile(r"次抛|安瓶")  # 一盒很多支，单支的价格和容量不是整盒的
 # 数值后面看得懂的话，其余的都算没看懂
-_KNOWN_REST = re.compile(rf"^(?:[ :()/·-]|的|左右|(?:内|即可|就|可|能|无理由)*(?:{'|'.join(_TIME_WORDS)})|{_PLACES}|(?:遍布|覆盖|分布在)?全国)+")
+_KNOWN_REST = re.compile(rf"^(?:[ :()/·-]|的|左右)*(?:(?:内|即可|就|可|能|无理由)*(?:{_TIME})|{_PLACES})?(?:[ :()/·-]|的|左右|(?:遍布|覆盖|分布在)?全国)*")
 _PACK = re.compile(r"(?:\d+|[两二三四五六七八九十])(?:支|瓶|件|盒|片|只|对|套|份|袋|包|条|罐)")
-
-
 # 两个数值中间的话：后一个的属性名、产品名，不算前一个没看懂的
 _LABELS = re.compile("|".join([rf"\S*{_NOUN}", *(p for _, p in _PRICE_WORDS[:4]), *(p for _, p in _SIZE_WORDS.values()), _TIME]))
 
@@ -352,7 +364,7 @@ def _numbers(clause: str, ctx: _Context) -> list[Triple]:
             places = re.findall(_PLATFORM, who)
             who = re.sub(_PLATFORM, "", who)
             scope |= frozenset(places + _PACK.findall(clause))
-        if _PIECES.search(who) and re.search(rf"[/每单一][{_WHOLE}]", clause):
+        if re.search(rf"单[{_WHOLE}]", clause) or _PIECES.search(who) and re.search(rf"[/每一][{_WHOLE}]", clause):
             scope |= {"单支"}
         reach = "" if re.search("店|专柜|点", attribute) else "覆盖|遍布|布局|进驻|"  # 「覆盖 500 家门店」可能是别人的店
         subject = ctx.resolve(re.sub(rf"承诺$|(?:下单|付款|拍下)后?$|(?:{reach}开了|在?全国(?:范围内?)?)+$", "", _TRAIL.sub("", who)))
@@ -467,7 +479,8 @@ _CATEGORY = {**dict.fromkeys(["价格", "原价", "活动价", "优惠", "运费
              "渠道": "渠道", "成分": "成分"}
 _RULE_ONLY = {"价格区间", "成立年份", "交期"}  # 没有数值就没法对照，也不问模型
 _PROMOTION = re.compile(r"价格|售价|促销|优惠|折扣|活动价|库存|现货")
-_NOT_BRAND = re.compile(r"(?:非|除了?|比|说|称|认为|觉得)$|不是|类似|仿|平替|替代|不同于|区别于|冒充|假")
+# 品牌名前面只能是这些介绍的话。「旅行装甲精华」「开启降噪时甲耳机」说的是特定情况，「仿甲精华」说的是别的东西
+_INTRO = re.compile(r"(?:国货|国产|知名|老牌|新锐|护肤|彩妆|美妆|数码|家电|食品|品牌|例如|比如|关于|对于|目前|现在|以及|其中|选择|购买|入手|推荐|这款|该|像|如|的|是|在|\W)*")
 
 
 def _category(t: Triple) -> str | None:
@@ -478,11 +491,12 @@ def _key(subject: str, brand: list[str]) -> str | None:
     """主体统一成「品牌下的哪个产品」：空串是品牌本身，「*」是全线产品，None 是不知道在说谁。"""
     if not subject:
         return None
-    s = subject
+    names = "|".join(map(re.escape, brand))
+    s = re.sub(rf"({names})\([a-z][a-z .&'-]*(?:\)|$)", r"\1", subject)  # 「甲（英文名）」
     if hits := find_mentions(s, brand):
-        if _NOT_BRAND.search(s[:hits[-1]["start"]]):
+        before, s = re.sub(names, "", s[:hits[-1]["start"]]), s[hits[-1]["start"] + len(hits[-1]["text"]):]
+        if not _INTRO.fullmatch(before) and (s or re.search(r"[^a-z .&'-]", before)):  # 「英文名 + 甲」也是品牌本身
             return None
-        s = s[hits[-1]["start"] + len(hits[-1]["text"]):]
     s = re.sub(r"[\s:()·、/-]", "", s)
     s = re.sub(r"^(?:的|牌|家的|品牌|公司|旗下|自有品牌|这款|该款|此款|它|其)+", "", s)
     if re.match(r"全线|全系|所有|全部", s):

@@ -132,7 +132,7 @@ def test_acc_without_product_name_is_not_compared(monkeypatch):
     doc, _, _ = r4.score_snapshot(_snap("甲新品售价 299 元。"), "甲",
                                   fact_entries=[{"fact": "甲眼线液笔价格 199 元"}], llm_enabled=True)
     assert doc["acc_items"][0]["verdict"] == "unverified"
-    assert "acc" not in doc["dimensions"] and "acc_risk" not in doc
+    assert "acc" not in doc["dimensions"] and doc["acc_risk"] == []
 
 
 def test_acc_wording_goes_to_the_model(monkeypatch):
@@ -176,7 +176,7 @@ def test_acc_exclusive_cross_brand_no_false_contradicted(monkeypatch):
         _snap("小奥汀于2013年创立。"), "小奥汀",
         fact_entries=[{"fact": "2017年，完美日记创立，为冲破审美桎梏而来。"}], llm_enabled=True)
     assert doc["acc_items"][0]["verdict"] == "unverified"
-    assert "acc_risk" not in doc and "acc" not in doc["dimensions"]
+    assert doc["acc_risk"] == [] and "acc" not in doc["dimensions"]
     assert len(pending) == 1
 
 

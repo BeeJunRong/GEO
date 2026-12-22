@@ -91,6 +91,10 @@ def test_facts_status_follows_the_model(reply):
     assert score_snapshot(_snap(), BRAND)[0]["acc_status"] == "unavailable"
     reply["extract"] = '{"brands": ["星澜"], "facts": []}'
     assert score_snapshot(_snap(), BRAND)[0]["acc_status"] == "ok"
+    for half in ('{"brands": ["星澜"]}', '{"brands": ["星澜"], "facts": "无"}'):   # 名单有了，事实那一半没给
+        reply["extract"] = half
+        doc = score_snapshot(_snap(), BRAND)[0]
+        assert (doc["rank_status"], doc["acc_status"]) == ("ok", "unavailable")
 
 
 @pytest.mark.parametrize("out", ['{"category": "很好"}', '{"category": "first", "basis"', '[]', '{}'])
@@ -112,6 +116,15 @@ def test_rescoring_clears_the_mark(reply):
     doc = col("scores").find_one({"snapshot_id": "s1", "rule_version": RULE_VERSION})
     assert doc["rank_status"] == "ok" and doc["dimensions"]["rank_pr"]["rank"] == 1
     assert col("eval_snapshots").find_one({"_id": "s1"})["brand_rank"] == 1
+
+
+def test_rescoring_clears_old_risk(reply):
+    """资料改对以后重新打分，上次的矛盾不能留在文档里。"""
+    snap = _snap("星澜精华售价 299 元。")
+    reply["extract"] = '{"brands": ["星澜"], "facts": [{"category": "价格区间", "claim": "星澜精华售价 299 元", "span": "售价 299 元"}]}'
+    for price, risks in ((599, 1), (299, 0)):
+        score_and_store(snap, BRAND, [{"fact_id": "f-1", "entity": "星澜", "fact": f"星澜精华售价 {price} 元"}])
+        assert len(col("scores").find_one({"snapshot_id": "s1"})["acc_risk"]) == risks
 
 
 def _rows(reply, *extracts):

@@ -50,7 +50,7 @@ _QUANTITY = re.compile(
 _BEFORE = re.compile(r"(?P<upper>不到|不足|低于|少于|小于|不超过|不高于|至多|最多|最高)$"
                      r"|(?P<lower>超过|超|高于|大于|多于|至少|最少|不低于|不少于|逾|突破)$"
                      r"|(?P<start>最低|低至)$|(?P<approx>大约|大概|大致|约|将近|接近|近|差不多|~)[是为在要]?$")
-_YEAR = re.compile(r"(?<![\d.~-])(?<![到至])(?P<y>(?:19|20)\d{2})(?:年(?!代)(?:\d{1,2}月(?:\d{1,2}[日号])?)?|(?<=[于在:是为]\d{4})(?![\d.年%-]|" + _ANY_UNIT + "))")
+_YEAR = re.compile(r"(?<![\d.~-])(?<![到至])(?P<y>(?:19|20)\d{2})(?:年(?!代|(?:\d{1,2}月(?:\d{1,2}[日号])?)?[之以]?[前后](?!后|来))(?:\d{1,2}月(?:\d{1,2}[日号])?)?|(?<=[于在:是为]\d{4})(?![\d.年%-]|" + _ANY_UNIT + "))")
 
 
 @dataclass(frozen=True)
@@ -170,7 +170,7 @@ def quantities(text: str) -> list[Quantity]:
 
 
 def years(text: str) -> list[Quantity]:
-    """读出年份。「13 年」「90 年代」和一段年份都不算。"""
+    """读出年份。「13 年」「90 年代」「2015 年之前」和一段年份都不算。"""
     if re.search(r"\d{4}年?[-~到至]\d{4}", text):
         return []
     return [Quantity(float(m["y"]), float(m["y"]), "年份", m[0], m.start(), m.end(),

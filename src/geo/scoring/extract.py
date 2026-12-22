@@ -40,7 +40,7 @@ def ask_json(system: str, user: str) -> dict[str, Any]:
 
 def extract_from_answer(answer: str, brand_word: str, aliases: list[str] | None = None,
                         exclude_words: list[str] | None = None) -> dict[str, Any]:
-    """返回 {"brands": [..按出现顺序..], "facts": [{category,claim,span}]}；校验失败即剔除。
+    """返回 {"brands": [..按出现顺序..], "facts": [{category,claim,span}]}；校验失败即剔除。模型没给事实那一半时 facts 是 None。
 
     产品配置（B3）：aliases=同族写法提示；exclude_words=产品级剔除词（叠加在渠道/平台词表兜底之上）。
     其它品牌不设监视名单，完全由 LLM 从回答原文抽取。
@@ -96,4 +96,5 @@ def _validate(out: dict[str, Any], answer: str,
             continue
         if b not in brands:
             brands.append(b)
-    return {"brands": brands, "facts": valid_facts(out.get("facts"), answer)}
+    given = out.get("facts")
+    return {"brands": brands, "facts": valid_facts(given, answer) if isinstance(given, list) else None}

@@ -35,10 +35,10 @@ RS_LEXICON: list[tuple[str, list[str]]] = [
 _WORD_CAT = {w: cat for cat, words in RS_LEXICON for w in words}
 _TRIGGER = re.compile("|".join(sorted(_WORD_CAT, key=len, reverse=True)))
 # 否定词要紧挨着触发词，中间只能隔这些虚词；「不含酒精，推荐」里的不字不算
-_NEGATED = re.compile(r"(?:不|没|未|非|(?<!特)别|勿|难以)"
+_NEGATED = re.compile(r"(?:不|没(?:有?人)?|未|非|(?<!特)别|勿|难以)"
                       r"(?:太|很|是|怎么|再|会|值得|建议|作为|能|算|上|那么|特别|大|最|非常|有|被|列入|列为|想)*$")
 # 问句、双重否定（不得不推荐）、提醒别买到假货：都读不准
-_UNSURE = re.compile(r"是否|要不要|该不该|能不能|值不值得|吗|[?？]|(?:不得|没有?理由|没有?道理)不|(?:别|不要)买到")
+_UNSURE = re.compile(r"是否|要不要|该不该|能不能|值不值得|吗|[?？]|(?:不得|没有?(?:理由|道理|人))不|(?:别|不要)买到")
 # 品牌只是拿来对比，或者被排除在外
 _CONTRAST = re.compile(r"除|之外|以外|比起|相比|与其|不如")
 _NOT_THIS = re.compile(r"不是|并非|而非|代替|替代|胜过|好过|优于|(?<!价)比")
