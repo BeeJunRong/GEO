@@ -1,6 +1,6 @@
 """知识库问答（带回溯）：召回 doc_chunks + 已确认 facts → 回答 + 来源。
 
-优先 embedding 向量召回；BM25 保底。无召回→"知识库无相关内容"（不编造）。
+优先 embedding 向量召回；BM25 保底；开启后改用混合检索（docs/15 §4.1）。无召回→"知识库无相关内容"（不编造）。
 召回同时覆盖**手动事实**与**导入文档块**，避免"有事实却答暂无文档"。
 """
 from __future__ import annotations
@@ -12,6 +12,8 @@ from ..config import get_settings
 from ..db import col
 from ..utils.soft_delete import live
 from ..llm.client import LLMError, complete_json
+from . import embed
+from .hybrid import search_or_none
 from .index import _bm25, _tokens
 
 QA_SYSTEM = ("你是知识库问答助手。只依据提供的资料片段回答；片段无法支撑则回答'知识库无相关内容'。"
@@ -39,27 +41,30 @@ def _collect_items(product_id: str) -> list[tuple[str, dict]]:
     return items
 
 
+def rank_current(question: str, texts: list[str], top_k: int) -> list[tuple[float, int]]:
+    """现在的排法：先用向量，向量用不了或没命中再用关键词。返回 [(分数, 第几条)]。"""
+    try:
+        vecs = embed.encode([question, *texts])
+        sims = (vecs[1:] @ vecs[0]).tolist()
+        hits = [(s, i) for i, s in enumerate(sims) if s >= 0.35]
+    except Exception:  # noqa: BLE001
+        hits = []
+    if not hits:  # BM25 保底
+        scores = _bm25(_tokens(question), [_tokens(t) for t in texts])
+        hits = [(s, i) for i, s in enumerate(scores) if s >= 1.0]
+    return sorted(hits, key=lambda x: -x[0])[:top_k]
+
+
 def recall(question: str, top_k: int = 5, *, product_id: str) -> tuple[list, list[dict], str]:
     """召回 → (hits=[(score,text,source)], sources, extractive)。无召回返回空 sources。"""
     items = _collect_items(product_id)
     if not items:
         return [], [], (CHITCHAT_ANSWER if _GREET.search(question) else "知识库无相关内容（暂无导入文档与事实）")
     texts = [t[:500] for t, _ in items]
-    hits: list[tuple[float, str, dict]] = []
-    try:  # 优先 embedding
-        import numpy as np
-        from .embed import _model
-        qv = _model().encode([question], normalize_embeddings=True)[0]
-        cv = _model().encode(texts, normalize_embeddings=True)
-        sims = cv @ qv
-        order = np.argsort(-sims)[:top_k]
-        hits = [(float(sims[i]), texts[i], items[i][1]) for i in order if sims[i] >= 0.35]
-    except Exception:  # noqa: BLE001
-        hits = []
-    if not hits:  # BM25 保底
-        scores = _bm25(_tokens(question), [_tokens(t) for t in texts])
-        ranked = sorted(zip(scores, items), key=lambda x: -x[0])
-        hits = [(s, t, src) for s, (t, src) in ranked[:top_k] if s >= 1.0]
+    ranked = search_or_none(question, texts, top_k)
+    if ranked is None:
+        ranked = rank_current(question, texts, top_k)
+    hits = [(s, texts[i], items[i][1]) for s, i in ranked]
     if not hits:
         return [], [], (CHITCHAT_ANSWER if _GREET.search(question) else "知识库无相关内容")
     sources = [src for _s, _t, src in hits]

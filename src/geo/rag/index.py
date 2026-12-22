@@ -1,4 +1,4 @@
-"""RAG 召回：BM25 over 已确认 facts（纯 python，无模型，保底方案 R3）。"""
+"""RAG 召回：BM25 over 已确认 facts（纯 python，无模型，保底方案 R3）；开启后改用混合检索。"""
 from __future__ import annotations
 
 import math
@@ -65,7 +65,10 @@ def retrieve(query: str, top_k: int = 5, entity: str | None = None,
     facts = list(col("brand_facts").find(live(q)))
     if not facts:
         return []
-    docs_tokens = [_tokens(f.get("entity", "") + " " + f.get("fact", "")) for f in facts]
-    scores = _bm25(_tokens(query), docs_tokens)
+    texts = [f.get("entity", "") + " " + f.get("fact", "") for f in facts]
+    from .hybrid import search_or_none  # hybrid 用到本文件的打分函数，放在这里避免循环导入
+    if (found := search_or_none(query, texts, top_k)) is not None:
+        return [facts[i] for _, i in found]
+    scores = _bm25(_tokens(query), [_tokens(t) for t in texts])
     ranked = sorted(zip(scores, facts), key=lambda x: -x[0])
     return [f for s, f in ranked[:top_k] if s >= min_score]
