@@ -47,7 +47,7 @@ def rule_only(claims: dict[str, list[dict[str, Any]]]) -> Callable[[dict[str, An
         given = claims.get(item["item_id"])
         if out["mentioned"] and given is not None:
             words = _brand_variants(item["brand"], item["brand_match"])
-            out |= {"facts_given": True, "facts": [_judge(c, _confirmed(facts), words) for c in given]}
+            out |= {"facts_given": True, "facts": [judge(c, _confirmed(facts), words) for c in given]}
         return out
     return system
 
@@ -80,9 +80,11 @@ def _facts(doc: dict[str, Any], rank: int | str | None, answer: str) -> list[dic
     return out
 
 
-def _judge(claim: dict[str, Any], facts: list[dict[str, Any]], words: list[str]) -> dict[str, Any]:
+def judge(claim: dict[str, Any], facts: list[dict[str, Any]], words: list[str],
+          llm: Callable[[str, str], dict[str, Any]] | None = None) -> dict[str, Any]:
+    """只判一条给定的说法。claim 要有 span、start、claim（完整的一句话）、category。"""
     if judge_claim:
-        v = judge_claim(claim["claim"], claim["category"], facts, words)
+        v = judge_claim(claim["claim"], claim["category"], facts, words, llm=llm)
         result = {k: getattr(v, k) for k in ("verdict", "error_type", "fact_id", "time_sensitive")}
     else:
         result = {"verdict": _judge_fact(claim, facts, words)}

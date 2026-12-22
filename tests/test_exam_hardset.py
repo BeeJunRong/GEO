@@ -123,7 +123,7 @@ def _always(verdict):
 
 def test_a_broken_fact_rule_is_caught(baseline, monkeypatch):
     """故意让事实比对永远说「支持」：上线检查要拦下来，并指出是哪几题。"""
-    monkeypatch.setattr(system, "_judge", _always("supported"))
+    monkeypatch.setattr(system, "judge", _always("supported"))
     r = check_release(_exam(), baseline)
     assert not r.ok and any("事实判定" in x for x in r.reasons)
 
@@ -153,7 +153,7 @@ def test_cli_passes_against_repo_baseline_without_a_database(monkeypatch, capsys
 def test_cli_exits_1_when_worse_and_0_with_reason(tmp_path, monkeypatch, capsys):
     base = tmp_path / "base.json"
     assert _cli("--set", "hard", "--llm", "off", "--write-baseline", base) == 0
-    monkeypatch.setattr(system, "_judge", _always("unverified"))
+    monkeypatch.setattr(system, "judge", _always("unverified"))
     assert _cli("--set", "hard", "--llm", "off", "--baseline", base) == 1
     assert "不许上线" in capsys.readouterr().out
     assert _cli("--set", "hard", "--llm", "off", "--baseline", base, "--override", "只是演示") == 0
@@ -162,7 +162,7 @@ def test_cli_exits_1_when_worse_and_0_with_reason(tmp_path, monkeypatch, capsys)
 
 def test_cli_save_compares_with_the_last_release(monkeypatch, capsys):
     assert _cli("--set", "hard", "--llm", "off", "--save") == 0
-    monkeypatch.setattr(system, "_judge", _always("unverified"))
+    monkeypatch.setattr(system, "judge", _always("unverified"))
     assert _cli("--set", "hard", "--llm", "off", "--save") == 1
     assert _cli("--set", "hard", "--llm", "off", "--save") == 1  # 没放行的成绩不能当下一次的比较对象
     runs = list(col("gold_runs").find())
