@@ -19,6 +19,7 @@ from ..collector.platforms import channel_of
 from ..config import get_settings
 from ..db import col
 from ..scoring.engine import RULE_VERSION
+from ..scoring.lexicon import RS_CATEGORY_SCORES, RS_NOT_MENTIONED
 from ..utils.product_match import product_name
 from ..utils.snapshots import is_brand_question, latest_round, round_filter, valid_snapshots
 from ..utils.soft_delete import live
@@ -236,7 +237,8 @@ def _human_category(score: dict[str, Any]) -> str | None:
     review = score["manual_review"]
     if review.get("agree"):
         return score["dimensions"]["recommend"].get("category")
-    return review.get("category")
+    category = review.get("category")
+    return category if category in RS_CATEGORY_SCORES or category == RS_NOT_MENTIONED else None
 
 
 def _recommend_check(rows: list[dict[str, Any]]) -> dict[str, Any]:

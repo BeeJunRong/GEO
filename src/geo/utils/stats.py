@@ -16,6 +16,12 @@ def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float] | None:
     return max(0.0, (mid - half) / d), min(1.0, (mid + half) / d)
 
 
+def percent(k: int, n: int) -> str:
+    """取整的百分比。取整后变成 0% 或 100% 而实际不是的，留一位小数：249/250 不能写成 100%。"""
+    text = f"{k / n:.0%}"
+    return f"{k / n:.1%}" if text in ("0%", "100%") and 0 < k < n else text
+
+
 def per_hundred(ci: tuple[float, float]) -> tuple[int, int]:
     """区间换成「100 次里大约几次到几次」。抽样得来的数不写成绝对的 0 次或 100 次。"""
     return min(99, round(ci[0] * 100)), max(1, round(ci[1] * 100))

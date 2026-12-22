@@ -62,6 +62,7 @@ def test_recommend_corrected_with_random_sample():
 @pytest.mark.parametrize("extra,why", [
     ([_row(3000, sample=True)], "抽检还没做完"),                                     # 只看完一部分就不是随机样本
     ([_row(3000, sample=True, review={"agree": False})], "没有写明正确的推荐档位"),
+    ([_row(3000, sample=True, review={"agree": False, "category": "不认识的档位"})], "没有写明正确的推荐档位"),
     ([_row(3000, sample=True, review={"agree": True, "reviewed_at": AT - timedelta(days=1)})], "抽检还没做完")])
 def test_recommend_not_corrected_when_sample_incomplete(extra, why):
     c = generator._recommend_check(_sampled(30, 0) + extra)

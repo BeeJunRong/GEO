@@ -5,7 +5,12 @@ import random
 
 import pytest
 
-from geo.utils.stats import per_hundred, ppi_helps, ppi_rate, tally, wilson
+from geo.utils.stats import per_hundred, percent, ppi_helps, ppi_rate, tally, wilson
+
+
+def test_percent_never_rounds_to_all_or_none():
+    assert [percent(1, 2), percent(0, 9), percent(9, 9)] == ["50%", "0%", "100%"]
+    assert [percent(249, 250), percent(1, 250)] == ["99.6%", "0.4%"]
 
 
 # ---- 区间的通俗说法 ----

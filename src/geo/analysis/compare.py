@@ -14,7 +14,7 @@ from ..collector.platforms import channel_of
 from ..db import col
 from ..scoring.engine import RULE_VERSION
 from ..utils.snapshots import is_brand_question, round_filter, valid_snapshots
-from ..utils.stats import wilson
+from ..utils.stats import percent, wilson
 
 
 def _round_pairs(version: str, platform: str, round_no: int, product_id: str) -> list[tuple]:
@@ -82,8 +82,8 @@ def conclude(base: dict[str, Any], cur: dict[str, Any], control: dict[str, Any] 
     # 对照题通常很少，区间宽，光看不重叠会漏掉平台自己的变化，所以幅度到一半也算同向变化
     if d * dc > 0 and (_moved(control["base"], control["cur"]) or abs(dc) >= abs(d) / 2):
         return {"status": "unchanged", "text": f"没有测出变化：对照题也在{way}，可能是 AI 平台自己变了"}
-    return {"status": "changed", "text": (f"有变化：提到品牌的回答从 {base['k'] / base['n']:.0%} {way}到 "
-                                          f"{cur['k'] / cur['n']:.0%}，对照题没有跟着{way}")}
+    return {"status": "changed", "text": (f"有变化：提到品牌的回答从 {percent(base['k'], base['n'])} {way}到 "
+                                          f"{percent(cur['k'], cur['n'])}，对照题没有明显跟着{way}")}
 
 
 def compare_rounds(version: str, platform: str, cur_round: int, base_round: int,

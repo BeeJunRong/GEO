@@ -15,7 +15,7 @@ from ..db import col
 from ..utils.product_match import brand_config, find_mentions, product_name
 from ..utils.snapshots import is_brand_question, latest_round
 from ..utils.soft_delete import audit, live
-from ..utils.stats import per_hundred, tally, wilson
+from ..utils.stats import per_hundred, percent, tally, wilson
 from . import generator
 from .sources import MIN_ASKED, count_sites, has_source_info, resident_sites, site
 
@@ -62,12 +62,6 @@ li{margin-bottom:6px}
 """
 
 
-def _percent(k: int, n: int) -> str:
-    """接近两头时留一位小数：249/250 不能显示成 100%。"""
-    p = k / n
-    return f"{p:.0%}" if k in (0, n) or 0.1 <= p <= 0.9 else f"{p:.1%}"
-
-
 def _times(k: int, n: int, unit: str) -> str:
     lo, hi = per_hundred(wilson(k, n))
     return f"100 {unit}里大约 {lo} 到 {hi} {unit}"
@@ -105,7 +99,7 @@ def _headline(s: dict[str, int], brand: str, engine: str) -> str:
         return f"{asked}{s['n']} 个回答都没有提到「{brand}」。"
     if s["k"] == s["n"]:
         return f"{asked}{s['n']} 个回答都提到了「{brand}」。"
-    return f"{asked}{_percent(s['k'], s['n'])} 的回答提到了「{brand}」。"
+    return f"{asked}{percent(s['k'], s['n'])} 的回答提到了「{brand}」。"
 
 
 def _rate_html(s: dict[str, int]) -> str:
@@ -118,7 +112,7 @@ def _rate_html(s: dict[str, int]) -> str:
             if s["n_q"] < SMALL_SAMPLE else "")
     return f"""<section class="keep">
 <div class="k">提及率：有多少回答提到了品牌</div>
-<div class="big">{_percent(s['k'], s['n'])}</div>
+<div class="big">{percent(s['k'], s['n'])}</div>
 <p class="plain">用同样的问题再问，{_times(s['k'], s['n'], '次')}会提到。</p>
 <div class="scale" role="img" aria-label="大约在 {lo:.0%} 到 {hi:.0%} 之间"><i style="left:{lo:.1%};width:{hi - lo:.1%}"></i><b style="left:{rate:.1%}"></b></div>
 <div class="ends"><span>0</span><span>浅蓝色是可能的范围，圆点是这次的结果</span><span>100%</span></div>
@@ -127,7 +121,7 @@ def _rate_html(s: dict[str, int]) -> str:
 </section>
 <section class="keep">
 <div class="k">有提及的问题：只要有一次提到就算</div>
-<div class="mid">{_percent(s['k_q'], s['n_q'])}</div>
+<div class="mid">{percent(s['k_q'], s['n_q'])}</div>
 <p class="small">{s['n_q']} 个问题里有 {s['k_q']} 个。换一批类似的问题，{_times(s['k_q'], s['n_q'], '个')}会提到。</p>
 </section>"""
 
