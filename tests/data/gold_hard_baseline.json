@@ -2,6 +2,7 @@
  "note": "这是当前规则做难题的底账，用来发现退步，不是合格线，也不是都答对了：right 对，wrong 错，unavailable 没有测到；claims 是每条说法判得对不对，1 对 0 不对。用 tools/run_exam.py --write-baseline 更新，不要手改。",
  "set": "hard",
  "llm": "off",
+ "claim_mode": null,
  "rule_version": "r4.6",
  "n_items": 60,
  "items_sha256": "3636656ba673a6fe",
@@ -27,8 +28,8 @@
    "unavailable": 54
   },
   "fact_verdict": {
-   "right": 31,
-   "wrong": 21,
+   "right": 32,
+   "wrong": 20,
    "unavailable": 0
   },
   "time_sensitive": {
@@ -62,7 +63,7 @@
   "hard-022": {"mention": "right", "recommend": "right", "rank": "unavailable", "fact_extract": "unavailable", "fact_verdict": "wrong", "claims": "01"},
   "hard-023": {"mention": "right", "recommend": "unavailable", "rank": "unavailable", "fact_extract": "unavailable", "fact_verdict": "wrong", "claims": "110"},
   "hard-024": {"mention": "right", "recommend": "unavailable", "rank": "unavailable", "fact_extract": "unavailable", "fact_verdict": "right", "claims": "1"},
-  "hard-025": {"mention": "right", "recommend": "unavailable", "rank": "unavailable", "fact_extract": "unavailable", "fact_verdict": "wrong", "claims": "01"},
+  "hard-025": {"mention": "right", "recommend": "unavailable", "rank": "unavailable", "fact_extract": "unavailable", "fact_verdict": "right", "claims": "11"},
   "hard-026": {"mention": "right", "recommend": "unavailable", "rank": "unavailable", "fact_extract": "unavailable", "fact_verdict": "wrong", "claims": "0"},
   "hard-027": {"mention": "right", "recommend": "unavailable", "rank": "unavailable", "fact_extract": "unavailable", "fact_verdict": "wrong", "claims": "11101"},
   "hard-028": {"mention": "right", "recommend": "unavailable", "rank": "unavailable", "fact_extract": "unavailable", "fact_verdict": "right", "claims": "1"},
