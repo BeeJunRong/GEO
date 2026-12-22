@@ -735,7 +735,7 @@ def judge_claim(claim: str, category: str, facts: list[dict[str, Any]], brand_wo
 # 品牌对所有产品的承诺，按种类分。「起售价」「试用装」不是
 _PROMISES = [re.compile(p) for p in ("质保|保修|包修", "发货|出货", "试用(?![装品价])", "起[售订](?!价)", "退货|退换|换货")]
 # 资料写了只管一部分产品、一部分情况
-_PARTLY = re.compile(r"仅|只|限|除|部分|某些|个别|指定|以外|不包括|不含|其他|其余|现货|预售|定制|会员|新客|新用户|首次|首单|订单|活动|大促|注册|延长|延保|加购|[商家]用|(?<!付)款|型|版|系列|"
+_PARTLY = re.compile(r"仅|只|限|除|部分|一般|通常|大多|多数|某些|个别|指定|以外|不包括|不含|其他|其余|现货|预售|定制|会员|新客|新用户|首次|首单|订单|活动|大促|注册|延长|延保|加购|[商家]用|(?<!付)款|型|版|系列|"
                      rf"渠道|线[上下]|门店|旗舰店|专柜|{_PLATFORM}")
 
 
@@ -746,13 +746,15 @@ def _brand_promise(claim: str, facts: list[dict[str, Any]], brand: list[str], na
     """
     said = names.about(claim)
     kinds = [rx for rx in _PROMISES if rx.search(claim)]
-    if not said or len(kinds) != 1 or SPLIT.search(claim.rstrip("。!;")) or any(q.unit in ("元", "%") for q in quantities(claim)):
+    units = {q.unit for q in quantities(names.instead(claim, ""), more=True)}  # 「K1 7 天」连着读，7 会被当成型号的一部分
+    if not said or len(kinds) != 1 or SPLIT.search(claim.rstrip("。!;")) or units & {"元", "%"}:
         return claim
-    general = ""
+    general, values = "", set()
     for f in facts:
         text = normalize(str(f.get("fact") or ""))
         if not kinds[0].search(text):
             continue
+        values |= _promised(claim, units, text, kinds[0])
         if names.find(text) or _PARTLY.search(text) or _conditional(text):  # 别的产品有自己的规定，这个产品可能也有，只是没录
             return claim
         for owner in {t.subject for t in _fact_triples(f, brand, names)} - {None}:
@@ -760,7 +762,20 @@ def _brand_promise(claim: str, facts: list[dict[str, Any]], brand: list[str], na
                 general = owner
             elif re.search(rf"(?:{names.words.kind})$", owner):  # 说的是另一类产品
                 return claim
-    return names.instead(claim, general)
+    moved = names.instead(claim, general)
+    # 「质保 2 年，海外购买的质保 1 年」：看不出 K1 归哪个数管。说法自己写明「整机」「电池」的，能对上那一项
+    named = {_who(t.subject, brand, names) for t in parse_triples(moved, brand[0]) if t.quantity} - {None, "", general}
+    return claim if len(values) > 1 and not named else moved
+
+
+def _promised(claim: str, units: set[str], text: str, kind: re.Pattern[str]) -> set[float]:
+    """资料给这种承诺写了哪几个数，以前的不算。"""
+    out: set[float] = set()
+    for part in re.split(r"[,;。()]", text):
+        other = set(re.findall("[退换]", part))  # 「7 天无理由退货，30 天质量问题换货」是两种承诺
+        if not PAST.search(part) and (kind.search(part) or not re.search(_TIME, part)) and not (other and not other & set(claim)):
+            out |= {q.lo if q.hi == float("inf") else q.hi for q in quantities(part, more=True) if q.unit in units}
+    return out
 
 
 def _only(claim: str, fact: dict[str, Any]) -> bool:
