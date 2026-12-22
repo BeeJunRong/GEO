@@ -13,6 +13,12 @@ def test_percent_never_rounds_to_all_or_none():
     assert [percent(249, 250), percent(1, 250)] == ["99.6%", "0.4%"]
 
 
+def test_percent_rounds_half_up_like_the_pages():
+    """正好一半时进位，和前端 api.ts 一样；不然报表写 12%，列表写 13%。"""
+    assert [percent(1, 8), percent(25, 200), percent(5, 8), percent(3, 8)] == ["13%", "13%", "63%", "38%"]
+    assert percent(1, 400) == "0.3%"
+
+
 # ---- 区间的通俗说法 ----
 def test_per_hundred():
     assert per_hundred(wilson(90, 250)) == (30, 42)

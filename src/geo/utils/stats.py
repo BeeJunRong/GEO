@@ -17,9 +17,14 @@ def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float] | None:
 
 
 def percent(k: int, n: int) -> str:
-    """取整的百分比。取整后变成 0% 或 100% 而实际不是的，留一位小数：249/250 不能写成 100%。"""
-    text = f"{k / n:.0%}"
-    return f"{k / n:.1%}" if text in ("0%", "100%") and 0 < k < n else text
+    """取整的百分比。取整后变成 0% 或 100% 而实际不是的，留一位小数：249/250 不能写成 100%。
+
+    四舍五入，算法和前端 api.ts 的 percent 一样：两边不同，客户会在列表和报表里看到两个数。
+    """
+    whole = (200 * k + n) // (2 * n)
+    if whole in (0, 100) and 0 < k < n:
+        return f"{(2000 * k + n) // (2 * n) / 10:.1f}%"
+    return f"{whole}%"
 
 
 def per_hundred(ci: tuple[float, float]) -> tuple[int, int]:

@@ -69,11 +69,11 @@ export interface Comparison {
   base: Rate; cur: Rate; control?: null | { base: Rate; cur: Rate }; conclusion?: { status: string; text: string };
   delta_total?: number | null; review?: { status: ReviewStatus };
 }
-// 取整后变成 0% 或 100% 而实际不是的，留一位小数
-export const percent = (r: { k: number; n: number }) => {
-  const p = (r.k / r.n) * 100;
-  const text = p.toFixed(0);
-  return `${(text === '0' || text === '100') && r.k > 0 && r.k < r.n ? p.toFixed(1) : text}%`;
+// 取整后变成 0% 或 100% 而实际不是的，留一位小数。算法和后端 utils/stats.py 的 percent 一样，两边要一起改
+export const percent = ({ k, n }: { k: number; n: number }) => {
+  const whole = Math.floor((200 * k + n) / (2 * n));
+  if ((whole === 0 || whole === 100) && k > 0 && k < n) return `${(Math.floor((2000 * k + n) / (2 * n)) / 10).toFixed(1)}%`;
+  return `${whole}%`;
 };
 // 库里存的是 UTC，接口返回时不带时区标记
 export const localTime = (s: string) => {
