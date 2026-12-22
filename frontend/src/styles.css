@@ -15,6 +15,8 @@
   --nav-bg: rgba(0, 0, 0, .78);
   --nav-text: rgba(245, 245, 247, .8);
   --subnav-bg: rgba(245, 245, 247, .78);
+  --panel-bg: #fbfbfd;
+  --panel-shadow: 0 20px 44px rgba(0, 0, 0, .16), 0 2px 8px rgba(0, 0, 0, .06);
   --chip-active-bg: #1d1d1f;
   --chip-active-fg: #f5f5f7;
   --wash-blue: rgba(0, 102, 204, .08);
@@ -34,6 +36,8 @@ html[data-theme="dark"] {
   --nav-bg: rgba(0, 0, 0, .72);
   --nav-text: rgba(245, 245, 247, .78);
   --subnav-bg: rgba(29, 29, 31, .78);
+  --panel-bg: #1d1d1f;
+  --panel-shadow: 0 20px 44px rgba(0, 0, 0, .55), 0 2px 8px rgba(0, 0, 0, .4);
   --chip-active-bg: #f5f5f7;
   --chip-active-fg: #1d1d1f;
   --wash-blue: rgba(41, 151, 255, .14);
@@ -57,6 +61,7 @@ button, input, select, textarea { font-family: inherit; }
 
 /* ===== 全局导航（global-nav：44px 近黑毛玻璃） ===== */
 .gnav {
+  position: relative;
   flex-shrink: 0; height: 44px; display: flex; align-items: center; gap: 20px;
   padding: 0 26px; z-index: 41;
   background: var(--nav-bg);
@@ -76,6 +81,23 @@ html[data-theme="dark"] .gnav-logo { background: #f5f5f7; }
 .gnav-link { padding: 4px 9px; border-radius: 6px; cursor: pointer; white-space: nowrap; color: var(--nav-text); }
 .gnav-link:hover { color: #fff; }
 .gnav-link.active { color: #fff; font-weight: 600; }
+/* 组悬停展开面板（apple.com 展开菜单：毛玻璃面板贴导航下沿，离开收起） */
+.gnav-panel {
+  position: absolute; top: 100%; left: 0; right: 0;
+  display: flex; gap: 64px; padding: 12px 30px 20px;
+  background: var(--panel-bg); color: var(--text);
+  border-bottom: 1px solid var(--hairline);
+  box-shadow: var(--panel-shadow);
+  animation: gnav-drop .16s ease-out;
+}
+@keyframes gnav-drop { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
+.gnav-panel-col { display: flex; flex-direction: column; min-width: 140px; }
+.gnav-panel-head { font-size: 12px; color: var(--muted); margin: 2px 0 10px; }
+.gnav-panel-item {
+  font-size: 16px; font-weight: 600; letter-spacing: -0.015em;
+  color: var(--text); padding: 5px 0; cursor: pointer; white-space: nowrap;
+}
+.gnav-panel-item:hover, .gnav-panel-item.active { color: var(--accent); }
 .gnav-right { display: flex; align-items: center; gap: 4px; flex-shrink: 0; margin-left: auto; }
 .gnav-icon {
   width: 28px; height: 28px; border-radius: 50%; border: none; background: transparent;
@@ -91,16 +113,7 @@ html[data-theme="dark"] .gnav-logo { background: #f5f5f7; }
   -webkit-backdrop-filter: saturate(180%) blur(20px);
   backdrop-filter: saturate(180%) blur(20px);
 }
-.snav-links { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
-.snav-link {
-  font-size: 13px; color: var(--muted); padding: 5px 10px; border-radius: 8px;
-  cursor: pointer; white-space: nowrap; transition: transform .1s;
-}
-.snav-link:hover { color: var(--text); background: var(--hover); }
-.snav-link:active { transform: scale(.95); }
-.snav-link.active { color: var(--text); font-weight: 600; background: var(--wash-blue); }
-.snav-sep { width: 1px; height: 20px; background: var(--hairline-strong); flex-shrink: 0; }
-.snav-tag { font-size: 13px; font-weight: 600; color: var(--text); flex-shrink: 0; letter-spacing: -0.01em; margin-left: 2px; }
+.snav-tag { font-size: 13px; font-weight: 600; color: var(--text); flex-shrink: 0; letter-spacing: -0.01em; }
 .snav-prods { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .snav-prods::-webkit-scrollbar { display: none; }
 .prod-chip {
