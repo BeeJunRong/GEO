@@ -28,6 +28,6 @@ def set_review(collection: str, query: dict[str, Any], status: str, *, actor: di
         allowed["audience"] = "client"
     review = {"status": status, "by": actor.get("username"), "at": now(), "note": note[:500]}
     if not col(collection).update_one(live(allowed), {"$set": {"review": review}}).modified_count:
-        raise ReviewConflict("只有客户版草稿能审核通过，只有已通过的能撤回")
+        raise ReviewConflict("现在不能这样操作：内部版和旧数据不能给客户看，已通过的才能撤回")
     audit(action, actor=actor, target=target, detail={"status": status, "note": note[:500]})
     return review

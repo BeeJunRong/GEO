@@ -60,15 +60,19 @@ class ReviewIn(BaseModel):
     note: str = ""
 
 
-@router.post("/{run_id}/review")
-def post_review(run_id: str, r: ReviewIn, user: dict = Depends(require_role(ADMIN))) -> dict[str, Any]:
-    """审核通过后客户可见；撤回后立即不可见。"""
+def apply_review(collection: str, query: dict[str, str], r: ReviewIn, user: dict, action: str) -> dict[str, Any]:
+    """审核通过后客户可见；撤回后立即不可见。复测对比也用它。"""
     try:
-        return set_review("report_runs", {"run_id": run_id}, r.status, actor=user, note=r.note, action="review_report")
+        return set_review(collection, query, r.status, actor=user, note=r.note, action=action)
     except KeyError as exc:
-        raise HTTPException(status_code=404, detail="report not found") from exc
+        raise HTTPException(status_code=404, detail="没有这条记录") from exc
     except ReviewConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/{run_id}/review")
+def post_review(run_id: str, r: ReviewIn, user: dict = Depends(require_role(ADMIN))) -> dict[str, Any]:
+    return apply_review("report_runs", {"run_id": run_id}, r, user, "review_report")
 
 
 def _report_html_path(run_id: str, user: dict) -> Path:
