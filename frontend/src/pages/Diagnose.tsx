@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, PLATFORMS, type Cause } from '../api';
+import { usePlatform } from '../usePlatform';
 
 interface Gap {
   report_id: string; question_id: string; question_text?: string; gap_type: string; severity: string;
@@ -21,7 +22,7 @@ export default function Diagnose() {
   const [gaps, setGaps] = useState<Gap[] | null>(null);
   const [rounds, setRounds] = useState<Round[]>([]);
   const [round, setRound] = useState<number | undefined>(undefined); // undefined=最新一次
-  const [platform, setPlatform] = useState('doubao');
+  const [platform, setPlatform] = usePlatform();
   const [err, setErr] = useState('');
   const [detail, setDetail] = useState<any | null>(null);
   const [ownUrl, setOwnUrl] = useState('');

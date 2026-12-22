@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, getUser, fmtTime, percent, PLATFORMS, type ReportRun } from '../api';
+import { usePlatform } from '../usePlatform';
 
 const STATUS = {
   draft: ['badge-purple', '待审核'], approved: ['badge-green', '已通过，客户可见'], withdrawn: ['badge-gray', '已撤回'],
@@ -16,7 +17,7 @@ export default function Reports() {
   const [warn, setWarn] = useState('');
   const [busy, setBusy] = useState(false);
   const [view, setView] = useState<ReportRun | null>(null);
-  const [platform, setPlatform] = useState('doubao');
+  const [platform, setPlatform] = usePlatform();
 
   const last = useRef('');
   const load = () => {
@@ -127,8 +128,8 @@ export default function Reports() {
               {view.platform_label}{view.collect_round ? ` · 第 ${view.collect_round} 轮` : ''}
               <button className="btn" style={{ float: 'right' }} onClick={() => setView(null)}>关闭</button>
             </div>
-            {/* 报表里没有脚本；万一混进来也不让它执行 */}
-            <iframe title="报表" sandbox="" src={api.reportViewUrl(view.run_id)}
+            {/* 没给 allow-scripts，报表里万一混进脚本也不会执行 */}
+            <iframe title="报表" sandbox="allow-same-origin" src={api.reportViewUrl(view.run_id)}
                     style={{ flex: 1, width: '100%', border: '1px solid #ddd', borderRadius: 8, background: '#fff' }} />
           </div>
         </div>

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, getUser, PLATFORMS, type Cause, type Draft, type DraftDetail, type GenResult, type Pieces, type ReviewKind } from '../api';
+import { usePlatform } from '../usePlatform';
 
 interface Gap { report_id: string; question_text?: string; cause: Cause }
 interface Pending { pending_id: string; missing_desc: string }
@@ -142,7 +143,7 @@ export default function Content() {
   const canPending = role !== 'editor'; // 待补事实归运营、审核员和标注员处理
 
   const [gaps, setGaps] = useState<Gap[]>([]);
-  const [platform, setPlatform] = useState('doubao');
+  const [platform, setPlatform] = usePlatform();
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [pending, setPending] = useState<Pending[]>([]);
   const [err, setErr] = useState('');
@@ -190,7 +191,7 @@ export default function Content() {
             {PLATFORMS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
           </select>
         </div>
-        {gaps.length === 0 ? <div className="empty">这个平台最近一次诊断没有缺口</div> : (
+        {gaps.length === 0 ? <div className="empty">这个平台还没有诊断过，或者最近一次没有缺口</div> : (
           <table><thead><tr><th>问题</th><th>没被引用的原因</th><th>怎么办</th><th /></tr></thead>
             <tbody>{gaps.slice(0, all ? undefined : 20).map((g) => (
               <tr key={g.report_id}>

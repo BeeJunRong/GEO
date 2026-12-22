@@ -91,7 +91,7 @@ export default function App() {
       setNoProduct(!ps.length);
       if (ps.length && !ps.some((p: any) => p.product_id === getProduct())) setProduct(ps[0].product_id);
     }).catch(() => {});
-    api.company().then(setCompany).catch(() => {});
+    if (user.role !== 'client') api.company().then(setCompany).catch(() => {});  // 客户没有权限看
   }, [user, rev, product]);
 
   // 角色无权访问当前页时回仪表盘
@@ -101,7 +101,7 @@ export default function App() {
 
   if (!user) return <Login onAuthed={setUser} />;
 
-  const logout = () => { api.logout().catch(() => {}); setUser(null); };
+  const logout = () => { api.logout().catch(() => {}); setUser(null); setCompany(null); };
 
   return (
     <div className="app">

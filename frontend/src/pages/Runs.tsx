@@ -1,5 +1,6 @@
 import { useEffect, useState, type CSSProperties } from 'react';
 import { api, getProduct, type RunCurrent, type RunEstimate, type RunJob } from '../api';
+import { usePlatform } from '../usePlatform';
 
 // 评测运行 = 全流程唯一入口：先看预估 → 确认 → 采集 → 打分 → 诊断 → 报表（固定 DAG，非 Agent）。
 // 提问由单独的采集程序执行；进度经 SSE（/runs/stream）仅变化时推送。
@@ -101,7 +102,7 @@ export default function Runs() {
   const [cur, setCur] = useState<RunCurrent | null>(null);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
-  const [platform, setPlatform] = useState('doubao');
+  const [platform, setPlatform] = usePlatform();
   const [scope, setScope] = useState('standard');
   const [repeats, setRepeats] = useState(5);
   const [est, setEst] = useState<RunEstimate | null>(null);

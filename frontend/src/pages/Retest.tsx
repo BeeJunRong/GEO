@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, getUser, fmtTime, percent, PLATFORMS, type Comparison, type Question, type Rate } from '../api';
+import { usePlatform } from '../usePlatform';
 
 const STATUS = { draft: '待审核', approved: '已通过，客户可见', withdrawn: '已撤回' };
 
@@ -18,7 +19,7 @@ export default function Retest() {
   const role = getUser()?.role ?? '';
   const isClient = role === 'client';
   const [comps, setComps] = useState<Comparison[]>([]);
-  const [platform, setPlatform] = useState('doubao');
+  const [platform, setPlatform] = usePlatform();
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
