@@ -11,7 +11,8 @@ from ..collector.doubao import collect_batch
 from ..questions.seed import seed_question_set
 from ..report.generator import generate_report
 from ..db import col
-from ..scoring.engine import TraceabilityError, score_snapshot
+from ..scoring.engine import RULE_VERSION, TraceabilityError
+from ..scoring.persist import load_scoring_inputs, score_and_store
 
 
 def _score_step(version: str | None, platform: str,
@@ -21,16 +22,16 @@ def _score_step(version: str | None, platform: str,
                              "product_id": product_id}
     if version:
         query["question_set_version"] = version
-    scored_at = {s["snapshot_id"]: s.get("computed_at") for s in col("scores").find({"rule_version": "r1"})}
+    brand_word, fact_entries = load_scoring_inputs(product_id)
+    scored_at = {s["snapshot_id"]: s.get("computed_at") for s in
+                 col("scores").find({"rule_version": RULE_VERSION, "product_id": product_id})}
     done = trace_bad = path_bad = 0
     for snap in col("eval_snapshots").find(query):
         prev = scored_at.get(snap["_id"])
         if prev is not None and prev >= snap.get("collected_at"):
             continue
         try:
-            sc = score_snapshot(snap)
-            col("scores").update_one({"snapshot_id": snap["_id"], "rule_version": sc["rule_version"]},
-                                     {"$set": sc}, upsert=True)
+            score_and_store(snap, brand_word, fact_entries)
             done += 1
         except TraceabilityError:
             trace_bad += 1

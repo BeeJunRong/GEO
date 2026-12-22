@@ -40,6 +40,7 @@ def main() -> None:
         "cited_urls": ["https://example.com"],
         "screenshot_path": None,
         "collect_round": 1,
+        "product_id": "p-huawei-phone",
     }
     res = snaps.update_one(
         {"question_id": "q-0001", "platform": "doubao", "collect_round": 1, "is_sample": True},
@@ -48,7 +49,7 @@ def main() -> None:
     )
     snap_id = res.upserted_id or snaps.find_one({"question_id": "q-0001", "is_sample": True})["_id"]
     snap_with_id = {**snap, "_id": snap_id}
-    sc = score_snapshot(snap_with_id)
+    sc, _, _ = score_snapshot(snap_with_id, "华为", llm_enabled=False)
     scores.update_one({"snapshot_id": snap_id, "rule_version": sc["rule_version"]}, {"$set": sc}, upsert=True)
     print(f"示例数据已插入（is_sample=true）: snapshot_id={snap_id}, total_score={sc['total_score']}")
     print("提示：此为示例数据，非真实采集结果；真实报表默认排除。")

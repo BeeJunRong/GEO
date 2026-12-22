@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from ..db import col
-from ..scoring.engine import BRAND_BASELINE_WORD, dim_rank, dim_sentiment
+from ..scoring.r1 import BRAND_BASELINE_WORD, dim_rank, dim_sentiment  # 采集期临时提示（r4 打分回写覆盖）
 
 ENTRY_URL = "https://www.doubao.com/chat/"
 PLATFORM = "doubao"

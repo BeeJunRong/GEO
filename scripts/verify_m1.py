@@ -45,16 +45,16 @@ def main() -> None:
         "collect_method": "playwright_c_web",
         "cited_urls": ["https://example.com"],
     }
-    sc = score_snapshot(sample)
-    print("total_score:", sc["total_score"])
-    for k, v in sc["dimensions"].items():
+    doc, acc_pending, writeback = score_snapshot(sample, "华为手机", llm_enabled=False)
+    print("total_score:", doc["total_score"], "| acc_pending:", len(acc_pending), "| writeback:", writeback)
+    for k, v in doc["dimensions"].items():
         print(f"  {k}: score={v['score']} weight={v['weight']} | {v['evidence']}")
 
     print("\n== 3. 追溯守卫：缺必填字段应作废 ==")
     bad = dict(sample)
     bad.pop("raw_answer_full")
     try:
-        score_snapshot(bad)
+        score_snapshot(bad, "华为手机", llm_enabled=False)
         print("FAIL: 未拦截缺字段快照")
         ok = False
     except TraceabilityError as e:
@@ -65,7 +65,7 @@ def main() -> None:
     bad2["collect_path"] = "rag_attribution"
     bad2["scoring_eligible"] = False
     try:
-        score_snapshot(bad2)
+        score_snapshot(bad2, "华为手机", llm_enabled=False)
         print("FAIL: 未拦截非法路径")
         ok = False
     except ValueError as e:

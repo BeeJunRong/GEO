@@ -11,21 +11,25 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from geo.db import col  # noqa: E402
-from geo.scoring.engine import TraceabilityError, score_snapshot  # noqa: E402
+from geo.scoring.engine import RULE_VERSION, TraceabilityError  # noqa: E402
+from geo.scoring.persist import load_scoring_inputs, score_and_store  # noqa: E402
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--version", default=None)
     ap.add_argument("--platform", default="doubao")
+    ap.add_argument("--product", default="p-huawei-phone")
     args = ap.parse_args()
 
     query: dict = {"collect_path": "c_web", "scoring_eligible": True, "platform": args.platform,
-                   "is_sample": {"$ne": True}}
+                   "is_sample": {"$ne": True}, "product_id": args.product}
     if args.version:
         query["question_set_version"] = args.version
+    brand_word, fact_entries = load_scoring_inputs(args.product)
     # 内容感知幂等：仅当快照比现有分数新（collected_at > computed_at）才重算
-    scored_at = {s["snapshot_id"]: s.get("computed_at") for s in col("scores").find({"rule_version": "r1"})}
+    scored_at = {s["snapshot_id"]: s.get("computed_at") for s in
+                 col("scores").find({"rule_version": RULE_VERSION, "product_id": args.product})}
 
     done = skipped_trace = skipped_path = 0
     for snap in col("eval_snapshots").find(query):
@@ -33,9 +37,7 @@ def main() -> None:
         if prev is not None and prev >= snap.get("collected_at"):
             continue
         try:
-            sc = score_snapshot(snap)
-            col("scores").update_one({"snapshot_id": snap["_id"], "rule_version": sc["rule_version"]},
-                                     {"$set": sc}, upsert=True)
+            score_and_store(snap, brand_word, fact_entries)
             done += 1
         except TraceabilityError as e:
             skipped_trace += 1

@@ -13,6 +13,7 @@ from typing import Any
 
 from ..config import get_settings
 from ..db import col
+from ..scoring.engine import RULE_VERSION
 
 # generator.py 位于 src/geo/report/，parents[3] 到项目根 GEO/
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -99,7 +100,7 @@ def collect_run_data(question_set_version: str, platform: str, include_sample: b
     rows: list[dict[str, Any]] = []
     for s in snaps:
         q = qcoll.find_one({"question_set_version": question_set_version, "question_id": s.get("question_id")})
-        sc = scoll.find_one({"snapshot_id": s.get("_id")})
+        sc = scoll.find_one({"snapshot_id": s.get("_id"), "rule_version": RULE_VERSION})
         rows.append({"question": q, "snapshot": s, "score": sc})
     return rows
 
