@@ -123,7 +123,10 @@ def _next_seq(item_id: str, labeler: dict[str, str]) -> int:
 
 def add_label(item: dict[str, Any], labeler: dict[str, str], answer: dict[str, Any] | None = None, *,
               skipped: bool = False, note: str = "", kind: str = "new", seq: int | None = None) -> dict[str, Any]:
-    """记一次标注。labeler = {type: human|ai, name}。kind：new 盲标，repeat 隔几天重标，final 看过别人答案后再定。"""
+    """记一次标注。labeler = {type: human|ai, name}。
+
+    kind：new 盲标，repeat 隔几天重标，final 看过别人答案后再定，redo 看过答案的人因为规则或事实改了再标一次。
+    """
     version = item.get("facts_version")
     if skipped:
         answer = None
@@ -338,14 +341,13 @@ def save_answer(item: dict[str, Any], name: str, answer: dict[str, Any] | None, 
     """存一个人标的结果。算第一次、重标还是商量后定的，由系统判断，不由页面说了算。"""
     who = {"type": "human", "name": name}
     seq = _next_seq(item["item_id"], who)  # 先占好次数再检查：两个请求同时来，后存的会撞号
+    board = _board(item["product_id"], name)
+    kind = next((k for k, key in (("new", "todo"), ("repeat", "repeat"))
+                 if any(i["item_id"] == item["item_id"] for i, _ in board[key])), None)
     if name in item.get("opened_by", []):
-        kind = "final"
-    else:
-        board = _board(item["product_id"], name)
-        kind = next((k for k, key in (("new", "todo"), ("repeat", "repeat"))
-                     if any(i["item_id"] == item["item_id"] for i, _ in board[key])), None)
-        if not kind:
-            raise NotYourTurn("这题你已经标过了")
+        kind = "redo" if kind else "final"  # 要重标的先各标各的，不一样再商量
+    elif not kind:
+        raise NotYourTurn("这题你已经标过了")
     return add_label(item, who, answer, skipped=skipped, note=note, kind=kind, seq=seq)
 
 

@@ -226,7 +226,7 @@ function AnswerView({ answer, facts }: { answer: GoldAnswer; facts: GoldItem['fa
   );
 }
 
-const KIND: Record<string, string> = { repeat: '隔几天重标', final: '看过详情后定的' };
+const KIND: Record<string, string> = { repeat: '隔几天重标', final: '看过详情后定的', redo: '规则或事实改了，再标一次' };
 
 function Detail({ id, onBack }: { id: string; onBack: () => void }) {
   const [data, setData] = useState<any>(null);

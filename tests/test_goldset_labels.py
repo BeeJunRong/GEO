@@ -265,10 +265,27 @@ def test_new_guideline_sends_opened_items_back_too(monkeypatch):
         seen.append(got[0]["item_id"])
         store.save_answer(got[0], "甲", _answer(None))
     assert seen == ["i1", "i2"]
-    assert [x["kind"] for x in col("gold_labels").find({"guideline": "g0.2"})] == ["final", "new"]
+    assert [x["kind"] for x in col("gold_labels").find({"guideline": "g0.2"})] == ["redo", "new"]
     # 商量定的那次是按旧规则定的，盖不住新规则下标的
     items, golds, _ = store.load_set(PID, "practice")
     assert len(items) == 2 and all(g["mentioned"] for g in golds.values())
+
+
+def test_relabelling_an_opened_item_is_not_a_settled_answer(monkeypatch):
+    """看过详情的人按新规则重标，是他自己的答案，不是商量的结果：和别人不一样时照样要提示。"""
+    _item("i1")
+    get = lambda: col("gold_items").find_one({"item_id": "i1"})  # noqa: E731
+    differs = lambda: store.item_list(PID, "甲", admin=True)[0]["differs"]  # noqa: E731
+    for name in ("甲", "乙"):
+        store.save_answer(get(), name, NOT_MENTIONED)
+    store.open_item(get(), {"username": "甲"})
+    monkeypatch.setattr(store, "GUIDELINE", "g0.2")
+    store.save_answer(get(), "甲", _answer(None, rank=1))
+    store.save_answer(get(), "乙", _answer(None, rank=2))
+    assert differs() is True and store.resolve(store.item_labels(get()))["rank"] == 2
+    assert store.consistency(PID) == []  # 甲看过答案，不算进一致率
+    store.save_answer(get(), "甲", _answer(None, rank=1), note="商量后定的")
+    assert differs() is False and store.resolve(store.item_labels(get()))["rank"] == 1
 
 
 def test_repeat_check_starts_over_after_a_new_guideline(monkeypatch):
