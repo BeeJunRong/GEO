@@ -47,12 +47,12 @@ def conflicts(fact: dict[str, Any], others: list[dict[str, Any]] | None = None) 
 def add_fact(entity: str, fact: str, fact_type: str, source_url: str,
              input_mode: str = "manual", collected_at: Any = None,
              *, product_id: str) -> dict[str, Any]:
-    """录入事实卡。同一个产品里内容相同的不重复录；和已有的对不上，标冲突。"""
+    """录入事实卡。同一个产品里内容相同的不重复录，返回原来那条并带 reused；和已有的对不上，标冲突。"""
     _check(fact, fact_type, source_url)
     coll = col("brand_facts")
     existing = coll.find_one(live({"fact": fact, "product_id": product_id}))  # 删掉的可以重新录
     if existing:
-        return existing  # 幂等
+        return {**existing, "reused": True}
     doc = {
         "fact_id": f"f-{uuid.uuid4().hex[:8]}",
         "entity": entity,

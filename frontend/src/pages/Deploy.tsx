@@ -13,7 +13,7 @@ export default function Deploy() {
 
   const run = async (e: React.FormEvent) => {
     e.preventDefault(); setErr(''); setMsg('');
-    try { const r = await api.deploy(draftId); setMsg(`已留下部署记录：${r.channel}，${r.published_url}`); }
+    try { const r = await api.deploy(draftId); setMsg(`${r.reused ? '这一版以前登记过，没有再记' : '已留下部署记录'}：${r.channel}，${r.published_url}`); }
     catch (x) { setErr(errText(x)); }
   };
 

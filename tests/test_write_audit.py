@@ -165,6 +165,18 @@ def library():
     return {"job_id": job, "fact_id": fact["fact_id"], "keep_id": other["fact_id"]}
 
 
+def test_repeating_a_write_that_changes_nothing_is_not_logged_as_new(client, library):
+    """事实以前录过、这一版以前部署过：返回原来那条，日志里不能写成又是谁新加的。"""
+    for path, call, action in (("/api/facts", {"json": FACT}, "fact_added"),
+                               ("/api/deploy", {"params": {"draft_id": "dr1"}}, "site_deploy_registered")):
+        params = {"product_id": PID, **call.pop("params", {})}
+        for _ in range(2):
+            r = client.post(path, params=params, **call)
+            assert r.status_code == 200, r.text
+        assert r.json()["reused"] is True
+        assert col("audit_logs").count_documents({"action": action}) == (0 if action == "fact_added" else 1)
+
+
 @pytest.mark.parametrize("route", CALLS)
 def test_write_leaves_a_log(route, client, library):
     method, path = route.split(" ")

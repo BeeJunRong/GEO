@@ -19,5 +19,6 @@ def post_deploy(draft_id: str,
     if not check_doc("content_drafts", live({"draft_id": draft_id}), user):
         raise HTTPException(status_code=404, detail="草稿不存在或已删除")
     rec = deploy_draft(draft_id)
-    audit("site_deploy_registered", actor=user, target=draft_id, detail={"record_id": rec["record_id"], "url": rec["published_url"]})
+    if not rec.get("reused"):
+        audit("site_deploy_registered", actor=user, target=draft_id, detail={"record_id": rec["record_id"], "url": rec["published_url"]})
     return rec
