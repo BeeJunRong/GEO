@@ -10,6 +10,7 @@ from backend.app import app
 from geo.analysis.compare import compare_rounds, conclude
 from geo.auth.passwords import hash_password
 from geo.db import col
+from geo.jobs import worker
 from geo.utils.stats import wilson
 
 PID = "p-retest"
@@ -150,7 +151,8 @@ def test_client_sees_only_approved_comparisons(api):
     admin, op, cli = api.login("adm", "admin"), api.login("op", "operator"), api.login("cli", "client")
     r = api.post(f"/api/retest?product_id={PID}", headers=op)
     assert r.status_code == 200, r.text
-    cid = r.json()["comparison_id"]
+    assert worker.work_once("w1")  # 网页只排队，由执行进程去做
+    cid = col("retest_comparisons").find_one()["comparison_id"]
     col("retest_comparisons").insert_many([
         {"comparison_id": "old", "product_id": PID, "created_at": AT, "delta_total": 0.1},   # 旧数据没有审核字段
         {"comparison_id": "nobody", "created_at": AT, "review": {"status": "approved"}}])    # 没写品牌的

@@ -12,6 +12,7 @@ from geo.content import generator
 from geo.db import col
 from geo.facts.ai_review import apply_review
 from geo.facts.store import add_fact
+from geo.jobs import worker
 from geo.llm.client import LLMError
 from geo.report import generator as report
 from geo.scheduler.retest import run_retest
@@ -148,8 +149,9 @@ def test_report_can_be_made_again_without_asking(api):
                                  "collect_round": 1, "chain": ["collect", "score", "diagnose", "report"], "started_at": datetime(2026, 12, 21), **P})
     r = api("POST", url, "op")
     assert r.status_code == 200, r.text
+    assert worker.work_once("w1")  # 网页只排队，由执行进程去做
     assert col("scores").count_documents(P) == 1 and col("diagnose_runs").find_one(P)["status"] == "finished"
-    assert [d["run_id"] for d in api("GET", f"/reports?product_id={PID}", "op").json()] == [r.json()["run_id"]]
+    assert len(api("GET", f"/reports?product_id={PID}", "op").json()) == 1
     # 这次没有采集，「评测运行」页显示的还是上次采集
     assert api("GET", f"/runs/current?product_id={PID}", "op").json()["current"]["eval_run_id"] == "er-1"
 

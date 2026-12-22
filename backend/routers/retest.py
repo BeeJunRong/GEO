@@ -9,10 +9,10 @@ from pydantic import BaseModel
 from geo.collector.platforms import platform_label
 from geo.db import col
 from geo.report.review import APPROVED
-from geo.scheduler.retest import run_retest
-from geo.utils.product_match import ProductNotFound, own
+from geo.utils.product_match import own
 from geo.utils.soft_delete import audit, live
 
+from .. import services
 from ..deps import ADMIN, CLIENT, OPERATOR, check_product, require_role
 from .reports import ReviewIn, apply_review
 
@@ -23,14 +23,13 @@ router = APIRouter(tags=["retest"])
 def post_retest(version: str = "formal", platform: str = "doubao",
                 baseline: str = "previous", product_id: str = Query(...),
                 user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
+    """给最近采完的两轮补打分，再对比。只排队，马上返回任务；进度看 /runs/current。这个平台已经有一个在打分时返回 409。"""
     check_product(product_id, user)
     try:
-        res = run_retest(version, platform, baseline=baseline, product_id=product_id)
-    except ProductNotFound:
-        raise
+        res = services.start_retest(version, platform, baseline, user=user, product_id=product_id)
     except ValueError as exc:  # 没有数据、平台代号不对：告诉操作的人原因
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    audit("create_comparison", actor=user, target=res["comparison_id"], detail={"platform": platform, "baseline": baseline})
+    audit("create_comparison", actor=user, target=res["job_id"], detail={"platform": platform, "baseline": baseline})
     return res
 
 

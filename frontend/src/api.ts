@@ -168,6 +168,8 @@ export interface RunEstimate {
 }
 export interface RunJob {
   job_id: string; eval_run_id: string | null; status: string; stage: string | null; platform: string; platform_label: string;
+  kind: 'rescore' | 'retest' | null;  // 空的是采集任务
+  score_done: number | null; score_total: number | null;
   collect_round: number; total: number; done: number; failed: number; asked: number; failed_asks: number;
   elapsed_s: number; input_tokens: number; output_tokens: number; search_count: number; captcha?: number; cost: number | null;
   pause_reason: string | null; error: string | null; confirmed_at: string | null; confirmed_by: string | null;
@@ -211,8 +213,8 @@ export const api = {
   reportViewUrl: (runId: string) =>
     `${BASE}/reports/${encodeURIComponent(runId)}/view?token=${encodeURIComponent(token || '')}`,
   downloadReport: (runId: string) => saveFile(`/reports/${encodeURIComponent(runId)}/download`, `${runId}.html`),
-  // 用已经采到的回答重新打分、出内部报表，不再提问
-  makeReport: (platform: string) => req<{ run_id: string }>(withP(`/reports?platform=${encodeURIComponent(platform)}`), { method: 'POST' }),
+  // 用已经采到的回答重新打分、出内部报表，不再提问。只排队，进度看 runCurrent
+  makeReport: (platform: string) => req<RunJob>(withP(`/reports?platform=${encodeURIComponent(platform)}`), { method: 'POST' }),
   makeClientReport: (version: string, platform: string, round?: number) =>
     req<{ run_id: string; unreviewed: number }>(withP(`/reports/client?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}${round ? `&collect_round=${round}` : ''}`), { method: 'POST' }),
   reviewReport: (runId: string, status: ReviewStatus, note = '') =>
@@ -268,7 +270,7 @@ export const api = {
   publish: (b: { draft_id: string; channel: string; published_url: string; owner: string }) =>
     req('/publish', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }),
   retest: (version = 'formal', platform = 'doubao', baseline = 'previous') =>
-    req<Comparison>(withP(`/retest?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}&baseline=${baseline}`), { method: 'POST' }),
+    req<RunJob>(withP(`/retest?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}&baseline=${baseline}`), { method: 'POST' }),
   comparisons: () => req<Comparison[]>(withP('/comparisons')),
   reviewComparison: (id: string, status: ReviewStatus, note = '') =>
     req(`/comparisons/${encodeURIComponent(id)}/review`, jsonBody('POST', { status, note })),

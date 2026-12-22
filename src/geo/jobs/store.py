@@ -1,4 +1,5 @@
 """采集任务表。一次运行是一个 collect_jobs，每次提问是一个 collect_tasks。
+重新打分、复测对比也是一个 collect_jobs，有 kind，没有 collect_tasks，只做打分和后面几步。
 
 任务状态：pending 待确认 → queued 排队 → running 执行 → done 完成 / paused 暂停 / failed 失败 / cancelled 取消。
 提问状态：queued → running → done / failed / cancelled。
@@ -34,6 +35,8 @@ DRAFT_TTL = timedelta(hours=1)  # 看了预估没确认的，过期作废
 SCOPES = ("standard", "quick", "no_brand")  # 全部问题、每个意图层随机抽几题、不含品牌名的问题
 QUICK_K = 2                     # 快速范围：每个意图层随机抽几题
 
+SCORING = {"rescore": "重新打分", "retest": "复测对比", None: "采集后的打分"}  # kind -> 叫什么。采集任务没有 kind
+
 PAUSE_REASONS = {
     "manual": "已手动暂停",
     "quota_day": "今天的提问次数用完了，明天（北京时间）可以继续",
@@ -52,6 +55,10 @@ class JobError(ValueError):
     """现在不能这么做，说明写给操作的人看。接口层统一转 409。"""
 
 
+class JobStopped(Exception):
+    """正在打分的任务被取消了，或者已经由别的进程接手，不要再往下做。"""
+
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -61,6 +68,7 @@ def ensure_indexes() -> None:
     col("collect_tasks").create_index("lease_owner", sparse=True)
     col("collect_tasks").create_index("finished_at")
     col("collect_jobs").create_index("open_key", unique=True, sparse=True)
+    col("collect_jobs").create_index("score_key", unique=True, sparse=True)
     col("collect_jobs").create_index("expires_at", expireAfterSeconds=0)
     col("eval_snapshots").create_index("task_id", unique=True, sparse=True)
 
@@ -149,6 +157,42 @@ def confirm(job_id: str, actor: dict[str, Any] | None, pipeline: bool = True,
         "$unset": {"expires_at": ""}})
     audit("collect_start", actor=actor, target=job_id, detail={"platform": platform, "total": job["total"]})
     return get_job(job_id)
+
+
+# ---- 只打分、不提问的任务 ----
+def queue_scoring(kind: str, version: str, platform: str, actor: dict[str, Any] | None, *, product_id: str,
+                  collect_round: int, **params: Any) -> dict[str, Any]:
+    """排一个重新打分（rescore）或复测对比（retest）。不提问，所以没有预估和确认，也不占提问次数。
+
+    同一品牌同一平台同时只能有一个在打分，靠 score_key；采集任务收尾时也要先占到它（claim_finish）。
+    采集还在提问时不冲突：没采完的那一轮不会拿来打。
+    """
+    ensure_indexes()
+    job_id = f"cj-{uuid.uuid4().hex[:10]}"
+    try:
+        col("collect_jobs").insert_one({
+            "job_id": job_id, "kind": kind, "status": "pending", "score_key": f"{product_id}:{platform}",
+            "product_id": product_id, "question_set_version": version, "platform": platform,
+            "collect_round": collect_round, "params": params, "pipeline": True, "eval_run_id": None,
+            "total": 0, "asked": 0, "failed_asks": 0,
+            "created_at": _now(), "expires_at": _now() + timedelta(minutes=5)})  # 万一这时进程没了，名额会自动空出来
+    except DuplicateKeyError:
+        other = col("collect_jobs").find_one({"score_key": f"{product_id}:{platform}"}) or {}
+        raise JobError(f"{platform_label(platform)}的{SCORING[other.get('kind')]}还没做完，做完会自动显示结果，不用再点") from None
+    run_id = start_eval_run(product_id, version, platform, collect_round=collect_round,
+                            chain=["score", "diagnose", "report"])["eval_run_id"] if kind == "rescore" else None
+    col("collect_jobs").update_one({"job_id": job_id}, {
+        "$set": {"status": "queued", "eval_run_id": run_id, "confirmed_at": _now(),
+                 "confirmed_by": (actor or {}).get("username")},
+        "$unset": {"expires_at": ""}})
+    return get_job(job_id)
+
+
+def scored(job_id: str, worker: str, done: int, total: int) -> None:
+    """记打分进度。这个任务已经不归自己做时抛 JobStopped。"""
+    if not col("collect_jobs").update_one({"job_id": job_id, "status": "running", "lease_owner": worker},
+                                          {"$set": {"score_done": done, "score_total": total}}).matched_count:
+        raise JobStopped
 
 
 # ---- 执行进程用 ----
@@ -253,14 +297,20 @@ def release_browser(platform: str, worker: str) -> None:
 
 
 def claim_finish(job_id: str, worker: str) -> dict[str, Any] | None:
-    """全部问完后，只让一个进程去收尾（打分、出报表）。"""
-    if col("collect_tasks").find_one({"job_id": job_id, "status": {"$in": ACTIVE}}):
+    """全部问完后，只让一个进程去收尾（打分、出报表）。同一品牌同一平台有别的任务在打分时，先等它。"""
+    job = col("collect_jobs").find_one({"job_id": job_id})
+    if not job or col("collect_tasks").find_one({"job_id": job_id, "status": {"$in": ACTIVE}}):
         return None
-    return col("collect_jobs").find_one_and_update(
-        {"job_id": job_id, "status": {"$in": ACTIVE},
-         "$or": [{"lease_until": None}, {"lease_until": {"$lt": _now()}}]},
-        {"$set": {"status": "running", "stage": "report", "lease_owner": worker, "lease_until": _now() + LEASE}},
-        return_document=ReturnDocument.AFTER)
+    lock = {"score_key": f"{job['product_id']}:{job['platform']}"} if job["pipeline"] else {}  # 只采集不打分的不用等
+    try:
+        return col("collect_jobs").find_one_and_update(
+            {"job_id": job_id, "status": {"$in": ACTIVE},
+             "$or": [{"lease_until": None}, {"lease_until": {"$lt": _now()}}]},
+            {"$set": {"status": "running", "stage": "report", **lock,
+                      "lease_owner": worker, "lease_until": _now() + LEASE}},
+            return_document=ReturnDocument.AFTER)
+    except DuplicateKeyError:
+        return None
 
 
 # ---- 状态变化 ----
@@ -288,7 +338,7 @@ def _close(job_id: str, allowed: tuple[str, ...], status: str, **fields: Any) ->
     upd: dict[str, Any] = {"$set": {"status": status, **fields}, "$unset": {"lease_owner": "", "lease_until": ""}}
     if status not in OPEN:
         upd["$set"]["ended_at"] = _now()
-        upd["$unset"]["open_key"] = ""
+        upd["$unset"] |= {"open_key": "", "score_key": ""}
     job = col("collect_jobs").find_one_and_update({"job_id": job_id, "status": {"$in": allowed}}, upd,
                                                   return_document=ReturnDocument.AFTER)
     if job:
@@ -299,13 +349,17 @@ def _close(job_id: str, allowed: tuple[str, ...], status: str, **fields: Any) ->
 def _alert(job: dict[str, Any], what: str) -> None:
     """告警按标题去重，标题里要有平台和任务编号，否则几个任务一起停时只发得出第一条。"""
     s = summary(job)
-    send_alert("collect_failed", f"{platform_label(job['platform'])}任务 {job['job_id']} {what}",
-               f"已采到 {s['done']}/{job['total']}，失败 {s['failed']}")
+    detail = (f"已打分 {job.get('score_done', 0)}/{job.get('score_total', 0)}" if job.get("kind") else
+              f"已采到 {s['done']}/{job['total']}，失败 {s['failed']}")
+    send_alert("collect_failed", f"{platform_label(job['platform'])}{SCORING[job['kind']] if job.get('kind') else ''}任务 "
+                                 f"{job['job_id']} {what}", detail)
 
 
 def pause(job_id: str, kind: str, actor: dict[str, Any] | None = None, detail: str = "") -> bool:
     """暂停。自动暂停（没有 actor）时发告警。"""
     job = get_job(job_id)
+    if job.get("kind"):
+        raise JobError(f"{SCORING[job['kind']]}不能暂停，可以取消，已经打好的分会留着")
     if job.get("stage") == "report":
         raise JobError("采集已经结束，正在打分和出报表，不能暂停")
     job = _close(job_id, ACTIVE, "paused", pause_kind=kind, pause_detail=detail, paused_at=_now(),
@@ -334,9 +388,9 @@ def resume(job_id: str, actor: dict[str, Any] | None) -> None:
 
 
 def cancel(job_id: str, actor: dict[str, Any] | None, reason: str | None = None) -> None:
-    """取消。已经采到的回答留着。reason：不是人点的取消，写明为什么。"""
+    """取消。已经采到的回答、打好的分留着。reason：不是人点的取消，写明为什么。"""
     job = get_job(job_id)
-    if job.get("stage") == "report" and job["status"] in ACTIVE:
+    if not job.get("kind") and job.get("stage") == "report" and job["status"] in ACTIVE:  # 取消了的一轮会当成没采完
         raise JobError("采集已经结束，正在打分和出报表，不能取消")
     if not _close(job_id, OPEN, "cancelled", error=reason):
         raise JobError("这个任务已经结束了")

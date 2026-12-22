@@ -125,6 +125,21 @@ def test_killed_halfway_then_restarted(db, start):
     assert db["asked"].count_documents({}) - len(ALL) in (0, 1)  # 只有被杀时正在问的那条会再问一次
 
 
+@needs_mongo
+def test_only_one_job_scores_at_a_time(db):
+    """重新打分和采集收尾抢同一个名额。后一个是改状态时撞上唯一索引，内存数据库的做法不一定和它一样。"""
+    rescore = lambda: store.queue_scoring("rescore", "formal", "deepseek_api", None, product_id=PID, collect_round=1)["job_id"]  # noqa: E731
+    first, collected = rescore(), _start_job()
+    with pytest.raises(store.JobError, match="还没做完"):
+        rescore()
+    col("collect_tasks").update_many({"job_id": collected}, {"$set": {"status": "done"}})
+    assert store.claim_finish(first, "w1") and store.claim_finish(collected, "w2") is None
+    store.finish(first)
+    assert store.claim_finish(collected, "w2")
+    with pytest.raises(store.JobError, match="采集后的打分"):
+        rescore()
+
+
 def test_ci_uses_the_deployed_mongo_version():
     ci = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))["jobs"]["backend"]
     compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))

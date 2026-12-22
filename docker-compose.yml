@@ -62,7 +62,7 @@ services:
       start_period: 30s
       start_interval: 2s
 
-  # 采集执行进程。在 .env 里写 COMPOSE_PROFILES=worker 才会启动
+  # 执行进程：采集、打分、复测对比。在 .env 里写 COMPOSE_PROFILES=worker 才会启动
   worker:
     <<: *app
     profiles: [worker]

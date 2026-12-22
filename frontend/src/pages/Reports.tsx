@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, getUser, fmtTime, percent, PLATFORMS, type ReportRun } from '../api';
+import ScoreJob from '../components/ScoreJob';
 import { usePlatform } from '../usePlatform';
 
 const STATUS = {
@@ -18,6 +19,7 @@ export default function Reports() {
   const [busy, setBusy] = useState(false);
   const [view, setView] = useState<ReportRun | null>(null);
   const [platform, setPlatform] = usePlatform();
+  const [clicked, setClicked] = useState(0);
 
   const last = useRef('');
   const load = () => {
@@ -65,10 +67,11 @@ export default function Reports() {
           <select aria-label="AI 平台" value={platform} onChange={(e) => setPlatform(e.target.value)}>
             {PLATFORMS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
           </select>
-          <button className="btn" disabled={busy} onClick={() => act(() => api.makeReport(platform), '内部报表已经重新生成')}>重新打分并出报表</button>
-          <span className="muted">上次打分、出报表失败，或者有没测到的，用它重做最近采完的一轮，不用重新提问。可能要几分钟。</span>
+          <button className="btn" disabled={busy} onClick={() => act(async () => { await api.makeReport(platform); setClicked((n) => n + 1); }, '已经排队，做完后新报表会出现在下面列表里')}>重新打分并出报表</button>
+          <span className="muted">上次打分、出报表失败，或者有没测到的，用它重做最近采完的一轮，不用重新提问。在后台做，可以离开这个页面。</span>
         </div>
       )}
+      {canMake && <ScoreJob kind="rescore" platform={platform} clicked={clicked} onChange={load} />}
       {list === null ? null : list.length === 0 ? (
         <div className="empty">{isClient ? '还没有可以查看的报告' : '还没有报表，请到「评测运行」跑一次'}</div>
       ) : isClient ? (

@@ -95,7 +95,7 @@ def _this_round(job: dict[str, Any]) -> list[dict[str, Any]]:
     """
     base = {k: job[k] for k in ("product_id", "question_set_version")}
     rounds = {job["platform"]: job["collect_round"]} if job["collect_round"] else {}
-    for j in col("collect_jobs").find({**base, "platform": {"$ne": job["platform"]}, "$or": [
+    for j in col("collect_jobs").find({**base, "kind": None, "platform": {"$ne": job["platform"]}, "$or": [
             {"confirmed_at": {"$gte": _now() - ROUND_SPAN}}, {"open_key": {"$ne": None}}]}):
         rounds[j["platform"]] = max(rounds.get(j["platform"], 0), j["collect_round"])
     return [{**base, "platform": p, "collect_round": r} for p, r in rounds.items()]

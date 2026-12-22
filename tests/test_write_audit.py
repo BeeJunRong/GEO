@@ -112,12 +112,10 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(generator, "REPORT_DIR", tmp_path)
     monkeypatch.setattr("geo.questions.ai_gen.complete_json", lambda *a, **k: {"questions": [{"text": "家用咖啡机哪种好用"}]})
     monkeypatch.setattr("backend.routers.facts.import_document", lambda *a, **k: {"candidate_facts": 1, "chunks": 1})
-    monkeypatch.setattr("backend.services.make_report", lambda *a, **k: {"run_id": "r2"})
     monkeypatch.setattr("backend.routers.diagnose.run_diagnosis", lambda *a, **k: {"diagnose_run_id": "dg2"})
     monkeypatch.setattr("backend.routers.diagnose.check_gap", lambda *a: {"stage": "unknown", "reason": "no_own_page", "evidence": []})
     monkeypatch.setattr("backend.routers.content.generate_for_gap", lambda *a, **k: {"status": "approved", "draft_id": "dr2"})
     monkeypatch.setattr("backend.routers.content.patch_for_gap", lambda *a, **k: {"status": "approved", "draft_id": "dr2"})
-    monkeypatch.setattr("backend.routers.retest.run_retest", lambda *a, **k: {"comparison_id": "c2"})
     monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
     with TestClient(app) as c:
         token = c.post("/api/auth/login", json={"username": "admin", "password": "test-admin-pw"}).json()["token"]

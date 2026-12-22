@@ -40,8 +40,8 @@ def start_run(job_id: str, user: dict[str, Any]) -> dict[str, Any]:
 def job_view(job: dict[str, Any]) -> dict[str, Any]:
     """页面上一行任务：状态、进度和采集日志。"""
     log = job["log"] if job["status"] not in store.OPEN and "log" in job else store.summary(job)
-    keys = ("job_id", "status", "stage", "platform", "scope", "repeats", "collect_round", "total", "error",
-            "confirmed_by", "eval_run_id")
+    keys = ("job_id", "kind", "status", "stage", "platform", "scope", "repeats", "collect_round", "total", "error",
+            "score_done", "score_total", "confirmed_by", "eval_run_id")
     times = ("confirmed_at", "started_at", "ended_at")
     return {**log, **{k: job.get(k) for k in keys}, "version": job["question_set_version"],
             "platform_label": platform_label(job["platform"]),
@@ -72,11 +72,17 @@ def list_reports(product_id: str) -> list[dict[str, Any]]:
 
 def make_report(version: str, platform: str = "doubao", language: str | None = None,
                 brand: str | None = None, include_sample: bool = False,
-                *, product_id: str) -> dict[str, Any]:
-    """用已经采到的回答重新打分、诊断、出内部报表，不再提问。看最近采完的一轮。"""
-    from geo.pipeline.run import run_pipeline
+                *, user: dict[str, Any], product_id: str) -> dict[str, Any]:
+    """用已经采到的回答重新打分、诊断、出内部报表，不再提问。看最近采完的一轮。这里只排队，由执行进程去做。"""
     rounds = finished_rounds(version, platform, product_id)
     if not rounds:
         raise store.JobError("这个平台还没有采完的一轮，请先到「评测运行」采集")
-    return run_pipeline(version, platform, do_collect=False, language=language, brand=brand, include_sample=include_sample,
-                        product_id=product_id, collect_round=rounds[-1])["report"]
+    return job_view(store.queue_scoring("rescore", version, platform, user, product_id=product_id, collect_round=rounds[-1],
+                                        language=language, brand=brand, include_sample=include_sample))
+
+
+def start_retest(version: str, platform: str, baseline: str, *, user: dict[str, Any], product_id: str) -> dict[str, Any]:
+    """给最近采完的两轮补打分，再对比。这里只选好轮次、排队，由执行进程去做。"""
+    from geo.scheduler.retest import pick_rounds
+    cur, base = pick_rounds(version, platform, baseline, product_id=product_id)
+    return job_view(store.queue_scoring("retest", version, platform, user, product_id=product_id, collect_round=cur, base=base))

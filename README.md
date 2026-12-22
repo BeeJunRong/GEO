@@ -110,7 +110,7 @@ cd frontend
 npm install --registry=https://registry.npmmirror.com
 npm run dev        # 或 npm run build（构建已验证）
 
-# 采集执行进程：网页确认后的任务由它去提问，不启动任务就一直排队。建议开两个
+# 采集执行进程：提问、打分、重新打分、复测对比都由它做，不启动任务就一直排队。建议开两个
 .\.venv\Scripts\python tools/run_worker.py
 ```
 

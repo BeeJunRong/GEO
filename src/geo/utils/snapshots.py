@@ -24,10 +24,10 @@ def _rounds(query: dict[str, Any]) -> list[int]:
 
 
 def _half_rounds(version: str, platform: str, product_id: str) -> set[int]:
-    """只采了一部分的轮次：任务还没结束，或者中途取消了。往采完的一轮里补采后取消，那一轮仍算采完。"""
+    """只采了一部分的轮次：采集任务（没有 kind）还没结束，或者中途取消了。往采完的一轮里补采后取消，那一轮仍算采完。"""
     status: dict[int, set[str]] = defaultdict(set)
     for j in col("collect_jobs").find({"question_set_version": version, "platform": platform, "product_id": product_id,
-                                       "status": {"$ne": "pending"}}, {"collect_round": 1, "status": 1}):
+                                       "kind": None, "status": {"$ne": "pending"}}, {"collect_round": 1, "status": 1}):
         status[j["collect_round"]].add(j["status"])
     return {r for r, s in status.items() if s & {"queued", "running", "paused"} or s == {"cancelled"}}
 

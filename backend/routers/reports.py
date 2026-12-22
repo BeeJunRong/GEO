@@ -38,11 +38,14 @@ def post_report(version: str = "formal", platform: str = "doubao", language: Lit
                 brand: str | None = None, include_sample: bool = False,
                 product_id: str = Query(...),
                 user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
-    """重新打分并出内部报表，不用重新采集：上次收尾失败，或者打分时模型断开，恢复后用它。"""
+    """重新打分并出内部报表，不用重新采集：上次收尾失败，或者打分时模型断开，恢复后用它。
+
+    只排队，马上返回任务；进度看 /runs/current。这个平台已经有一个在打分时返回 409。
+    """
     check_product(product_id, user)
     res = services.make_report(version, platform=platform, language=language,
-                               brand=brand, include_sample=include_sample, product_id=product_id)
-    audit("create_internal_report", actor=user, target=res["run_id"], detail={"platform": platform})
+                               brand=brand, include_sample=include_sample, user=user, product_id=product_id)
+    audit("create_internal_report", actor=user, target=res["job_id"], detail={"platform": platform})
     return res
 
 

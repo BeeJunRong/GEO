@@ -1,5 +1,6 @@
 import { useEffect, useState, type CSSProperties } from 'react';
 import { api, getProduct, type RunCurrent, type RunEstimate, type RunJob } from '../api';
+import { JOB_STATUS, ScoreCard } from '../components/ScoreJob';
 import { usePlatform } from '../usePlatform';
 
 // 评测运行 = 全流程唯一入口：先看预估 → 确认 → 采集 → 打分 → 诊断 → 报表（固定 DAG，非 Agent）。
@@ -17,14 +18,6 @@ const PLATFORMS = [
 ];
 const VERSIONS: Record<string, string> = { formal: '标准库', candidate: '备选库' };  // 只采标准库；备选库只在以前的记录里有
 const SCOPES: Record<string, string> = { standard: '标准（全部问题）', no_brand: '不含品牌名的问题', quick: '快速（每类随机抽 2 题）' };
-const JOB_STATUS: Record<string, { text: string; badge: string }> = {
-  queued: { text: '排队中', badge: 'badge-gray' },
-  running: { text: '进行中', badge: 'badge-blue' },
-  paused: { text: '已暂停', badge: 'badge-purple' },
-  done: { text: '已完成', badge: 'badge-green' },
-  failed: { text: '失败', badge: 'badge-gray' },
-  cancelled: { text: '已取消', badge: 'badge-gray' },
-};
 const RUN_STATUS: Record<string, string> = { running: '进行中', finished: '已完成', cancelled: '已取消' };
 
 const time = (s?: string | null) => (s ? new Date(`${s.replace(' ', 'T').slice(0, 19)}Z`).toLocaleString('zh-CN', { hour12: false }) : '-');
@@ -71,6 +64,7 @@ function Estimate({ est, busy, onStart, onClose }: { est: RunEstimate; busy: boo
 function JobCard({ job, busy, act }: { job: RunJob; busy: boolean; act: (a: 'pause' | 'resume' | 'cancel') => void }) {
   const st = JOB_STATUS[job.status];
   const reporting = job.stage === 'report' && job.status === 'running';
+  const waiting = job.status === 'running' && !job.stage && job.done + job.failed >= job.total;  // 同一平台有别的打分没做完
   const cancel = () => {
     if (window.confirm(`取消这次采集？已经采到的 ${job.done} 条回答会留着，剩下的不再问。`)) act('cancel');
   };
@@ -86,7 +80,10 @@ function JobCard({ job, busy, act }: { job: RunJob; busy: boolean; act: (a: 'pau
         </span>
       </div>
       <div className="run-bar"><div style={{ width: `${pct(job.done, job.total)}%` }} /></div>
-      <div>已采到 {job.done} / {job.total} 条{job.failed > 0 && `，${job.failed} 条没采到`}</div>
+      <div>已采到 {job.done} / {job.total} 条{job.failed > 0 && `，${job.failed} 条没采到`}
+        {reporting && job.score_total != null && `，已打分 ${job.score_done} / ${job.score_total} 条`}</div>
+      {reporting && <div className="muted">这一步不能取消。模型服务没有回应时会自己停下，回答和打好的分都留着。</div>}
+      {waiting && <div className="muted">问完了，等这个平台正在做的打分结束，就给这一轮打分。</div>}
       {job.status === 'paused' && <div className="error run-note">已暂停：{job.pause_reason}。处理好后点「继续」，没采到的会重新问。</div>}
       {job.error && <div className="error run-note">{job.error}</div>}
       <div className="muted">
@@ -172,9 +169,11 @@ export default function Runs() {
       </div>
       {est && <Estimate key={est.job_id} est={est} busy={busy} onStart={start} onClose={() => setEst(null)} />}
 
-      {jobs.map((j) => (
-        <JobCard key={j.job_id} job={j} busy={busy} act={(a) => doing(async () => { await api.runJobAction(j.job_id, a); await refresh(); })} />
-      ))}
+      {jobs.map((j) => {
+        const act = (a: 'pause' | 'resume' | 'cancel') => doing(async () => { await api.runJobAction(j.job_id, a); await refresh(); });
+        return j.kind ? <ScoreCard key={j.job_id} job={j} busy={busy} onCancel={() => act('cancel')} />
+          : <JobCard key={j.job_id} job={j} busy={busy} act={act} />;
+      })}
       {cur && jobs.length === 0 && !est && <div className="empty">还没有采集任务。选好平台和次数，点「看预估」。</div>}
 
       {runInfo && (

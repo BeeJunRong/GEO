@@ -1,4 +1,4 @@
-"""执行采集任务：领一条、问一条、存一条。网页服务只建任务，提问都在这里进行。
+"""执行采集任务：领一条、问一条、存一条，问完打分、出报表。重新打分和复测对比也在这里做。网页服务只建任务。
 
 可以同时开几个进程；进程中途没了，重新启动就接着问。
 """
@@ -12,6 +12,7 @@ import threading
 import time
 import uuid
 from contextlib import contextmanager, nullcontext, suppress
+from functools import partial
 from typing import Any, ContextManager, Iterator
 
 from pymongo.errors import PyMongoError
@@ -25,7 +26,7 @@ from ..utils.product_match import ProductNotFound, brand_config
 from ..utils.snapshots import latest_round
 from . import cost, quota, store
 from .estimate import estimate
-from .store import ACTIVE, JobError
+from .store import ACTIVE, JobError, JobStopped
 
 RENEW_EVERY_S = 30
 IDLE_S = 5
@@ -141,6 +142,19 @@ def _fail(job: dict[str, Any], error: str, failures: list[dict[str, Any]] | None
     store.finish(job["job_id"], error=error)
 
 
+def _score(job: dict[str, Any], worker: str, failures: list[dict[str, Any]]) -> None:
+    """打分，再诊断、出报表，或者和基线轮对比。"""
+    version, platform, tick = job["question_set_version"], job["platform"], partial(store.scored, job["job_id"], worker)
+    if job.get("kind") == "retest":
+        from ..scheduler.retest import score_and_compare
+        score_and_compare(version, platform, job["collect_round"], product_id=job["product_id"], tick=tick, **job["params"])
+        return
+    from ..pipeline.run import run_pipeline
+    asked = {} if job.get("kind") else {"scope": job["scope"], "repeats": job["repeats"], "collect_failures": failures}
+    run_pipeline(version, platform, do_collect=False, product_id=job["product_id"], collect_round=job["collect_round"],
+                 eval_run_id=job["eval_run_id"], tick=tick, **asked, **job.get("params", {}))
+
+
 def _finish(job_id: str, worker: str) -> bool:
     """全部问完后收尾：打分、诊断、出报表。返回是否做了收尾。"""
     job = store.claim_finish(job_id, worker)
@@ -148,20 +162,26 @@ def _finish(job_id: str, worker: str) -> bool:
         return False
     failures = [{"question_id": t["question_id"], "repeat": t["repeat_idx"], "error": t.get("error", "")}
                 for t in col("collect_tasks").find({"job_id": job_id, "status": "failed"}).sort("seq", 1)]
-    if len(failures) == job["total"]:
+    kind = job.get("kind")
+    if not kind and len(failures) == job["total"]:
         _fail(job, "一条回答都没有采到", failures)
         return True
     if job["pipeline"]:
-        from ..pipeline.run import ModelDown, run_pipeline
+        from ..pipeline.run import ModelDown
         try:
-            run_pipeline(job["question_set_version"], job["platform"], do_collect=False, scope=job["scope"],
-                         product_id=job["product_id"], collect_round=job["collect_round"], repeats=job["repeats"],
-                         eval_run_id=job["eval_run_id"], collect_failures=failures)
+            _score(job, worker, failures)
+        except JobStopped:
+            return True
         except ModelDown as exc:
-            store.finish(job_id, error=f"{exc}，打分停在半路。回答和打好的分都留着，模型恢复后到「报表」页点「重新打分并出报表」")
+            again = "再点一次「对比最近两轮」" if kind == "retest" else "到「报表」页点「重新打分并出报表」"
+            store.finish(job_id, error=f"{exc}，打分停在半路。回答和打好的分都留着，模型恢复后{again}")
             return True
         except Exception as exc:  # noqa: BLE001  # 详情已写 eval_runs.error
-            store.finish(job_id, error=f"回答已采到，但打分或出报表失败（{type(exc).__name__}）")
+            if kind and isinstance(exc, ProductNotFound):
+                store.cancel(job_id, None, "品牌已经被删除")
+                return True
+            what = "打分或对比失败" if kind == "retest" else "打分或出报表失败" if kind else "回答已采到，但打分或出报表失败"
+            store.finish(job_id, error=f"{what}（{type(exc).__name__}）")
             return True
     store.finish(job_id)
     return True

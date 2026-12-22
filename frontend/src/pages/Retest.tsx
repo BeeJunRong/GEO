@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, getUser, fmtTime, percent, PLATFORMS, type Comparison, type Question, type Rate } from '../api';
+import ScoreJob from '../components/ScoreJob';
 import { usePlatform } from '../usePlatform';
 
 const STATUS = { draft: '待审核', approved: '已通过，客户可见', withdrawn: '已撤回' };
@@ -23,6 +24,7 @@ export default function Retest() {
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
+  const [clicked, setClicked] = useState(0);
   const [qs, setQs] = useState<Question[]>([]);
   const [picked, setPicked] = useState<Set<string>>(new Set());
 
@@ -38,7 +40,8 @@ export default function Retest() {
     setErr(''); setMsg(''); setBusy(true);
     try { await fn(); setMsg(done); load(); } catch (e) { setErr(String(e)); } finally { setBusy(false); }
   };
-  const run = () => act(async () => { await api.retest('formal', platform); }, '对比完成，结论在下面第一行');
+  const run = () => act(async () => { await api.retest('formal', platform); setClicked((n) => n + 1); },
+    '已经排队，在后台做，可以离开这个页面。做完后结论在下面第一行');
   const toggle = (id: string) => {
     const next = new Set(picked);
     if (!next.delete(id)) next.add(id);
@@ -67,6 +70,7 @@ export default function Retest() {
             </select>
             <button className="btn btn-primary" disabled={busy} onClick={run}>{busy ? '处理中…' : '对比最近两轮'}</button>
           </div>
+          {(role === 'admin' || role === 'operator') && <ScoreJob kind="retest" platform={platform} clicked={clicked} onChange={load} />}
           <details className="card" style={{ marginBottom: 18 }}>
             <summary style={{ cursor: 'pointer' }}>
               对照题：{saved ? `${saved} 个` : '还没有设，对比时不能下结论'}
