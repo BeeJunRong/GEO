@@ -408,7 +408,10 @@ def _numbers(clause: str, ctx: _Context) -> list[Triple]:
         if re.search(rf"单[{_WHOLE}]", clause) or _PIECES.search(who) and re.search(rf"[/每一][{_WHOLE}]", clause):
             scope |= {"单支"}
         reach = "" if re.search("店|专柜|点", attribute) else "覆盖|遍布|布局|进驻|"  # 「覆盖 500 家门店」可能是别人的店
-        subject = ctx.resolve(re.sub(rf"承诺$|(?:下单|付款|拍下)后?$|(?:{reach}开了|在?全国(?:范围内?)?)+$", "", _TRAIL.sub("", who)))
+        who = re.sub(rf"承诺$|(?:下单|付款|拍下)后?$|(?:{reach}开了|在?全国(?:范围内?)?)+$", "", _TRAIL.sub("", who))
+        if i and found[i - 1].unit in _SIZE_WORDS and who.strip() in ("装", "款", "版"):
+            who = ""  # 「50ml 装 148 元」：「装」不是产品，说的还是前面那个
+        subject = ctx.resolve(who)
         if sizes:
             ctx.scope = frozenset(sizes)
         # 「12 寸款 2999 元」「30ml 款重 50 克」：前面的规格也是条件

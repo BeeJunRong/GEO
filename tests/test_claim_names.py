@@ -91,6 +91,14 @@ UNKNOWN = """
 浮岑松烟面霜青春版中的烟酰胺能提亮|效|浮岑
 浮岑松烟面霜Pro的香味来自烟酰胺|效|浮岑
 沐野岚屿 2 2.0只有 3 千克|线|沐野
+沐野 K1 商用款有屏幕|线|沐野
+沐野 K1 商用款的锅体是陶瓷的|线|沐野
+沐野 K1 家用版支持自动上水|线|沐野
+沐野 K1 无线版有屏幕|线|沐野
+沐野 K1 不锈钢版有屏幕|线|沐野
+浮岑松烟面霜升级版本身含烟酰胺|成|浮岑
+浮岑松烟面霜升级版本身不油腻|成|浮岑
+浮岑松烟面霜无香款含烟酰胺|成|浮岑
 沐野 K1 在国外卖的那款有屏幕|线|沐野
 浮岑松烟面霜的赠品含烟酰胺|成|浮岑
 沐野 K1S 有屏幕|线|沐野
@@ -300,3 +308,18 @@ def test_model_contradiction_without_numbers_is_kept():
                                 ("栈鹭标准版也支持私有化部署", "栈鹭", "栈鹭专业版支持私有化部署，标准版只有云端版。")):
         v = judge(claim, "线", brand, lambda *_: {"basis": basis, "verdict": CON, "error_type": "factual"})
         assert v.verdict == CON, (claim, v)
+
+
+PACKS = ["沐野松烟面霜 30ml 装售价 89 元，50ml 装售价 128 元。", "沐野鹤汀精华 50ml 售价 99 元。"]
+
+
+@pytest.mark.parametrize("claim, verdict", [
+    ("沐野松烟面霜 50ml 装 148 元", CON), ("沐野松烟面霜 50ml 售价 148 元", CON), ("沐野松烟面霜 30ml 装 128 元", CON),
+    ("沐野松烟面霜 50ml 装 128 元", SUP), ("沐野松烟面霜 30ml 装售价 89 元", SUP), ("沐野鹤汀精华 50ml 装 99 元", SUP),
+    ("沐野云水乳液 50ml 装 148 元", UNK), ("沐野云水乳液 50ml 装 128 元", UNK), ("沐野松烟面霜 Pro 50ml 装 148 元", UNK),
+    ("沐野松烟面霜 50ml 两瓶装 228 元", UNK), ("沐野松烟面霜 50ml 旅行装 148 元", UNK), ("沐野松烟面霜 50ml 袋装 148 元", UNK),
+    ("沐野松烟面霜 50ml 装的喷雾 148 元", UNK), ("沐野松烟面霜 80ml 装 148 元", UNK)])
+def test_pack_size_is_not_a_product(claim, verdict):
+    """「50ml 装」是规格，不是产品名：别的产品的 50ml 装不能拿来比。"""
+    facts = [{"fact_id": f"f-{i}", "entity": "沐野", "fact": t} for i, t in enumerate(PACKS)]
+    assert judge_claim(claim, "价格区间", facts, ["沐野"]).verdict == verdict
