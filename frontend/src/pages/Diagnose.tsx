@@ -33,7 +33,7 @@ function Resident({ asked, judged, sites }: { asked: number; judged: boolean; si
 export default function Diagnose() {
   const [gaps, setGaps] = useState<Gap[] | null>(null);
   const [rounds, setRounds] = useState<Round[]>([]);
-  const [round, setRound] = useState<number | undefined>(undefined); // undefined=最新一次
+  const [round, setRound] = useState<number | undefined>(undefined); // undefined=最新一次，0=早期没记第几次的
   const [platform, setPlatform] = usePlatform();
   const [err, setErr] = useState('');
   const [detail, setDetail] = useState<any | null>(null);
@@ -86,7 +86,7 @@ export default function Diagnose() {
 
   const name = (r: Round) => r.diagnose_number == null ? '更早的诊断'
     : `第 ${r.diagnose_number} 次诊断${r.collect_round ? `，采集第 ${r.collect_round} 轮` : ''}`;
-  const now = rounds.find((r) => round === undefined || r.diagnose_number === round);
+  const now = rounds.find((r) => round === undefined || (r.diagnose_number ?? 0) === round);
   const cause: Cause | undefined = detail?.cause;
   const review = cause?.review;
   const judged = (gaps || []).flatMap((g) => g.cause.review || []);
@@ -105,7 +105,7 @@ export default function Diagnose() {
         <select aria-label="第几次诊断" value={round ?? ''} onChange={(e) => setRound(e.target.value === '' ? undefined : +e.target.value)}>
           <option value="">最新一次</option>
           {rounds.map((r, i) => (
-            <option key={r.diagnose_run_id || i} value={r.diagnose_number ?? ''}>{name(r)}（{r.gaps} 个缺口）</option>
+            <option key={r.diagnose_run_id || i} value={r.diagnose_number ?? 0}>{name(r)}（{r.gaps} 个缺口）</option>
           ))}
         </select>
         {gaps && <span className="muted">共 {gaps.length} 个缺口{now && `，${name(now)}`}。原因已抽查 {judged.length} 条，对 {judged.filter((r) => r.ok).length} 条</span>}

@@ -81,8 +81,8 @@ def test_role_matrix_smoke(client: TestClient) -> None:
                        json={"items": ["x?"], "product_id": "p-huawei-phone"}).status_code == 200
     assert client.post("/api/questions/batch", headers=_h(trev),
                        json={"items": ["y?"], "product_id": "p-huawei-phone"}).status_code == 403
-    # 事实 confirm：fact_reviewer ✓（空转 ok），operator ✗
-    assert client.post("/api/facts/f-x/confirm", headers=_h(trev)).status_code == 200
+    # 事实 confirm：fact_reviewer ✓（权限够，只是没有这条），operator ✗
+    assert client.post("/api/facts/f-x/confirm", headers=_h(trev)).status_code == 404
     assert client.post("/api/facts/f-x/confirm", headers=_h(top)).status_code == 403
     # 抽检回填：annotator/fact_reviewer ✓，operator ✗
     assert client.post("/api/inspection/snap-x", headers=_h(tanno),

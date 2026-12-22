@@ -62,17 +62,18 @@ export default function Facts({ product = '' }: { product?: string }) {
   };
   const confirm = async (id: string) => {
     setErr('');
-    try { await api.confirmFact(id); load(); } catch (e) { setErr(String(e)); }
+    try { await api.confirmFact(id); } catch (e) { setErr(String(e)); }
+    load(); // 报错多半是别人已经删了，也要刷新
   };
   const confirmAll = async () => {
     setErr('');
     try { const r = await api.confirmFactsAll(); setMsg(`已确认 ${r.confirmed} 条事实（进入打分与问答）`); load(); }
     catch (e) { setErr(String(e)); }
   };
-  const delDoc = async (id: string) => { setErr(''); try { await api.delDocument(id); load(); } catch (e) { setErr(String(e)); } };
-  const delFact = async (id: string) => { setErr(''); try { await api.delFact(id); load(); } catch (e) { setErr(String(e)); } };
-  const keep = async (id: string) => { setErr(''); try { await api.keepFact(id); load(); } catch (e) { setErr(String(e)); } };
-  const resolve = async (dropId: string, keepId: string) => { setErr(''); try { await api.resolveFact(dropId, keepId); load(); } catch (e) { setErr(String(e)); } };
+  const delDoc = async (id: string) => { setErr(''); try { await api.delDocument(id); } catch (e) { setErr(String(e)); } load(); };
+  const delFact = async (id: string) => { setErr(''); try { await api.delFact(id); } catch (e) { setErr(String(e)); } load(); };
+  const keep = async (id: string) => { setErr(''); try { await api.keepFact(id); } catch (e) { setErr(String(e)); } load(); };
+  const resolve = async (dropId: string, keepId: string) => { setErr(''); try { await api.resolveFact(dropId, keepId); } catch (e) { setErr(String(e)); } load(); };
   const showHistory = async (id: string) => { setErr(''); try { setHistory(await api.factHistory(id)); } catch (e) { setErr(String(e)); } };
   const openEdit = (f: Fact) => { setEditErr(''); setEdit({ ...f, productText: (f.products || []).join('、') }); };
   const saved = (labels: number) => {
