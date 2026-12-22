@@ -32,7 +32,7 @@ GEO/
 ├── backend/                  # 网页接口（FastAPI）
 ├── frontend/                 # 网页（React + Vite + TypeScript）
 ├── scripts/                  # 命令行脚本：入库、采集、打分、报表、迁移
-├── tools/                    # 采集执行进程、考试、AI 标注、独立复算
+├── tools/                    # 采集执行进程、考试、AI 标注、独立复算、从旧库复制品牌
 ├── ops/                      # 安装、发版、备份、告警（docs/28）
 ├── tests/                    # 测试，不连真实数据库
 ├── artifacts/                # 报表/截图产物（reports/、screenshots/）
