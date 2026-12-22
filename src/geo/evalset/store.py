@@ -209,7 +209,7 @@ def pick(labels: list[dict[str, Any]]) -> dict[str, Any] | None:
         return by_ai
     if not by_ai or not by_ai["answer"]["mentioned"]:
         return half[-1]
-    return {**by_ai, "answer": {**half[-1]["answer"], "facts": by_ai["answer"]["facts"]}, "half": True}
+    return {**by_ai, "answer": {**half[-1]["answer"], "facts": by_ai["answer"]["facts"]}, "half": half[-1]}
 
 
 def _by_ai(labels: list[dict[str, Any]]) -> dict[str, Any] | None:
@@ -229,7 +229,7 @@ def resolve(labels: list[dict[str, Any]]) -> dict[str, Any] | None:
 def load_set(product_id: str, split: str) -> tuple[list[dict], dict[str, dict], dict[str, Any]]:
     """考试用的一份题：(题目, {题号: 答案}, 答案是谁标的)。
 
-    没标的，和答案引用的事实在题目用的这一版里已经改掉的，都不算在内。
+    没标的，和答案引用的事实在题目用的这一版里已经改掉的，都不算在内；前三项是人标的，只去掉说法。
     答案是谁标的：human、ai 各几题，half 是 AI 的题里前三项由人标的，people、models 是几个人、几个模型，agreement 是一致率。
     """
     labels, versions = _labels(product_id), _versions(product_id)
@@ -237,7 +237,9 @@ def load_set(product_id: str, split: str) -> tuple[list[dict], dict[str, dict], 
     for i in _items(product_id, split=split):
         mine = labels[i["item_id"]]
         x = pick(mine)
-        if not x or _cites_changed(x, versions, versions.get(i.get("facts_version")) or {}):
+        if x and _cites_changed(x, versions, versions.get(i.get("facts_version")) or {}):
+            x = x.get("half")
+        if not x:
             continue
         items.append({k: v for k, v in i.items() if k != "opened_by"})
         golds[i["item_id"]] = x["answer"]

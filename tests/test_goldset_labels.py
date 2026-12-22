@@ -297,6 +297,21 @@ def test_answer_based_on_a_changed_fact_is_not_used_in_exams(fact):
     assert (items, golds, source["human"], source["people"]) == ([], {}, 0, 0)
 
 
+def test_first_three_still_count_when_the_ai_part_is_out_of_date(fact):
+    """说法是 AI 标的，它引用的事实改了：人标的前三项不受影响，只有说法不考。"""
+    half = _answer(None, recommend="negative")
+    add_label(_item("i1"), {"type": "human", "name": "甲"}, half)
+    store.use_version(PID, _version())
+    for m in ("模型甲", "模型乙"):
+        add_label(col("gold_items").find_one(), {"type": "ai", "name": m}, _answer([_claim("容量 30ml", fact_id=fact)]))
+    assert store.load_set(PID, "practice")[1]["i1"]["facts"]
+    update_fact(fact, {"fact": "精华容量 50ml"}, WHO)
+    store.use_version(PID, _version())
+    _, golds, source = store.load_set(PID, "practice")
+    assert golds == {"i1": half} and (source["human"], source["ai"], source["half"], source["models"]) == (1, 0, 0, 0)
+    assert store.outdated_items(PID) == ["i1"]
+
+
 def test_load_set_says_who_labelled_and_how_consistent(fact):
     """成绩要写明由几个人、几个模型标的，前后有多一致。"""
     vid = _version()
