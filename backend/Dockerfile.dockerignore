@@ -1,0 +1,9 @@
+*
+!requirements.txt
+!src
+!backend
+!tools
+!scripts
+!config/config.example.yaml
+!data/questions
+**/__pycache__
