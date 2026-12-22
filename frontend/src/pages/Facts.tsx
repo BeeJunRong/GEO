@@ -6,12 +6,13 @@ interface Doc { doc_id: string; filename: string; filetype: string; status: stri
 interface Src { filename?: string; locator: string; excerpt: string }
 interface Msg { role: 'user' | 'assistant'; text: string; sources?: Src[]; srcCollapsed?: boolean; srcOpen?: number | null }
 
-export default function Facts() {
+export default function Facts({ product = '' }: { product?: string }) {
   const [list, setList] = useState<Fact[]>([]);
   const [docs, setDocs] = useState<Doc[]>([]);
   const [err, setErr] = useState('');
   const [msg, setMsg] = useState('');
-  const [form, setForm] = useState({ entity: '华为手机', fact: '', fact_type: 'spec', source_url: '' });
+  const [form, setForm] = useState({ entity: '', fact: '', fact_type: 'spec', source_url: '' });
+  const [prodName, setProdName] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
 
   const [msgs, setMsgs] = useState<Msg[]>([]);
@@ -24,6 +25,12 @@ export default function Facts() {
     api.documents().then(setDocs).catch(() => {});
   };
   useEffect(load, []);
+  useEffect(() => {
+    api.products().then((ps) => {
+      const p = (ps as any[]).find((x) => x.product_id === product);
+      setProdName(p?.name || '');
+    }).catch(() => {});
+  }, [product]);
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [msgs]);
 
   const submit = async () => {
@@ -88,7 +95,8 @@ export default function Facts() {
           )}
           <h2 style={{ fontSize: 15 }}>事实条目</h2>
           <div className="toolbar">
-            <input placeholder="实体" value={form.entity} onChange={(e) => setForm({ ...form, entity: e.target.value })} />
+            <input placeholder={prodName ? `实体（自动匹配；留空=「${prodName}」）` : '实体（自动匹配真实产品）'}
+                   value={form.entity} onChange={(e) => setForm({ ...form, entity: e.target.value })} />
             <input placeholder="事实" style={{ minWidth: 200 }} value={form.fact} onChange={(e) => setForm({ ...form, fact: e.target.value })} />
             <select value={form.fact_type} onChange={(e) => setForm({ ...form, fact_type: e.target.value })}>
               {['spec', 'price', 'feature', 'claim'].map((t) => <option key={t}>{t}</option>)}

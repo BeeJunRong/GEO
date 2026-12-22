@@ -91,7 +91,7 @@ export default function App() {
           {page === 'questions' && <Questions key={product} role={user.role} product={product} />}
           {page === 'runs' && <Runs key={product} />}
           {page === 'reports' && <Reports key={product} />}
-          {page === 'facts' && <Facts key={product} />}
+          {page === 'facts' && <Facts key={product} product={product} />}
           {page === 'diagnose' && <Diagnose key={product} />}
           {page === 'content' && <Content key={product} />}
           {page === 'publish' && <Publish key={product} />}

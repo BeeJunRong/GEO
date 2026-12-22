@@ -115,10 +115,10 @@ export const api = {
     req(`/retest?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}&baseline=${baseline}`, { method: 'POST' }),
   comparisons: () => req('/comparisons'),
   deploy: (draftId: string) => req(`/deploy?draft_id=${encodeURIComponent(draftId)}`, { method: 'POST' }),
-  importFact: (file: File, entity = '华为手机') => {
+  importFact: (file: File, entity = '') => {
     const fd = new FormData();
     fd.append('file', file);
-    return req(withP(`/facts/import?entity=${encodeURIComponent(entity)}`), { method: 'POST', body: fd });
+    return req(withP(`/facts/import${entity ? `?entity=${encodeURIComponent(entity)}` : ''}`), { method: 'POST', body: fd });
   },
   confirmFact: (factId: string) => req(`/facts/${encodeURIComponent(factId)}/confirm`, { method: 'POST' }),
   documents: () => req(withP('/facts/documents')),

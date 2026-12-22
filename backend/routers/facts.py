@@ -25,17 +25,38 @@ _REVIEW = require_role(ADMIN, FACT_REVIEWER)       # 审核/裁决/删
 
 
 class FactIn(BaseModel):
-    entity: str
+    entity: str = ""
     fact: str
     fact_type: str
     source_url: str
     input_mode: str = "manual"
 
 
+def _resolve_entity(entity: str, product_id: str, user: dict) -> tuple[str, str]:
+    """实体自动匹配真实产品：留空=当前产品；输入写法解析到产品（名称/别名）；匹配不到 422。返回 (规范实体, product_id)。"""
+    from fastapi import HTTPException
+    from geo.utils.product_match import match_product
+    ent = (entity or "").strip()
+    if not ent:
+        prod = col("products").find_one({"product_id": product_id}) or {}
+        check_product(product_id, user)
+        return prod.get("name") or "", product_id
+    matched = match_product(ent)
+    if not matched:
+        raise HTTPException(status_code=422, detail=(
+            f"实体「{ent}」未匹配到真实产品：请先在左侧新建产品，或使用已有产品的名称/别名"))
+    check_product(matched["product_id"], user)
+    return matched.get("name") or ent, matched["product_id"]
+
+
 @router.get("")
 def get_facts(entity: str | None = None, product_id: str = "p-huawei-phone",
               user: dict = Depends(_READ)) -> list[dict[str, Any]]:
     check_product(product_id, user)
+    from geo.utils.product_match import match_product
+    if entity:
+        matched = match_product(entity)
+        entity = matched["name"] if matched and matched.get("name") else entity
     fs = list_facts(entity)
     fs = [f for f in fs if f.get("product_id", "p-huawei-phone") == product_id]
     for f in fs:
@@ -46,25 +67,25 @@ def get_facts(entity: str | None = None, product_id: str = "p-huawei-phone",
 @router.post("")
 def post_fact(f: FactIn, product_id: str = "p-huawei-phone",
               user: dict = Depends(_WRITE)) -> dict[str, Any]:
-    check_product(product_id, user)
-    d = add_fact(f.entity, f.fact, f.fact_type, f.source_url, input_mode=f.input_mode, product_id=product_id)
+    ent, pid = _resolve_entity(f.entity, product_id, user)
+    d = add_fact(ent, f.fact, f.fact_type, f.source_url, input_mode=f.input_mode, product_id=pid)
     d["_id"] = str(d["_id"])
     return d
 
 
 @router.post("/import")
-async def post_import(file: UploadFile = File(...), entity: str = "华为手机",
+async def post_import(file: UploadFile = File(...), entity: str = "",
                       product_id: str = "p-huawei-phone",
                       user: dict = Depends(_WRITE)) -> dict[str, Any]:
-    check_product(product_id, user)
+    ent, pid = _resolve_entity(entity, product_id, user)
     suffix = Path(file.filename or "f").suffix or ".bin"
     with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
         tmp.write(await file.read())
         tmp_path = tmp.name
     try:
-        res = import_document(tmp_path, entity=entity, product_id=product_id)
+        res = import_document(tmp_path, entity=ent, product_id=pid)
         audit("document_imported", actor=user, target=file.filename,
-              detail={"entity": entity, "product_id": product_id,
+              detail={"entity": ent, "product_id": pid,
                       "facts": res.get("facts"), "chunks": res.get("chunks")})
         return res
     finally:
