@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from geo.db import col
-from geo.llm.client import llm_conf, probe
+from geo.llm.client import LLMError, check_base_url, llm_conf, probe
 
 from ..deps import ADMIN, ALL_ROLES, STAFF, require_role
 
@@ -40,6 +40,11 @@ def put_llm(b: LlmIn, user: dict = Depends(require_role(ADMIN))) -> dict[str, An
            if v and v.strip()}
     if not upd:
         raise HTTPException(status_code=422, detail="无可更新字段")
+    if "base_url" in upd:
+        try:
+            check_base_url(upd["base_url"])
+        except LLMError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
     upd["updated_at"] = datetime.now(timezone.utc)
     col("settings").update_one({"_id": "llm"}, {"$set": upd}, upsert=True)
     audit("update_llm_settings", actor=user, target="llm",
