@@ -60,7 +60,6 @@ export const api = {
   logout: () => req('/auth/logout', { method: 'POST' }).finally(() => setAuth(null, null)),
   me: () => req<AuthUser & { products?: string[] }>('/auth/me'),
   questions: (version = 'formal') => req<Question[]>(withP(`/questions?version=${encodeURIComponent(version)}`)),
-  seedQuestions: () => req<{ version: string; total: number; inserted: number; updated: number; product_id: string }>('/questions/seed', { method: 'POST' }),
   reports: () => req<ReportRun[]>(withP('/reports')),
   makeReport: (version = 'formal', platform = 'doubao', language = 'zh') =>
     req<Record<string, unknown>>(withP(`/reports?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}&language=${encodeURIComponent(language)}`), { method: 'POST' }),

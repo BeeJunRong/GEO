@@ -10,7 +10,6 @@ export default function Questions({ role = 'admin' }: { role?: string }) {
   const [list, setList] = useState<Q[]>([]);
   const [err, setErr] = useState('');
   const [msg, setMsg] = useState('');
-  const [seeding, setSeeding] = useState(false);
   const [busy, setBusy] = useState(false);
   const [version, setVersion] = useState('formal');
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -52,13 +51,6 @@ export default function Questions({ role = 'admin' }: { role?: string }) {
     } catch (e) { setErr(String(e)); } finally { setBusy(false); }
   };
 
-  const seed = async () => {
-    setSeeding(true); setErr(''); setMsg('');
-    try {
-      const r = await api.seedQuestions();
-      setMsg(`基线题集 v1（华为手机试点）：共 ${r.total} 题，新增 ${r.inserted}、更新 ${r.updated}（归属产品 ${r.product_id}；当前产品请用「AI 生成/批量加入 → 加入标准库」）`);
-    } catch (e) { setErr(String(e)); } finally { setSeeding(false); }
-  };
   const doGen = async () => {
     setBusy(true); setErr('');
     try { setGenRes(await api.genQuestions({ brand: gen.brand, competitor: gen.competitor || undefined, count: gen.count })); setVersion('candidate'); }
@@ -97,10 +89,6 @@ export default function Questions({ role = 'admin' }: { role?: string }) {
             删除（{sel}）
           </button>
         )}
-        <button className="btn" disabled={seeding} onClick={seed}
-                title="导入内置 v1.yaml 基线题集（华为手机试点集，属产品 p-huawei-phone）">
-          {seeding ? '导入中…' : '导入基线题集 v1（华为试点）'}
-        </button>
         <span className="badge badge-purple">{version === 'formal' ? '标准库' : '备选库'}</span>
         <span className="muted">共 {list.length} 题</span>
       </div>
