@@ -62,7 +62,8 @@ def generate_for_gap(gap_id: str, entity: str | None = None,
                        else ("no facts", "知识库里没有能回答这个问题的资料，请先补事实"))
         _add_pending(gap, entity, why, product_id)
         col("content_drafts").insert_one({**base, "status": "pending_fact", "attempt": 0,
-                                          "fact_check_status": "not_run", "absolutism_check": "not_run"})
+                                          "fact_check_status": "not_run", "absolutism_check": "not_run",
+                                          "last_reasons": [why]})
         return {"status": "pending_fact", "draft_id": base["draft_id"], "reasons": [reason], "message": why}
 
     used = facts

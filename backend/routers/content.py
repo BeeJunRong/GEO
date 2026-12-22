@@ -56,7 +56,7 @@ def _state(d: dict[str, Any]) -> dict[str, Any]:
 def get_drafts(product_id: str = Query(...),
                user: dict = Depends(_VIEW)) -> list[dict[str, Any]]:
     check_product(product_id, user)
-    ds = list(col("content_drafts").find(live({"product_id": {"$in": [product_id, None]}})).sort("created_at", -1))
+    ds = list(col("content_drafts").find(live({"product_id": {"$in": [product_id, None]}}), {"before": 0}).sort("created_at", -1))
     for d in ds:
         d["_id"] = str(d["_id"])
         d.update(_state(d))

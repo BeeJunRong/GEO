@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from geo.db import col
-from geo.content.patch import ADVICE
+from geo.content.patch import ADVICE, TEXT_REASONS
 from geo.diagnosis.cause import cause_view, check_gap
 from geo.diagnosis.engine import diagnose
 from geo.utils.product_match import product_name
@@ -24,7 +24,7 @@ _READ = require_role(ADMIN, OPERATOR, EDITOR)  # 编辑从缺口生成内容，�
 
 def _cause(gap: dict[str, Any]) -> dict[str, Any]:
     c = cause_view(gap)
-    return {**c, "advice": ADVICE.get(c["reason"], "")}
+    return {**c, "advice": ADVICE[c["reason"]], "patchable": c["reason"] in TEXT_REASONS}
 
 
 @router.post("/diagnose")

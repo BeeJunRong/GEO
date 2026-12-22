@@ -72,16 +72,15 @@ def diagnose(version: str = "formal", platform: str = "doubao",
         if miss:
             sev = "med" if hit else "high"  # 有时提到、有时没提到，比完全没提到轻
             gaps.append(_gap(qid, "visibility", sev,
-                             f"snapshot {miss[0]['_id']}: 未提及品牌{times.format(len(miss))}", miss[0]["_id"]))
+                             f"没有提到品牌{times.format(len(miss))}", miss[0]["_id"]))
         low = [s for s in hit if s.get("brand_rank") is not None and s["brand_rank"] > RANK_THRESHOLD]
         if low:
             gaps.append(_gap(qid, "visibility", "med",
-                             f"snapshot {low[0]['_id']}: 位次 {low[0]['brand_rank']} > {RANK_THRESHOLD}"
-                             f"{times.format(len(low))}", low[0]["_id"]))
+                             f"品牌排在第 {low[0]['brand_rank']} 位，太靠后{times.format(len(low))}", low[0]["_id"]))
         neg = [s for s in hit if s.get("sentiment") == "negative"]
         if neg:
             gaps.append(_gap(qid, "visibility", "high",
-                             f"snapshot {neg[0]['_id']}: 负面情感{times.format(len(neg))}", neg[0]["_id"]))
+                             f"对品牌的说法偏负面{times.format(len(neg))}", neg[0]["_id"]))
         # fact_support（M2 简单 token 规则；精确比对留 M3）
         missing: list[str] = []
         first = None
@@ -95,10 +94,10 @@ def diagnose(version: str = "formal", platform: str = "doubao",
         if first:
             sev = "med" if len(missing) >= 2 else "low"
             gaps.append(_gap(qid, "fact_support", sev,
-                             f"snapshot {first['_id']}: 答案断言数字 {missing[:5]} 未在事实库命中", first["_id"]))
+                             f"回答里的这些数字在事实库里找不到：{'、'.join(missing[:5])}", first["_id"]))
     # coverage
     if not facts:
-        gaps.append(_gap("-", "coverage", "high", f"知识库无实体「{entity}」的事实", None))
+        gaps.append(_gap("-", "coverage", "high", f"知识库里没有「{entity}」的资料", None))
 
     # 上次给这个问题填过的自己的页面，带到新一轮，不用重填
     own_urls = {g["question_id"]: g["own_url"] for g in col("gap_reports").find(
