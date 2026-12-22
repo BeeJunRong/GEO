@@ -1,0 +1,208 @@
+"""标注记录：只增不改、以谁为准、什么时候要重标。品牌和回答全部虚构。"""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from geo.db import col
+from geo.evalset import store
+from geo.evalset.store import LabelError, add_label, check_answer, load_set, needs_human, resolve
+from geo.facts.store import add_fact, update_fact
+from geo.facts.versions import create_version
+from geo.utils.soft_delete import soft_delete
+
+PID = "p-xl"
+ANSWER = "星澜精华😀容量 30ml，\n星澜精华售价 299 元。\n星澜精华😀容量 30ml。"
+WHO = {"username": "rev"}
+T0 = datetime(2026, 12, 1, tzinfo=timezone.utc)
+
+
+def _claim(span: str, verdict: str = "supported", fact_id: str | None = None, nth: int = 1, **extra) -> dict:
+    start = -1
+    for _ in range(nth):
+        start = ANSWER.index(span, start + 1)
+    return {"span": span, "start": start, "end": start + len(span), "verdict": verdict, "error_type": None,
+            "fact_id": fact_id, "time_sensitive": False, **extra}
+
+
+def _answer(facts: list | None = [], **extra) -> dict:  # noqa: B006
+    return {"mentioned": True, "recommend": "recommend", "rank": 1, "facts": facts, **extra}
+
+
+NOT_MENTIONED = {"mentioned": False, "recommend": None, "rank": None, "facts": []}
+
+
+def _item(item_id: str = "i1", **extra) -> dict:
+    doc = {"item_id": item_id, "source": "real", "split": "practice", "group": f"q-{item_id}", "question": "推荐哪个？",
+           "answer": ANSWER, "brand": "星澜", "product_id": PID, "facts_version": None, **extra}
+    col("gold_items").insert_one(dict(doc))
+    return doc
+
+
+@pytest.fixture
+def fact() -> str:
+    col("products").insert_one({"product_id": PID, "name": "星澜"})
+    return add_fact("星澜", "精华容量 30ml", "spec", "https://example.com/a", product_id=PID)["fact_id"]
+
+
+def _version() -> str:
+    return create_version(PID, WHO)["version_id"]
+
+
+# ---- 校验 ----
+
+def test_span_is_checked_against_the_original_text():
+    ok = _claim("星澜精华😀容量 30ml", fact_id="f-1", nth=2)  # 表情在 Python 里算一个字
+    got = check_answer(_answer([ok]), ANSWER, {"f-1"})
+    assert got["facts"] == [ok]
+    for bad in ({**ok, "start": ok["start"] + 1, "end": ok["end"] + 1},  # 网页按两个字算表情时就会这样错位
+                {**ok, "end": 999}, {**ok, "start": -5}, {**ok, "start": 3, "end": 3, "span": ""},
+                {**ok, "span": "没有这句"}, {**ok, "start": "0"}):
+        with pytest.raises(LabelError, match="第 1 条"):
+            check_answer(_answer([bad]), ANSWER, {"f-1"})
+
+
+@pytest.mark.parametrize("answer", [
+    {**NOT_MENTIONED, "recommend": "recommend"}, {**NOT_MENTIONED, "rank": 1},
+    {**NOT_MENTIONED, "facts": [_claim("售价 299 元", "unverified")]},
+    _answer(recommend=None), _answer(recommend="还行"), _answer(rank=0), _answer(rank=True), _answer(rank="1"),
+    _answer(mentioned="是"), {}, _answer(facts="没有"),
+    _answer([_claim("售价 299 元", "对")]),
+    _answer([_claim("售价 299 元", "supported")]),                       # 支持要选依据
+    _answer([_claim("售价 299 元", "supported", "f-none")]),             # 依据不在这一版事实库里
+    _answer([_claim("售价 299 元", "contradicted", "f-1")]),             # 矛盾要选错在哪
+    _answer([_claim("售价 299 元", "contradicted", "f-1", error_type="别的")]),
+])
+def test_bad_answers_are_rejected(answer):
+    with pytest.raises(LabelError):
+        check_answer(answer, ANSWER, {"f-1"})
+
+
+def test_answer_is_cleaned_to_the_agreed_format():
+    raw = _answer([_claim("售价 299 元", "unverified", "f-1", error_type="factual", time_sensitive=1, note="多余")], extra=1)
+    got = check_answer(raw, ANSWER, {"f-1"})
+    assert set(got) == {"mentioned", "recommend", "rank", "facts"}
+    # 查不到就没有依据和错误类型
+    assert got["facts"] == [_claim("售价 299 元", "unverified", time_sensitive=True)]
+    assert check_answer(_answer(rank=None), ANSWER, {"f-1"})["rank"] is None
+
+
+def test_claims_wait_until_facts_are_fixed():
+    assert check_answer(_answer(facts=None), ANSWER, None)["facts"] is None
+    with pytest.raises(LabelError, match="固定版本"):
+        check_answer(_answer([_claim("售价 299 元", "unverified")]), ANSWER, None)
+    assert check_answer(NOT_MENTIONED, ANSWER, None) == NOT_MENTIONED  # 没提到就没有说法可标，不用等
+
+
+# ---- 只增不改 ----
+
+def test_labels_are_only_added():
+    item, who = _item(), {"type": "human", "name": "甲"}
+    a = add_label(item, who, _answer(facts=None))
+    b = add_label(item, who, NOT_MENTIONED, note="看错了")
+    c = add_label(item, {"type": "ai", "name": "模型甲"}, NOT_MENTIONED)
+    assert [a["seq"], b["seq"], c["seq"]] == [1, 2, 1] and len({x["label_id"] for x in (a, b, c)}) == 3
+    rows = list(col("gold_labels").find({"item_id": "i1"}))
+    assert len(rows) == 3 and rows[0]["answer"]["mentioned"] is True  # 第一次的还在
+    assert set(a) >= {"label_id", "item_id", "product_id", "labeler", "guideline", "seq", "at", "answer", "skipped", "note"}
+
+
+# ---- 以谁为准 ----
+
+def _label(kind: str, name: str, answer: dict | None, day: int = 0, skipped: bool = False) -> dict:
+    return {"item_id": "i1", "labeler": {"type": kind, "name": name}, "answer": answer, "skipped": skipped,
+            "at": T0 + timedelta(days=day), "seq": 1}
+
+
+def test_resolve_prefers_human_then_newest():
+    ai, h1, h2 = _answer(), _answer(rank=2), _answer(rank=3)
+    assert resolve([]) is None
+    assert resolve([_label("ai", "模型甲", ai, 5)]) == ai
+    assert resolve([_label("ai", "模型甲", ai, 5), _label("human", "甲", h1, 1)]) == h1  # 人工早也优先
+    labels = [_label("human", "乙", h2, 3), _label("human", "甲", h1, 1), _label("ai", "模型甲", ai, 9)]
+    assert resolve(labels) == resolve(labels[::-1]) == h2  # 和传入顺序无关
+    assert resolve([_label("human", "甲", None, 9, skipped=True), _label("ai", "模型甲", ai)]) == ai  # 跳过不算
+
+
+def test_two_ai_disagree_needs_human():
+    one, two = _label("ai", "模型甲", _answer(), 1), _label("ai", "模型乙", _answer(rank=2), 2)
+    assert needs_human([one, two]) and resolve([one, two]) is None
+    assert not needs_human([one]) and not needs_human([one, _label("ai", "模型乙", _answer(), 2)])
+    # 同一个模型重跑一遍，只看最近一次
+    fixed = [one, two, _label("ai", "模型乙", _answer(), 3)]
+    assert not needs_human(fixed) and resolve(fixed) == _answer()
+    half = _label("human", "甲", _answer(facts=None), 9)
+    assert needs_human([one, two, half]) and resolve([one, two, half]) is None  # 人只标了一半，还不算定了
+    human = [one, two, _label("human", "甲", _answer(rank=4), 0)]
+    assert not needs_human(human) and resolve(human)["rank"] == 4
+
+
+def test_unfinished_label_is_not_an_answer():
+    """说法还没标的只算标了一半，不能拿去考试。"""
+    half = _label("human", "甲", _answer(facts=None), 3)
+    assert resolve([half]) is None
+    assert resolve([half, _label("ai", "模型甲", _answer(), 1)]) == _answer()
+
+
+# ---- 事实改了要重看 ----
+
+def test_editing_a_cited_fact_marks_labels(fact):
+    other = add_fact("星澜", "2013 年上市", "claim", "https://example.com/a", product_id=PID)["fact_id"]
+    vid = _version()
+    cites = _item("i1", facts_version=vid)
+    plain = _item("i2", facts_version=vid)
+    add_label(cites, {"type": "ai", "name": "模型甲"}, _answer([_claim("容量 30ml", fact_id=fact)]))
+    add_label(plain, {"type": "human", "name": "甲"}, _answer([_claim("售价 299 元", "unverified")]))
+    assert store.outdated_items(PID) == []
+
+    update_fact(other, {"fact": "2014 年上市"}, WHO)            # 没引用到的事实改了，不影响
+    update_fact(fact, {"source_url": "https://example.com/b"}, WHO)  # 只换来源，内容没变
+    assert store.outdated_items(PID) == []
+    update_fact(fact, {"fact": "精华容量 50ml"}, WHO)
+    assert store.outdated_items(PID) == ["i1"]
+    update_fact(fact, {"fact": "精华容量 30ml"}, WHO)           # 改回去就不用重看了
+    assert store.outdated_items(PID) == []
+    soft_delete("brand_facts", {"fact_id": fact})
+    assert store.outdated_items(PID) == ["i1"]
+
+
+def test_new_version_sends_changed_items_back_to_the_queue(fact):
+    _item("i1"), _item("i2")
+    store.use_version(PID, _version())
+    for i in ("i1", "i2"):
+        store.save_answer(col("gold_items").find_one({"item_id": i}), "甲",
+                          _answer([_claim("容量 30ml", fact_id=fact)] if i == "i1" else []))
+    assert store.next_item(PID, "甲") is None
+    update_fact(fact, {"fact": "精华容量 50ml"}, WHO)
+    assert store.next_item(PID, "甲") is None  # 题目还对着旧版本，现在重标也没用
+    store.use_version(PID, _version())
+    item, why = store.next_item(PID, "甲")
+    assert (item["item_id"], why) == ("i1", "facts_changed")
+    store.save_answer(item, "甲", _answer([_claim("容量 30ml", "contradicted", fact, error_type="factual")]))
+    assert store.next_item(PID, "甲") is None and store.outdated_items(PID) == []
+
+
+def test_half_done_items_come_back_after_facts_are_fixed(fact):
+    _item("i1"), _item("i2")
+    for i, a in (("i1", _answer(facts=None)), ("i2", NOT_MENTIONED)):
+        store.save_answer(col("gold_items").find_one({"item_id": i}), "甲", a)
+    assert store.next_item(PID, "甲") is None
+    store.use_version(PID, _version())
+    item, why = store.next_item(PID, "甲")
+    assert (item["item_id"], why) == ("i1", "facts_ready")  # 没提到品牌的那题不用再标
+
+
+# ---- 给考试用 ----
+
+def test_load_set_gives_only_finished_items_of_one_half(fact):
+    vid = _version()
+    i1, i2, i3, _ = (_item(i, split=split, facts_version=vid) for i, split in
+                     (("i1", "sealed"), ("i2", "sealed"), ("i3", "practice"), ("i4", "sealed")))
+    add_label(i1, {"type": "human", "name": "甲"}, _answer())
+    add_label(i2, {"type": "ai", "name": "模型甲"}, NOT_MENTIONED)
+    add_label(i3, {"type": "human", "name": "甲"}, _answer())
+    items, golds, source = store.load_set(PID, "sealed")
+    assert [i["item_id"] for i in items] == ["i1", "i2"] and set(golds) == {"i1", "i2"}
+    assert source == {"human": 1, "ai": 1}
+    assert "_id" not in items[0] and "opened_by" not in items[0]

@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel
 
 from geo.db import col
+from geo.evalset.store import outdated_items, use_version
 from geo.facts.store import (DuplicateFact, add_fact, keep_fact, list_facts, mark_conflict,
                              resolve_conflict, update_fact)
 from geo.facts.versions import create_version, get_version, list_versions
@@ -92,7 +93,7 @@ def _found(doc: dict | None) -> dict:
 
 @router.put("/{fact_id}")
 def put_fact(fact_id: str, f: FactEdit, user: dict = Depends(_REVIEW)) -> dict[str, Any]:
-    """改内容，旧内容留在修改记录里。"""
+    """改内容，旧内容留在修改记录里。labels_to_review：评测集里有几题的答案引用了改过的事实。"""
     _found(check_doc("brand_facts", live({"fact_id": fact_id}), user))
     try:
         doc = update_fact(fact_id, f.model_dump(exclude_unset=True), user)
@@ -100,7 +101,7 @@ def put_fact(fact_id: str, f: FactEdit, user: dict = Depends(_REVIEW)) -> dict[s
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return {**doc, "_id": str(doc["_id"])}
+    return {**doc, "_id": str(doc["_id"]), "labels_to_review": len(outdated_items(doc["product_id"]))}
 
 
 @router.post("/{fact_id}/review")
@@ -119,12 +120,13 @@ def get_history(fact_id: str, user: dict = Depends(_READ)) -> list[dict[str, Any
 
 @router.post("/versions")
 def post_version(product_id: str = Query(...), user: dict = Depends(_REVIEW)) -> dict[str, Any]:
-    """把现在的事实存成一个固定版本。"""
+    """把现在的事实存成一个固定版本，评测集的标注和考试改用这一版。"""
     check_product(product_id, user)
     try:
-        return create_version(product_id, user)
+        version = create_version(product_id, user)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {**version, "goldset_items": use_version(product_id, version["version_id"])}
 
 
 @router.get("/versions")
