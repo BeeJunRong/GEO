@@ -61,8 +61,9 @@ def _quantity(unit: str, start: str) -> re.Pattern[str]:
         rf"(?P<u>{unit})(?P<tail>多|以上|以下|以内|之内|之间|内|{start}|左右|上下|出头|封顶|都?不到|\+(?!\d))?(?!档|价位|级)")
 
 
+_ANY_UNIT = _any_of(_UNIT | _MORE)
 _QUANTITY = _quantity(_any_of(_UNIT), "起(?![来到始])")
-_QUANTITY_MORE = _quantity(_any_of(_UNIT | _MORE), "起(?![来到始售订购批])")  # 「5 人起售」说的就是 5 人
+_QUANTITY_MORE = _quantity(_ANY_UNIT, "起(?![来到始售订购批])")  # 「5 人起售」说的就是 5 人
 _BEFORE = re.compile(r"(?P<upper>不到|不足|低于|少于|小于|不超过|不高于|至多|最多|最高)$"
                      r"|(?P<lower>超过|超|高于|大于|多于|至少|最少|不低于|不少于|逾|突破)$"
                      r"|(?P<start>最低|低至)$|(?P<approx>大约|大概|大致|约|将近|接近|近|差不多|~)[是为在要]?$")
@@ -184,6 +185,31 @@ def quantities(text: str, more: bool = False) -> list[Quantity]:
             hi = math.inf
         out.append(Quantity(lo, hi, unit, text[start:end], start, end, approx, starts_from))
     return out
+
+
+_THOUSAND = "千(?![克米瓦帕卡赫伏])"  # 「3 千克」是 3，不是 3000
+_TIMES = rf"(?:[百万亿]|{_THOUSAND})"
+_ANY_NUMBER = re.compile(rf"(?P<digits>\d+(?:\.\d+)?)(?P<times>{_TIMES}(?:\d+(?:\.\d+)?{_TIMES})*)?|(?P<cn>(?:[零〇一二两三四五六七八九十百万亿]|{_THOUSAND})+)")
+_SHARED = re.compile(rf"(\d+(?:\.\d+)?)(?=[-~到至](\d+(?:\.\d+)?)({_TIMES}))")
+
+
+def _numbers(text: str, loose: bool) -> set[float]:
+    """文字里出现的数。单个中文数字常常不是数量（「三文鱼」「四季」「一款」），loose 时才全算上。"""
+    text = _SHARED.sub(lambda m: m[1] + m[3] if float(m[1]) < float(m[2]) else m[1], normalize(text))  # 「5-10 万」是 5 万到 10 万
+    out: set[float] = set()
+    for m in _ANY_NUMBER.finditer(text):
+        if cn := m["cn"]:
+            if loose or len(cn) > 1 or cn != "一" and re.match(_ANY_UNIT, text[m.end():]):
+                out |= set(_cn_number(cn) or ())
+            continue
+        parts = re.findall(rf"(\d+(?:\.\d+)?)({_TIMES})", m[0])  # 「1 万 5 千」
+        out.add(round(sum(float(n) * _SCALE[k] for n, k in parts), 6) if parts else float(m["digits"]))
+    return out
+
+
+def same_numbers_text(a: str, b: str) -> bool:
+    """a 里的数字，换算成同一种写法后 b 里都有：「三十家」和「30 家」、「1.5 万」和「15000」一样。b 可以多出别的数字。只换数字，不换单位。"""
+    return _numbers(a, loose=False) <= _numbers(b, loose=True)
 
 
 def years(text: str) -> list[Quantity]:
