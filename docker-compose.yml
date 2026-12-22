@@ -68,6 +68,19 @@ services:
     profiles: [worker]
     command: ["python", "tools/run_worker.py"]
 
+  # 模型只监听 127.0.0.1、容器连不上时，用它转一道。只监听 Docker 网关地址，局域网访问不到（docs/28 第 3 节）
+  model-proxy:
+    profiles: [model-proxy]
+    image: nginx:1.28-alpine
+    network_mode: host
+    environment:
+      PROXY_LISTEN: ${MODEL_PROXY_LISTEN:-172.17.0.1:18012}
+      PROXY_TARGET: ${MODEL_PROXY_TARGET:-127.0.0.1:11434}
+    volumes:
+      - ./ops/model-proxy.conf.template:/etc/nginx/templates/default.conf.template:ro
+    restart: unless-stopped
+    logging: *logging
+
   web:
     image: geo-web:${GEO_VERSION:-dev}
     pull_policy: never

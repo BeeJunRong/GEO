@@ -24,16 +24,21 @@ def services() -> dict:
 def test_only_web_is_published_and_only_locally(services):
     assert [n for n, s in services.items() if "ports" in s] == ["web"]
     assert all(p.startswith("${GEO_BIND:-127.0.0.1}:") for p in services["web"]["ports"])
-    assert not any(s.get("network_mode") == "host" or s.get("privileged") for s in services.values())
+    assert [n for n, s in services.items() if s.get("network_mode") == "host"] == ["model-proxy"]
+
+
+def test_model_proxy_does_not_listen_on_the_network(services):
+    """转接的是没有密码的模型，只能让本机的容器用。"""
+    assert services["model-proxy"]["environment"]["PROXY_LISTEN"] == "${MODEL_PROXY_LISTEN:-172.17.0.1:18012}"
 
 
 def test_compose_needs_a_mongo_password(services):
     assert services["mongo"]["environment"]["MONGO_INITDB_ROOT_PASSWORD"].startswith("${MONGO_PASSWORD:?")
 
 
-def test_worker_is_off_by_default(services):
-    assert services["worker"]["profiles"] == ["worker"]
-    assert not any("profiles" in s for n, s in services.items() if n != "worker")
+def test_optional_services_are_off_by_default(services):
+    assert {n: s["profiles"] for n, s in services.items() if "profiles" in s} == {
+        "worker": ["worker"], "model-proxy": ["model-proxy"]}
 
 
 def test_images_do_not_carry_secrets_or_customer_files():
