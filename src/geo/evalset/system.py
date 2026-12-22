@@ -2,15 +2,17 @@
 from __future__ import annotations
 
 import re
+from datetime import date
 from typing import Any, Callable
 
 from ..collector.platforms import WEB
+from ..facts.store import usable
 from ..scoring.r4 import _brand_in_order, _brand_variants, score_snapshot
 from ..utils.product_match import find_mentions
 from .metrics import K2, UNAVAILABLE
 
 try:  # 打分那一块的逐项比较（计划 4.1）；还没合进来时用现有的比对规则
-    from ..scoring.claims import judge_claim
+    from ..scoring.claims import judge_claim, to_day
 except ImportError:
     from ..scoring.r4 import _judge_fact
     judge_claim = None
@@ -21,11 +23,12 @@ RECOMMEND = {"first": "recommend", "recommend": "recommend", "backup": "recommen
 
 
 def answer_item(item: dict[str, Any], facts: list[dict[str, Any]], llm: bool = True) -> K2:
+    day = _day(item, facts)
     snapshot = {
         "_id": item["item_id"], "product_id": item.get("product_id"), "raw_answer_full": item["answer"],
         # 打分只认登记过的通道，而题目可以来自任何地方；通道不影响打分结果，这里统一填网页
         "collect_path": WEB, "scoring_eligible": True, "platform": item.get("engine") or "未知",
-        "model_or_product_version": item.get("model") or "未知", "collected_at": item.get("date") or "未知",
+        "model_or_product_version": item.get("model") or "未知", "collected_at": day.isoformat() if day else "未知",
         "collect_method": "exam"}
     match = item["brand_match"]
     doc, _, writeback = score_snapshot(snapshot, item["brand"], fact_entries=_confirmed(facts), llm_enabled=llm,
@@ -50,13 +53,18 @@ def rule_only(claims: dict[str, list[dict[str, Any]]]) -> Callable[[dict[str, An
         given = claims.get(item["item_id"])
         if out["mentioned"] and given is not None:
             words = _brand_variants(item["brand"], item["brand_match"])
-            out |= {"facts_given": True, "facts": [judge(c, _confirmed(facts), words) for c in given]}
+            out |= {"facts_given": True, "facts": [judge(c, _confirmed(facts), words, None, _day(item, facts)) for c in given]}
         return out
     return system
 
 
 def _confirmed(facts: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [f for f in facts if f.get("confirmed")]  # 和正式打分一致，只认已确认的事实
+    return [f for f in facts if usable(f)]  # 和正式打分一致
+
+
+def _day(item: dict[str, Any], facts: list[dict[str, Any]]) -> date | None:
+    """有效期按题目日期算；题目没有日期时，按这版事实固定下来的那天。"""
+    return to_day(item.get("date")) or to_day(facts[0].get("as_of") if facts else None)
 
 
 def _rank(dim: dict[str, Any] | None, words: list[str]) -> int | str | None:
@@ -92,10 +100,10 @@ def _place(span: str, answer: str, brand_at: list[int], used: set[tuple[str, int
 
 
 def judge(claim: dict[str, Any], facts: list[dict[str, Any]], words: list[str],
-          llm: Callable[[str, str], dict[str, Any]] | None = None) -> dict[str, Any]:
+          llm: Callable[[str, str], dict[str, Any]] | None = None, day: date | None = None) -> dict[str, Any]:
     """只判一条给定的说法。claim 要有 span、start、claim（完整的一句话）、category。"""
     if judge_claim:
-        v = judge_claim(claim["claim"], claim["category"], facts, words, llm=llm)
+        v = judge_claim(claim["claim"], claim["category"], facts, words, llm=llm, day=day)
         result = {k: getattr(v, k) for k in ("verdict", "error_type", "fact_id", "time_sensitive")}
     else:
         result = {"verdict": _judge_fact(claim, facts, words)}

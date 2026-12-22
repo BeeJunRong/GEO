@@ -206,6 +206,10 @@ h2 { font-size: 19px; font-weight: 600; letter-spacing: -0.018em; margin: 26px 0
   color: var(--num-green); background: rgba(26, 127, 55, .08); border: 1px solid rgba(26, 127, 55, .22);
   padding: 9px 14px; border-radius: 12px; margin-bottom: 14px; font-size: 13px;
 }
+.warn {
+  color: var(--num-amber); background: rgba(154, 103, 0, .08); border: 1px solid rgba(154, 103, 0, .25);
+  padding: 9px 14px; border-radius: 12px; margin-bottom: 14px; font-size: 13px;
+}
 .empty { color: var(--muted); padding: 34px 24px; text-align: center; border: 1px dashed var(--hairline-strong); border-radius: 18px; }
 code { background: var(--hover); padding: 2px 7px; border-radius: 6px; font-size: 12px; }
 a { color: var(--accent); }
@@ -350,6 +354,25 @@ html[data-theme="dark"] .kb-msg.user { color: #000; }
 .fact-edit { display: flex; flex-direction: column; gap: 10px; }
 .fact-edit > label { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
 .fact-list { max-height: 50vh; overflow: auto; }
+.points td { padding: 6px 4px; vertical-align: top; font-size: 12.5px; }
+.points input, .points select { width: 100%; min-width: 88px; padding: 6px 10px; border-radius: 10px; }
+.points .point-short { min-width: 56px; }
+.points .point-is { min-width: 116px; }
+.due-points { flex-shrink: 0; margin-bottom: 8px; }
+.due-points summary { cursor: pointer; font-weight: 600; }
+.due-points .fact-list { max-height: 22vh; }
+/* ===== 矛盾复核 ===== */
+.verify-item { margin-bottom: 14px; }
+.verify-tip { margin: -6px 0 14px; }
+.verify-pair { display: grid; grid-template-columns: 3fr 2fr; gap: 20px; margin: 12px 0; }
+.verify-pair > div { min-width: 0; overflow-wrap: anywhere; }
+.verify-fact { line-height: 1.75; margin-bottom: 6px; }
+.verify-acts { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; border-top: 1px solid var(--hairline); padding-top: 12px; }
+.verify-acts input { flex: 1 1 160px; }
+.verify-acts input, .verify-acts select {
+  padding: 7px 12px; border: 1px solid var(--hairline-strong); border-radius: 10px; font-size: 13px; background: var(--surface); color: var(--text);
+}
+@media (max-width: 760px) { .verify-pair { grid-template-columns: 1fr; } }
 /* ===== 评测运行：预估和采集任务 ===== */
 .run-estimate, .run-job { margin-bottom: 12px; }
 .run-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px; margin-bottom: 14px; }

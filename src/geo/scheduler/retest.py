@@ -8,6 +8,7 @@ from typing import Any
 
 from ..analysis.compare import compare_rounds
 from ..db import col
+from ..facts.versions import fact_marks
 from ..scoring.engine import RULE_VERSION, TraceabilityError
 from ..scoring.persist import load_scoring_inputs, needs_scoring, score_and_store, scoring_key
 from ..utils.snapshots import round_filter, valid_snapshots
@@ -21,7 +22,7 @@ def _rounds(version: str, platform: str, product_id: str) -> list[int]:
 
 def _score_round(version: str, platform: str, round_no: int, product_id: str) -> int:
     brand_word, fact_entries, brand_match = load_scoring_inputs(product_id)
-    key = scoring_key(brand_word, brand_match)
+    key, marks = scoring_key(brand_word, brand_match), fact_marks(fact_entries)
     scored = {s["snapshot_id"]: s for s in
               col("scores").find({"rule_version": RULE_VERSION, "product_id": product_id})}
     done = 0
@@ -29,7 +30,7 @@ def _score_round(version: str, platform: str, round_no: int, product_id: str) ->
         "question_set_version": version, "platform": platform, "collect_round": round_filter(round_no),
         "is_sample": {"$ne": True}, "product_id": product_id,
     }):
-        if not needs_scoring(s, scored.get(s["_id"]), key):
+        if not needs_scoring(s, scored.get(s["_id"]), key, marks):
             continue
         try:
             score_and_store(s, brand_word, fact_entries, brand_match=brand_match)

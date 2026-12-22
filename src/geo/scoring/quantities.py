@@ -21,6 +21,7 @@ _UNITS = [
     ("mm 毫米", "mm", 1), ("cm 厘米", "mm", 10),
 ]
 _UNIT = {w: (unit, k) for words, unit, k in _UNITS for w in words.split()}
+BASE_UNITS = {unit for _, unit, _ in _UNITS}
 # 后面跟着这些字就不是单位：「元素」「天猫」「升级」「90 年代」
 _NOT_BEFORE = {"升": "级高至", "克": "服拉隆制", "元": "素宵旦气", "天": "猫然花际", "周": "年岁边", "年": "代前后初末底",
                "家": "用具居电", "个": "月工星"}

@@ -2,7 +2,7 @@
  "note": "这是当前规则做难题的底账，用来发现退步，不是合格线，也不是都答对了：right 对，wrong 错，unavailable 没有测到；claims 是每条说法判得对不对，1 对 0 不对。用 tools/run_exam.py --write-baseline 更新，不要手改。",
  "set": "hard",
  "llm": "off",
- "rule_version": "r4.3",
+ "rule_version": "r4.4",
  "n_items": 60,
  "items_sha256": "3636656ba673a6fe",
  "summary": {

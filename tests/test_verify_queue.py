@@ -1,0 +1,318 @@
+"""矛盾复核队列：重新打分不重复进、结论沿用、没了就关掉；客户碰不到。品牌和回答全部虚构。"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+
+from backend.app import app
+from geo.auth.passwords import hash_password
+from geo.db import col
+from geo.facts.store import add_fact, update_fact, update_triples, usable_facts
+from geo.facts.versions import fact_marks
+from geo.llm.client import LLMError
+from geo.pipeline.run import _score_step
+from geo.scoring import extract
+from geo.scoring.persist import load_scoring_inputs, score_and_store
+from geo.verify import queue
+
+PID = "p-xl"
+P = {"product_id": PID}
+ME = {"username": "u-1", "user_id": "u-1", "role": "admin"}
+ANSWER = "可以看看星澜。星澜精华售价 399 元，含 5% 烟酰胺。"
+WRONG = {"category": "价格区间", "claim": "星澜精华售价 399 元", "span": "售价 399 元"}
+RIGHT = {"category": "成分", "claim": "星澜精华含 5% 烟酰胺", "span": "含 5% 烟酰胺"}
+
+
+@pytest.fixture(autouse=True)
+def product():
+    col("products").insert_many([{"product_id": PID, "name": "星澜"}, {"product_id": "p-other", "name": "云杉"}])
+
+
+@pytest.fixture
+def client():
+    with TestClient(app) as c:
+        yield c
+
+
+def _h(client: TestClient, role: str = "fact_reviewer", products: tuple[str, ...] = (PID,)) -> dict:
+    name = f"u-{role}"
+    col("users").delete_many({"username": name})
+    col("users").insert_one({"user_id": name, "username": name, "role": role, "products": list(products),
+                             "password_hash": hash_password("pw")})
+    r = client.post("/api/auth/login", json={"username": name, "password": "pw"})
+    return {"Authorization": f"Bearer {r.json()['token']}"}
+
+
+@pytest.fixture
+def said(monkeypatch):
+    """模型抽出来的说法，测试里直接指定。"""
+    box = {"facts": [WRONG, RIGHT]}
+
+    def extracted(*a, **k):
+        if box["facts"] is None:
+            raise LLMError("超时")
+        return {"brands": ["星澜"], "facts": [dict(f) for f in box["facts"]]}
+    monkeypatch.setattr("geo.config.get_settings", lambda: SimpleNamespace(llm_base_url="http://stub"))
+    monkeypatch.setattr(extract, "extract_from_answer", extracted)
+    monkeypatch.setattr(extract, "ask_json", lambda *a, **k: {"category": "neutral", "basis": "星澜"})
+    return box
+
+
+@pytest.fixture
+def facts():
+    return [add_fact("星澜", t, k, "https://example.com/price", product_id=PID)["fact_id"]
+            for t, k in (("星澜精华售价 299 元", "price"), ("星澜精华含 5% 烟酰胺", "spec"))]
+
+
+def _snap(sid="s-1", answer=ANSWER, qid="q-1", platform="doubao", **kw):
+    if not col("questions").find_one({"question_id": qid}):
+        col("questions").insert_one({"question_id": qid, "text": "精华多少钱", "question_set_version": "formal",
+                                     "product_id": PID, "frozen": True})
+    col("eval_snapshots").replace_one({"_id": sid}, {
+        "_id": sid, "question_id": qid, "question_set_version": "formal", "product_id": PID, "platform": platform,
+        "collect_path": "c_web", "scoring_eligible": True, "is_sample": False, "model_or_product_version": "x",
+        "raw_answer_full": answer, "collect_method": "t", "collect_round": 1, "repeat_idx": 1,
+        "collected_at": datetime(2026, 5, 10), **kw}, upsert=True)
+    return sid
+
+
+def _score(sid="s-1"):
+    word, entries, match = load_scoring_inputs(PID)
+    return score_and_store(col("eval_snapshots").find_one({"_id": sid}), word, entries, brand_match=match)
+
+
+def _status() -> list[tuple]:
+    return [(e["span"], e["status"]) for e in queue.entries({"product_id": PID})]
+
+
+def _only() -> dict:
+    [e] = queue.entries({"product_id": PID})
+    return e
+
+
+# ---- 进队列 ----
+
+def test_contradiction_enters_once_with_everything_needed(said, facts):
+    _snap()
+    doc = _score()
+    _score()
+    e = _only()
+    assert (e["status"], e["decision"], e["error_type"], e["category"]) == ("pending", None, "factual", "价格区间")
+    assert (e["question"], e["answer"], e["span"], e["claim"]) == ("精华多少钱", ANSWER, "售价 399 元", "星澜精华售价 399 元")
+    assert (e["fact_id"], e["fact"], e["source_url"]) == (facts[0], "星澜精华售价 299 元", "https://example.com/price")
+    assert (e["platform"], e["collect_round"], e["question_set_version"]) == ("doubao", 1, "formal")
+    items = col("scores").find_one({"snapshot_id": "s-1"})["acc_items"]
+    assert [i.get("review_id") for i in items] == [e["review_id"], None] == [i.get("review_id") for i in doc["acc_items"]]
+
+
+def test_same_words_in_another_answer_are_another_item(said, facts):
+    for sid in ("s-1", "s-2"):
+        _snap(sid)
+        _score(sid)
+    assert len(queue.entries({"product_id": PID})) == 2
+
+
+def test_two_claims_quoting_the_same_words_are_two_items(said, facts):
+    """「售价都是 399 元」拆成两条说法，引用的原文一样：要分开看，不能一个结论管两条。"""
+    update_fact(facts[0], {"fact": "星澜精华售价 299 元，星澜面霜售价 199 元"}, ME)
+    said["facts"] = [{**WRONG, "claim": f"星澜{x}售价 399 元", "span": "售价都是 399 元"} for x in ("精华", "面霜")]
+    _snap(answer="星澜精华和星澜面霜售价都是 399 元。")
+    _score()
+    rows = queue.entries({"product_id": PID})
+    assert sorted(e["claim"] for e in rows) == ["星澜精华售价 399 元", "星澜面霜售价 399 元"]
+    queue.decide(rows[0]["review_id"], "not_wrong", ME)
+    assert sorted(e["status"] for e in queue.entries({"product_id": PID})) == ["done", "pending"]
+    assert [bool(i["review_id"]) for i in _score()["acc_items"]] == [True, True]
+
+
+def test_points_at_the_right_place_when_a_rival_says_the_same(said, facts):
+    """竞品也写着「售价 399 元」时，要标出说我们的那一句。"""
+    text = "云杉精华的售价 399 元。星澜精华售价 399 元，含烟酰胺。"
+    _snap(answer=text)
+    doc = _score()
+    assert _only()["start"] == text.rindex("售价 399 元") == doc["acc_items"][0]["start"]
+
+
+# ---- 重新打分 ----
+
+def test_closed_when_the_contradiction_is_gone(said, facts):
+    _snap()
+    _score()
+    said["facts"] = [RIGHT]
+    _score()
+    assert _status() == [("售价 399 元", "closed")]
+    said["facts"] = [WRONG]                                   # 又判出来了，重新打开
+    _score()
+    assert _status() == [("售价 399 元", "pending")]
+
+
+def test_failed_extraction_does_not_close_anything(said, facts):
+    _snap()
+    _score()
+    said["facts"] = None                                      # 模型超时：没测到，不等于没有矛盾
+    assert _score()["acc_status"] == "unavailable"
+    assert _status() == [("售价 399 元", "pending")]
+
+
+def test_human_result_is_kept_when_nothing_changed(said, facts):
+    _snap()
+    _score()
+    queue.decide(_only()["review_id"], "not_wrong", ME, note="活动套装价")
+    _score()
+    e = _only()
+    assert (e["status"], e["decision"]["result"], e["decision"]["by"], e["decision"]["note"]) == ("done", "not_wrong", "u-1", "活动套装价")
+
+
+def test_result_is_not_carried_over_to_a_different_claim(said, facts):
+    """原文是同一段，抽出来的说法换了产品，旧结论不能沿用；只是换了个说法的，沿用。"""
+    update_fact(facts[0], {"fact": "星澜精华售价 299 元，星澜面霜售价 199 元"}, ME)
+    _snap()
+    _score()
+    queue.decide(_only()["review_id"], "not_wrong", ME)
+    said["facts"] = [{**WRONG, "claim": "星澜精华的价格是 399 元"}]
+    _score()
+    assert _status() == [("售价 399 元", "done")]
+    said["facts"] = [{**WRONG, "claim": "星澜面霜售价 399 元"}]
+    _score()
+    now = {e["claim"]: (e["status"], e["current"]) for e in queue.entries({"product_id": PID})}
+    assert now["星澜面霜售价 399 元"] == ("pending", True) and ("done", False) in now.values()
+
+
+def test_changed_fact_needs_a_new_look(said, facts):
+    _snap()
+    _score()
+    queue.decide(_only()["review_id"], "said_wrong", ME)
+    update_fact(facts[0], {"fact": "星澜精华售价 199 元"}, ME)
+    assert not _only()["current"]                             # 还没重新打分，但旧结论已经不能给客户看
+    _score()
+    by_fact = {e["fact"]: (e["status"], e["current"]) for e in queue.entries({"product_id": PID})}
+    assert by_fact == {"星澜精华售价 299 元": ("done", False), "星澜精华售价 199 元": ("pending", True)}
+
+
+def test_pending_item_waits_when_its_fact_changed(said, facts):
+    _snap()
+    _score()
+    update_fact(facts[0], {"fact": "星澜精华售价 199 元"}, ME)
+    assert _status() == [("售价 399 元", "waiting")]
+    with pytest.raises(queue.NotReviewable):
+        queue.decide(_only()["review_id"], "said_wrong", ME)
+
+
+def test_answer_collected_again(said, facts):
+    """重新采集后回答变了、又没抽出说法：队列里那句话已经不在回答里。"""
+    _snap()
+    _score()
+    said["facts"] = None
+    _snap(answer="可以看看星澜，价格适中。")
+    _score()
+    assert _status() == [("售价 399 元", "waiting")]
+
+
+def test_deleted_question_is_left_out(said, facts):
+    _snap()
+    _score()
+    col("questions").update_one({}, {"$set": {"deleted_at": datetime.now(timezone.utc)}})
+    assert queue.entries({"product_id": PID}) == []
+
+
+# ---- 事实改了，引用它的回答要重新打分 ----
+
+def test_answers_citing_a_changed_fact_are_scored_again(said, facts):
+    _snap()
+    _snap("s-2", answer="星澜精华不错。", qid="q-2")
+    assert _score_step("formal", "doubao", PID)["scored"] == 2
+    assert _score_step("formal", "doubao", PID)["scored"] == 0
+    said["facts"] = [WRONG]
+    update_fact(facts[0], {"source_url": "https://example.com/new"}, ME)
+    assert _score_step("formal", "doubao", PID)["scored"] == 0         # 只改来源，结论不会变
+    row = usable_facts(PID)[0]["triples"][0]
+    update_triples(facts[0], [{**row, "valid_to": "2026-04-30"}], ME)
+    assert _score_step("formal", "doubao", PID)["scored"] == 2
+    assert {s for _, s in _status()} == {"closed"}                      # 价格过期、没有新价格：查不到
+    col("brand_facts").update_one({"fact_id": facts[0]}, {"$set": {"resolved_by": "f-x"}})
+    assert _score_step("formal", "doubao", PID)["scored"] == 0
+
+
+def test_removed_fact_also_triggers(said, facts):
+    _snap()
+    _score_step("formal", "doubao", PID)
+    col("brand_facts").update_one({"fact_id": facts[0]}, {"$set": {"resolved_by": "f-x"}})
+    assert _score_step("formal", "doubao", PID)["scored"] == 1 and _status() == [("售价 399 元", "closed")]
+    assert facts[0] not in fact_marks(usable_facts(PID))
+
+
+# ---- 接口 ----
+
+def test_review_through_the_api(client, said, facts):
+    _snap()
+    _score()
+    h = _h(client)
+    r = client.get("/api/verify", headers=h, params=P).json()
+    assert r["counts"] == {"pending": 1, "waiting": 0, "done": 0, "closed": 0}
+    [item] = r["items"]
+    assert item["platform_label"] and item["answer"] == ANSWER and "_id" not in item
+    r = client.post(f"/api/verify/{item['review_id']}", headers=h,
+                    json={"result": "said_wrong", "error_type": "outdated", "note": "去年的价格"})
+    assert r.status_code == 200, r.text
+    assert client.get("/api/verify", headers=h, params=P).json()["items"] == []
+    [done] = client.get("/api/verify", headers=h, params={**P, "status": "done"}).json()["items"]
+    assert done["decision"] | {"at": None} == {"result": "said_wrong", "error_type": "outdated", "note": "去年的价格",
+                                               "by": "u-fact_reviewer", "at": None}
+    log = col("audit_logs").find_one({"action": "contradiction_reviewed", "target": item["review_id"]})
+    assert log["detail"]["result"] == "said_wrong" and log["actor"]["username"] == "u-fact_reviewer"
+    # 点错了可以改
+    assert client.post(f"/api/verify/{item['review_id']}", headers=h, json={"result": "fact_wrong"}).status_code == 200
+    assert _only()["decision"]["result"] == "fact_wrong" and _only()["decision"]["error_type"] is None
+
+
+def test_bad_requests(client, said, facts):
+    _snap()
+    _score()
+    h, rid = _h(client), _only()["review_id"]
+    assert client.post(f"/api/verify/{rid}", headers=h, json={"result": "maybe"}).status_code == 422
+    assert client.post(f"/api/verify/{rid}", headers=h, json={"result": "said_wrong", "error_type": "x"}).status_code == 422
+    assert client.post("/api/verify/rq-none", headers=h, json={"result": "said_wrong"}).status_code == 404
+    assert client.get("/api/verify", headers=h, params={**P, "status": "x"}).status_code == 422
+    said["facts"] = [RIGHT]
+    _score()
+    assert client.post(f"/api/verify/{rid}", headers=h, json={"result": "said_wrong"}).status_code == 409
+
+
+def test_only_reviewers_and_admin(client, said, facts):
+    _snap()
+    _score()
+    rid = _only()["review_id"]
+    for role, want in (("admin", 200), ("fact_reviewer", 200), ("operator", 403), ("annotator", 403), ("editor", 403), ("client", 403)):
+        h = _h(client, role)
+        assert client.get("/api/verify", headers=h, params=P).status_code == want, role
+        assert client.post(f"/api/verify/{rid}", headers=h, json={"result": "said_wrong"}).status_code == want, role
+    other = _h(client, products=("p-other",))
+    assert client.get("/api/verify", headers=other, params=P).status_code == 403
+    assert client.post(f"/api/verify/{rid}", headers=other, json={"result": "said_wrong"}).status_code == 403
+
+
+def test_deleting_the_product_takes_the_queue_along(client, said, facts):
+    _snap()
+    _score()
+    admin = _h(client, "admin")
+    client.delete(f"/api/products/{PID}", headers=admin)
+    assert col("review_queue").count_documents({"deleted_at": None}) == 0
+    client.delete(f"/api/products/{PID}?confirm=true", headers=admin)
+    assert col("review_queue").count_documents({}) == 0
+
+
+def test_restoring_the_product_brings_the_results_back(client, said, facts):
+    _snap()
+    _snap("s-2")
+    for sid in ("s-1", "s-2"):
+        _score(sid)
+    queue.decide(queue.entries({"product_id": PID})[0]["review_id"], "said_wrong", ME)
+    admin = _h(client, "admin")
+    client.delete(f"/api/products/{PID}", headers=admin)
+    assert client.get("/api/verify", headers=admin, params=P).json()["items"] == []
+    r = client.post("/api/trash/restore", headers=admin, json={"kind": "product", "id": PID, "product_id": PID})
+    assert r.status_code == 200, r.text
+    assert sorted(e["status"] for e in queue.entries({"product_id": PID})) == ["done", "pending"]

@@ -1,6 +1,6 @@
 """客户版报表：给企业管理者看的一页纸。
 
-只放客户点开原始回答就能核对的内容：提及率、有提及的问题、来源网站、说明。
+只放客户点开原始回答就能核对的内容：提及率、有提及的问题、人工确认过的错误说法、来源网站、说明。
 综合分、位次、推荐和准确率靠模型判断，评测集达标前只留在内部版（docs/05 第 8 节）。
 生成后是草稿，管理员审核通过，客户才看得到（review.py）。
 """
@@ -16,7 +16,9 @@ from ..utils.product_match import brand_config, find_mentions, product_name
 from ..utils.snapshots import is_brand_question, latest_round
 from ..utils.soft_delete import audit, live
 from ..utils.stats import per_hundred, percent, tally, wilson
+from ..verify import queue
 from . import generator
+from .mistakes import client_html
 from .sources import MIN_ASKED, count_sites, has_source_info, resident_sites, site
 
 SMALL_SAMPLE = 20  # 问题数低于这个值就提示样本小（PRD 03 第 4 节）
@@ -205,7 +207,8 @@ def _notes_html(s: dict[str, int], total: int, period: str, platform: str, colle
 
 
 def render(rows: list[dict[str, Any]], *, brand: str, words: list[str], exclude: list[str], platform: str,
-           collect_round: int, total_questions: int, own_sites: set[str]) -> tuple[str, dict[str, int]]:
+           collect_round: int, total_questions: int, own_sites: set[str],
+           reviewed: list[dict[str, Any]]) -> tuple[str, dict[str, int]]:
     """返回 (页面, 不含品牌名问题的计数)。提及按品牌写法直接在回答里找，不用模型，也不依赖打分。"""
     def count(group: list[dict[str, Any]]) -> dict[str, int]:
         return tally((r["snapshot"].get("question_id"),
@@ -223,6 +226,7 @@ def render(rows: list[dict[str, Any]], *, brand: str, words: list[str], exclude:
 <div class="meta">{e(meta)}</div>
 <h1>{e(_headline(s, brand, _engine(platform)))}</h1>
 {_rate_html(s)}
+{client_html(reviewed, answered=bool(rows))}
 {_sources_html(natural, own_sites)}
 {_branded_html(branded, brand)}
 {_notes_html(s, total_questions, period, platform, collect_round, words, exclude)}
@@ -232,13 +236,18 @@ def render(rows: list[dict[str, Any]], *, brand: str, words: list[str], exclude:
 
 def generate_client_report(version: str, platform: str, *, product_id: str, collect_round: int | None = None,
                            actor: dict[str, Any] | None = None) -> dict[str, Any]:
-    """为一个平台的一轮采集生成客户版，状态是草稿。示例数据一律不进客户版。"""
+    """为一个平台的一轮采集生成客户版，状态是草稿。示例数据一律不进客户版。
+
+    unreviewed：这一轮还有几条判为矛盾、没人复核或在等重新打分。只在这里告诉操作的人，不写进报表和记录。
+    """
     brand = product_name(product_id)
     words, exclude = brand_config(product_id)
     collect_round = collect_round or latest_round(version, platform, product_id) or 1
     rows = generator.collect_run_data(version, platform, product_id=product_id, collect_round=collect_round)
     own = {site(d.get("published_url") or "") for d in col("publish_records").find(live({"product_id": product_id}))}
-    page, summary = render(rows, brand=brand, words=words, exclude=exclude, platform=platform,
+    checked = queue.entries({"product_id": product_id, "question_set_version": version, "platform": platform,
+                             "collect_round": collect_round})
+    page, summary = render(rows, reviewed=checked, brand=brand, words=words, exclude=exclude, platform=platform,
                            collect_round=collect_round, own_sites=own - {None},
                            total_questions=generator.question_counts(version, product_id, rows)["natural"])
 
@@ -255,4 +264,5 @@ def generate_client_report(version: str, platform: str, *, product_id: str, coll
         "created_at": datetime.now(timezone.utc),
     })
     audit("create_client_report", actor=actor, target=run_id, detail={"platform": platform, "round": collect_round})
-    return {"run_id": run_id, "html_path": str(path), "row_count": len(rows)}
+    return {"run_id": run_id, "html_path": str(path), "row_count": len(rows),
+            "unreviewed": sum(e["status"] in ("pending", "waiting") for e in checked)}

@@ -12,6 +12,7 @@ from typing import Any, Callable
 
 from ..db import col
 from ..diagnosis.cause import _norm, ask, find_quote
+from ..facts.store import usable, usable_facts
 from ..llm.client import complete_json
 from ..rag.index import retrieve
 from ..utils.soft_delete import live
@@ -171,7 +172,7 @@ def build_patch(cause: dict[str, Any], page: dict[str, Any], question: str,
     elif reason in ("missing_info", "outdated"):
         # 有冲突还没裁决的事实不知道哪条对，裁决后判为不对的更不能用
         facts = {f["fact_id"]: f for e in evidence for f in find_facts(f"{e['need']} {e['quote']}")
-                 if not f.get("conflict_flag") and not f.get("resolved_by")}
+                 if usable(f) and not f.get("conflict_flag")}
         make = _insert if reason == "missing_info" else _replace
         done: set[int] = set()
         try:
@@ -202,7 +203,7 @@ def patch_for_gap(gap_id: str, *, product_id: str) -> dict[str, Any]:
         _add_pending(gap, entity, reasons[0], product_id)
     if not p["changes"]:
         return {"status": "pending_fact" if reasons else "advice", "reasons": reasons or [NO_RESULT]}
-    facts = list(col("brand_facts").find(live({"fact_id": {"$in": p["used_fact_ids"]}})))
+    facts = usable_facts(product_id, fact_id={"$in": p["used_fact_ids"]})
     draft = {"draft_id": f"d-{uuid.uuid4().hex[:8]}", "kind": "patch", "gap_id": gap_id, "entity": entity,
              "question_id": gap.get("question_id"), "question_text": question, "product_id": product_id,
              "page_url": gap["own_page"]["url"], "before": p["before"], **p["after"], "changes": p["changes"],

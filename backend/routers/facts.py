@@ -11,8 +11,9 @@ from pydantic import BaseModel
 
 from geo.db import col
 from geo.evalset.store import outdated_items, use_version
+from geo.facts import triples
 from geo.facts.store import (DuplicateFact, add_fact, keep_fact, list_facts, mark_conflict,
-                             resolve_conflict, update_fact)
+                             resolve_conflict, update_fact, update_triples)
 from geo.facts.versions import create_version, get_version, list_versions
 from geo.ingest.store import import_document
 from geo.rag.qa import answer_question
@@ -65,6 +66,9 @@ def get_facts(entity: str | None = None, product_id: str = Query(...),
     fs = [f for f in fs if (f.get("product_id") or BASELINE_PRODUCT_ID) == product_id]
     for f in fs:
         f["_id"] = str(f["_id"])
+        if f.get("confirmed") is not False:
+            f.setdefault("triples", triples.split(f))  # 早期的事实到下次打分时才存
+        f["due"] = triples.due(f)
     return fs
 
 
@@ -85,6 +89,10 @@ class FactEdit(BaseModel):
     product_list_complete: bool | None = None
 
 
+class TriplesEdit(BaseModel):
+    triples: list[dict[str, Any]] | None  # None：不要人工改的，按原文重新拆
+
+
 def _found(doc: dict | None) -> dict:
     if not doc:
         raise HTTPException(status_code=404, detail="没有这条数据，可能已经删除")
@@ -101,6 +109,19 @@ def put_fact(fact_id: str, f: FactEdit, user: dict = Depends(_REVIEW)) -> dict[s
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return _edited(doc)
+
+
+@router.put("/{fact_id}/triples")
+def put_triples(fact_id: str, t: TriplesEdit, user: dict = Depends(_REVIEW)) -> dict[str, Any]:
+    _found(check_doc("brand_facts", live({"fact_id": fact_id}), user))
+    try:
+        return _edited(update_triples(fact_id, t.triples, user))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+def _edited(doc: dict[str, Any]) -> dict[str, Any]:
     return {**doc, "_id": str(doc["_id"]), "labels_to_review": len(outdated_items(doc.get("product_id") or BASELINE_PRODUCT_ID))}
 
 
@@ -200,8 +221,10 @@ def post_resolve(fact_id: str, keep_id: str, user: dict = Depends(_REVIEW)) -> d
 
 @router.post("/{fact_id}/confirm")
 def post_confirm(fact_id: str, user: dict = Depends(_REVIEW)) -> dict:
-    check_doc("brand_facts", {"fact_id": fact_id}, user)
+    doc = check_doc("brand_facts", {"fact_id": fact_id}, user)
     col("brand_facts").update_one({"fact_id": fact_id}, {"$set": {"confirmed": True}})
+    if doc:
+        triples.fill(doc.get("product_id"))
     audit("fact_confirmed", actor=user, target=fact_id)
     return {"ok": True}
 
@@ -214,6 +237,7 @@ def post_confirm_all(product_id: str = Query(...),
     r = col("brand_facts").update_many(
         live({"product_id": product_id, "confirmed": {"$ne": True}}),
         {"$set": {"confirmed": True}})
+    triples.fill(product_id)
     audit("facts_confirmed_all", actor=user, target=product_id,
           detail={"confirmed": r.modified_count})
     return {"ok": True, "confirmed": r.modified_count}

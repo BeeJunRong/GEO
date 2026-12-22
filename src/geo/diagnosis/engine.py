@@ -13,9 +13,9 @@ from typing import Any
 
 from ..collector.platforms import channel_of
 from ..db import col
+from ..facts.store import usable_facts
 from ..utils.product_match import product_name
 from ..utils.snapshots import latest_round, round_filter, valid_snapshots
-from ..utils.soft_delete import live
 
 RANK_THRESHOLD = 3
 _NUM_CLAIM = re.compile(r"\d+(?:\.\d+)?(?:元|万|亿|mm|mAh|fps|Hz|W|GB|TB|英寸)?")
@@ -55,7 +55,7 @@ def diagnose(version: str = "formal", platform: str = "doubao",
         "collect_round": round_filter(collect_round), "collect_path": channel_of(platform), "scoring_eligible": True, "is_sample": {"$ne": True},
         "product_id": product_id,
     })]
-    facts = list(col("brand_facts").find(live({"entity": entity, "product_id": product_id})))
+    facts = usable_facts(product_id, entity=entity)
     fn = _fact_numbers(facts)
 
     by_question: dict[str, list[dict[str, Any]]] = {}

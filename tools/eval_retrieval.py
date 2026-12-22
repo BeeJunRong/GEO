@@ -3,7 +3,7 @@
 
 用法（在装了 sentence-transformers 的机器上，第一次会下载模型）：
     python -X utf8 tools/eval_retrieval.py
-混合检索比现在的两种做法都好，才能设 GEO_RETRIEVAL=hybrid；把结果记进 docs/15 §4.1。
+混合检索比另外两种做法都好，才能设 GEO_RETRIEVAL=hybrid；把结果记进 docs/15 §4.1。
 """
 from __future__ import annotations
 
@@ -16,8 +16,8 @@ from typing import Callable
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from geo.rag import embed, hybrid, qa  # noqa: E402
-from geo.rag.index import _bm25, _tokens  # noqa: E402
+from geo.rag import embed, hybrid  # noqa: E402
+from geo.rag.index import _bm25, _tokens, vector_first  # noqa: E402
 
 TOPS = (1, 3, 5)
 DATA = ROOT / "tests" / "data" / "retrieval_eval.json"
@@ -54,13 +54,13 @@ def main() -> int:
               + f"；没有答案却给了资料 {sum(bool(search(q, texts, 1)) for q in data['no_answer'])}/{len(data['no_answer'])}")
         return hits
 
-    words = run("只用关键词（写内容时现在的做法）", by_words)
+    words = run("只用关键词", by_words)
     try:  # 先确认模型真的能用，否则后面会悄悄退回关键词，量出来的不是向量
         embed.encode(["试一下"])
     except Exception as e:  # noqa: BLE001
         print(f"向量优先、混合检索：没有测到，向量模型用不了（{type(e).__name__}: {e}）\n结论：没有测过，不能设为默认。")
         return 1
-    vector = run("先向量后关键词（问答现在的做法）", qa.rank_current)
+    vector = run("先向量后关键词（现在的做法）", vector_first)
     try:
         embed.rerank("试一下", ["试一下"])
     except Exception as e:  # noqa: BLE001
@@ -69,7 +69,7 @@ def main() -> int:
         return 1
     both = run("混合检索加重排", hybrid.search)
     if improved([words, vector], both):
-        print("结论：比现在两种做法都好，可以设 GEO_RETRIEVAL=hybrid。只有 30 个问题，差一两个可能是碰巧，先看一眼具体问题。")
+        print("结论：比另外两种做法都好，可以设 GEO_RETRIEVAL=hybrid。只有 30 个问题，差一两个可能是碰巧，先看一眼具体问题。")
     else:
         print("结论：没有比现在的做法更好，不能设为默认。")
     return 0

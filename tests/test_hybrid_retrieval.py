@@ -81,14 +81,23 @@ def _fake_models(monkeypatch, q, near, rerank=_same_order):
     monkeypatch.setattr(embed, "rerank", rerank)
 
 
-def test_off_by_default(monkeypatch):
+def test_default_is_vectors_then_keywords(monkeypatch):
+    """换个说法也要找得到，写内容和问答用同一种排法；向量没命中或用不了，再用关键词。"""
     monkeypatch.delenv("GEO_RETRIEVAL", raising=False)
     _facts()
 
     def boom(*_):
-        pytest.fail("没有开启，不该加载模型")
-    monkeypatch.setattr(embed, "encode", boom)
-    monkeypatch.setattr(embed, "rerank", boom)
+        pytest.fail("没有开启混合检索，不该加载重排模型")
+    q = "脸上起皮用什么"
+    _fake_models(monkeypatch, q, {TEXTS[1]: [0.9, 0.1], "甲 " + TEXTS[1]: [0.9, 0.1]}, boom)
+    assert [f["fact_id"] for f in retrieve(q, product_id="p-h")] == ["f1"]
+    assert [t for _, t, _ in qa.recall(q, product_id="p-h")[0]] == [TEXTS[1]]
+    _fake_models(monkeypatch, "容量 30ml", {}, boom)
+    assert [f["fact_id"] for f in retrieve("容量 30ml", 1, product_id="p-h")] == ["f3"]
+
+    def broken(_):
+        raise OSError("没有模型")
+    monkeypatch.setattr(embed, "encode", broken)
     assert [f["fact_id"] for f in retrieve("容量 30ml", 1, product_id="p-h")] == ["f3"]
 
 

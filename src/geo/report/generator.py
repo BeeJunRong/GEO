@@ -11,11 +11,12 @@ from __future__ import annotations
 
 import html
 import uuid
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from ..collector.platforms import channel_of
+from ..collector.platforms import PLATFORMS, channel_of
 from ..config import get_settings
 from ..db import col
 from ..scoring.engine import RULE_VERSION
@@ -24,6 +25,8 @@ from ..utils.product_match import product_name
 from ..utils.snapshots import is_brand_question, latest_round, round_filter, valid_snapshots
 from ..utils.soft_delete import live
 from ..utils.stats import ppi_helps, ppi_rate, tally, wilson
+from ..verify import queue
+from .mistakes import internal_html, outcome
 from .sources import count_sites, resident_sites
 
 # generator.py 位于 src/geo/report/，parents[3] 到项目根 GEO/
@@ -176,7 +179,17 @@ def collect_run_data(question_set_version: str, platform: str, include_sample: b
     for s, q in valid_snapshots(query):
         sc = scoll.find_one({"snapshot_id": s.get("_id"), "rule_version": RULE_VERSION})
         rows.append({"question": q, "snapshot": s, "score": sc})
+    claims = [i for r in rows if r["score"] for i in r["score"].get("acc_items") or [] if i.get("review_id")]
+    found = queue.decisions([i["review_id"] for i in claims])
+    for i in claims:
+        i["decision"] = found.get(i["review_id"])
     return rows
+
+
+def _other_platforms(version: str, platform: str, product_id: str) -> list[tuple[str, int, list[dict[str, Any]]]]:
+    """同一题集的其他平台，各取最新的一轮。"""
+    rounds = [(p, latest_round(version, p, product_id)) for p in PLATFORMS if p != platform]
+    return [(p, n, collect_run_data(version, p, product_id=product_id, collect_round=n)) for p, n in rounds if n]
 
 
 def question_counts(question_set_version: str, product_id: str,
@@ -203,18 +216,9 @@ def _stats(rows: list[dict[str, Any]]) -> dict[str, Any]:
     mr = dim_avg("mention")
     pr = dim_avg("rank_pr")
     rs = dim_avg("recommend")
-    n_sup = n_con = n_unv = acc_qs = 0
-    for r in scored:
-        if "acc" in r["score"].get("dimensions", {}):
-            acc_qs += 1
-        for it in r["score"].get("acc_items", []) or []:
-            v = it.get("verdict")
-            if v == "supported":
-                n_sup += 1
-            elif v == "contradicted":
-                n_con += 1
-            else:
-                n_unv += 1
+    acc_qs = sum("acc" in r["score"].get("dimensions", {}) for r in scored)
+    claims = Counter(outcome(it) for r in scored for it in r["score"].get("acc_items") or [])
+    n_sup, n_con, n_unv = (claims[k] for k in ("supported", "contradicted", "unverified"))
     acc = round(n_sup / (n_sup + n_con), 4) if (n_sup + n_con) else None
     return {
         "scored": len(scored),
@@ -275,7 +279,8 @@ def _recommend_check(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def render_html(rows: list[dict[str, Any]], language: str, brand_name: str, include_sample: bool,
-                counts: dict[str, int], collect_round: int | None = None) -> str:
+                counts: dict[str, int], collect_round: int | None = None,
+                others: list[tuple[str, int, list[dict[str, Any]]]] | None = None) -> str:
     L = LABELS.get(language, LABELS["zh"])
     natural = [r for r in rows if not is_brand_question(r["question"])]
     branded = [r for r in rows if is_brand_question(r["question"])]
@@ -368,10 +373,8 @@ def render_html(rows: list[dict[str, Any]], language: str, brand_name: str, incl
         mr_d = dims.get("mention", {})
         pr_d = dims.get("rank_pr", {})
         rs_d = dims.get("recommend", {})
-        acc_items = sc.get("acc_items", []) if sc else []
-        sup = sum(1 for it in acc_items if it.get("verdict") == "supported")
-        con = sum(1 for it in acc_items if it.get("verdict") == "contradicted")
-        unv = len(acc_items) - sup - con
+        claims = Counter(outcome(it) for it in sc.get("acc_items") or [])
+        sup, con, unv = (claims[k] for k in ("supported", "contradicted", "unverified"))
         if pr_d:
             rank_txt = f"{pr_d.get('rank', '-') if mr_d.get('score') else '-'}（{pr_d.get('score', 0)}）"
         else:
@@ -388,6 +391,7 @@ def render_html(rows: list[dict[str, Any]], language: str, brand_name: str, incl
             f"<td>{sc.get('total_score','')}</td><td>{e(str(s.get('_id','')))}</td></tr>"
         )
 
+    platform = str(rows[0]["snapshot"].get("platform", "")) if rows else ""
     watermark = (
         f"<div class='wm'>{e(L['watermark_sample'])}</div>" if include_sample else ""
     )
@@ -404,7 +408,7 @@ th{{background:#f5f5f5}}
 </style></head><body>
 {watermark}
 <h1>{e(L['title'])} · {e(brand_name)}</h1>
-<div class="meta">{e(L['platform'])}: {e(str(rows[0]['snapshot'].get('platform','') if rows else ''))} |
+<div class="meta">{e(L['platform'])}: {e(platform)} |
 {e(L['version'])}: {e(str(rows[0]['snapshot'].get('question_set_version','') if rows else ''))} |
 {e(L['round'])}: {collect_round or '-'} |
 {e(L['collected'])}: {e(period)} |
@@ -430,6 +434,7 @@ th{{background:#f5f5f5}}
 <h2>{e(L['rec_check'])}</h2>
 <p>{e(rec_text)}</p>
 <p class="meta">{e(L['rec_check_note'])}</p>
+{internal_html([(platform, collect_round or 1, rows), *(others or [])], language)}
 <h2>{e(L['per_question'])}</h2>
 <table><tr><th>{e(L['question'])}</th><th>{e(L['group'])}</th><th>{e(L['repeat_no'])}</th><th>{e(L['mentioned'])}</th><th>{e(L['rank'])}</th>
 <th>{e(L['recommend'])}</th><th>{e(L['acc_detail'])}</th><th>{e(L['total'])}</th><th>{e(L['traceability'])}</th></tr>
@@ -482,7 +487,8 @@ def generate_report(
     rows = collect_run_data(question_set_version, platform, include_sample=include_sample,
                             product_id=product_id, collect_round=collect_round)
     html_str = render_html(rows, lang, brand_name, include_sample,
-                           question_counts(question_set_version, product_id, rows), collect_round)
+                           question_counts(question_set_version, product_id, rows), collect_round,
+                           _other_platforms(question_set_version, platform, product_id))
 
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
     run_id = new_run_id(f"run-{question_set_version}-{platform}")

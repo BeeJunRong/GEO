@@ -1,4 +1,4 @@
-"""r4 打分结果落库：scores upsert + 快照回写 + ACC 待补事实入 pending_facts（幂等）。"""
+"""r4 打分结果落库：scores upsert + 快照回写 + 矛盾进复核队列 + ACC 待补事实入 pending_facts（幂等）。"""
 from __future__ import annotations
 
 import uuid
@@ -6,27 +6,37 @@ from datetime import datetime, timezone
 from typing import Any
 
 from ..db import col
+from ..facts import triples
+from ..facts.store import usable_facts
+from ..facts.versions import fact_marks
 from ..utils.product_match import match_key, product_name
 from ..utils.soft_delete import live
+from ..verify import queue
 from .r4 import _brand_variants, score_snapshot
 
 MAX_TRIES = 3  # 没测到的最多打几次：多半是模型一时超时，但有的回答怎么问都抽不出来。模型服务连不上的不算次数
 
 
 def load_scoring_inputs(product_id: str) -> tuple[str, list[dict[str, Any]], dict[str, Any]]:
-    """brand_word=产品名；brand_match=产品 match 配置（B3 产品即品牌）；fact_entries=已确认事实。"""
+    """brand_word=产品名；brand_match=产品 match 配置（B3 产品即品牌）；fact_entries=能用的事实，含过期的。"""
     brand_word = product_name(product_id)
     match = col("products").find_one(live({"product_id": product_id})).get("match") or {}
     brand_match = {"names": match.get("names") or [brand_word],
                    "aliases": match.get("aliases") or [],
                    "exclude": match.get("exclude") or []}
-    fact_entries = list(col("brand_facts").find(live({"product_id": product_id, "confirmed": True})))
-    return brand_word, fact_entries, brand_match
+    triples.fill(product_id)
+    return brand_word, usable_facts(product_id, expired=True), brand_match
 
 
-def needs_scoring(snapshot: dict[str, Any], prev: dict[str, Any] | None, key: str) -> bool:
-    """没打过分、回答比分数新、品牌配置（名称/别名/剔除词）改过，或上次有没测到的，都要重新判定。"""
+def needs_scoring(snapshot: dict[str, Any], prev: dict[str, Any] | None, key: str,
+                  marks: dict[str, str] | None = None) -> bool:
+    """没打过分、回答比分数新、品牌配置（名称/别名/剔除词）改过，或上次有没测到的，都要重新判定。
+
+    marks 是现在能用的事实（fact_marks）：上次引用的事实改了、删了、裁决后不用了，也要重新判。
+    """
     if not prev or prev.get("match_key") != key:
+        return True
+    if marks is not None and any(marks.get(fid) != mark for fid, mark in prev.get("cited_facts") or []):
         return True
     missing = any(prev.get(f"{k}_status") == "unavailable" for k in ("rank", "recommend", "acc"))
     if missing and prev.get("tries", 1) < MAX_TRIES:
@@ -46,6 +56,9 @@ def score_and_store(snapshot: dict[str, Any], brand_word: str,
     doc, acc_pending, writeback = score_snapshot(snapshot, brand_word,
                                                  fact_entries=fact_entries, llm_enabled=llm_enabled,
                                                  brand_match=brand_match)
+    marks = fact_marks(fact_entries)
+    doc["cited_facts"] = [[fid, marks[fid]] for fid in sorted({i["fact_id"] for i in doc["acc_items"]} & marks.keys())]
+    queue.sync({**snapshot, **writeback}, doc, fact_entries)
     col("scores").update_one({"snapshot_id": snapshot["_id"], "rule_version": doc["rule_version"]},
                              {"$set": doc, "$inc": {"tries": 0 if doc["llm_down"] else 1}}, upsert=True)
     if writeback:

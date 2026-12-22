@@ -9,16 +9,17 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from ..llm.client import LLMError
 from ..utils.product_match import find_mentions
-from .quantities import Quantity, compare, normalize, quantities, years
+from .quantities import BASE_UNITS, Quantity, compare, normalize, quantities, years
 
 SUPPORTED, CONTRADICTED, UNVERIFIED = "supported", "contradicted", "unverified"
 ERROR_TYPES = {"factual", "outdated", "confusion", "overclaim", "bad_comparison", "fabricated"}
 LLM = Callable[[str, str], dict[str, Any]]
+BEIJING = timezone(timedelta(hours=8))
 
 
 @dataclass(frozen=True)
@@ -31,6 +32,8 @@ class Triple:
     quantity: Quantity | None = field(default=None, repr=False)
     scope: frozenset[str] = frozenset()  # 限定条件：规格、件数、按什么计价、渠道、地点
     rest: str = ""               # 数值后面没看懂的话
+    valid_from: str = ""         # 有效期，写成 2026-06-01；开始和结束当天都算，空串是没有限制
+    valid_to: str = ""
 
 
 @dataclass(frozen=True)
@@ -41,6 +44,18 @@ class Verdict:
     method: str = "none"
     basis: str = ""
     time_sensitive: bool = False
+
+
+def to_day(at: Any) -> date | None:
+    """哪一天，按北京时间。库里的时间是 UTC、不带时区标记；写着「未知」的返回 None。"""
+    try:
+        if re.search(r"T.*(?:Z|[+-]\d\d:\d\d)$", str(at)):  # 导出的原始回答：文字里写明了时区
+            at = datetime.fromisoformat(str(at))
+        if isinstance(at, datetime):
+            return (at if at.tzinfo else at.replace(tzinfo=timezone.utc)).astimezone(BEIJING).date()
+        return date.fromisoformat(str(at)[:10])
+    except ValueError:
+        return None
 
 
 # ---------------------------------------------------------------- 词表
@@ -73,7 +88,7 @@ _UNSURE = re.compile(
     r"预计|计划|即将|将(?!近)|未来|建议(?!零售|售价|价)|希望|应该|曾|以前|过去|此前|当时|当年|原先|早期|"
     r"不是不|不是没|不是无|并非不|并非没|并非无|(?<![价占对无])比(?![如例较利重值])|相较|[降涨调]到|[降涨]至|不等于")
 _PAST = re.compile(r"曾|以前|过去|此前|之前|当时|当年|原先|早期")
-_SINCE = re.compile(r"[从自]?(?P<y>20\d{2})年(?:(?P<m>\d{1,2})月(?:\d{1,2}[日号])?)?起(?!步)(?=[^,;。]*元)")  # 「从 2026 年 3 月起售价 259 元」
+_SINCE = re.compile(r"[从自]?(?P<y>20\d{2})年(?:(?P<m>\d{1,2})月(?:(?P<d>\d{1,2})[日号])?)?起(?!步)(?=.*元)")  # 「从 2026 年 3 月起售价 259 元」
 _LEAD = re.compile(r"^(?:[:、()/ -]|的|其中|首先|其次|目前|现在|如今|据了解|\d+[.)])+")
 _TRAIL = re.compile(
     r"(?:[:、()/ -]|的|是|为|有|了|在|仅|只|才|需|要|卖|高达|达到?|共计?|拥有|设有|开设|目前|现在|如今|官方|完全|绝对|真正|全部|并|均|都|既|就|"
@@ -101,9 +116,7 @@ class _Context:
 
 def parse_triples(text: str, default_subject: str) -> list[Triple]:
     """拆成三元组。没写主体的归 default_subject；看不懂的分句主体留空，只占个位置，不参与比较。"""
-    now = date.today()
-    # 已经生效的就是现在的价格；日期还没到的留着，按看不懂处理
-    text = _SINCE.sub(lambda m: "" if (int(m["y"]), int(m["m"] or 1)) <= (now.year, now.month) else m[0], normalize(text))
+    text = normalize(text)
     if re.search(r"原价|划线价|吊牌价|市场价", text):  # 「原价 399，现价 299」的现价是打折价
         text = text.replace("现价", "活动价")
     ctx = _Context(normalize(default_subject), normalize(default_subject))
@@ -125,7 +138,7 @@ def parse_triples(text: str, default_subject: str) -> list[Triple]:
     pos = 0
     for m in _SPLIT.finditer(text + "。"):
         clause, pos = text[pos:m.start()], m.end()
-        clause = ctx.year + clause
+        clause, since = _since(ctx.year + clause)
         ctx.year = ""
         if not re.search(r"\w", clause):
             continue
@@ -138,7 +151,7 @@ def parse_triples(text: str, default_subject: str) -> list[Triple]:
         else:
             limited |= (len(clause) <= 6 and any(t.quantity for t in out)  # 「199 元，旧款」
                         and not (quantities(clause) or _STRONG.search(clause) or _WEAK.search(clause)))
-            out.extend(_parse_clause(clause, ctx))
+            out.extend(replace(t, valid_from=since) for t in _parse_clause(clause, ctx))
     if _LISTED.search(text):
         out = [_unknown(t.value) if t.attribute == "上市年份" else t for t in out]
     limited |= bool(re.search(r"充电?\d+(?:分钟|min)", text))  # 「充电 10 分钟，续航 2 小时」
@@ -150,6 +163,14 @@ def parse_triples(text: str, default_subject: str) -> list[Triple]:
            for t in out]  # 「售价 459 元，50ml」：规格写在价格后面
     # 「199 元，限时活动」「续航 30 小时，开启 GPS 时」：条件写在另一句里，管的还是前面的数值。成立年份没有条件可言
     return [replace(t, rest=t.rest or "有条件") if limited and t.quantity and t.unit != "年" else t for t in out]
+
+
+def _since(clause: str) -> tuple[str, str]:
+    """「从 2026 年 3 月起售价 259 元」分成「售价 259 元」和生效日期。日期写错的留在原句里，当没看懂。"""
+    m = _SINCE.search(clause)
+    if m and (day := to_day(f"{m['y']}-{int(m['m'] or 1):02d}-{int(m['d'] or 1):02d}")):
+        return clause[:m.start()] + clause[m.end():], day.isoformat()
+    return clause, ""
 
 
 def _unknown(clause: str) -> Triple:
@@ -210,7 +231,7 @@ _SERVING = re.compile(r"(?:/|每) ?(\d*(?:ml|毫升|g|克|[杯袋盒瓶份支片
 
 def _contents(subject: str, text: str, polarity: str, ctx: _Context, added: bool = False) -> list[Triple]:
     out: list[Triple] = []
-    serving = frozenset(_SERVING.findall(text))  # 「3.2g/100g」和「8g/杯」不能直接比
+    serving = frozenset(s.replace("毫升", "ml").replace("克", "g") for s in _SERVING.findall(text))  # 「3.2g/100g」和「8g/杯」不能直接比
     text = _SERVING.sub("", text)
     for item in re.split(r"[、/+]|和|以及|及|与|或", text):
         found = quantities(item)
@@ -233,7 +254,8 @@ def _contents(subject: str, text: str, polarity: str, ctx: _Context, added: bool
 
 def _with_quantity(subject: str, attribute: str, q: Quantity, scope: frozenset[str] = frozenset()) -> Triple:
     single = q.lo == q.hi and not q.approx
-    value = f"{q.lo:.6f}".rstrip("0").rstrip(".") if single else q.text
+    # 年份的原文里不带「约」，要补上：只存这几个字，读回来才知道是大概
+    value = f"{q.lo:.6f}".rstrip("0").rstrip(".") if single else f"约{q.lo:g}" if q.unit == "年份" else q.text
     return Triple(subject, attribute, value, "年" if q.unit == "年份" else q.unit, "+", q, scope)
 
 
@@ -351,6 +373,8 @@ def _numbers(clause: str, ctx: _Context) -> list[Triple]:
     end = 0
     for i, q in enumerate(found):
         before = clause[end:q.start]
+        if i:  # 「有 30ml 和 50ml 两种」：「和」不是主体
+            before = re.sub(r"^(?:[ 、]|以?及|[和与或])+", "", before)
         after = clause[q.end:found[i + 1].start if i + 1 < len(found) else None]
         end = q.end
         got = _attribute(q, before, after)
@@ -380,13 +404,17 @@ def _numbers(clause: str, ctx: _Context) -> list[Triple]:
             ctx.scope = frozenset(sizes)
         if q.unit == "元":
             scope |= ctx.scope
-        if attribute in ("发货时间", "到货时间") and q.hi != float("inf"):
-            q = replace(q, lo=q.hi)  # 「48 小时内发货」的承诺就是 48 小时
+        q = _promise(attribute, q)
         if q.unit in ("家", "个"):
             place = attribute.removesuffix("数")
             out.append(Triple(subject, "网点", place))
         out.append(replace(_with_quantity(subject, attribute, q, scope), rest=_KNOWN_REST.sub("", rest).rstrip("的了)")))
     return out
+
+
+def _promise(attribute: str, q: Quantity) -> Quantity:
+    """「48 小时内发货」的承诺就是 48 小时。"""
+    return replace(q, lo=q.hi) if attribute in ("发货时间", "到货时间") and q.hi != float("inf") else q
 
 
 def _attribute(q: Quantity, before: str, after: str) -> tuple[str, str] | None:
@@ -521,27 +549,45 @@ def _in_full_line(subject: str, brand: list[str]) -> bool:
 
 
 def _fact_triples(fact: dict[str, Any], brand: list[str]) -> list[Triple]:
-    """事实拆成三元组，主体换成 _key。有人工整理好的 triples 就用它，过期的不算。"""
+    """事实拆成三元组，主体换成 _key。存好的 triples 优先；原文改过、还没人重看的那些先不用。"""
+    if fact.get("triples_stale"):
+        return []
     entity = normalize(str(fact.get("entity") or ""))
-    today = date.today().isoformat()
-    stored = [t for t in fact.get("triples") or []
-              if not (t.get("valid_to") and str(t["valid_to"])[:10] < today)
-              and not (t.get("valid_from") and str(t["valid_from"])[:10] > today)]
-    rows = [_from_stored(t) for t in stored] if fact.get("triples") else \
+    rows = [_from_stored(t) for t in fact["triples"]] if fact.get("triples") is not None else \
         parse_triples(str(fact.get("fact") or ""), entity)  # 没写是谁的，就当不知道
     other = entity if entity and not find_mentions(entity, brand) else ""
     return [replace(t, subject=_key(other + t.subject if other and t.subject and other not in t.subject
                                     and not find_mentions(t.subject, brand) else t.subject, brand)) for t in rows]
 
 
+TEXT_ATTRIBUTES = ("成分", "全成分", "产品", "渠道", "网点", "描述")  # 值是文字，里面有数字也不当数值比
+
+
+def read_quantity(attribute: str, value: str, unit: str) -> Quantity | None:
+    """「299」加「元」、「约 300 元」都认；整段文字都是数值才算。"""
+    text, whole = normalize(value), normalize(value + unit)
+    if attribute in TEXT_ATTRIBUTES:
+        return None
+    if attribute.endswith("年份"):
+        return next(iter(years(whole)), None)
+    if unit in BASE_UNITS and re.fullmatch(r"\d+(?:\.\d+)?", text):
+        return Quantity(float(text), float(text), unit, whole, 0, len(whole))
+    return next((_promise(attribute, q) for s in (text, whole) for q in quantities(s) if q.text == s), None)
+
+
 def _from_stored(t: dict[str, Any]) -> Triple:
-    value, unit, attribute = str(t.get("value") or ""), str(t.get("unit") or ""), str(t.get("attribute") or "")
+    value, unit, attribute = (str(t.get(k) or "") for k in ("value", "unit", "attribute"))
     text = normalize(value)
-    found = years(normalize(value + unit)) if attribute.endswith("年份") else quantities(text) or quantities(normalize(value + unit))
-    subject, polarity = normalize(str(t.get("subject") or "")), str(t.get("polarity") or "+")
-    if found:
-        return replace(_with_quantity(subject, attribute, found[0]), polarity=polarity)
-    return Triple(subject, attribute, _name(text), unit, polarity)
+    extra = {"polarity": str(t.get("polarity") or "+"), "scope": frozenset(t.get("scope") or ()), "rest": str(t.get("rest") or ""),
+             **{k: str(t.get(k) or "")[:10] for k in ("valid_from", "valid_to")}}
+    subject = normalize(str(t.get("subject") or ""))
+    if q := read_quantity(attribute, value, unit):
+        return replace(_with_quantity(subject, attribute, q), **extra)
+    return Triple(subject, attribute, _SAME.get(text, text) if attribute == "描述" else _name(text), unit, **extra)
+
+
+def _when(t: Triple, day: str) -> str:
+    return "past" if t.valid_to and t.valid_to < day else "future" if t.valid_from > day else "now"
 
 
 def _relate(c: Triple, f: Triple) -> str | None:
@@ -589,41 +635,74 @@ def _in_products(c: Triple, products: list[str], complete: bool) -> str:
 
 
 def judge_claim(claim: str, category: str, facts: list[dict[str, Any]], brand_words: list[str],
-                llm: LLM | None = None) -> Verdict:
-    """一条说法对照品牌事实库。数值、肯定否定、清单用规则判，其余文字交给 llm（没给就查不到）。"""
+                llm: LLM | None = None, day: date | None = None) -> Verdict:
+    """一条说法对照品牌事实库。数值、肯定否定、清单用规则判，其余文字交给 llm（没给就查不到）。
+
+    day 是回答采集那天，有效期按它算；不传就按今天。
+    """
     brand = [w for w in map(normalize, brand_words) if w] or [""]
-    parsed = parse_triples(claim, brand[0])
+    today = (day or to_day(datetime.now(timezone.utc))).isoformat()
+    parsed = [_unknown(t.value) if _when(t, today) == "future" else t for t in parse_triples(claim, brand[0])]
     mine = [t for t in parsed if _category(t) == category]
     focus = [(replace(t, subject=_key(t.subject, brand)), _in_full_line(t.subject, brand)) for t in mine or parsed]
     timely = category == "价格区间" or not mine and bool(_PROMOTION.search(claim))
-    known = [(f, t) for f in facts for t in _fact_triples(f, brand)]
+    dated = [(f, t, _when(t, today)) for f in facts for t in _fact_triples(f, brand)]
+    known, past, coming = ([(f, t) for f, t, at in dated if at == when] for when in ("now", "past", "future"))
+    # 有一项不在有效期内，或者要点等人重看，整条原文和产品清单都不能当依据
+    off = {id(f) for f, _ in (*past, *coming)}
+    facts = [f for f in facts if id(f) not in off and not f.get("triples_stale")]
     lists = [(f, [_strip_brand(p, brand) for p in f["products"]]) for f in facts
              if isinstance(f.get("products"), list) and _key(normalize(str(f.get("entity") or "")) or brand[0], brand) == ""]
 
     results = []
     for c, covered in focus:
-        seen = [(f, _relate(c, t)) for f, t in known if covered or t.subject != "*"]
+        now, was, later = ([(f, t, _relate(c, t)) for f, t in rows if covered or t.subject != "*"] for rows in (known, past, coming))
+        seen = [(f, rel) for f, _, rel in now]
         if c.attribute == "产品" and c.subject == "":
             named = replace(c, value=_strip_brand(c.value, brand))
             seen += [(f, _in_products(named, items, f.get("product_list_complete") is True)) for f, items in lists]
         by = {rel: f for f, rel in reversed(seen)}
         rel = "same" if "same" in by else "unsure" if "unsure" in by else "different" if "different" in by else None
-        results.append((c, rel, by.get(rel)))
+        f, error = by.get(rel), None
+        was = [t for _, t, r in was if r == "same"]
+        if rel in (None, "different") and (new := _replaced(c, was, [(f, t) for f, t, _ in now])):
+            rel, f, error = "different", new, "outdated"
+        elif rel == "different" and was:  # 清单里没有、但以前确实卖过的产品：不是编造；「2025 年推出」说的是当年，也不算过时
+            launch = c.attribute == "产品" and any(t.attribute.endswith("年份") for t in parsed)
+            rel, error = ("unsure", None) if launch else (rel, "outdated")
+        if rel == "different" and any(r == "same" for *_, r in later):  # 说的是还没生效的新值，不算说错
+            rel = "unsure"
+        results.append((c, rel, f, error))
 
     # 「有 30ml 和 50ml 两种」而库里只有 30ml：对上一个，另一个可能是库里没录全，不算矛盾
-    held = {(c.subject, c.attribute) for c, rel, _ in results if rel == "same" and c.quantity}
+    held = {(c.subject, c.attribute) for c, rel, *_ in results if rel == "same" and c.quantity}
     unread = any(t.attribute == "描述" for t in parsed)  # 还有没看懂的话，可能是在补充说明：「续航 30 小时，开启 GPS 时」
-    for c, rel, f in results:
+    for c, rel, f, error in results:
         doubt = (c.quantity and (unread or (c.subject, c.attribute) in held or _unread_number(c.quantity, f, known))
                  or c.attribute == "产品" and unread)
         if rel == "different" and not doubt:
-            return Verdict(CONTRADICTED, f.get("fact_id"), _error_type(c, f, known), "rule", str(f.get("fact") or ""), timely)
-    if results and all(rel == "same" for _, rel, _ in results):
-        f = next((f for c, _, f in results if c.quantity), results[0][2])
+            return Verdict(CONTRADICTED, f.get("fact_id"), error or _error_type(c, f, known), "rule", str(f.get("fact") or ""), timely)
+    if results and all(rel == "same" for _, rel, *_ in results):
+        f = next((f for c, _, f, _ in results if c.quantity), results[0][2])
         return Verdict(SUPPORTED, f.get("fact_id"), None, "rule", str(f.get("fact") or ""), timely)
     if llm is None or category in _RULE_ONLY or any(c.quantity for c, _ in focus):
         return Verdict(UNVERIFIED, basis="资料里没有能直接对照的内容", time_sensitive=timely)
     return replace(_ask(claim, category, facts, brand, {c.subject for c, _ in focus}, llm), time_sensitive=timely)
+
+
+def _replaced(c: Triple, was: list[Triple], known: list[tuple[dict[str, Any], Triple]]) -> dict[str, Any] | None:
+    """was 是说法对得上的旧值。同一主体、同一属性、同样条件下又有了不一样的新值时，返回新值所在的事实。
+
+    换了一家店、多了一种成分不算新值，写明「不含」才算（见 _relate）。
+    说法没写规格时按旧值的规格算；比旧值多出条件或看不懂的话（「学生专享」），就拿不准是不是同一件事。
+    """
+    for old in was:
+        if not c.scope <= old.scope or c.rest != old.rest:
+            continue
+        for f, new in known:
+            if new.scope == old.scope and _relate(replace(c, scope=old.scope), new) == "different":
+                return f
+    return None
 
 
 def _unread_number(q: Quantity, fact: dict[str, Any], known: list[tuple[dict[str, Any], Triple]], past: bool = False) -> bool:

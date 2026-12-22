@@ -128,6 +128,24 @@ export interface GoldRun {
   }>;
 }
 export const FACT_TYPE: Record<string, string> = { spec: '规格', price: '价格', feature: '特点', claim: '说法' };
+/** 一条事实拆出来的要点（三元组）。scope 是只适用于什么情况，rest 是没读懂的条件。 */
+export interface FactPoint {
+  subject: string; attribute: string; value: string; unit: string; polarity: '+' | '-';
+  valid_from: string | null; valid_to: string | null; scope: string[]; rest: string;
+}
+export const pointText = (p: Pick<FactPoint, 'subject' | 'attribute' | 'value' | 'unit'>) => `${p.subject} ${p.attribute} ${p.value}${p.unit}`;
+export const ERROR_TYPE: Record<string, string> = {
+  factual: '和事实不符', outdated: '说的是旧情况', confusion: '和别的产品或品牌弄混了',
+  overclaim: '夸大效果', bad_comparison: '比较不成立', fabricated: '没有的事',
+};
+export type ReviewResult = 'said_wrong' | 'not_wrong' | 'fact_wrong';
+export type ReviewStatusKey = 'pending' | 'waiting' | 'done' | 'closed';
+export interface ReviewItem {
+  review_id: string; status: ReviewStatusKey; current: boolean; platform_label: string; collect_round: number;
+  question: string; answer: string; span: string; start: number; claim: string; category: string; error_type: string; method: string;
+  fact_id: string; fact: string; source_url: string | null;
+  decision: { result: ReviewResult; error_type: string | null; note: string; by: string; at: string } | null;
+}
 export interface FactVersion { version_id: string; created_at: string; created_by: string; count: number }
 export interface RunEstimate {
   job_id: string; version: string; scope: string; platform_label: string; questions: number; repeats: number; total: number;
@@ -180,7 +198,7 @@ export const api = {
     `${BASE}/reports/${encodeURIComponent(runId)}/view?token=${encodeURIComponent(token || '')}`,
   downloadReport: (runId: string) => saveFile(`/reports/${encodeURIComponent(runId)}/download`, `${runId}.html`),
   makeClientReport: (version: string, platform: string, round?: number) =>
-    req<{ run_id: string }>(withP(`/reports/client?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}${round ? `&collect_round=${round}` : ''}`), { method: 'POST' }),
+    req<{ run_id: string; unreviewed: number }>(withP(`/reports/client?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}${round ? `&collect_round=${round}` : ''}`), { method: 'POST' }),
   reviewReport: (runId: string, status: ReviewStatus, note = '') =>
     req(`/reports/${encodeURIComponent(runId)}/review`, jsonBody('POST', { status, note })),
   exportRaw: (version: string, platform: string, round?: number) =>
@@ -247,12 +265,19 @@ export const api = {
   editFact: (factId: string, b: Record<string, unknown>) =>
     req<{ labels_to_review: number }>(`/facts/${encodeURIComponent(factId)}`, {
       method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }),
+  saveFactPoints: (factId: string, triples: FactPoint[] | null) =>
+    req<{ labels_to_review: number }>(`/facts/${encodeURIComponent(factId)}/triples`, jsonBody('PUT', { triples })),
   keepFact: (factId: string) => req(`/facts/${encodeURIComponent(factId)}/review`, { method: 'POST' }),
   factHistory: (factId: string) => req<any[]>(`/facts/${encodeURIComponent(factId)}/history`),
   factVersions: () => req<FactVersion[]>(withP('/facts/versions')),
   factVersion: (id: string) => req<FactVersion & { facts: any[] }>(`/facts/versions/${encodeURIComponent(id)}`),
   saveFactVersion: () =>
     req<{ version_id: string; count: number; reused: boolean; goldset_items: number }>(withP('/facts/versions'), { method: 'POST' }),
+  // ---- 矛盾复核 ----
+  reviewQueue: (status: ReviewStatusKey) =>
+    req<{ counts: Record<ReviewStatusKey, number>; items: ReviewItem[] }>(withP(`/verify?status=${status}`)),
+  decideReview: (id: string, b: { result: ReviewResult; error_type: string; note: string }) =>
+    req(`/verify/${encodeURIComponent(id)}`, jsonBody('POST', b)),
   // ---- 评测集 ----
   goldNext: (mode: 'new' | 'repeat') => req<{ item: GoldItem | null; why: string | null }>(withP(`/goldset/next?mode=${mode}`)),
   goldSave: (b: { item_id: string; answer: GoldAnswer | null; skipped: boolean; note: string }) =>
