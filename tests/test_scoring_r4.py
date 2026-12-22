@@ -104,20 +104,67 @@ def test_extract_failure_keeps_other_dimensions(monkeypatch):
 
 def test_acc_exclusive_contradicted(monkeypatch):
     """排他型类目：知识库有同类条目但数值不匹配 → contradicted + acc_risk + ACC 参与总分。"""
-    _mock_llm(monkeypatch, brands=["小奥汀"],
-              facts=[{"category": "价格区间", "claim": "售价 299 元", "span": "售价 299 元"},
-                     {"category": "价格区间", "claim": "售价 199 元", "span": "售价 199 元"}],
-              rubric={"category": "neutral", "basis": "小奥汀"})
-    facts_kb = [{"fact": "小奥汀眼线液笔价格 199 元"}]  # 排他类候选须品牌专属
+    _mock_llm(monkeypatch, brands=["甲"],
+              facts=[{"category": "价格区间", "claim": "甲眼线液笔售价 299 元", "span": "售价 299 元"},
+                     {"category": "价格区间", "claim": "甲眼线液笔售价 199 元", "span": "售价 199 元"}],
+              rubric={"category": "neutral", "basis": "甲"})
+    facts_kb = [{"fact_id": "f-1", "entity": "甲", "fact": "甲眼线液笔价格 199 元"}]
     doc, pending, _ = r4.score_snapshot(
-        _snap("小奥汀眼线液笔售价 199 元，另有售价 299 元版本。"), "小奥汀",
+        _snap("甲眼线液笔售价 199 元，另有售价 299 元版本。"), "甲",
         fact_entries=facts_kb, llm_enabled=True)
     verdicts = [f["verdict"] for f in doc["acc_items"]]
     assert verdicts == ["contradicted", "supported"]
     assert doc["dimensions"]["acc"]["score"] == 0.5
-    assert doc["acc_risk"] == [{"category": "价格区间", "claim": "售价 299 元", "span": "售价 299 元"}]
+    assert doc["acc_risk"] == [{"category": "价格区间", "claim": "甲眼线液笔售价 299 元", "span": "售价 299 元"}]
     assert "acc" in doc["dimensions"]
     assert pending == []
+    assert doc["acc_items"][0] == {
+        "category": "价格区间", "claim": "甲眼线液笔售价 299 元", "span": "售价 299 元",
+        "verdict": "contradicted", "fact_id": "f-1", "error_type": "factual", "time_sensitive": True,
+        "method": "rule", "basis": "甲眼线液笔价格 199 元"}
+
+
+def test_acc_without_product_name_is_not_compared(monkeypatch):
+    """说法里没说是哪个产品的价格，就不能拿某个产品的价格判它错。"""
+    _mock_llm(monkeypatch, brands=["甲"],
+              facts=[{"category": "价格区间", "claim": "售价 299 元", "span": "售价 299 元"}],
+              rubric={"category": "neutral", "basis": "甲"})
+    doc, _, _ = r4.score_snapshot(_snap("甲新品售价 299 元。"), "甲",
+                                  fact_entries=[{"fact": "甲眼线液笔价格 199 元"}], llm_enabled=True)
+    assert doc["acc_items"][0]["verdict"] == "unverified"
+    assert "acc" not in doc["dimensions"] and "acc_risk" not in doc
+
+
+def test_acc_wording_goes_to_the_model(monkeypatch):
+    """文字类说法由模型对照资料；模型坏了记查不到，不影响其他维度。"""
+    fact = {"fact_id": "f-2", "entity": "甲", "fact": "甲眼线液笔笔尖纤细，适合新手描画"}
+    claim = {"category": "功效宣称", "claim": "甲眼线液笔新手容易上手", "span": "新手容易上手"}
+
+    def run(reply):
+        _mock_llm(monkeypatch, brands=["甲"], facts=[claim], rubric={"category": "neutral", "basis": "甲"})
+        rubric = llm_client.complete_json
+        monkeypatch.setattr(llm_client, "complete_json",
+                            lambda system, user, **kw: rubric(system, user) if system == r4._RUBRIC_SYSTEM else reply())
+        return r4.score_snapshot(_snap("甲眼线液笔新手容易上手。"), "甲", fact_entries=[fact], llm_enabled=True)[0]
+
+    doc = run(lambda: {"basis": "适合新手描画", "verdict": "supported", "error_type": None})
+    assert (doc["acc_items"][0]["verdict"], doc["acc_items"][0]["method"]) == ("supported", "llm")
+    assert doc["dimensions"]["acc"]["score"] == 1.0
+
+    def broken():
+        raise llm_client.LLMError("超时")
+    doc = run(broken)
+    assert (doc["acc_items"][0]["verdict"], doc["acc_items"][0]["method"]) == ("unverified", "none")
+    assert "acc" not in doc["dimensions"] and doc["dimensions"]["recommend"]["method"] == "llm_rubric"
+
+
+def test_invented_number_falls_back_to_original_text(monkeypatch):
+    """模型改写时多出来的数字不能当成回答说过的话。"""
+    answer = "甲眼线液笔售价 199 元。"
+    monkeypatch.setattr(llm_client, "complete_json", lambda s, u, **kw: {"brands": ["甲"], "facts": [
+        {"category": "价格区间", "claim": "甲眼线液笔售价 299 元", "span": "甲眼线液笔售价 199 元"}]})
+    out = extract_mod.extract_from_answer(answer, "甲")
+    assert out["facts"][0]["claim"] == "甲眼线液笔售价 199 元"
 
 
 def test_acc_exclusive_cross_brand_no_false_contradicted(monkeypatch):

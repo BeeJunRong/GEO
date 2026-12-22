@@ -2,20 +2,23 @@
 
 维度：mention 0.35 / rank_pr 0.25（PR=1/log2(rank+1)）/ recommend 0.25（rubric rs1）/ acc 0.15。
 总分 = Σ(参与维度×权重)/Σ(参与维度权重)。没测到的维度不出现在 dimensions 里，不当 0 分也不当满分。
-受控 LLM 只产出中间量（品牌名单/事实点/推荐档位）；分值与数值判定恒为规则。
+受控 LLM 只产出中间量（品牌名单/事实点/推荐档位/文字类说法的对照结论）；分值与数值判定恒为规则。
 r4.1：未提及目标品牌时推荐分记 0（r4 误记 neutral 0.2），且不再调用 LLM 分档。
 r4.2：剔除词对提及判定生效（此前只用于品牌名单）；品牌配置改动后重新判定。
-r4.3：名单没抽到或缺目标品牌时位次记「没测到」（此前记第 1 位）；词表兜底只看说目标品牌的话、否定先判。
+r4.3：名单没抽到或缺目标品牌时位次记「没测到」（此前记第 1 位）；词表兜底只看说目标品牌的话、否定先判；
+      事实点改为逐项比较（claims.py），主体、属性、单位都对上才比数值，拿不准记查不到。
 """
 from __future__ import annotations
 
 import hashlib
 import math
 import re
+from dataclasses import asdict
 from datetime import datetime, timezone
 from typing import Any
 
 from . import extract
+from .claims import judge_claim
 from .lexicon import (ACC_CATEGORY_KEYWORDS, ACC_EXCLUSIVE, RUBRIC_VERSION,
                       RS_CATEGORY_SCORES, RS_NOT_MENTIONED, recommend_by_lexicon)
 from ..collector.platforms import CHANNELS
@@ -38,18 +41,6 @@ _RUBRIC_SYSTEM = (
 )
 
 
-def _num_tokens(text: str) -> set[str]:
-    return set(re.findall(r"\d+(?:\.\d+)?", text))
-
-
-def _text_overlap(a: str, b: str) -> bool:
-    """无数字锚点时的规则匹配：存在公共 ≥4 字连续片段即视为同事实。"""
-    for i in range(len(a) - 3):
-        if a[i:i + 4] in b:
-            return True
-    return False
-
-
 def _squeeze(text: str) -> str:
     """去所有空白：OCR 条常见「2 0 1 3 年」「诞 生 于」隔空排版，归一后才可比对。"""
     return re.sub(r"\s+", "", text)
@@ -65,32 +56,14 @@ def _brand_relevant(fact_text: str, brand_words: list[str]) -> bool:
 
 def _category_cands(cat: str, fact_entries: list[dict[str, Any]],
                     brand_words: list[str]) -> list[dict[str, Any]]:
-    """类目候选：排他类只认提及目标品牌的条目——集团库含完美日记/EVE LOM 等
-    兄弟品牌，拿他品牌唯一值判排他类目会产生假 contradicted；品牌专属条目不存在时
-    宁缺毋滥（落 unverified→pending 补库）。非排他类沿用全部候选（未命中只落
-    unverified，无假 contradicted 风险）。"""
+    """库里有没有这一类的条目，没有就进待补事实。排他类只认提及目标品牌的条目：
+    集团库里兄弟品牌的价格、成立年份补不了目标品牌的缺。"""
     kws = ACC_CATEGORY_KEYWORDS.get(cat, [])
     cands = [e for e in fact_entries if any(k in str(e.get("fact", "")) for k in kws)]
     if cat in ACC_EXCLUSIVE and brand_words:
         return [e for e in cands if _brand_relevant(str(e.get("fact", "")), brand_words)]
     return cands
 
-
-def _judge_fact(fact: dict[str, str], fact_entries: list[dict[str, Any]],
-                brand_words: list[str] | None = None) -> str:
-    """三值判定（规则）：supported / contradicted / unverified。候选限同类目且提及目标品牌。"""
-    cat, claim = fact["category"], fact["claim"]
-    cands = _category_cands(cat, fact_entries, brand_words or [])
-    if not cands:
-        return "unverified"
-    nums = _num_tokens(claim)
-    claim_ns = _squeeze(claim)
-    for e in cands:
-        txt = str(e.get("fact", ""))
-        txt_ns = _squeeze(txt)
-        if nums & (_num_tokens(txt) | _num_tokens(txt_ns)) or (not nums and _text_overlap(claim_ns, txt_ns)):
-            return "supported"
-    return "contradicted" if cat in ACC_EXCLUSIVE else "unverified"
 
 
 def _sample_flag(snapshot_id: Any) -> bool:
@@ -202,17 +175,18 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
                          "evidence": (f"rubric({RUBRIC_VERSION}) 判 {category}（依据「{basis}」）"
                                       if method == "llm_rubric" else basis)}
 
-    # ---- acc（LLM 抽点 + 规则三值判定；无点/全未核实→跳过该维）----
-    acc_items: list[dict[str, str]] = []
+    # ---- acc（LLM 抽点 + 逐项比较；无点/全未核实→跳过该维）----
+    acc_items: list[dict[str, Any]] = []
     acc_pending: list[dict[str, Any]] = []
     acc_risk: list[dict[str, str]] = []
     n_sup = n_con = 0
     for f in facts:
-        verdict = _judge_fact(f, fact_entries, variants)
-        acc_items.append({**f, "verdict": verdict})
-        if verdict == "supported":
+        verdict = judge_claim(f["claim"], f["category"], fact_entries, variants,
+                              llm=extract.ask_json if llm_on else None)
+        acc_items.append({**f, **asdict(verdict)})
+        if verdict.verdict == "supported":
             n_sup += 1
-        elif verdict == "contradicted":
+        elif verdict.verdict == "contradicted":
             n_con += 1
             acc_risk.append({"category": f["category"], "claim": f["claim"], "span": f["span"]})
         elif not _category_cands(f["category"], fact_entries, variants):

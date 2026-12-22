@@ -87,7 +87,7 @@ def recommend_by_lexicon(text: str, brand_words: list[str] | None = None,
 # ---- ACC 事实点：8 类受控类目 ----
 ACC_CATEGORIES = ["价格区间", "主营产品线", "成立年份", "交期", "服务网点",
                   "成分", "功效宣称", "渠道"]
-# 排他型类目：同类型有唯一值，条目存在但不匹配即判事实错误
+# 排他型类目：每个品牌只有自己的值，别的品牌的条目不能算「库里有」
 ACC_EXCLUSIVE = {"价格区间", "成立年份", "交期"}
 # 类目 → 定位 brand_facts 同类目条目的关键词
 ACC_CATEGORY_KEYWORDS: dict[str, list[str]] = {

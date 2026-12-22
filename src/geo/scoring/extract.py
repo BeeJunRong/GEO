@@ -4,11 +4,13 @@
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from ..llm import client as llm_client
 from ..llm.client import LLMError
 from .lexicon import ACC_CATEGORIES, is_channel_or_platform
+from .quantities import normalize
 
 _CATS = "、".join(ACC_CATEGORIES)
 
@@ -19,6 +21,7 @@ _SYSTEM = (
     "，也不要输出「不视为品牌」名单中的词。\n"
     '2. "facts": 抽取回答中关于目标品牌/其产品的事实点，每点含 category/claim/span 三个字段；'
     f"category 从 [{_CATS}] 中选一类；span 必须是回答原文逐字片段；"
+    "claim 是一句单独拿出来也看得懂的话，写明是哪个品牌的哪个产品（「它」「这款」换成具体名字），一条只说一件事，不改动数字；"
     "泛泛科普句不算事实点；没有可抽点则 facts 为空数组。\n"
     "禁止编造：任何字段无法在原文定位就不输出。"
 )
@@ -55,6 +58,27 @@ def _as_list(value: Any) -> list[Any]:
     return value if isinstance(value, list) else []
 
 
+def _digits(text: str) -> set[str]:
+    return set(re.findall(r"\d+(?:\.\d+)?", normalize(text)))
+
+
+def valid_facts(items: Any, answer: str) -> list[dict[str, str]]:
+    """只留类别对、原文里找得到的事实点。改写时多出数字的，换回原文那一段。"""
+    facts: list[dict[str, str]] = []
+    for f in _as_list(items):
+        if not isinstance(f, dict):
+            continue
+        cat, claim, span = (str(f.get(k) or "").strip() for k in ("category", "claim", "span"))
+        if cat not in ACC_CATEGORIES or not span or span not in answer:
+            continue
+        if not claim or not _digits(claim) <= _digits(answer):
+            claim = span
+        fact = {"category": cat, "claim": claim, "span": span}
+        if fact not in facts:
+            facts.append(fact)
+    return facts
+
+
 def _validate(out: dict[str, Any], answer: str,
               exclude_words: list[str] | None = None) -> dict[str, Any]:
     brands: list[str] = []
@@ -69,12 +93,4 @@ def _validate(out: dict[str, Any], answer: str,
             continue
         if b not in brands:
             brands.append(b)
-    facts: list[dict[str, str]] = []
-    for f in _as_list(out.get("facts")):
-        if not isinstance(f, dict):
-            continue
-        cat, claim, span = str(f.get("category", "")).strip(), str(f.get("claim", "")).strip(), str(f.get("span", "")).strip()
-        if cat not in ACC_CATEGORIES or not span or span not in answer:
-            continue
-        facts.append({"category": cat, "claim": claim or span, "span": span})
-    return {"brands": brands, "facts": facts}
+    return {"brands": brands, "facts": valid_facts(out.get("facts"), answer)}
