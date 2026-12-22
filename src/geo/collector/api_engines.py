@@ -1,0 +1,155 @@
+"""官方 API 通道：DeepSeek、通义千问（阿里云百炼）。每次只问一句，不带历史，不加系统提示。
+
+接口细节、官方文档链接和查询日期见 docs/27。没有密钥，还没有真实调用过。
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import time
+from functools import lru_cache
+from typing import Any, Callable, NamedTuple
+
+import httpx
+
+from .answers import Answer, CollectError
+
+DEADLINE_S = 180.0  # 一次提问的总时限。DeepSeek 等待时会不停发空行，只设读超时拦不住
+
+
+def _deepseek_body(model: str, question: str) -> dict[str, Any]:
+    return {"model": model, "messages": [{"role": "user", "content": question}], "stream": False,
+            "thinking": {"type": "disabled"},
+            "tools": [{"type": "deepseek_web_search"}]}  # 搜不搜由模型自己定，官方不支持强制
+
+
+def _deepseek_parse(model: str, data: dict[str, Any]) -> Answer:
+    choice = data["choices"][0]
+    msg, usage = choice["message"], data.get("usage") or {}
+    _check_finished(choice)
+    calls = [c for step in msg.get("server_tool_calls") or [] for c in step.get("calls") or []]
+    all_failed = bool(calls) and all(c.get("status") == "failed" for c in calls)
+    return Answer(
+        text=msg["content"] or "", model=data.get("model") or model,
+        cited_urls=[a["url_citation"]["url"] for a in msg.get("annotations") or [] if a.get("type") == "url_citation"],
+        cited_urls_status="unavailable" if all_failed else "ok",
+        usage={"input_tokens": usage.get("prompt_tokens"), "output_tokens": usage.get("completion_tokens"),
+               "search_count": (usage.get("server_tool_use") or {}).get("tool_search", 0)})
+
+
+def _qwen_body(model: str, question: str) -> dict[str, Any]:
+    return {"model": model, "input": {"messages": [{"role": "user", "content": [{"text": question}]}]},
+            "parameters": {"result_format": "message", "enable_thinking": False, "enable_search": True,
+                           "search_options": {"forced_search": True, "enable_source": True}}}
+
+
+def _qwen_parse(model: str, data: dict[str, Any]) -> Answer:
+    out = data["output"]
+    choice = out["choices"][0]
+    content, usage = choice["message"]["content"], data.get("usage") or {}
+    _check_finished(choice)
+    if isinstance(content, list):
+        content = "".join(part.get("text") or "" for part in content)
+    # 搜索超过每秒次数时，接口不报错，只是不搜；这时没有 search_info
+    info = out.get("search_info")
+    return Answer(
+        text=content or "", model=model,
+        cited_urls=[r["url"] for r in (info or {}).get("search_results") or []],
+        cited_urls_status="unavailable" if info is None else "ok",
+        usage={"input_tokens": usage.get("input_tokens"), "output_tokens": usage.get("output_tokens"),
+               "search_count": ((usage.get("plugins") or {}).get("search") or {}).get("count", 0)})
+
+
+class Engine(NamedTuple):
+    url: str
+    key_env: str
+    model: str
+    body: Callable[[str, str], dict[str, Any]]
+    parse: Callable[[str, dict[str, Any]], Answer]
+
+
+ENGINES = {
+    "deepseek_api": Engine("https://api.deepseek.com/chat/completions", "DEEPSEEK_API_KEY",
+                           "deepseek-flash", _deepseek_body, _deepseek_parse),
+    # 来源只有 DashScope 协议会返回，OpenAI 兼容接口拿不到，所以不用兼容接口
+    "qwen_api": Engine("https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation",
+                       "DASHSCOPE_API_KEY", "qwen3.7-plus", _qwen_body, _qwen_parse),
+}
+
+
+def api_key(platform: str) -> str:
+    key = os.environ.get(ENGINES[platform].key_env, "").strip()
+    if not key:
+        raise CollectError("no_api_key", pause="auth")
+    return key
+
+
+def _check_finished(choice: dict[str, Any]) -> None:
+    """只收说完的回答。截断、被审核拦下的，都算没采到。"""
+    reason = choice.get("finish_reason")
+    if reason != "stop":
+        raise CollectError(f"unfinished_{reason}")
+
+
+@lru_cache
+def _client() -> httpx.Client:
+    """整个进程共用一个，省掉每次重新加载证书。"""
+    return httpx.Client()
+
+
+def _post(url: str, key: str, body: dict[str, Any]) -> tuple[int, bytes]:
+    deadline = time.monotonic() + DEADLINE_S
+    try:
+        with _client().stream("POST", url, json=body, headers={"Authorization": f"Bearer {key}"},
+                              timeout=httpx.Timeout(DEADLINE_S, connect=10)) as r:
+            chunks = []
+            for chunk in r.iter_bytes():
+                chunks.append(chunk)
+                if time.monotonic() > deadline:
+                    raise CollectError("timeout")
+            return r.status_code, b"".join(chunks)
+    except httpx.TimeoutException:
+        raise CollectError("timeout") from None
+    except httpx.HTTPError as exc:
+        raise CollectError(f"network_{type(exc).__name__}") from None
+
+
+def _raise_api_error(status: int, data: Any) -> None:
+    """只留状态码和错误代码。对方的原话里可能带着密钥，不往下传。"""
+    data = data if isinstance(data, dict) else {}
+    err = data.get("error")
+    code = str((err.get("code") if isinstance(err, dict) else data.get("code")) or "")
+    code = code if re.fullmatch(r"[\w.\-]{1,60}", code) else ""
+    pause = None
+    if status == 429:
+        pause = "rate_limited"
+    elif status in (401, 402, 403) or code == "Arrearage":  # 百炼欠费返回 400
+        pause = "auth"
+    raise CollectError(f"http_{status}" + (f":{code}" if code else ""), pause=pause)
+
+
+def ask(platform: str, question: str) -> Answer:
+    """问一句，返回回答。没拿到完整回答就抛 CollectError，不返回半截内容。"""
+    e = ENGINES[platform]
+    key = api_key(platform)
+    t0 = time.monotonic()
+    status, raw = _post(e.url, key, e.body(e.model, question))
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        if status == 200:
+            raise CollectError("bad_json") from None
+        data = None
+    if status != 200 or (isinstance(data, dict) and data.get("error")):  # DeepSeek 生成失败时也返回 200
+        _raise_api_error(status, data)
+    try:
+        ans = e.parse(e.model, data)
+    except (KeyError, IndexError, TypeError, AttributeError):
+        raise CollectError("bad_response") from None
+    if not ans.text.strip():
+        raise CollectError("empty_answer")
+    ans.cited_urls = list(dict.fromkeys(ans.cited_urls))
+    ans.latency_s = round(time.monotonic() - t0, 2)
+    ans.raw = data
+    return ans
