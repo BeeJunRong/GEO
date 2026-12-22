@@ -21,6 +21,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
+from geo.config import get_settings  # noqa: E402
 from geo.db import col  # noqa: E402
 from geo.evalset.gate import GateResult, check_release, right_ones  # noqa: E402
 from geo.evalset.metrics import NEED_MODEL, POINTS, not_measured  # noqa: E402
