@@ -5,7 +5,8 @@ const PLATFORMS = [['doubao', '豆包（网页）'], ['deepseek_api', 'DeepSeek�
 const STATUS = { draft: '待审核', approved: '已通过，客户可见', withdrawn: '已撤回' };
 
 function RateCell({ r }: { r?: Rate }) {
-  if (!r?.n) return <>没有数据</>;
+  if (r?.k == null) return <>—</>;  // 早期的对比没有存次数
+  if (!r.n) return <>没有数据</>;
   return (
     <>{percent(r)} <span className="muted">（{r.k}/{r.n}{r.ci ? `，100 次里大约 ${Math.round(r.ci[0] * 100)} 到 ${Math.round(r.ci[1] * 100)} 次` : ''}）</span></>
   );
