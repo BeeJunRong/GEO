@@ -38,6 +38,9 @@ class Settings:
         self.llm_model: str = os.environ.get("LLM_MODEL", "")
         self.report_language: str = os.environ.get("REPORT_LANGUAGE", "zh")
         self.qa_mode: str = os.environ.get("GEO_QA_MODE", "extractive")  # extractive|generative（生成式需批准，第三处 LLM）
+        self.admin_username: str = os.environ.get("ADMIN_USERNAME", "")
+        self.admin_password: str = os.environ.get("ADMIN_PASSWORD", "")
+        self.cors_origins: str = os.environ.get("CORS_ORIGINS", "http://localhost:5173")
 
     @classmethod
     def from_yaml(cls, path: str | Path | None = None) -> "Settings":

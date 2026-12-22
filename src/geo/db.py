@@ -53,6 +53,9 @@ COLLECTIONS = {
     "products": "products",
     "eval_runs": "eval_runs",
     "diagnose_runs": "diagnose_runs",
+    "users": "users",
+    "sessions": "sessions",
+    "audit_logs": "audit_logs",
 }
 
 

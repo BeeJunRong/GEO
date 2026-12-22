@@ -4,12 +4,16 @@ from __future__ import annotations
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from .routers import (collect, content, deploy, diagnose, facts, health, inspection,
-                      products, publish, questions, reports, retest, runs, settings)
+from geo.auth.sessions import ensure_admin
+from geo.config import get_settings
+
+from .routers import (auth, collect, content, deploy, diagnose, facts, health,
+                      inspection, products, publish, questions, reports, retest,
+                      runs, settings)
 
 app = FastAPI(title="GEO Platform API", version="0.1.0")
 
-# 首期内网无鉴权（W-04）；对外暴露前需加鉴权（见 docs/13 §9 / 风险）
+# CORS 收紧见 B6/docs/21 §5；鉴权见 /api/auth/*（B2 将逐 router 注入）
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -18,6 +22,13 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+@app.on_event("startup")
+def bootstrap_admin() -> None:
+    s = get_settings()
+    ensure_admin(s.admin_username, s.admin_password)
+
+
+app.include_router(auth.router, prefix="/api")
 app.include_router(health.router, prefix="/api")
 app.include_router(questions.router, prefix="/api")
 app.include_router(runs.router, prefix="/api")

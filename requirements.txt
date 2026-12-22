@@ -12,3 +12,7 @@ python-docx>=1.1        # Word 解析
 openpyxl>=3.1           # Excel 解析
 sentence-transformers>=3.0  # 本地 embedding 召回
 numpy>=1.26             # 向量计算
+
+# 测试（不连真实 Mongo）
+pytest>=8.0
+mongomock>=4.1
