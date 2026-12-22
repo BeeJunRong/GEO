@@ -22,14 +22,16 @@ from ..alerts import send_alert
 from ..collector.platforms import platform_label
 from ..db import col
 from ..runs.trace import finish_eval_run, start_eval_run
-from ..utils.snapshots import next_repeat_idx, next_round
+from ..utils.snapshots import is_brand_question, next_repeat_idx, next_round
 from ..utils.soft_delete import audit, live
 from . import quota
 
+USAGE = ("input_tokens", "output_tokens", "search_count", "captcha")
 ACTIVE = ("queued", "running")  # 执行进程会去做的
 OPEN = (*ACTIVE, "paused")      # 还没结束的，同一品牌同一平台只能有一个
 LEASE = timedelta(minutes=2)
 DRAFT_TTL = timedelta(hours=1)  # 看了预估没确认的，过期作废
+SCOPES = ("standard", "quick", "no_brand")  # 全部问题、每个意图层随机抽几题、不含品牌名的问题
 QUICK_K = 2                     # 快速范围：每个意图层随机抽几题
 
 PAUSE_REASONS = {
@@ -73,6 +75,8 @@ def _pick_questions(version: str, product_id: str, scope: str, only: str | None)
             by_layer[q.get("intent_layer") or "A"].append(q)
         qs = [q for layer in sorted(by_layer)
               for q in random.sample(by_layer[layer], min(QUICK_K, len(by_layer[layer])))]
+    if scope == "no_brand":
+        qs = [q for q in qs if not is_brand_question(q)]
     return [{"question_id": q["question_id"], "text": q["text"]} for q in qs
             if only in (None, q["question_id"])]
 
@@ -261,16 +265,16 @@ def claim_finish(job_id: str, worker: str) -> dict[str, Any] | None:
 
 # ---- 状态变化 ----
 def summary(job: dict[str, Any]) -> dict[str, Any]:
-    """进度和采集日志：实际次数、失败数、耗时、用量、费用。"""
+    """进度和采集日志：实际次数、失败数、耗时、用量、验证码次数、费用。"""
     count: dict[str, int] = defaultdict(int)
     out: dict[str, Any] = {"asked": job["asked"], "failed_asks": job["failed_asks"], "elapsed_s": 0.0,
-                           "input_tokens": 0, "output_tokens": 0, "search_count": 0}
+                           **dict.fromkeys(USAGE, 0)}
     costs = []
     for t in col("collect_tasks").find({"job_id": job["job_id"]},
                                        {"status": 1, "usage": 1, "cost": 1, "elapsed_s": 1}):
         count[t["status"]] += 1
         out["elapsed_s"] += t.get("elapsed_s") or 0
-        for k in ("input_tokens", "output_tokens", "search_count"):
+        for k in USAGE:
             out[k] += (t.get("usage") or {}).get(k) or 0
         if t["status"] == "done" or t.get("cost") is not None:
             costs.append(t.get("cost"))
@@ -292,9 +296,11 @@ def _close(job_id: str, allowed: tuple[str, ...], status: str, **fields: Any) ->
     return job
 
 
-def _brief(job: dict[str, Any]) -> str:
+def _alert(job: dict[str, Any], what: str) -> None:
+    """告警按标题去重，标题里要有平台和任务编号，否则几个任务一起停时只发得出第一条。"""
     s = summary(job)
-    return f"{platform_label(job['platform'])} 任务 {job['job_id']}：已采到 {s['done']}/{job['total']}，失败 {s['failed']}"
+    send_alert("collect_failed", f"{platform_label(job['platform'])}任务 {job['job_id']} {what}",
+               f"已采到 {s['done']}/{job['total']}，失败 {s['failed']}")
 
 
 def pause(job_id: str, kind: str, actor: dict[str, Any] | None = None, detail: str = "") -> bool:
@@ -302,12 +308,13 @@ def pause(job_id: str, kind: str, actor: dict[str, Any] | None = None, detail: s
     job = get_job(job_id)
     if job.get("stage") == "report":
         raise JobError("采集已经结束，正在打分和出报表，不能暂停")
-    job = _close(job_id, ACTIVE, "paused", pause_kind=kind, pause_detail=detail, paused_at=_now())
+    job = _close(job_id, ACTIVE, "paused", pause_kind=kind, pause_detail=detail, paused_at=_now(),
+                 pauses=job.get("pauses", 0) + 1)
     if not job:
         return False
     audit("collect_pause", actor=actor, target=job_id, detail={"kind": kind, "detail": detail})
     if not actor:
-        send_alert("collect_failed", f"采集已暂停：{PAUSE_REASONS[kind]}", _brief(job))
+        _alert(job, f"第 {job['pauses']} 次暂停：{PAUSE_REASONS[kind]}")  # 带上次数，继续后又停也能发出去
     return True
 
 
@@ -342,4 +349,4 @@ def cancel(job_id: str, actor: dict[str, Any] | None, reason: str | None = None)
 def finish(job_id: str, error: str | None = None) -> None:
     job = _close(job_id, ACTIVE, "failed" if error else "done", error=error)
     if job and error:
-        send_alert("collect_failed", f"采集任务失败：{error}", _brief(job))
+        _alert(job, f"失败：{error}")

@@ -11,6 +11,7 @@ import mongomock.collection
 import pytest
 from pymongo.errors import AutoReconnect
 
+from geo import alerts
 from geo.collector import api_engines, assist, doubao
 from geo.collector.answers import Answer, CollectError
 from geo.db import col
@@ -221,7 +222,7 @@ def test_five_failures_in_a_row_pause_then_continue(env):
     _run()
     job = store.get_job(jid)
     assert (job["status"], job["pause_kind"], len(env.asked)) == ("paused", "failures", 5)
-    assert len(env.alerts) == 1 and env.alerts[0][0] == "collect_failed" and jid in env.alerts[0][2]
+    assert len(env.alerts) == 1 and env.alerts[0][0] == "collect_failed" and jid in env.alerts[0][1]
     assert "问1" not in str(env.alerts) and not env.pipeline
     _run()
     assert len(env.asked) == 5  # 没人点继续，就不会自己接着问
@@ -253,6 +254,39 @@ def test_pauses_at_once_when_asking_again_is_useless(env, kind):
     jid = _job()
     _run()
     assert (store.get_job(jid)["pause_kind"], len(env.asked), len(env.alerts)) == (kind, 1, 1)
+
+
+@pytest.fixture()
+def group(env, monkeypatch, tmp_path):
+    """真的告警去重，只换掉发送。返回发出去的标题。"""
+    titles = []
+    monkeypatch.setattr(alerts, "get_settings", lambda: SimpleNamespace(alert_webhook_url="https://x.invalid",
+                                                                        alert_state_dir=str(tmp_path)))
+    monkeypatch.setattr(alerts, "_post", lambda url, text: titles.append(text.splitlines()[1]))
+    monkeypatch.setattr(store, "send_alert", alerts.send_alert)
+    return titles
+
+
+def test_every_pause_is_alerted(env, monkeypatch, group):
+    """原因相同的两个任务，和继续后又暂停的同一个任务，都要发出去。"""
+    monkeypatch.delenv("DEEPSEEK_API_KEY")
+    monkeypatch.delenv("DASHSCOPE_API_KEY")
+    a, b = _job(), _job("qwen_api")
+    _run()
+    assert len(group) == 2
+    assert a in group[0] and "DeepSeek（官方 API）" in group[0] and b in group[1] and "通义千问（官方 API）" in group[1]
+    store.resume(a, None)
+    _run()
+    assert len(group) == 3 and a in group[2] and not env.asked
+
+
+def test_every_failed_job_is_alerted(env, group):
+    def on_ask(_):
+        raise CollectError("timeout")
+    env.on_ask = on_ask
+    a, b = _job(repeats=1), _job("qwen_api", repeats=1)
+    _run()
+    assert len(group) == 2 and a in group[0] and b in group[1]
 
 
 def test_missing_key_pauses_without_asking(env, monkeypatch):
@@ -494,6 +528,25 @@ def test_log_after_finish(env):
 
 
 # ---- 预估和确认 ----
+def test_first_trial_round_fits_the_limit(env, monkeypatch):
+    """首轮试跑：25 道不含品牌名的题 × 5 次 × 2 个平台，正好 250 次；含品牌名的题不问。"""
+    col("questions").delete_many({})
+    for i in range(41):
+        col("questions").insert_one({"question_id": f"q{i}", "text": f"问{i}", "question_set_version": "formal",
+                                     "frozen": True, "product_id": PID, "contains_brand_word": i >= 25})
+    jobs = [store.create_draft("formal", p, product_id=PID, scope="no_brand") for p in (API, "qwen_api")]
+    for job in jobs:
+        e = estimate(job)
+        assert (e["questions"], e["total"], e["problems"]) == (25, 125, [])
+        store.confirm(job["job_id"], None)
+    _run()
+    assert [_status(j["job_id"]) for j in jobs] == ["done", "done"]
+    assert len(env.asked) == 250 and set(env.asked) == {f"问{i}" for i in range(25)}
+    assert col("collect_tasks").count_documents({"status": "done"}) == 250
+    monkeypatch.setattr(doubao, "has_browser", lambda: True)
+    assert "单轮最多问 250 次" in estimate(store.create_draft("formal", "doubao", product_id=PID, repeats=1))["problems"][0]
+
+
 def test_estimate_without_history_or_price(env):
     e = estimate(store.create_draft("formal", API, product_id=PID, repeats=5))
     assert (e["questions"], e["repeats"], e["total"]) == (2, 5, 10)
@@ -523,6 +576,30 @@ def test_estimate_blocks_what_cannot_start(env, monkeypatch):
     assert problems(platform="qwen_api") == ""  # 另一个平台可以同时采
     monkeypatch.setattr(quota, "API_PER_DAY", 0)
     assert "今天的提问次数用完了" in problems(platform="qwen_api")
+
+
+def test_no_browser_means_no_doubao(env, monkeypatch):
+    monkeypatch.setattr(doubao, "has_browser", lambda: False)
+    e = estimate(store.create_draft("formal", "doubao", product_id=PID))
+    assert e["problems"] == ["这台机器不能采豆包：没有可用的浏览器"]
+    with pytest.raises(JobError, match="不能采豆包"):
+        worker.collect_now("formal", "doubao", product_id=PID, confirmed=True)
+    assert not estimate(store.create_draft("formal", API, product_id=PID))["problems"]  # 接口不受影响
+
+
+def test_has_browser_looks_for_the_real_file(monkeypatch, tmp_path):
+    exe = tmp_path / "chrome"
+
+    @contextmanager
+    def playwright():
+        yield SimpleNamespace(chromium=SimpleNamespace(executable_path=str(exe)))
+    monkeypatch.setattr("playwright.sync_api.sync_playwright", playwright)
+    monkeypatch.setattr(doubao, "_chromium_exe", lambda: None)
+    assert not doubao.has_browser()
+    exe.touch()
+    assert doubao.has_browser()
+    monkeypatch.setattr(doubao, "_chromium_exe", lambda: str(tmp_path / "填错的路径"))  # GEO_CHROME 指定的优先
+    assert not doubao.has_browser()
 
 
 def test_estimate_warns_when_quota_is_short(env, monkeypatch):
@@ -571,11 +648,16 @@ def test_command_line_needs_confirmation(env):
 @pytest.fixture()
 def browser(env, monkeypatch):
     """替掉浏览器，记录打开和关闭的次数。"""
-    st = SimpleNamespace(opened=0, closed=0, logged_in=True, answer=lambda: "甲品牌可以看看这一款产品，适合新手。")
+    st = SimpleNamespace(opened=0, closed=0, logged_in=True, captcha=0,
+                         answer=lambda: "甲品牌可以看看这一款产品，适合新手。")
 
     @contextmanager
     def fake_playwright():
         yield None
+
+    def extract(page, usage):
+        usage["captcha"] += st.captcha
+        return st.answer()
 
     def open_page(p, headless):
         st.opened += 1
@@ -588,7 +670,7 @@ def browser(env, monkeypatch):
     monkeypatch.setattr(doubao, "_reset_conversation", lambda p: None)
     monkeypatch.setattr(doubao, "_send_question", lambda p, text: env.asked.append(text))
     monkeypatch.setattr(doubao, "_extract_cited", lambda p: ["https://a.example.com/1"])
-    monkeypatch.setattr(doubao, "_extract_answer", lambda p: st.answer())
+    monkeypatch.setattr(doubao, "_extract_answer", extract)
     monkeypatch.setattr(doubao, "SCREENSHOT_DIR", SimpleNamespace(
         mkdir=lambda **k: None, __truediv__=lambda *a: "x"))
     monkeypatch.setattr(doubao, "_screenshot", lambda *a: "shot.png")
@@ -648,6 +730,26 @@ def test_rate_limit_notice_is_not_an_answer(env, browser):
     assert store.get_job(jid)["pause_kind"] == "rate_limited" and not _answers()
 
 
+def test_captchas_are_counted_in_the_log(env, browser):
+    """人工过掉的、没人处理的、过掉后又提示太频繁的，都要数进去。"""
+    browser.captcha = 1
+
+    def answer():
+        if len(env.asked) == 2:
+            raise CollectError("captcha_unresolved_skipped", pause="captcha")
+        return "您的操作过于频繁，请稍后再试" if len(env.asked) == 3 else "甲品牌可以看看这一款产品，适合新手。"
+    browser.answer = answer
+    jid = _job("doubao", repeats=1)
+    _run()
+    assert (store.get_job(jid)["pause_kind"], store.get_job(jid)["log"]["captcha"]) == ("captcha", 2)
+    store.resume(jid, None)
+    _run()
+    assert (store.get_job(jid)["pause_kind"], store.get_job(jid)["log"]["captcha"]) == ("rate_limited", 3)
+    store.resume(jid, None)
+    _run()
+    assert _status(jid) == "done" and store.get_job(jid)["log"]["captcha"] == 4
+
+
 def test_one_browser_at_a_time(env, browser):
     """第二个进程不会再开一个浏览器，但可以去做 API 的任务。"""
     web = _job("doubao")
@@ -658,6 +760,67 @@ def test_one_browser_at_a_time(env, browser):
     env.now += store.LEASE + timedelta(seconds=1)
     _run("w2")
     assert browser.opened == 1 and _status(web) == "done"
+
+
+# ---- --inspect：往真实页面发一条，也要确认、也算限额 ----
+@pytest.fixture()
+def inspect(env, browser, monkeypatch, tmp_path):
+    """假的页面：记下发送时间和事先等了多久。返回 run()，yes 是人在终端上输入了什么。"""
+    st = SimpleNamespace(sent=[], waited=[], prompts=[], broken=False)
+
+    def click():
+        if st.broken:
+            raise RuntimeError("页面变了")
+    box = SimpleNamespace(get_attribute=lambda n: "true", click=click)
+    page = SimpleNamespace(
+        goto=lambda *a, **k: None, content=lambda: "<html>", query_selector_all=lambda s: [],
+        query_selector=lambda s: box if s == "[contenteditable='true']" else None,
+        keyboard=SimpleNamespace(type=lambda t: None, press=lambda k: st.sent.append(env.now)))
+    monkeypatch.setattr(doubao, "_open_page", lambda p, h: (SimpleNamespace(close=lambda: None), page))
+    monkeypatch.setattr(doubao, "ensure_login", lambda *a, **k: True)
+    monkeypatch.setattr(doubao, "INSPECT_DIR", tmp_path)
+    monkeypatch.setattr(doubao, "time", SimpleNamespace(sleep=st.waited.append))
+
+    def run(typed="y"):
+        monkeypatch.setattr("sys.stdin", SimpleNamespace(isatty=lambda: True))
+        monkeypatch.setattr("builtins.input", lambda text: st.prompts.append(text) or typed)
+        doubao.inspect_dom()
+    st.run = run
+    return st
+
+
+def test_inspect_asks_before_sending(inspect):
+    with pytest.raises(JobError, match="没有确认"):
+        inspect.run(typed="")
+    assert "会向豆包真实发送 1 条" in inspect.prompts[0] and not inspect.sent
+
+
+def test_inspect_does_not_send_after_quitting_login(inspect, monkeypatch):
+    """登录那一步输入 q 退出，就不能再往页面上发。"""
+    monkeypatch.setattr(doubao, "ensure_login", lambda *a, **k: False)
+    inspect.run()
+    assert not inspect.sent and quota.remaining("doubao")["day"] == 100
+
+
+def test_inspect_counts_and_keeps_the_gap(env, inspect):
+    quota.mark_sent("doubao")
+    env.now += timedelta(seconds=5)
+    inspect.run()
+    assert len(inspect.sent) == 1 and 15 in inspect.waited
+    assert quota.remaining("doubao")["day"] == 99
+    assert quota.web_gap("doubao") == 20  # 紧接着的正式采集也要等满 20 秒
+
+
+def test_inspect_does_not_send_over_the_limit(inspect, monkeypatch, capsys):
+    monkeypatch.setattr(quota, "WEB_PER_DAY", 0)
+    inspect.run()
+    assert not inspect.sent and "今天的提问次数用完了" in capsys.readouterr().out
+
+
+def test_inspect_that_failed_to_send_is_not_counted(inspect):
+    inspect.broken = True
+    inspect.run()
+    assert not inspect.sent and quota.remaining("doubao") == {"day": 100, "month": 2500}
 
 
 # ---- 远程输入：网页服务和执行进程是两个进程 ----

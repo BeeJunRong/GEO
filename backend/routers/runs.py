@@ -22,11 +22,12 @@ router = APIRouter(prefix="/runs", tags=["runs"])
 
 
 Platform = Literal[tuple(PLATFORMS)]  # type: ignore[valid-type]  # 不认识的平台直接 422
+Scope = Literal[store.SCOPES]  # type: ignore[valid-type]
 
 
 @router.post("/estimate")
 def post_estimate(version: str = "formal", platform: Platform = "doubao",
-                  scope: Literal["standard", "quick"] = "standard",
+                  scope: Scope = "standard",
                   repeats: int = Query(DEFAULT_REPEATS, ge=1, le=10),
                   product_id: str = Query(...),
                   user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:

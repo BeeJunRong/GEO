@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from backend.app import app
 from geo.auth.passwords import hash_password
-from geo.collector import api_engines
+from geo.collector import api_engines, doubao
 from geo.collector.answers import Answer
 from geo.db import col
 from geo.jobs import quota, store, worker
@@ -94,6 +94,22 @@ def test_problems_block_confirm(client, monkeypatch):
                                        ({"scope": "x"}, 422), ({"product_id": "p-none"}, 404)])
 def test_bad_estimate_parameters(client, kw, status):
     assert _estimate(client, _login(client), **kw).status_code == status
+
+
+def test_scope_without_brand_questions(client):
+    col("questions").update_one({"question_id": "p-a-q0"}, {"$set": {"contains_brand_word": True}})
+    e = _estimate(client, _login(client), scope="no_brand").json()
+    assert (e["scope"], e["questions"], e["total"]) == ("no_brand", 2, 4)
+
+
+def test_doubao_cannot_be_confirmed_without_a_browser(client, monkeypatch):
+    monkeypatch.setattr(doubao, "has_browser", lambda: False)
+    h = _login(client)
+    e = _estimate(client, h, platform="doubao").json()
+    assert "这台机器不能采豆包" in e["problems"][0]
+    r = _confirm(client, h, e["job_id"])
+    assert r.status_code == 409 and "这台机器不能采豆包" in r.json()["detail"]
+    assert _current(client, h)["jobs"] == []
 
 
 def test_wrong_price_config_is_told(client, monkeypatch):

@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from geo.collector import doubao
 from geo.config import Settings
 from geo.db import col
 from geo.report import generator
@@ -20,6 +21,7 @@ PID = "p-huawei-phone"  # 自带题库所属的示例产品
 def run(monkeypatch, capsys, tmp_path):
     """按命令行的方式跑一个脚本，返回 (退出码, 打印的内容)。"""
     monkeypatch.setattr(generator, "REPORT_DIR", tmp_path)
+    monkeypatch.setattr(doubao, "has_browser", lambda: True)  # README 里先装浏览器，再采豆包
     col("products").insert_one({"product_id": PID, "name": "华为手机", "match": {"names": ["华为手机", "华为"]}})
 
     def go(name, *args):
@@ -44,6 +46,18 @@ def test_readme_steps_find_the_seeded_questions(run):
     assert code == 0
     html = next((generator.REPORT_DIR).glob("*.html")).read_text(encoding="utf-8")
     assert "示例" in html and "拍照" in html
+
+
+def test_collect_only_questions_without_the_brand(run):
+    run("seed_questions.py")
+    args = ("run_collect.py", "--product", PID, "--platform", "deepseek_api", "--scope", "no_brand")
+    n = col("questions").count_documents({"product_id": PID, "contains_brand_word": {"$ne": True}})
+    assert 0 < n < 30 and f"{n} 题" in run(*args)[1]
+
+
+def test_inspect_needs_confirmation(run):
+    code, out = run("run_collect.py", "--inspect")
+    assert code == 1 and "没有确认" in out
 
 
 def test_run_score_scores_again_after_the_brand_changes(run):

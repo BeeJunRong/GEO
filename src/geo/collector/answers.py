@@ -17,7 +17,7 @@ class CollectError(RuntimeError):
     """本题没采到可用回答：记为采集失败，不落快照。
 
     pause 有值表示再问也没用（没登录、密钥不对、被限流），整个任务要停下来等人处理。
-    usage 是这次的用量：截断、被拦下的回答不能用，但对方照样收费。
+    usage 是这次的用量：截断、被拦下的回答不能用，但对方照样收费。网页通道没有用量，记弹了几次验证码（captcha）。
     """
 
     def __init__(self, code: str, pause: str | None = None, usage: dict[str, Any] | None = None):
@@ -31,7 +31,7 @@ class Answer:
     text: str
     model: str
     cited_urls: list[str] = field(default_factory=list)
-    usage: dict[str, Any] = field(default_factory=dict)  # input_tokens / output_tokens / search_count
+    usage: dict[str, Any] = field(default_factory=dict)  # input_tokens / output_tokens / search_count；网页只有 captcha
     latency_s: float = 0.0
     raw: dict[str, Any] = field(default_factory=dict)
     cited_urls_status: str | None = None  # ok | unavailable（通道没给来源，不等于没有引用）

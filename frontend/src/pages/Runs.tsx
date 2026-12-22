@@ -16,7 +16,7 @@ const PLATFORMS = [
   { id: 'qwen_api', label: '通义千问（官方 API）' },
 ];
 const VERSIONS: Record<string, string> = { formal: '标准库', candidate: '备选库' };  // 只采标准库；备选库只在以前的记录里有
-const SCOPES: Record<string, string> = { standard: '标准（全部问题）', quick: '快速（每类随机抽 2 题）' };
+const SCOPES: Record<string, string> = { standard: '标准（全部问题）', no_brand: '不含品牌名的问题', quick: '快速（每类随机抽 2 题）' };
 const JOB_STATUS: Record<string, { text: string; badge: string }> = {
   queued: { text: '排队中', badge: 'badge-gray' },
   running: { text: '进行中', badge: 'badge-blue' },
@@ -92,6 +92,7 @@ function JobCard({ job, busy, act }: { job: RunJob; busy: boolean; act: (a: 'pau
       <div className="muted">
         实际提问 {job.asked} 次 · 失败 {job.failed_asks} 次 · 提问用时 {duration(job.elapsed_s)}
         {job.input_tokens + job.output_tokens > 0 && ` · 用量 ${(job.input_tokens + job.output_tokens).toLocaleString()} token，联网搜索 ${job.search_count} 次`}
+        {job.platform === 'doubao' && job.captcha != null && ` · 等回答时弹出验证码 ${job.captcha} 次`}
         {' '}· 费用 {money(job.cost)}
       </div>
     </div>
@@ -182,7 +183,7 @@ export default function Runs() {
           <div className="card" style={{ marginBottom: 12 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <span className="k">第 {runInfo.eval_number ?? '-'} 次运行</span>
-              <span className="muted">{runInfo.eval_run_id} · {PLATFORMS.find((p) => p.id === runInfo.platform)?.label ?? runInfo.platform} · {VERSIONS[runInfo.version] ?? runInfo.version} · {runInfo.scope === 'quick' ? '快速' : '标准'} · 采集第 {runInfo.collect_round} 轮 · 每题 {runInfo.repeats ?? 1} 次</span>
+              <span className="muted">{runInfo.eval_run_id} · {PLATFORMS.find((p) => p.id === runInfo.platform)?.label ?? runInfo.platform} · {VERSIONS[runInfo.version] ?? runInfo.version} · {SCOPES[runInfo.scope ?? 'standard']} · 采集第 {runInfo.collect_round} 轮 · 每题 {runInfo.repeats ?? 1} 次</span>
               <span className="muted" style={{ marginLeft: 'auto' }}>
                 {runText}{runInfo.started_at && ` · 开始 ${time(runInfo.started_at)}`}
               </span>

@@ -205,10 +205,10 @@ def run_forever() -> None:
             time.sleep(IDLE_S)
 
 
-def _typed_yes() -> bool:
+def typed_yes(prompt: str) -> bool:
     """网页请求不在主线程里：不能停下来等人在服务器的终端上输入。"""
     return (threading.current_thread() is threading.main_thread() and sys.stdin.isatty()
-            and input("输入 y 开始采集：").strip().lower() == "y")
+            and input(prompt).strip().lower() == "y")
 
 
 def _print_estimate(est: dict[str, Any]) -> None:
@@ -237,7 +237,7 @@ def collect_now(version: str, platform: str, *, product_id: str, collect_round: 
     if est["problems"]:
         raise JobError("；".join(est["problems"]))
     _print_estimate(est)
-    if not confirmed and not _typed_yes():
+    if not confirmed and not typed_yes("输入 y 开始采集："):
         raise JobError("没有确认，不采集")
     job_id = store.confirm(job["job_id"], {"username": "命令行"}, pipeline=False, headless=headless)["job_id"]
     interactive = sys.stdin.isatty() if no_tty is None else not no_tty

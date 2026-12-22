@@ -63,6 +63,7 @@ def browser(monkeypatch):
         yield None
 
     monkeypatch.setattr("playwright.sync_api.sync_playwright", fake_playwright)
+    monkeypatch.setattr(doubao, "has_browser", lambda: True)
     page = SimpleNamespace(goto=lambda *a, **k: None, screenshot=lambda **k: None)
     monkeypatch.setattr(doubao, "_open_page", lambda p, h: (SimpleNamespace(close=lambda: None), page))
     monkeypatch.setattr(doubao, "ensure_login_web", lambda *a, **k: True)
@@ -71,7 +72,7 @@ def browser(monkeypatch):
     monkeypatch.setattr(doubao, "_send_question", lambda p, text: st.asked.append(text))
     monkeypatch.setattr(doubao, "_extract_cited", lambda p: [])
 
-    def answer(_page):
+    def answer(_page, _usage):
         if st.fail(st.asked[-1]):
             raise doubao.CollectError("captcha_unresolved_skipped")
         return f"{BRAND}可以看看"
