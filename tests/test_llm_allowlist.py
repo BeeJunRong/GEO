@@ -26,7 +26,7 @@ OUTSIDE = [
     "http://127.0.0.1@api.example.com/v1", "http://127.0.0.1.example.com/v1", "http://localhost.example.com/v1",
     "http://2130706433/v1", "http://api.example.com#@127.0.0.1/",
 ]
-MALFORMED = ["127.0.0.1:8011/v1", "localhost:11434", "ftp://127.0.0.1/v1", "http://", "http://[bad/v1", "随便写的"]
+MALFORMED = ["127.0.0.1:8011/v1", "http://xn--a/v1", "localhost:11434", "ftp://127.0.0.1/v1", "http://", "http://[bad/v1", "随便写的"]
 
 
 @pytest.fixture()

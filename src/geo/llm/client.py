@@ -66,12 +66,13 @@ def check_base_url(base: str) -> None:
     """地址不在允许名单里就抛 LLMError。用 httpx 解析，保证检查的和真正连接的是同一个主机。"""
     try:
         url = httpx.URL(base)
-    except (httpx.InvalidURL, ValueError):
-        url = httpx.URL("")
-    if url.scheme not in ("http", "https") or not url.host:
+        host = url.host if url.scheme in ("http", "https") else ""
+    except (httpx.InvalidURL, ValueError):  # 写错的国际化域名（xn--…）取 host 时才报错
+        host = ""
+    if not host:
         raise LLMError("模型地址要以 http:// 或 https:// 开头，例如 http://127.0.0.1:8011/v1")
-    if not _host_allowed(url.host, get_settings().llm_allowed_hosts):
-        raise LLMError(f"模型地址 {url.host} 不在允许名单里，默认只能用本机和内网的模型。"
+    if not _host_allowed(host, get_settings().llm_allowed_hosts):
+        raise LLMError(f"模型地址 {host} 不在允许名单里，默认只能用本机和内网的模型。"
                        "确实要用它，请管理员把它加到 .env 的 LLM_ALLOWED_HOSTS 里再重启")
 
 
