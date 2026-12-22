@@ -141,7 +141,7 @@ def test_resident_sites_and_registered_content():
     t = text(page())
     assert "a.example 10 次 2 个问题 登记过" in t
     assert "b.example 5 次 1 个问题 没有登记" in t
-    assert "咖啡机怎么挑q1 a.example 5/5 b.example 5/5" in t
+    assert "咖啡机怎么挑q1 a.example 5/5，登记过 b.example 5/5，没有登记" in t
 
 
 def test_brand_questions_listed_separately():
