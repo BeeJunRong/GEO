@@ -135,6 +135,7 @@ export interface GoldRun {
   points: Record<string, null | {
     value: number | null; k: number | null; n: number | null; ci: [number, number] | null;
     unavailable: number | null; change: number | null; not_measured: boolean;
+    contradicted: { k: number; n: number } | null;
   }>;
 }
 export const FACT_TYPE: Record<string, string> = { spec: '规格', price: '价格', feature: '特点', claim: '说法' };

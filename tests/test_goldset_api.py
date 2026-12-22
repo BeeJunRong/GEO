@@ -484,6 +484,16 @@ def test_runs_survive_missing_fields(client):
     assert rows["none"]["points"]["mention"]["value"] is None  # 没有数据就是空，不是 0
 
 
+def test_runs_show_how_many_contradictions_are_real(client):
+    run = _run("a", 1, 0.9)
+    run["points"]["fact_verdict"]["contradicted"] = {
+        "precision": {"value": 0.95, "k": 19, "n": 20, "ci": [0.8, 1.0]}, "recall": {"value": 0.5, "k": 19, "n": 38, "ci": None}}
+    col("gold_runs").insert_one(run)
+    points = _runs(client)[0]["points"]
+    assert points["fact_verdict"]["contradicted"] == {"k": 19, "n": 20}
+    assert points["mention"]["contradicted"] is None
+
+
 def test_runs_of_other_products_are_hidden(client):
     col("gold_runs").insert_many([_run("other", 1, 0.9, product_id="p-other"), _run("nobody", 2, 0.9, product_id=None)])
     assert _runs(client) == []

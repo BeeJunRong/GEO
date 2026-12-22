@@ -395,3 +395,47 @@ def test_deployed_version_is_recorded(monkeypatch):
     """部署后的镜像里没有 git，成绩上要写发版时的版本，不然不知道是哪一版考的。"""
     monkeypatch.setattr(tool.get_settings(), "version", "abc1234-1222")
     assert tool._code_version() == "abc1234-1222"
+
+
+@pytest.mark.parametrize("set_name", ["sealed", "practice"])
+def test_real_answers_say_where_to_look_for_contradictions(real_set, capsys, set_name):
+    _cli("--set", set_name, "--product", "p-1", "--llm", "off")
+    assert "真实回答里矛盾很少，矛盾判得准不准主要看难题" in capsys.readouterr().out
+    _cli("--set", "hard", "--llm", "off")
+    assert "真实回答里矛盾很少" not in capsys.readouterr().out
+
+
+def test_practice_mistakes_are_counted_by_point_and_verdict(monkeypatch, capsys):
+    """真实回答没有题型。错题按考点数，多的在前；事实判定再写明把什么判成了什么。"""
+    text = "檬栗含甲，含乙，含丙，售价 9 元"
+    def fact(n, verdict, **kw):
+        return {"span": text[n * 3:n * 3 + 3], "start": n * 3, "end": n * 3 + 3, "verdict": verdict, "error_type": None,
+                "fact_id": None, "time_sensitive": False, **kw}
+    def answer(rank, *verdicts, **kw):
+        return {"mentioned": True, "recommend": "recommend", "rank": rank, "facts": [fact(n, v, **kw) for n, v in enumerate(verdicts) if v]}
+    con, sup, un = "contradicted", "supported", "unverified"
+    rows = {  # 题号: (标准答案, 系统答案)
+        "a": (answer(1, con, con, sup), answer(1, un, un, sup)),
+        "b": (answer(1, con, sup), answer(1, un, None)),       # 第二条系统没抽到
+        "c": (answer(1, sup), answer(1, sup)),
+        "d": (answer(1, sup), answer(2, con)),
+        "e": (answer(1, sup, time_sensitive=True), answer(1, un)),
+        "f": ({**answer(1, con), "facts": [fact(0, con, disputed=True)]}, answer(3, sup)),  # 说不拢的不算错
+        "g": (answer(1, sup), {**answer(1), "facts": "unavailable"}),  # 没测到不是答错
+    }
+    items = [{"item_id": k, "product_id": "p-1", "source": "real", "split": "practice", "group": k, "case_type": None,
+              "question": "问", "answer": text, "brand": "檬栗", "facts_version": None} for k in rows]
+    monkeypatch.setattr(tool, "load_set", lambda pid, split: (items, {k: v[0] for k, v in rows.items()}, SOURCE))
+    monkeypatch.setattr(tool, "rule_only", lambda claims: lambda item, facts: rows[item["item_id"]][1])
+    _cli("--set", "practice", "--product", "p-1", "--llm", "off")
+    out = capsys.readouterr().out
+    assert "未分类" not in out
+    assert out[out.index("答错的题："):].split("\n\n")[0].splitlines() == [
+        "答错的题：",
+        "  事实判定 3 题：a，b，d",
+        "    矛盾→查不到 3 条：a，b",
+        "    支持→没抽到 1 条：b",
+        "    支持→矛盾 1 条：d",
+        "  位次 2 题：d，f",
+        "  事实抽取 1 题：b",
+        "  会过期的说法 1 题：e"]

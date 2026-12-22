@@ -447,6 +447,7 @@ def list_runs(product_id: str) -> list[dict[str, Any]]:
             points[p] = m and {
                 "value": m.get("value"), "k": m.get("k"), "n": m.get("n"), "ci": m.get("ci"),
                 "unavailable": (m.get("items") or {}).get("unavailable"), "not_measured": "not_measured" in m,
+                "contradicted": _real_contradictions(m),
                 "change": round(m["value"] - before["value"], 4) if same_paper and before
                 and None not in (m.get("value"), before.get("value")) else None}
         out.append({**{k: r.get(k) for k in ("run_id", "at", "set", "llm", "model", "claim_mode", "code_version",
@@ -479,3 +480,9 @@ def _point(run: dict[str, Any] | None, name: str) -> dict[str, Any] | None:
     if point and not_measured(name, point, run.get("llm")):
         return {"items": point.get("items"), "not_measured": True}  # 分数是按答错算出来的 0，不能给人看
     return point
+
+
+def _real_contradictions(point: dict[str, Any]) -> dict[str, Any] | None:
+    """判为矛盾的里，有几条确实矛盾。"""
+    m = (point.get("contradicted") or {}).get("precision")
+    return m and {"k": m["k"], "n": m["n"]}

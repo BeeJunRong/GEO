@@ -22,6 +22,9 @@ function Score({ p }: { p?: GoldRun['points'][string] }) {
         </div>
       )}
       {!!p.unavailable && <div className="gold-down">{p.unavailable} 题没测到</div>}
+      {p.contradicted && (
+        <div className="muted">{p.contradicted.n ? `判为矛盾的确实矛盾 ${p.contradicted.k}/${p.contradicted.n}` : '没有判为矛盾的'}</div>
+      )}
     </>
   );
 }
@@ -72,7 +75,7 @@ export default function GoldRuns() {
         {[['', '全部'], ...Object.entries(SET)].map(([k, label]) => (
           <button key={k} className={set === k ? 'btn btn-primary' : 'btn'} onClick={() => setSet(k)}>{label}</button>
         ))}
-        <span className="muted">练习份用来找毛病；封存份上线前才考，只看总分；难题是用虚构品牌编的</span>
+        <span className="muted">练习份用来找毛病；封存份上线前才考，只看总分；难题是用虚构品牌编的。真实回答里矛盾很少，矛盾判得准不准主要看难题</span>
       </div>
       {rows && (shown.length === 0 ? <div className="empty">没有数据。考过一次之后，成绩会出现在这里。</div> : (
         <div className="gold-scroll">

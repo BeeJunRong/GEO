@@ -25,7 +25,7 @@ from geo.config import get_settings  # noqa: E402
 from geo.db import col  # noqa: E402
 from geo.evalset.agreement import unsteady  # noqa: E402
 from geo.evalset.gate import GateResult, check_release, right_ones  # noqa: E402
-from geo.evalset.metrics import POINTS, not_measured  # noqa: E402
+from geo.evalset.metrics import POINTS, not_measured, pair_spans  # noqa: E402
 from geo.evalset.runner import run_exam  # noqa: E402
 from geo.evalset.store import load_set  # noqa: E402
 from geo.evalset.system import answer_item, rule_only  # noqa: E402
@@ -37,6 +37,7 @@ from geo.utils.soft_delete import live  # noqa: E402
 DATA = ROOT / "tests" / "data"
 HARD_ITEMS, HARD_FACTS, HARD_BASELINE = (DATA / f"gold_hard{x}" for x in (".jsonl", "_facts.json", "_baseline.json"))
 SET_NAMES = {"hard": "难题", "practice": "练习份", "sealed": "封存份"}
+VERDICTS = {"supported": "支持", "contradicted": "矛盾", "unverified": "查不到"}
 
 
 def load_hard() -> tuple[list[dict], dict[str, dict], dict[str, list[dict]]]:
@@ -123,6 +124,8 @@ def show(run: dict[str, Any], previous: dict[str, Any] | None) -> None:
         print("还没有标好答案的题，没有成绩。")
         return
     _show_labels(run["label_source"])
+    if run["set"] != "hard":
+        print("真实回答里矛盾很少，矛盾判得准不准主要看难题。")
     if run["errors"]:
         print(f"有 {run['errors']} 条作答时出错，按没有测到算。")
     print()
@@ -150,14 +153,34 @@ def show(run: dict[str, Any], previous: dict[str, Any] | None) -> None:
 
 
 def _show_mistakes(run: dict[str, Any]) -> None:
-    by_type: dict[str, list[str]] = {}
+    """难题按题型列，真实回答没有题型，按考点列。都是错得多的在前。"""
+    groups: dict[str, list[str]] = {}
     for item_id, st in run["status"].items():
         wrong = [POINTS.get(p, "会过期的说法") for p, s in st.items() if s == "wrong"]
-        if wrong:
-            by_type.setdefault(run["answers"][item_id]["case_type"] or "未分类", []).append(f"{item_id}（{'、'.join(wrong)}）")
-    print("\n答错的题：" if by_type else "\n没有答错的题。")
-    for case_type, rows in sorted(by_type.items(), key=lambda x: -len(x[1])):
-        print(f"  {case_type} {len(rows)} 题：{'，'.join(rows)}")
+        if wrong and run["set"] == "hard":
+            groups.setdefault(run["answers"][item_id]["case_type"], []).append(f"{item_id}（{'、'.join(wrong)}）")
+        elif wrong:
+            for name in wrong:
+                groups.setdefault(name, []).append(item_id)
+    print("\n答错的题：" if groups else "\n没有答错的题。")
+    for name, rows in sorted(groups.items(), key=lambda x: -len(x[1])):
+        print(f"  {name} {len(rows)} 题：{'，'.join(rows)}")
+        if name == POINTS["fact_verdict"]:
+            for change, ids in sorted(_wrong_verdicts(run, rows).items(), key=lambda x: -len(x[1])):
+                print(f"    {change} {len(ids)} 条：{'，'.join(dict.fromkeys(ids))}")
+
+
+def _wrong_verdicts(run: dict[str, Any], item_ids: list[str]) -> dict[str, list[str]]:
+    """事实判定错在哪：{"标准答案→系统答案": [每条说法所在的题号]}。会过期的、AI 说不拢的不算。"""
+    out: dict[str, list[str]] = {}
+    for item_id in item_ids:
+        gold, system = (run["answers"][item_id][k]["facts"] for k in ("gold", "output"))
+        pairs = pair_spans(gold, system)
+        for i, ok in enumerate(run["status"][item_id]["claims"]):
+            if ok == "0" and not gold[i]["time_sensitive"]:
+                got = VERDICTS[system[pairs[i]]["verdict"]] if i in pairs else "没抽到"
+                out.setdefault(f"{VERDICTS[gold[i]['verdict']]}→{got}", []).append(item_id)
+    return out
 
 
 def show_gate(run: dict[str, Any], previous: dict[str, Any] | None, gate: GateResult) -> None:
