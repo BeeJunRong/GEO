@@ -247,6 +247,32 @@ def test_exams_with_different_extraction_modes_are_not_compared(monkeypatch):
     assert seen[:2] == [None, None] and seen[2]["run_id"] == runs[0]["run_id"]
 
 
+def test_exam_records_whether_claims_go_to_the_model(monkeypatch):
+    monkeypatch.setattr(tool, "answer_item", lambda item, facts: {
+        "mentioned": False, "recommend": None, "rank": None, "facts": []})
+    seen = []
+    monkeypatch.setattr(tool, "check_release", lambda run, previous, why: seen.append(previous) or tool.GateResult(True))
+    for base in ("http://127.0.0.1:1/v1", "https://llm.example.com/v1", "http://127.0.0.1:1/v1"):
+        monkeypatch.setattr(tool, "llm_conf", lambda base=base: (base, "m", "k"))
+        assert _cli("--set", "hard", "--save") == 0
+    monkeypatch.setattr(tool, "llm_conf", lambda: ("", "", ""))
+    assert _cli("--set", "hard", "--llm", "off", "--save") == 0
+    runs = list(col("gold_runs").find())
+    assert [r["claim_llm"] for r in runs] == ["on", "off", "on", None]
+    assert seen[1] is None and seen[2]["run_id"] == runs[0]["run_id"]
+
+
+def test_cli_passes_the_number_of_workers(monkeypatch):
+    seen = []
+    real = tool.run_exam
+    monkeypatch.setattr(tool, "run_exam", lambda *a, workers=1: seen.append(workers) or real(*a, workers=workers))
+    assert _cli("--set", "hard", "--llm", "off") == 0
+    assert _cli("--set", "hard", "--llm", "off", "--workers", "3") == 0
+    assert seen == [1, 3]
+    with pytest.raises(SystemExit):
+        _cli("--set", "hard", "--llm", "off", "--workers", "0")
+
+
 def test_cli_needs_a_model_address_unless_llm_off():
     with pytest.raises(SystemExit) as e:
         _cli("--set", "hard")

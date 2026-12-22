@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import threading
 
 import httpx
 import pytest
@@ -105,6 +106,38 @@ def test_run_counts_items_hit_by_a_dead_model_service(monkeypatch):
         return GOLD
 
     assert _run(_items(4), system)["no_service"] == 3  # 答得不好的那题不算
+
+
+def test_workers_answer_at_the_same_time_and_change_nothing(monkeypatch):
+    """同时考几题只是快一些：几题真的一起做，成绩和一题一题考的一样，服务出错也记在对的题上。"""
+    together = threading.Barrier(3, timeout=10)  # 凑不齐三题一起做就会报错
+
+    def handler(request):
+        if b"dead" in request.content:
+            raise httpx.ConnectError("拒绝连接")
+        return httpx.Response(200, json={"choices": [{"message": {"content": "{}"}}]})
+
+    monkeypatch.setattr(llm_client, "_client", lambda timeout: httpx.Client(
+        transport=httpx.MockTransport(handler), base_url="http://127.0.0.1/v1"))
+
+    def system(item, facts):
+        if system.wait:
+            together.wait()
+        n = int(item["item_id"][-1])
+        with contextlib.suppress(llm_client.LLMError):
+            llm_client.complete_json("s", "dead" if n == 4 else "u")
+        if n == 2:
+            raise RuntimeError("这题出错")
+        return {**GOLD, "recommend": "negative"} if n == 1 else GOLD
+
+    runs = []
+    for workers in (1, 3):
+        system.wait = workers > 1
+        runs.append(run_exam(_items(6), {i["item_id"]: GOLD for i in _items(6)}, {"fv-1": []}, system, META, workers=workers))
+    for r in runs:
+        del r["run_id"], r["at"]
+    assert runs[0] == runs[1] and list(runs[0]["answers"]) == list(runs[1]["answers"])
+    assert runs[1]["no_service"] == 1 and runs[1]["errors"] == 1
 
 
 # ---- 上线检查 ----
@@ -226,6 +259,14 @@ def test_gate_does_not_compare_different_ways_of_extracting():
     assert check_release(one, one).ok
     r = check_release(steps, one)
     assert not r.ok and "抽取" in r.reasons[0]
+
+
+def test_gate_does_not_compare_runs_with_the_claim_judge_on_and_off():
+    """文字类说法交不交给模型，事实判定的成绩差很多，不能当成变好或变差。"""
+    on, off = ({**_sealed(1), "claim_llm": x} for x in ("on", "off"))
+    assert check_release(on, on).ok
+    r = check_release(off, on)
+    assert not r.ok and "GEO_CLAIM_LLM" in r.reasons[0]
 
 
 def test_override_needs_a_written_reason():

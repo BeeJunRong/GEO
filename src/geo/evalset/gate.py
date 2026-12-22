@@ -52,6 +52,8 @@ def _problems(current: dict[str, Any], previous: dict[str, Any] | None) -> list[
         return ["两次考的不是同一种题，或者一次用了模型、一次没用，不能比"]
     if current.get("claim_mode") != previous.get("claim_mode"):
         return ["两次抽取说法的方式不同，不能比"]
+    if current.get("claim_llm") != previous.get("claim_llm"):
+        return ["文字类说法一次交给模型对照、一次没有（环境变量 GEO_CLAIM_LLM），不能比"]
     if current["set"] == "hard":
         return _hard_problems(current["status"], previous["status"])
     if current["set"] == "sealed":

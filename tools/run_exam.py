@@ -30,6 +30,7 @@ from geo.evalset.runner import run_exam  # noqa: E402
 from geo.evalset.store import load_set  # noqa: E402
 from geo.evalset.system import answer_item, rule_only  # noqa: E402
 from geo.llm.client import llm_conf  # noqa: E402
+from geo.scoring.claims import claim_llm_on  # noqa: E402
 from geo.scoring.engine import RULE_VERSION  # noqa: E402
 from geo.scoring.extract_steps import claim_mode  # noqa: E402
 from geo.utils.soft_delete import live  # noqa: E402
@@ -52,7 +53,7 @@ def load_hard() -> tuple[list[dict], dict[str, dict], dict[str, list[dict]]]:
 
 
 def exam(set_name: str, items: list[dict], golds: dict[str, dict], facts: dict[str, list[dict]], *, llm: bool,
-         label_source: dict[str, Any], product_id: str | None = None) -> dict[str, Any]:
+         label_source: dict[str, Any], product_id: str | None = None, workers: int = 1) -> dict[str, Any]:
     if llm:
         system = answer_item
     else:  # 说法带了类别的题（难题）可以不靠模型，只考判定
@@ -61,7 +62,9 @@ def exam(set_name: str, items: list[dict], golds: dict[str, dict], facts: dict[s
     return run_exam(items, golds, facts, system, {
         "set": set_name, "product_id": product_id, "llm": "on" if llm else "off", "model": llm_conf()[1] if llm else None,
         "claim_mode": claim_mode() if llm else None,
-        "code_version": _code_version(), "rule_version": RULE_VERSION, "label_source": label_source})
+        "claim_llm": ("on" if claim_llm_on(llm_conf()[0]) else "off") if llm else None,
+        "code_version": _code_version(), "rule_version": RULE_VERSION, "label_source": label_source},
+        workers=workers)
 
 
 def _code_version() -> str:
@@ -75,8 +78,8 @@ def _code_version() -> str:
 
 
 def last_release(run: dict[str, Any]) -> dict[str, Any] | None:
-    """同一种题、同一种抽取方式，上一次放行的成绩。"""
-    same = {k: run[k] for k in ("set", "llm", "product_id", "claim_mode")}
+    """同一种题、同样的抽取方式和模型开关，上一次放行的成绩。"""
+    same = {k: run[k] for k in ("set", "llm", "product_id", "claim_mode", "claim_llm")}
     return col("gold_runs").find_one(live({**same, "gate.ok": True}), sort=[("at", -1)])
 
 
@@ -119,6 +122,8 @@ def _show_labels(source: dict[str, Any]) -> None:
 
 def show(run: dict[str, Any], previous: dict[str, Any] | None) -> None:
     model = f"模型 {run['model']}，说法抽取方式 {run['claim_mode']}" if run["model"] else "没有用模型"
+    if run["claim_llm"] == "off":
+        model += "，文字类说法没有交给模型对照"
     print(f"{SET_NAMES[run['set']]} {run['n_items']} 条，来自 {run['n_groups']} 个问题；规则 {run['rule_version']}，"
           f"代码 {run['code_version']}，{model}")
     if not run["n_items"]:
@@ -208,11 +213,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--baseline", type=Path, help="和这份基线文件比；不填就和数据库里上次放行的成绩比")
     ap.add_argument("--write-baseline", type=Path, help="把这次难题的对错存成基线文件")
     ap.add_argument("--save", action="store_true", help="成绩存进数据库，成绩页能看到")
+    ap.add_argument("--workers", type=int, default=1, help="同时考几题，默认 1。先确认模型服务能同时处理这么多，不然会超时")
     ap.add_argument("--override", help="变差了仍要放行，或标注前后不一致仍要考时写理由，会和成绩一起保存")
     a = ap.parse_args(argv)
     hard, llm = a.set_name == "hard", a.llm == "on"
     if not hard and not a.product:
         ap.error("考练习份和封存份要用 --product 指定产品")
+    if a.workers < 1:
+        ap.error("--workers 至少是 1")
     if not hard and a.write_baseline:
         ap.error("基线文件要放进公开仓库，只能存难题的。练习份和封存份用 --save 存进数据库")
     if llm and not llm_conf()[0]:
@@ -228,7 +236,8 @@ def main(argv: list[str] | None = None) -> int:
             sys.exit("\n".join([*bad, "先改好标注规则、按新规则重标，再来考。确实要现在考，加上 --override 写明理由，理由会和成绩一起保存。"]))
         versions = {i["facts_version"] for i in items if i.get("facts_version")}
         facts = {v["version_id"]: v["facts"] for v in col("fact_versions").find(live({"version_id": {"$in": sorted(versions)}}))}
-    run = exam(a.set_name, items, golds, facts, llm=llm, label_source=source, product_id=None if hard else a.product)
+    run = exam(a.set_name, items, golds, facts, llm=llm, label_source=source, product_id=None if hard else a.product,
+               workers=a.workers)
 
     if a.baseline:
         previous = json.loads(a.baseline.read_text(encoding="utf-8"))

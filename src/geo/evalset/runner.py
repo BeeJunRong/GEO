@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any, Callable
 
@@ -20,23 +21,28 @@ def _paper_sha(items: list[dict[str, Any]], golds: dict[str, K2]) -> str:
 
 
 def run_exam(items: list[dict[str, Any]], golds: dict[str, K2], facts_by_version: dict[str, list[dict[str, Any]]],
-             system: Callable[[dict[str, Any], list[dict[str, Any]]], K2], meta: dict[str, Any]) -> dict[str, Any]:
-    """meta 由调用方给：set、llm、model、claim_mode、code_version、rule_version、label_source。
+             system: Callable[[dict[str, Any], list[dict[str, Any]]], K2], meta: dict[str, Any],
+             workers: int = 1) -> dict[str, Any]:
+    """meta 由调用方给：set、llm、model、claim_mode、claim_llm、code_version、rule_version、label_source。
 
+    workers：同时考几题，只影响快慢，不影响成绩。
     封存份（或混进了真实的封存题）只返回总分：不带题号、答案和报错内容。
     """
-    outputs: dict[str, K2] = {}
-    errors: dict[str, str] = {}
-    no_service = 0  # 有几题碰到模型服务连不上或超时
-    for it in items:
+    def answer(it: dict[str, Any]) -> tuple[K2, str | None, bool]:
+        """(作答, 报错, 有没有碰到模型服务连不上或超时)。失败次数按线程记，一题从头到尾在一个线程里。"""
         before = service_failures()
         facts = facts_by_version[it["facts_version"]] if it.get("facts_version") else []
         try:
-            outputs[it["item_id"]] = system(it, facts)
+            out, error = system(it, facts), None
         except Exception as e:  # noqa: BLE001  一题出错不该让整场作废，按「没有测到」计
-            outputs[it["item_id"]] = NOT_MEASURED
-            errors[it["item_id"]] = f"{type(e).__name__}: {e}"
-        no_service += service_failures() != before
+            out, error = NOT_MEASURED, f"{type(e).__name__}: {e}"
+        return out, error, service_failures() != before
+
+    with ThreadPoolExecutor(workers) as pool:
+        done = dict(zip([it["item_id"] for it in items], pool.map(answer, items), strict=True))
+    outputs = {i: out for i, (out, _, _) in done.items()}
+    errors = {i: error for i, (_, error, _) in done.items() if error}
+    no_service = sum(failed for _, _, failed in done.values())
 
     result = score_exam(items, golds, outputs)
     status = result.pop("status")

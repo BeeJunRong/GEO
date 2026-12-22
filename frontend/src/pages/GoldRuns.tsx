@@ -87,6 +87,7 @@ export default function GoldRuns() {
                 <td>{r.at ? fmtTime(r.at) : '时间没有记录'}
                   <div className="muted">模型：{r.llm === 'off' ? '没用' : r.model || '没有记录'}</div>
                   {r.llm !== 'off' && <div className="muted">抽取说法：{MODE[r.claim_mode || ''] || '没有记录'}</div>}
+                  {r.claim_llm === 'off' && <div className="muted">文字类说法没有交给模型对照</div>}
                   <div className="muted">规则 {r.rule_version || '—'} · 代码 {(r.code_version || '—').slice(0, 7)}</div>
                   {!!r.fact_versions?.length && <div className="muted">事实库 {r.fact_versions.join('、')}</div>}
                 </td>

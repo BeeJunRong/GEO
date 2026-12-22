@@ -449,6 +449,14 @@ def test_runs_do_not_compare_different_extraction_modes(client):
     assert c["points"]["mention"]["change"] == 0.02  # 和第一次比，不和中间那次比
 
 
+def test_runs_do_not_compare_the_claim_judge_on_and_off(client):
+    col("gold_runs").insert_many([_run("a", 1, 0.9, claim_llm="on"), _run("b", 2, 0.5, claim_llm="off"),
+                                  _run("c", 3, 0.92, claim_llm="on")])
+    c, b, _ = _runs(client)
+    assert (b["claim_llm"], b["points"]["mention"]["change"]) == ("off", None)
+    assert c["points"]["mention"]["change"] == 0.02
+
+
 def test_runs_show_who_labelled_and_the_lowest_agreement(client):
     same = {"n": 20, "agree": 20, "rate": 1.0, "kappa": None}
     who = {"type": "human", "name": "NAME-甲"}

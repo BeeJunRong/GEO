@@ -443,7 +443,7 @@ def list_runs(product_id: str) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     last: dict[tuple, dict[str, Any]] = {}
     for r in col("gold_runs").find(query).sort([("at", 1), ("_id", 1)]):
-        kind = (r.get("set"), r.get("llm"), r.get("claim_mode"))
+        kind = tuple(r.get(k) for k in ("set", "llm", "claim_mode", "claim_llm"))
         prev, last[kind] = last.get(kind), r
         same_paper = bool(prev) and prev.get("items_sha256") == r.get("items_sha256")
         points = {}
@@ -455,8 +455,8 @@ def list_runs(product_id: str) -> list[dict[str, Any]]:
                 "contradicted": _real_contradictions(m),
                 "change": round(m["value"] - before["value"], 4) if same_paper and before
                 and None not in (m.get("value"), before.get("value")) else None}
-        out.append({**{k: r.get(k) for k in ("run_id", "at", "set", "llm", "model", "claim_mode", "code_version",
-                                             "rule_version", "fact_versions", "n_items", "n_groups")},
+        out.append({**{k: r.get(k) for k in ("run_id", "at", "set", "llm", "model", "claim_mode", "claim_llm",
+                                             "code_version", "rule_version", "fact_versions", "n_items", "n_groups")},
                     "label_source": _source(r), "paper_changed": bool(prev) and not same_paper, "gate": _gate(r), "points": points})
     return out[::-1]
 
