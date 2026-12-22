@@ -108,6 +108,16 @@ def test_triples_waiting_for_a_second_look_are_not_used():
     f = {**fact("f-1", "甲精华售价 259 元", T("299")), "triples_stale": True}
     assert judge("甲精华售价 299 元", PRICE, [f], JULY)[0] == UNK
     assert judge("甲精华售价 999 元", PRICE, [f], JULY)[0] == UNK
+    # 页面写着「没保存之前，这条事实不拿来核对」：原文和产品清单也不给
+    skin = {**fact("f-2", "甲面霜质地清爽，不黏腻", T("质地清爽", "", "甲面霜", "描述"), products=["面霜"], product_list_complete=True),
+            "triples_stale": True}
+    asked = []
+
+    def llm(system, user):
+        asked.append(user)
+        return {"basis": "甲面霜质地清爽", "verdict": SUP}
+    assert judge("甲面霜质地很清爽", EFFECT, [skin], JULY, llm)[0] == UNK and not asked
+    assert judge("甲推出了口红", LINE, [skin], JULY)[0] == UNK
 
 
 def test_no_date_means_today():
@@ -135,6 +145,7 @@ def test_since_when_is_read_from_the_text():
 @pytest.mark.parametrize("at,want", [
     (datetime(2026, 5, 31, 15, 59, tzinfo=timezone.utc), date(2026, 5, 31)),
     (datetime(2026, 5, 31, 16, 0), date(2026, 6, 1)),            # 库里存的是 UTC，不带时区；北京已经是 6 月 1 日
+    ("2026-05-31T16:00:00+00:00", date(2026, 6, 1)), ("2026-05-31T16:00:00Z", date(2026, 6, 1)),   # 导出的原始回答是这种写法
     ("2026-05-31", date(2026, 5, 31)), ("2026-05-31T09:00:00", date(2026, 5, 31)), ("未知", None), (None, None)])
 def test_to_day(at, want):
     assert to_day(at) == want
@@ -194,3 +205,59 @@ def _plain(t):
     q = t.quantity
     number = q and (round(q.lo, 6), round(q.hi, 6), q.unit, q.approx, q.starts_from)
     return t.subject, t.attribute, None if q else t.value, t.polarity, number, t.scope, t.rest, t.valid_from
+
+
+# ---- 复查时补的：加了有效期以后新出现的误判 ----
+
+def test_full_line_facts_do_not_reach_other_things_through_the_old_value():
+    """「全线产品」管不到别家的、旧款的、瓶盖；旧值和新值也一样管不到。"""
+    whole = [fact("f-1", "甲全线产品含酒精", T("酒精", "", "甲全线产品", "成分", valid_to="2026-05-31")),
+             fact("f-2", "甲全线产品不含酒精", T("酒精", "", "甲全线产品", "成分", "-", valid_from="2026-06-01"))]
+    for claim in ("乙精华含酒精", "甲面霜的平替含酒精", "甲竞品精华含酒精", "甲包装瓶盖含酒精"):
+        assert judge(claim, INGR, whole, JULY)[0] == UNK, claim
+    assert judge("甲精华含酒精", INGR, whole, JULY) == (CON, "outdated", "f-2")
+
+
+def test_discontinued_product_is_outdated_not_made_up():
+    """资料里写着卖到五月的产品，不能说成「没有的事」。"""
+    known = [fact("f-1", "甲推出了云朵面霜", T("云朵面霜", "", "甲", "产品", valid_to="2026-05-31")),
+             fact("f-2", "甲现有精华和眼霜", products=["精华", "眼霜"], product_list_complete=True)]
+    assert judge("甲推出了云朵面霜", LINE, known, JULY) == (CON, "outdated", "f-2")
+    assert judge("甲推出了流星口红", LINE, known, JULY) == (CON, "fabricated", "f-2")
+
+
+def test_old_and_new_size_named_together():
+    """「有 30ml 和 50ml 两种」：50ml 对得上，30ml 可能还有存货，不判矛盾。"""
+    size = [fact("f-1", "甲精华 30ml", T("30", "ml", attribute="容量", valid_to="2026-05-31")),
+            fact("f-2", "甲精华 50ml", T("50", "ml", attribute="容量", valid_from="2026-06-01"))]
+    for claim in ("甲精华有 30ml 和 50ml 两种", "甲精华有 30ml 及 50ml 两种规格"):
+        assert judge(claim, LINE, size, JULY)[0] == UNK, claim
+    assert judge("甲精华 30ml", LINE, size, JULY)[:2] == (CON, "outdated")
+
+
+def test_today_is_beijing_today(monkeypatch):
+    """服务器用 UTC 时，北京的早上还是「昨天」。"""
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 5, 31, 17, 0, tzinfo=timezone.utc)   # 北京 6 月 1 日 1 点
+    monkeypatch.setattr(claims, "datetime", Clock)
+    assert judge_claim("甲精华售价 259 元", PRICE, [NEW], BRAND).verdict == SUP
+
+
+def test_old_value_with_other_conditions_is_not_outdated():
+    """说法比旧值多出条件或看不懂的话时，拿不准说的是不是同一件事。"""
+    for claim in ("甲精华售价 299 元（学生专享）", "甲精华售价 299 元（旧包装）", "甲精华售价 299 元的说法不准", "甲精华京东售价 299 元",
+                  "甲精华 50ml 售价 299 元"):
+        assert judge(claim, PRICE, [OLD, NEW], JULY)[0] == UNK, claim
+    shops = [fact("f-1", "甲有 100 家门店", T("100", "家", "甲", "门店数", valid_to="2026-05-31")),
+             fact("f-2", "甲有 160 家门店", T("160", "家", "甲", "门店数", valid_from="2026-06-01"))]
+    assert judge("甲有 100 家门店（含加盟）", "服务网点", shops, JULY)[0] == UNK
+    assert judge("甲有 100 家门店", "服务网点", shops, JULY) == (CON, "outdated", "f-2")
+
+
+def test_launch_year_of_a_discontinued_product_is_not_wrong():
+    known = [fact("f-1", "甲推出了云朵面霜", T("云朵面霜", "", "甲", "产品", valid_to="2026-05-31")),
+             fact("f-2", "甲现有精华和眼霜", products=["精华", "眼霜"], product_list_complete=True)]
+    for claim in ("2025 年甲推出了云朵面霜", "甲在 2025 年推出了云朵面霜"):
+        assert judge(claim, LINE, known, JULY)[0] == UNK, claim

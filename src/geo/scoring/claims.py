@@ -48,9 +48,11 @@ class Verdict:
 
 def to_day(at: Any) -> date | None:
     """哪一天，按北京时间。库里的时间是 UTC、不带时区标记；写着「未知」的返回 None。"""
-    if isinstance(at, datetime):
-        return (at if at.tzinfo else at.replace(tzinfo=timezone.utc)).astimezone(BEIJING).date()
     try:
+        if re.search(r"T.*(?:Z|[+-]\d\d:\d\d)$", str(at)):  # 导出的原始回答：文字里写明了时区
+            at = datetime.fromisoformat(str(at))
+        if isinstance(at, datetime):
+            return (at if at.tzinfo else at.replace(tzinfo=timezone.utc)).astimezone(BEIJING).date()
         return date.fromisoformat(str(at)[:10])
     except ValueError:
         return None
@@ -371,6 +373,8 @@ def _numbers(clause: str, ctx: _Context) -> list[Triple]:
     end = 0
     for i, q in enumerate(found):
         before = clause[end:q.start]
+        if i:  # 「有 30ml 和 50ml 两种」：「和」不是主体
+            before = re.sub(r"^(?:[ 、]|以?及|[和与或])+", "", before)
         after = clause[q.end:found[i + 1].start if i + 1 < len(found) else None]
         end = q.end
         got = _attribute(q, before, after)
@@ -637,31 +641,36 @@ def judge_claim(claim: str, category: str, facts: list[dict[str, Any]], brand_wo
     day 是回答采集那天，有效期按它算；不传就按今天。
     """
     brand = [w for w in map(normalize, brand_words) if w] or [""]
-    today = (day or date.today()).isoformat()
+    today = (day or to_day(datetime.now(timezone.utc))).isoformat()
     parsed = [_unknown(t.value) if _when(t, today) == "future" else t for t in parse_triples(claim, brand[0])]
     mine = [t for t in parsed if _category(t) == category]
     focus = [(replace(t, subject=_key(t.subject, brand)), _in_full_line(t.subject, brand)) for t in mine or parsed]
     timely = category == "价格区间" or not mine and bool(_PROMOTION.search(claim))
     dated = [(f, t, _when(t, today)) for f in facts for t in _fact_triples(f, brand)]
     known, past, coming = ([(f, t) for f, t, at in dated if at == when] for when in ("now", "past", "future"))
-    # 有一项不在有效期内，整条原文和产品清单都不能再当依据
+    # 有一项不在有效期内，或者要点等人重看，整条原文和产品清单都不能当依据
     off = {id(f) for f, _ in (*past, *coming)}
-    facts = [f for f in facts if id(f) not in off]
+    facts = [f for f in facts if id(f) not in off and not f.get("triples_stale")]
     lists = [(f, [_strip_brand(p, brand) for p in f["products"]]) for f in facts
              if isinstance(f.get("products"), list) and _key(normalize(str(f.get("entity") or "")) or brand[0], brand) == ""]
 
     results = []
     for c, covered in focus:
-        seen = [(f, _relate(c, t)) for f, t in known if covered or t.subject != "*"]
+        now, was, later = ([(f, t, _relate(c, t)) for f, t in rows if covered or t.subject != "*"] for rows in (known, past, coming))
+        seen = [(f, rel) for f, _, rel in now]
         if c.attribute == "产品" and c.subject == "":
             named = replace(c, value=_strip_brand(c.value, brand))
             seen += [(f, _in_products(named, items, f.get("product_list_complete") is True)) for f, items in lists]
         by = {rel: f for f, rel in reversed(seen)}
         rel = "same" if "same" in by else "unsure" if "unsure" in by else "different" if "different" in by else None
         f, error = by.get(rel), None
-        if rel in (None, "different") and (new := _replaced(c, past, known)):
+        was = [t for _, t, r in was if r == "same"]
+        if rel in (None, "different") and (new := _replaced(c, was, [(f, t) for f, t, _ in now])):
             rel, f, error = "different", new, "outdated"
-        if rel == "different" and any(_relate(c, t) == "same" for _, t in coming):  # 说的是还没生效的新值，不算说错
+        elif rel == "different" and was:  # 清单里没有、但以前确实卖过的产品：不是编造；「2025 年推出」说的是当年，也不算过时
+            launch = c.attribute == "产品" and any(t.attribute.endswith("年份") for t in parsed)
+            rel, error = ("unsure", None) if launch else (rel, "outdated")
+        if rel == "different" and any(r == "same" for *_, r in later):  # 说的是还没生效的新值，不算说错
             rel = "unsure"
         results.append((c, rel, f, error))
 
@@ -681,18 +690,18 @@ def judge_claim(claim: str, category: str, facts: list[dict[str, Any]], brand_wo
     return replace(_ask(claim, category, facts, brand, {c.subject for c, _ in focus}, llm), time_sensitive=timely)
 
 
-def _replaced(c: Triple, past: list[tuple[dict[str, Any], Triple]],
-              known: list[tuple[dict[str, Any], Triple]]) -> dict[str, Any] | None:
-    """说法对得上过期的旧值，而同一主体、同一属性、同样条件下又有了不一样的新值：返回新值所在的事实。
+def _replaced(c: Triple, was: list[Triple], known: list[tuple[dict[str, Any], Triple]]) -> dict[str, Any] | None:
+    """was 是说法对得上的旧值。同一主体、同一属性、同样条件下又有了不一样的新值时，返回新值所在的事实。
 
     换了一家店、多了一种成分不算新值，写明「不含」才算（见 _relate）。
+    说法没写规格时按旧值的规格算；比旧值多出条件或看不懂的话（「学生专享」），就拿不准是不是同一件事。
     """
-    for _, old in past:
-        if _relate(c, old) == "same":
-            same_terms = replace(c, scope=old.scope, rest=old.rest)
-            for f, new in known:
-                if new.scope == old.scope and _relate(same_terms, new) == "different":
-                    return f
+    for old in was:
+        if not c.scope <= old.scope or c.rest != old.rest:
+            continue
+        for f, new in known:
+            if new.scope == old.scope and _relate(replace(c, scope=old.scope), new) == "different":
+                return f
     return None
 
 
