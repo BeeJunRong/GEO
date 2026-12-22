@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from ..collector.platforms import channel_of
+from ..collector.platforms import PLATFORMS, channel_of
 from ..config import get_settings
 from ..db import col
 from ..scoring.engine import RULE_VERSION
@@ -188,10 +188,8 @@ def collect_run_data(question_set_version: str, platform: str, include_sample: b
 
 def _other_platforms(version: str, platform: str, product_id: str) -> list[tuple[str, int, list[dict[str, Any]]]]:
     """同一题集的其他平台，各取最新的一轮。"""
-    names = col("eval_snapshots").distinct("platform", live({
-        "question_set_version": version, "product_id": product_id, "is_sample": {"$ne": True}}))
-    rounds = [(p, latest_round(version, p, product_id)) for p in sorted(names) if p != platform]
-    return [(p, n, collect_run_data(version, p, product_id=product_id, collect_round=n)) for p, n in rounds]
+    rounds = [(p, latest_round(version, p, product_id)) for p in PLATFORMS if p != platform]
+    return [(p, n, collect_run_data(version, p, product_id=product_id, collect_round=n)) for p, n in rounds if n]
 
 
 def question_counts(question_set_version: str, product_id: str,

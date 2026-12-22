@@ -202,6 +202,14 @@ def test_internal_not_measured_is_not_zero(price):
     assert "和事实不符 1 没测到" in inner()
 
 
+def test_internal_survives_a_platform_no_longer_used(price):
+    """库里留着已经不用的平台代号，别的平台的报表照样出。"""
+    answer("s1", "售价 399 元")
+    answer("s2", "售价 499 元", platform="retired", qid="q2")
+    t = inner()
+    assert "和事实不符 1" in t and "售价 499 元" not in t
+
+
 def test_internal_nothing_wrong(price):
     answer("s1")
     assert "没有判出说错的内容" in inner()
