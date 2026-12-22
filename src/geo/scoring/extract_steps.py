@@ -15,10 +15,11 @@ from ..utils.product_match import find_mentions
 from .extract import ask_json, same_numbers, valid_facts
 from .lexicon import ACC_CATEGORIES
 
-LLM = Callable[[str, str], dict[str, Any]]
+LLM = Callable[..., dict[str, Any]]
 
-# 论文参数。温度 0.2 由模型客户端统一给定
+# 论文参数。温度：问几次投票的步骤用 0.2，只问一次的用 0
 WINDOW, SAMPLES, MIN_PASS, RETRIES = 5, 3, 2, 2
+VOTE_TEMPERATURE = 0.2
 
 SELECT = (
     "你在核对 AI 回答里关于目标品牌的说法。从编号句子里挑出含有可以查证的事实的，"
@@ -79,24 +80,25 @@ def _number(value: Any) -> int:
 
 
 class _Steps:
-    """三步各问一次。picked 是 {编号: 原句}。"""
+    """三步各问一次。picked 是 {编号: 原句}。temperature 只管前两步，拆单条不投票，总用 0。"""
 
-    def __init__(self, brand_words: list[str], products: list[str], answer: str, llm: LLM):
-        self.words, self.answer, self.llm = brand_words + products, answer, llm
+    def __init__(self, brand_words: list[str], products: list[str], answer: str, llm: LLM, temperature: float):
+        self.words, self.answer, self.llm, self.temperature = brand_words + products, answer, llm, temperature
         self.target = f"目标品牌：{'、'.join(brand_words)}" + (f"\n目标品牌的产品：{'、'.join(products)}" if products else "")
 
-    def _ask(self, system: str, context: str, rows: dict[int, str]) -> dict[str, Any]:
+    def _ask(self, system: str, context: str, rows: dict[int, str], temperature: float) -> dict[str, Any]:
         listed = "\n".join(f"[{n}] {s}" for n, s in rows.items())
-        return self.llm(system, f"{self.target}\n\n" + (f"上下文：\n{context}\n\n" if context else "") + f"句子：\n{listed}")
+        return self.llm(system, f"{self.target}\n\n" + (f"上下文：\n{context}\n\n" if context else "") + f"句子：\n{listed}",
+                        temperature=temperature)
 
     def select(self, context: str, picked: dict[int, str]) -> dict[int, str]:
-        keep = {_number(n) for n in _items(self._ask(SELECT, context, picked), "keep")}
+        keep = {_number(n) for n in _items(self._ask(SELECT, context, picked, self.temperature), "keep")}
         return {n: s for n, s in picked.items() if n in keep}
 
     def resolve(self, context: str, picked: dict[int, str]) -> dict[int, str]:
         """改写后仍没点名的、数字和回答对不上的，都不要。"""
         out: dict[int, str] = {}
-        for row in _items(self._ask(RESOLVE, context, picked), "sentences"):
+        for row in _items(self._ask(RESOLVE, context, picked, self.temperature), "sentences"):
             n, text = (_number(row.get("n")), row.get("text")) if isinstance(row, dict) else (0, None)
             if (n in picked and isinstance(text, str) and find_mentions(text, self.words)
                     and not _VAGUE.match(text) and same_numbers(text, self.answer)):
@@ -106,7 +108,7 @@ class _Steps:
     def decompose(self, picked: dict[int, str], resolved: dict[int, str]) -> list[dict[str, str]]:
         rows = {n: f"{text}（原文：{picked[n]}）" for n, text in resolved.items()}
         facts = []
-        for f in _items(self._ask(DECOMPOSE, "", rows), "facts"):
+        for f in _items(self._ask(DECOMPOSE, "", rows, 0), "facts"):
             n = _number(f.get("n")) if isinstance(f, dict) else 0
             claim = str(f.get("claim") or "").strip() if n in resolved else ""
             if not claim or _VAGUE.match(claim) or not same_numbers(claim, self.answer):
@@ -150,7 +152,7 @@ def extract_claims(answer: str, brand_words: list[str], products: list[str], mod
     """返回 [{category, claim, span}]，格式和一次调用的抽取相同。"""
     if mode not in ("steps", "vote"):
         raise ValueError(f"没有这种抽取方式：{mode}")
-    ask = _Steps(brand_words, products, answer, llm)
+    ask = _Steps(brand_words, products, answer, llm, VOTE_TEMPERATURE if mode == "vote" else 0)
     rows = sentences(answer)
     kept = candidates(rows, ask.words)
     if mode == "steps":

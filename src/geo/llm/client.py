@@ -122,7 +122,7 @@ def _thinking() -> dict[str, str]:
 
 
 def complete_json(system: str, user: str, model: str | None = None,
-                  timeout: float = 60.0) -> dict[str, Any]:
+                  timeout: float = 60.0, temperature: float = 0.2) -> dict[str, Any]:
     """单次调用，要求 JSON 输出。无循环（重试由调用方有界控制）。"""
     payload = {
         "model": model or llm_conf()[1],
@@ -131,7 +131,7 @@ def complete_json(system: str, user: str, model: str | None = None,
             {"role": "user", "content": user},
         ],
         "response_format": {"type": "json_object"},
-        "temperature": 0.2, **_thinking(),
+        "temperature": temperature, **_thinking(),
     }
     try:
         with _client(timeout) as c:

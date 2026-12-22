@@ -27,10 +27,10 @@ _SYSTEM = (
 )
 
 
-def ask_json(system: str, user: str) -> dict[str, Any]:
+def ask_json(system: str, user: str, temperature: float = 0.2) -> dict[str, Any]:
     """打分侧统一的模型入口。超时、半截 JSON、缺字段都抛 LLMError，调用方只需要处理这一种失败。"""
     try:
-        out = llm_client.complete_json(system, user)
+        out = llm_client.complete_json(system, user, temperature=temperature)
     except (ValueError, KeyError, IndexError, TypeError) as e:
         raise LLMError(f"模型返回的格式不对：{str(e)[:100]}") from e
     if not isinstance(out, dict):

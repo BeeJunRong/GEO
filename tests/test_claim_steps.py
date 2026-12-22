@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import json
 
+import httpx
 import pytest
 
+from geo.llm import client as llm_client
 from geo.llm.client import LLMError
 from geo.scoring import extract, r4
 from geo.scoring.extract_steps import DECOMPOSE, RESOLVE, SELECT, candidates, claim_mode, extract_claims
@@ -20,7 +22,7 @@ class Fake:
         self.script = {SELECT: select, RESOLVE: resolve, DECOMPOSE: decompose}
         self.calls: list[tuple[str, str]] = []
 
-    def __call__(self, system, user):
+    def __call__(self, system, user, temperature=0.2):
         n = sum(s == system for s, _ in self.calls)
         self.calls.append((system, user))
         out = self.script[system]
@@ -175,6 +177,23 @@ def test_vote_context_window():
     first, second = fake.calls[0][1], fake.calls[2][1]
     assert "前文第5句" in first and "前文第6句" not in first and "后文第5句" in first and "后文第6句" not in first
     assert "前文第5句" in second and "前文第6句" not in second and "后文" not in second
+
+
+@pytest.mark.parametrize("mode,want", [("steps", {SELECT: {0}, RESOLVE: {0}, DECOMPOSE: {0}}),
+                                       ("vote", {SELECT: {0.2}, RESOLVE: {0.2}, DECOMPOSE: {0}})])
+def test_temperature_sent_to_the_model(monkeypatch, mode, want):
+    """看真正发出去的请求：只问一次的步骤用 0，问几次投票的用 0.2。"""
+    fake, sent = Fake(**GOOD), {}
+
+    def handler(request):
+        body = json.loads(request.content)
+        system, user = (m["content"] for m in body["messages"])
+        sent.setdefault(system, set()).add(body["temperature"])
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(fake(system, user))}}]})
+    monkeypatch.setattr(llm_client, "_client", lambda timeout: httpx.Client(
+        transport=httpx.MockTransport(handler), base_url="http://127.0.0.1/v1"))
+    assert extract_claims(ANSWER, BRAND, PRODUCTS, mode=mode)
+    assert sent == want
 
 
 def test_unknown_mode():

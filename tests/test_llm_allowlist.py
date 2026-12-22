@@ -150,6 +150,7 @@ def test_thinking_can_be_turned_off(allow, monkeypatch, value, sent):
     llm.complete_json("s", "u")
     list(llm.stream_chat("s", "u"))
     assert [b.get("reasoning_effort") for b in bodies] == [sent, sent]
+    assert [b["temperature"] for b in bodies] == [0.2, 0.2]  # 不指定时的温度
 
 
 def test_redirect_is_not_followed(allow, model_server):
