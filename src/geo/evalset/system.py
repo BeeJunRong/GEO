@@ -17,6 +17,8 @@ except ImportError:
     from ..scoring.r4 import _judge_fact
     judge_claim = None
 
+_MARKS = re.compile(r"[\s*`_#|]")  # 和 ai_labeler.locate 忽略的一样
+
 # 系统分五档，标注只分三档
 RECOMMEND = {"first": "recommend", "recommend": "recommend", "backup": "recommend",
              "neutral": "mentioned_only", "negative": "negative"}
@@ -85,9 +87,9 @@ def _facts(doc: dict[str, Any], rank: int | str | None, answer: str, brand_at: l
     used: set[tuple[str, int]] = set()
     out = []
     for f in items:
-        start = _place(f["span"], answer, brand_at, used, rivals_at)
+        start, end = _place(f["span"], answer, brand_at, used, rivals_at)
         used.add((f["span"], start))
-        out.append(_fact(f["span"], start, f))
+        out.append(_fact(answer[start:end], start, f))
     return out
 
 
@@ -97,21 +99,32 @@ def _rivals_at(doc: dict[str, Any], answer: str, words: list[str]) -> list[int] 
     return None if order is None else [m["start"] for m in find_mentions(answer, [b for b in order if not _brand_in_order(words, [b])])]
 
 
-def _place(span: str, answer: str, brand_at: list[int], used: set[tuple[str, int]], rivals_at: list[int] | None) -> int:
-    """抽取只给文字不给位置。同一段文字出现几次时，竞品可能也这么写，取离前面的品牌名最近、还没用过的那一处。
+def _spots(span: str, answer: str) -> list[tuple[int, int]]:
+    """这段文字在回答里的每一处。只差空白和 Markdown 符号的也算：对比表里常常只有我们那一行加粗。"""
+    same = [m.span() for m in re.finditer(re.escape(span), answer)]
+    keep = [i for i, ch in enumerate(answer) if not _MARKS.match(ch)]
+    want = _MARKS.sub("", span)
+    alike = [(keep[m.start()], keep[m.end() - 1] + 1)
+             for m in re.finditer(re.escape(want), "".join(answer[i] for i in keep))] if want else []
+    return same + [(a, b) for a, b in alike if not any(a < y and x < b for x, y in same)]
 
-    往后找时只看说我们的地方：前面最近的品牌是我们；不知道谁是竞品时，前面要又提到一次我们。
+
+def _place(span: str, answer: str, brand_at: list[int], used: set[tuple[str, int]], rivals_at: list[int] | None) -> tuple[int, int]:
+    """抽取只给文字不给位置。同一段文字出现几次时，竞品可能也这么写，取离前面的品牌名最近、还没用过的那一处。返回起止位置。
+
+    往后找时只看说我们的地方：前面最近的品牌是我们；不知道谁是竞品时，同一行前面要又提到一次我们。
     没有这样的地方，就是同一段原文拆成了几条说法，用原来那一处。
     """
-    spots = [m.start() for m in re.finditer(re.escape(span), answer)]
+    spots = _spots(span, answer)
 
-    def before(marks: list[int], start: int) -> int:
-        return max((m for m in marks if m < start + len(span)), default=-len(answer))
-    taken = [s for s in spots if (span, s) in used]
+    def before(marks: list[int], spot: tuple[int, int]) -> int:
+        return max((m for m in marks if m < spot[1]), default=-len(answer))
+    taken = [s for s in spots if (span, s[0]) in used]
     seen = {-len(answer), *(before(brand_at, s) for s in taken)}
     free = [s for s in spots if s not in taken and (
-        before(brand_at, s) not in seen if rivals_at is None else before(brand_at, s) > before(rivals_at, s))]
-    return min(free or taken or spots, key=lambda s: s - before(brand_at, s))
+        before(brand_at, s) not in seen and before(brand_at, s) > answer.rfind("\n", 0, s[0]) if rivals_at is None
+        else before(brand_at, s) > before(rivals_at, s))]
+    return min(free or taken or spots, key=lambda s: s[0] - before(brand_at, s))
 
 
 def judge(claim: dict[str, Any], facts: list[dict[str, Any]], words: list[str],

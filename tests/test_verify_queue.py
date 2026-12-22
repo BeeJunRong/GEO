@@ -179,6 +179,20 @@ def test_two_claims_from_one_piece_never_quote_the_rival(model, facts):
     assert ours in page and "云杉" not in page
 
 
+def test_our_row_is_bold_and_the_rival_row_is_not(model, facts):
+    """对比表里只有我们那一行加粗，模型抄片段时丢了星号，正好和竞品那行一字不差：引用的还得是我们那一行。"""
+    ours, rival = "| 星澜精华 | **售价 399 元** | **30ml** |", "| 云杉精华 | 售价 399 元 | 30ml |"
+    model["facts"] = [{**WRONG, "span": "售价 399 元 | 30ml"}]
+    for brands in (["云杉", "星澜"], []):
+        for sid, answer in (("s-1", f"{rival}\n{ours}"), ("s-2", f"{ours}\n{rival}")):
+            model["brands"] = brands
+            _snap(sid, answer=answer)
+            [item] = _score(sid)["acc_items"]
+            assert answer[item["start"]:].startswith(item["span"]) and item["start"] == answer.index("售价 399 元**")
+    rows = queue.entries({"product_id": PID})
+    assert len(rows) == 2 and all("星澜精华" in queue.sentence(e["answer"], e["span"], e["start"]) for e in rows)
+
+
 # ---- 重新打分 ----
 
 def test_closed_when_the_contradiction_is_gone(said, facts):

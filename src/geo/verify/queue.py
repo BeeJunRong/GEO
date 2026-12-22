@@ -41,8 +41,10 @@ def sync(snapshot: dict[str, Any], doc: dict[str, Any], facts: list[dict[str, An
     brand_at, rivals_at = [m["start"] for m in ours], _rivals_at(doc, answer, [doc["brand_word"], *(m["text"] for m in ours)])
     seen, used = [], set()
     for item in doc["acc_items"]:
-        item["start"] = _place(item["span"], answer, brand_at, used, rivals_at) if item["span"] in answer else -1
+        item["start"], end = _place(item["span"], answer, brand_at, used, rivals_at) if item["span"] in answer else (-1, -1)
         used.add((item["span"], item["start"]))
+        if end > 0:
+            item["span"] = answer[item["start"]:end]
         if item["verdict"] != CONTRADICTED:
             continue
         fact = by_id.get(item["fact_id"]) or {}

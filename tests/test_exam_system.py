@@ -115,11 +115,22 @@ def test_one_piece_split_in_two_stays_on_our_line(monkeypatch):
     assert starts("檬栗的产品。\n- 精华：99 元 30ml\n- 面霜：99 元 30ml") == [12, 27]  # 没有竞品，照旧往后找
 
 
+def test_our_bold_row_is_found_when_the_rival_row_is_plain(monkeypatch):
+    """只有我们那一行加粗、片段又丢了星号：位置和原文都要是我们那一行。"""
+    answer = "| 霜耳朵精华 | 售价 99 元 |\n| 檬栗精华 | **售价** 99 元 |"
+    doc = _doc(acc_status="ok", acc_items=[{"span": "售价 99 元", "verdict": "supported"}])
+    monkeypatch.setattr(system, "score_snapshot", lambda *a, **k: (doc, [], {"mentions_brand": True}))
+    [f] = system.answer_item({**ITEM, "answer": answer}, [])["facts"]
+    assert (f["span"], answer[f["start"]:f["end"]]) == ("售价** 99 元",) * 2
+
+
 def test_one_piece_split_in_two_when_the_name_list_is_missing(monkeypatch):
     """名单没测到，不知道哪些是竞品：前面没有再提到我们的，不当成另一处。"""
     starts = _split_in_two(monkeypatch, None)
     assert starts(RIVAL_ROW) == [5, 5]
     assert starts("檬栗精华：99 元 30ml。\n檬栗面霜：99 元 30ml。") == [5, 21]
+    # 中间又提到我们、说的是别的事：竞品那行也不能当成我们的
+    assert starts("檬栗精华：99 元 30ml。\n檬栗也做香薰。\n霜耳朵精华：99 元 30ml。") == [5, 5]
 
 
 def test_same_words_about_a_rival_are_not_taken_for_ours(scored):
