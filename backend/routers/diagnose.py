@@ -15,10 +15,13 @@ router = APIRouter(tags=["diagnose"])
 
 
 @router.post("/diagnose")
-def post_diagnose(version: str = "formal", platform: str = "doubao", entity: str = "华为手机",
+def post_diagnose(version: str = "formal", platform: str = "doubao", entity: str = "",
                   product_id: str = "p-huawei-phone",
                   user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
     check_product(product_id, user)
+    if not entity:  # B3：实体默认取产品名（产品即品牌）
+        prod = col("products").find_one({"product_id": product_id})
+        entity = (prod or {}).get("name") or "华为手机"
     run = start_diagnose_run(product_id, version, platform, entity)
     try:
         result = diagnose(version, platform, entity, product_id=product_id)

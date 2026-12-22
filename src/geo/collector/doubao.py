@@ -226,9 +226,24 @@ def _extract_cited(page: Any) -> list[str]:
     return seen
 
 
+def _brand_words(product_id: str) -> list[str]:
+    """目标品牌写法集合（B3 产品即品牌）：产品名+match.names/aliases；无产品退 BRAND_BASELINE_WORD。"""
+    prod = col("products").find_one({"product_id": product_id})
+    if not prod or not prod.get("name"):
+        return [BRAND_BASELINE_WORD]
+    match = prod.get("match") or {}
+    words = [str(prod["name"])] + [str(w) for w in (match.get("names") or []) + (match.get("aliases") or []) if w]
+    seen: list[str] = []
+    for w in words:
+        if w and w not in seen:
+            seen.append(w)
+    return seen or [BRAND_BASELINE_WORD]
+
+
 def collect_one(question_text: str, question_id: str, question_set_version: str,
                 collect_round: int = 1, headless: bool = False,
-                interactive_login: bool = True) -> dict[str, Any]:
+                interactive_login: bool = True,
+                product_id: str = "p-huawei-phone") -> dict[str, Any]:
     """采集单条问句的豆包答案，落库 eval_snapshots。幂等键 (question_id, platform, collect_round)。"""
     from playwright.sync_api import sync_playwright
 
@@ -260,8 +275,8 @@ def collect_one(question_text: str, question_id: str, question_set_version: str,
             shot_path = None  # type: ignore[assignment]
         ctx.close()
 
-    # 采集元数据（规则判定，与打分引擎一致）
-    mentions_brand = BRAND_BASELINE_WORD in raw_answer
+    # 采集元数据（规则判定，与打分引擎一致；产品 match 优先，硬编码词退为兜底）
+    mentions_brand = any(w in raw_answer for w in _brand_words(product_id))
     _, rank_ev = dim_rank(raw_answer)
     _, senti_ev = dim_sentiment(raw_answer)
     brand_rank = _parse_rank(rank_ev)
@@ -284,6 +299,7 @@ def collect_one(question_text: str, question_id: str, question_set_version: str,
         "screenshot_path": str(shot_path) if shot_path else None,
         "collect_round": collect_round,
         "is_sample": False,
+        "product_id": product_id,
     }
     res = col("eval_snapshots").update_one(
         {"question_id": question_id, "platform": PLATFORM, "collect_round": collect_round},
@@ -383,7 +399,7 @@ def _captcha_present(page: Any) -> bool:
 
 def _build_and_save(q: dict[str, Any], raw: str, cited: list[str], collect_round: int) -> dict[str, Any]:
     """由问句+原始答案+引用构造快照并幂等落库，返回带 _id 的快照。"""
-    mentions = BRAND_BASELINE_WORD in raw
+    mentions = any(w in raw for w in _brand_words(q.get("product_id", "p-huawei-phone")))
     _, rank_ev = dim_rank(raw)
     _, senti_ev = dim_sentiment(raw)
     snap = {

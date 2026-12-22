@@ -41,6 +41,29 @@ export default function Sidebar({ page, onNavigate, product, onProduct }: {
   const [showProd, setShowProd] = useState(false);
   const [pname, setPname] = useState('');
   const [pcat, setPcat] = useState('手机');
+  const [editProd, setEditProd] = useState<any | null>(null);
+  const [eForm, setEForm] = useState({ name: '', category: '', names: '', aliases: '', exclude: '', competitors: '' });
+  const openEdit = (p: any) => {
+    const m = p.match || {};
+    setEForm({
+      name: p.name || '', category: p.category || '其他',
+      names: (m.names || []).join('、'), aliases: (m.aliases || []).join('、'),
+      exclude: (m.exclude || []).join('、'), competitors: (p.competitors || []).join('、'),
+    });
+    setEditProd(p);
+  };
+  const splitList = (s: string) => s.split(/[,、，]/).map((x) => x.trim()).filter(Boolean);
+  const doEditSave = async () => {
+    if (!editProd) return;
+    try {
+      await api.updateProduct(editProd.product_id, {
+        name: eForm.name.trim() || undefined, category: eForm.category || undefined,
+        match: { names: splitList(eForm.names), aliases: splitList(eForm.aliases), exclude: splitList(eForm.exclude) },
+        competitors: splitList(eForm.competitors),
+      });
+      setEditProd(null); loadProds();
+    } catch { /* noop */ }
+  };
   const openSettings = () => {
     setShowSet(true);
     api.settingsLlm().then(setCfg).catch(() => setCfg(null));
@@ -89,6 +112,8 @@ export default function Sidebar({ page, onNavigate, product, onProduct }: {
                 <div key={p.product_id} className={`tree-item${product === p.product_id ? ' active' : ''}`}
                      onClick={() => onProduct(p.product_id)}>
                   <span className="t"> {p.name}</span>
+                  <button className="tree-del" title="品牌配置"
+                          onClick={(e) => { e.stopPropagation(); openEdit(p); }}>✎</button>
                   <button className="tree-del" title="删除产品"
                           onClick={(e) => { e.stopPropagation(); delProd(p.product_id); }}>×</button>
                 </div>
@@ -134,6 +159,25 @@ export default function Sidebar({ page, onNavigate, product, onProduct }: {
             <div style={{ marginTop: 12, textAlign: 'right' }}>
               <button className="btn" onClick={() => setShowProd(false)}>取消</button>{' '}
               <button className="btn btn-primary" onClick={doCreate}>创建</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {editProd && (
+        <div className="modal-mask" onClick={() => setEditProd(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">品牌配置 · {editProd.product_id}</div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <input placeholder="产品名称" value={eForm.name} onChange={(e) => setEForm({ ...eForm, name: e.target.value })} />
+              <input placeholder="品牌名（多个用、分隔）" value={eForm.names} onChange={(e) => setEForm({ ...eForm, names: e.target.value })} />
+              <input placeholder="别名/写法（如英文名）" value={eForm.aliases} onChange={(e) => setEForm({ ...eForm, aliases: e.target.value })} />
+              <input placeholder="剔除词（不算品牌出现的词）" value={eForm.exclude} onChange={(e) => setEForm({ ...eForm, exclude: e.target.value })} />
+              <input placeholder="竞品监视名单" value={eForm.competitors} onChange={(e) => setEForm({ ...eForm, competitors: e.target.value })} />
+              <div className="muted" style={{ fontSize: 12 }}>逗号/顿号分隔；名单用于打分抽取的品牌判定与竞品关注。</div>
+            </div>
+            <div style={{ marginTop: 12, textAlign: 'right' }}>
+              <button className="btn" onClick={() => setEditProd(null)}>取消</button>{' '}
+              <button className="btn btn-primary" onClick={doEditSave}>保存</button>
             </div>
           </div>
         </div>

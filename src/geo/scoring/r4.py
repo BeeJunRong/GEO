@@ -64,18 +64,36 @@ def _pr(rank: int) -> float:
     return round(1.0 / math.log2(rank + 1), 4)
 
 
-def _brand_in_order(brand_word: str, order: list[str]) -> int:
-    """目标品牌在名单中的位次（1 起；0=不在）。允许中英文包含式匹配。"""
+def _brand_in_order(brand_words: list[str], order: list[str]) -> int:
+    """目标品牌在名单中的位次（1 起；0=不在）。允许中英文包含式匹配（含别名族）。"""
     for i, b in enumerate(order):
-        if b == brand_word or brand_word in b or b in brand_word:
-            return i + 1
+        for w in brand_words:
+            if b == w or w in b or b in w:
+                return i + 1
     return 0
+
+
+def _brand_variants(brand_word: str, brand_match: dict[str, Any] | None) -> list[str]:
+    """目标品牌写法集合：产品名 + match.names/aliases（去重，含产品名本身）。"""
+    words = [brand_word]
+    if brand_match:
+        words += [str(w) for w in (brand_match.get("names") or []) if w]
+        words += [str(w) for w in (brand_match.get("aliases") or []) if w]
+    seen: list[str] = []
+    for w in words:
+        if w and w not in seen:
+            seen.append(w)
+    return seen
 
 
 def score_snapshot(snapshot: dict[str, Any], brand_word: str,
                    fact_entries: list[dict[str, Any]] | None = None,
-                   llm_enabled: bool = True) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, Any]]:
-    """返回 (scores 文档, acc 待补事实列表, 快照回写字段)。缺追溯字段作废（TraceabilityError）。"""
+                   llm_enabled: bool = True,
+                   brand_match: dict[str, Any] | None = None) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, Any]]:
+    """返回 (scores 文档, acc 待补事实列表, 快照回写字段)。缺追溯字段作废（TraceabilityError）。
+
+    brand_match（B3 产品即品牌）：{names, aliases, exclude, competitors}；缺省退化为只用 brand_word。
+    """
     _check_traceability(snapshot)
     if snapshot.get("collect_path") != "c_web" or not snapshot.get("scoring_eligible", False):
         raise ValueError("非 c_web 或 scoring_eligible=false 的快照禁止进入评分（A-04）")
@@ -86,11 +104,16 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
     answer: str = snapshot["raw_answer_full"]
     fact_entries = fact_entries or []
     dims: dict[str, Any] = {}
+    variants = _brand_variants(brand_word, brand_match)
+    aliases = [w for w in variants if w != brand_word]
+    competitors = [str(c) for c in ((brand_match or {}).get("competitors") or []) if c]
+    exclude_words = [str(w) for w in ((brand_match or {}).get("exclude") or []) if w]
 
-    # ---- mention（负面提及也计）----
-    mentioned = brand_word in answer
+    # ---- mention（负面提及也计；别名族任一命中）----
+    hit = next((w for w in variants if w in answer), None)
+    mentioned = hit is not None
     dims["mention"] = {"score": 1.0 if mentioned else 0.0, "weight": WEIGHTS["mention"],
-                       "evidence": f"答案{'含' if mentioned else '不含'}目标品牌「{brand_word}」"}
+                       "evidence": f"答案{'含' if mentioned else '不含'}目标品牌「{hit or variants[0]}」"}
 
     # ---- 单次受控抽取：品牌名单 + 事实点 ----
     brands: list[str] = []
@@ -99,7 +122,8 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
     if llm_on and mentioned:
         try:
             from .extract import extract_from_answer
-            out = extract_from_answer(answer, brand_word)
+            out = extract_from_answer(answer, brand_word, aliases=aliases,
+                                      competitors=competitors, exclude_words=exclude_words)
             brands, facts = out["brands"], out["facts"]
             extract_ok = True
         except LLMError:
@@ -111,7 +135,7 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
                            "rank_method": "llm_extract" if extract_ok else "brand_only",
                            "order": brands, "evidence": f"未提及目标品牌「{brand_word}」，位次分=0"}
     else:
-        rank = _brand_in_order(brand_word, brands) if extract_ok else 0
+        rank = _brand_in_order(variants, brands) if extract_ok else 0
         if extract_ok and rank == 0:
             extract_ok = False  # 名单缺目标品牌 → 退化
         if extract_ok:
@@ -120,7 +144,7 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
                                "evidence": f"答案品牌出现顺序={brands}，'{brand_word}'位次={rank}，PR=1/log2({rank}+1)={_pr(rank)}"}
         else:
             dims["rank_pr"] = {"score": _pr(1), "weight": WEIGHTS["rank_pr"], "rank": 1,
-                               "rank_method": "brand_only", "order": [brand_word],
+                               "rank_method": "brand_only", "order": [hit or brand_word],
                                "evidence": f"抽取不可用/名单缺目标品牌，退化只计目标品牌位次=1，PR=1/log2(2)=1.0"}
 
     # ---- recommend（固定 rubric 分档）----

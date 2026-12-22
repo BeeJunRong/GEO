@@ -48,7 +48,7 @@ def _stub_settings(monkeypatch):
 
 
 def _mock_llm(monkeypatch, brands=None, facts=None, rubric=None, fail_extract=False, fail_rubric=False):
-    def fake_extract(answer, brand_word):
+    def fake_extract(answer, brand_word, **kw):
         if fail_extract:
             raise llm_client.LLMError("mock fail")
         b = brands if brands is not None else ([brand_word] if brand_word in answer else [])

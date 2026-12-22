@@ -19,7 +19,7 @@ def _rounds(version: str, platform: str, product_id: str) -> list[int]:
 
 
 def _score_round(version: str, platform: str, round_no: int, product_id: str) -> int:
-    brand_word, fact_entries = load_scoring_inputs(product_id)
+    brand_word, fact_entries, brand_match = load_scoring_inputs(product_id)
     scored = {s["snapshot_id"] for s in
               col("scores").find({"rule_version": RULE_VERSION, "product_id": product_id})}
     done = 0
@@ -30,7 +30,7 @@ def _score_round(version: str, platform: str, round_no: int, product_id: str) ->
         if s["_id"] in scored:
             continue
         try:
-            score_and_store(s, brand_word, fact_entries)
+            score_and_store(s, brand_word, fact_entries, brand_match=brand_match)
             done += 1
         except (TraceabilityError, ValueError):
             pass

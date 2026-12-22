@@ -25,7 +25,7 @@ def _score_step(version: str | None, platform: str,
                              "product_id": product_id}
     if version:
         query["question_set_version"] = version
-    brand_word, fact_entries = load_scoring_inputs(product_id)
+    brand_word, fact_entries, brand_match = load_scoring_inputs(product_id)
     scored_at = {s["snapshot_id"]: s.get("computed_at") for s in
                  col("scores").find({"rule_version": RULE_VERSION, "product_id": product_id})}
     done = trace_bad = path_bad = 0
@@ -34,7 +34,7 @@ def _score_step(version: str | None, platform: str,
         if prev is not None and prev >= snap.get("collected_at"):
             continue
         try:
-            score_and_store(snap, brand_word, fact_entries)
+            score_and_store(snap, brand_word, fact_entries, brand_match=brand_match)
             done += 1
         except TraceabilityError:
             trace_bad += 1

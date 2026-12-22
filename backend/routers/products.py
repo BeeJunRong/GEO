@@ -5,7 +5,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from geo.db import col
@@ -52,6 +52,8 @@ class ProdIn(BaseModel):
     company_id: str | None = None
     name: str
     category: str = "手机"
+    match: dict[str, Any] | None = None
+    competitors: list[str] | None = None
 
 
 @router.post("")
@@ -64,8 +66,48 @@ def create_product(p: ProdIn, user: dict = Depends(require_role(ADMIN))) -> dict
             cid = f"c-{uuid.uuid4().hex[:8]}"
             col("companies").insert_one({"company_id": cid, "name": "默认公司",
                                          "created_at": datetime.now(timezone.utc)})
+    match = p.match or {}
     doc = {"product_id": f"p-{uuid.uuid4().hex[:8]}", "company_id": cid, "name": p.name,
-           "category": p.category, "status": "active", "created_at": datetime.now(timezone.utc)}
+           "category": p.category, "status": "active",
+           "match": {"names": match.get("names") or [p.name], "aliases": match.get("aliases") or [],
+                     "exclude": match.get("exclude") or []},
+           "competitors": p.competitors or [],
+           "created_at": datetime.now(timezone.utc)}
     col("products").insert_one(doc)
     doc["_id"] = str(doc.get("_id", ""))
     return doc
+
+
+class ProdUpdIn(BaseModel):
+    name: str | None = None
+    category: str | None = None
+    status: str | None = None
+    match: dict[str, Any] | None = None
+    competitors: list[str] | None = None
+
+
+@router.put("/{product_id}")
+def update_product(product_id: str, p: ProdUpdIn,
+                   user: dict = Depends(require_role(ADMIN))) -> dict[str, Any]:
+    """产品即品牌：更新名称/类目/状态/match（names/aliases/exclude）/competitors。"""
+    prod = col("products").find_one({"product_id": product_id})
+    if not prod:
+        raise HTTPException(status_code=404, detail="产品不存在")
+    upd: dict[str, Any] = {}
+    for k in ("name", "category", "status", "competitors"):
+        v = getattr(p, k)
+        if v is not None:
+            upd[k] = v
+    if p.match is not None:
+        base = prod.get("match") or {}
+        names = p.match.get("names") if p.match.get("names") is not None else base.get("names")
+        aliases = p.match.get("aliases") if "aliases" in p.match else base.get("aliases", [])
+        exclude = p.match.get("exclude") if "exclude" in p.match else base.get("exclude", [])
+        upd["match"] = {"names": names or [p.name or prod["name"]],
+                        "aliases": aliases or [], "exclude": exclude or []}
+    if not upd:
+        raise HTTPException(status_code=422, detail="无可更新字段")
+    col("products").update_one({"product_id": product_id}, {"$set": upd})
+    prod.update(upd)
+    prod["_id"] = str(prod.get("_id", ""))
+    return prod

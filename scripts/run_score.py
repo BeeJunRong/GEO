@@ -26,7 +26,7 @@ def main() -> None:
                    "is_sample": {"$ne": True}, "product_id": args.product}
     if args.version:
         query["question_set_version"] = args.version
-    brand_word, fact_entries = load_scoring_inputs(args.product)
+    brand_word, fact_entries, brand_match = load_scoring_inputs(args.product)
     # 内容感知幂等：仅当快照比现有分数新（collected_at > computed_at）才重算
     scored_at = {s["snapshot_id"]: s.get("computed_at") for s in
                  col("scores").find({"rule_version": RULE_VERSION, "product_id": args.product})}
@@ -37,7 +37,7 @@ def main() -> None:
         if prev is not None and prev >= snap.get("collected_at"):
             continue
         try:
-            score_and_store(snap, brand_word, fact_entries)
+            score_and_store(snap, brand_word, fact_entries, brand_match=brand_match)
             done += 1
         except TraceabilityError as e:
             skipped_trace += 1
