@@ -13,6 +13,7 @@ from typing import Any
 from ..collector.platforms import channel_of
 from ..db import col
 from ..scoring.engine import RULE_VERSION
+from ..utils.product_match import brand_config, find_mentions
 from ..utils.snapshots import is_brand_question, round_filter, valid_snapshots
 from ..utils.stats import percent, wilson
 
@@ -28,11 +29,15 @@ def _round_pairs(version: str, platform: str, round_no: int, product_id: str) ->
 def _round_stats(pairs: list[tuple], round_no: int, product_id: str) -> dict[str, Any]:
     sc = {s["snapshot_id"]: s for s in
           col("scores").find({"rule_version": RULE_VERSION, "product_id": product_id})}
+    words, exclude = brand_config(product_id)
+
+    def stats(snaps: list[dict[str, Any]]) -> dict[str, Any]:
+        # 两轮都按品牌现在的写法重新找，不用采集时存的结果：中途加过别名会被当成变化
+        return _group_stats(snaps, sc, [bool(find_mentions(s["raw_answer_full"], words, exclude)) for s in snaps])
     target = [s for s, q in pairs if not is_brand_question(q) and not is_control(q)]
     branded = [s for s, q in pairs if is_brand_question(q)]
     control = [s for s, q in pairs if is_control(q)]
-    return {"round": round_no, **_group_stats(target, sc),
-            "branded": _group_stats(branded, sc), "control": _group_stats(control, sc)}
+    return {"round": round_no, **stats(target), "branded": stats(branded), "control": stats(control)}
 
 
 def is_control(question: dict[str, Any] | None) -> bool:
@@ -40,20 +45,18 @@ def is_control(question: dict[str, Any] | None) -> bool:
     return bool((question or {}).get("is_control")) and not is_brand_question(question)
 
 
-def _group_stats(snaps: list[dict[str, Any]], sc: dict[Any, dict[str, Any]]) -> dict[str, Any]:
-    totals, mentions, ranks = [], [], []
+def _group_stats(snaps: list[dict[str, Any]], sc: dict[Any, dict[str, Any]], mentions: list[bool]) -> dict[str, Any]:
+    totals, ranks = [], []
     for s in snaps:
         score = sc.get(s["_id"])
         if score:
             totals.append(score["total_score"])
-        mentions.append(bool(s.get("mentions_brand")))
         if s.get("brand_rank") is not None:
             ranks.append(s["brand_rank"])
-    n = len(snaps) or 1
     return {
         "n": len(snaps), "k": sum(mentions), "ci": wilson(sum(mentions), len(snaps)),
         "avg_total": round(sum(totals) / len(totals), 4) if totals else None,
-        "mention_rate": round(sum(1 for m in mentions if m) / n, 4) if mentions else None,
+        "mention_rate": round(sum(mentions) / len(snaps), 4) if snaps else None,
         "avg_rank": round(sum(ranks) / len(ranks), 3) if ranks else None,
     }
 

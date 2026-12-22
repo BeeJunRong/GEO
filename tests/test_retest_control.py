@@ -101,6 +101,16 @@ def test_compare_keeps_control_questions_apart():
     assert saved["control"]["question_ids"] == ["c0", "c1", "c2"]
 
 
+def test_both_rounds_use_the_same_brand_words():
+    """上一轮之后才加的别名：两轮都按现在的写法重新找，不能把改配置算成变化。"""
+    _seed()
+    col("products").update_one({"product_id": PID}, {"$set": {"match": {"aliases": ["XINGLAN"]}}})
+    col("eval_snapshots").update_many({"collect_round": 1, "question_id": {"$regex": "^q"}},
+                                      {"$set": {"raw_answer_full": "XINGLAN 不错", "mentions_brand": False}})
+    c = compare_rounds("formal", "doubao", 2, 1, product_id=PID)
+    assert c["base"]["k"] == c["cur"]["k"] == 30 and c["conclusion"]["status"] == "unchanged"
+
+
 def test_brand_question_is_never_a_control():
     _seed()
     col("questions").update_many({}, {"$set": {"is_control": False}})
