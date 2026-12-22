@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 
 from geo.db import col
 
@@ -19,8 +19,11 @@ def post_run(version: str = "formal", platform: str = "doubao", brand: str | Non
              product_id: str = "p-huawei-phone",
              user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
     check_product(product_id, user)
-    return services.trigger_run(version, platform=platform, brand=brand, product_id=product_id,
-                                scope=scope, collect_round=collect_round, headless=headless)
+    try:
+        return services.trigger_run(version, platform=platform, brand=brand, product_id=product_id,
+                                    scope=scope, collect_round=collect_round, headless=headless)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=f"{exc}（登录方法：点运行后在 noVNC 窗口用鼠标点登录，再在评测运行页「远程输入」框输入手机号/验证码并发送）") from exc
 
 
 @router.get("")

@@ -460,11 +460,19 @@ def _build_and_save(q: dict[str, Any], raw: str, cited: list[str], collect_round
 
 def collect_batch(question_set_version: str = "formal", collect_round: int = 1,
                   headless: bool = False, only_question_id: str | None = None,
-                  captcha_grace_s: int = 120, no_tty: bool = False,
+                  captcha_grace_s: int = 120, no_tty: bool | None = None,
                   scope: str = "standard", quick_k: int = 2,
                   product_id: str = "p-huawei-phone") -> list[dict[str, Any]]:
     """批量采集：单一持久会话内逐题发送+提取+落库（登录/校验一次）。仅采集 frozen=true 版本。"""
     from playwright.sync_api import sync_playwright
+
+    if no_tty is None:
+        # Web 触发（uvicorn 无 TTY）自动走登录等待+远程输入泵；CLI 有 TTY 才用回车交互
+        try:
+            import sys
+            no_tty = not sys.stdin.isatty()
+        except Exception:  # noqa: BLE001
+            no_tty = True
 
     qs = list(col("questions").find({"question_set_version": question_set_version, "frozen": True,
                                      "product_id": product_id}))
@@ -487,7 +495,8 @@ def collect_batch(question_set_version: str = "formal", collect_round: int = 1,
         ctx, page = _open_page(p, headless)
         page.goto(ENTRY_URL, wait_until="domcontentloaded")
         if no_tty:
-            logged = ensure_login_web(page, timeout_s=captcha_grace_s + 180)
+            # 首次登录窗口放宽（noVNC 鼠标+远程输入框打字，手机号+短信要几分钟）
+            logged = ensure_login_web(page, timeout_s=captcha_grace_s + 480)
         else:
             logged = ensure_login(page, interactive=True)
             if logged:
