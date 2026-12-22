@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from functools import cached_property, lru_cache
 from typing import Any
 
 from . import sentences
@@ -17,7 +18,7 @@ from .sentences import Words
 
 _TIER = "pro|max|plus|lite|ultra|mini|air|se"
 # 名字后面跟着这些，说的是另一款：「S3 Pro」「S3+」「冻干双拼二代」「S3 旅行版」
-_ANOTHER = re.compile(r"[ ·]*[a-z+/*~-]|[的 ·]*(?:第?[一二三四五六七八九十\d]+代|"
+_ANOTHER = re.compile(r"[ ·(]*(?:[a-z+/*~-]|[新老旧]款)|[的 ·]*(?:第?[一二三四五六七八九十\d]+代|"
                       r"[^\W\da-z_有是为在用不没无和与及可能会支含]{0,6}?(?:版(?![本面])|(?<!付)款|型(?!号)|装(?![有了在载备配上])|系列|套装|套盒|礼盒|组合|小样|联名|限定|"
                       r"平替|替代|竞品|对手|兄弟|姐妹|配件|周边))")
 # 名字前面跟着这些，也是另一款
@@ -83,7 +84,15 @@ class Names:
     def mentions(self, claim: str) -> set[str | None]:
         """说法里提到的所有产品，写在中间的简称也算：「松烟搭配鹤汀使用」。"""
         text = self.full(claim)
-        return {name for *_, name in self.find(text)} | {name for short, name in self.shorts if short in text}
+        found = self.find(text)
+        for start, end, _ in reversed(found):
+            text = text[:start] + " " + text[end:]
+        return {name for *_, name in found} | {name for short, name in self.shorts if short in text}
+
+    def another(self, claim: str) -> bool:
+        """说的是产品名前后带着型号、版本的另一款：「鹤汀精华+ 的浓度」「新款 K1」。"""
+        text = self._mask(claim)
+        return any(_another(text[end:]) or _ANOTHER_BEFORE.search(text[:start]) for start, end, _ in self.find(claim))
 
     def about(self, claim: str) -> str | None:
         """整条说法说的是哪个产品。提到两个、拿来比较、名字前后有没见过的东西，都返回 None。"""
@@ -92,7 +101,7 @@ class Names:
         if len({name for *_, name in found}) != 1 or not (name := found[0][2]) or VERSUS.search(text) or any(r in text for r in self.rivals):
             return None
         masked = self._mask(text)
-        if not re.fullmatch(rf"(?:{_USERS})?{_LEAD_IN}@*{_LEAD_IN}", masked[:found[0][0]]) or not all(self._fits(masked[end:], name) for _, end, _ in found):
+        if re.search("那款|赠品", masked) or not re.fullmatch(rf"(?:{_USERS})?{_LEAD_IN}@*{_LEAD_IN}", masked[:found[0][0]]) or not all(self._fits(masked[end:], name) for _, end, _ in found):
             return None
         for start, end, _ in reversed(found):
             masked = masked[:start] + masked[end:]
@@ -129,7 +138,7 @@ class Names:
         names = _any((name for _, name in self.titles), _spell)
         return re.sub(names, " ", self._mask(self.full(text)).replace("@", " "))
 
-    @property
+    @cached_property
     def _title(self) -> str:
         return _any((w for w, _ in self.titles), _spell)
 
@@ -155,6 +164,7 @@ def _any(words: Iterable[str], spell: Callable[[str], str] = re.escape) -> str:
     return "|".join(map(spell, sorted({w for w in words if w}, key=len, reverse=True))) or "(?!)"
 
 
+@lru_cache(maxsize=4096)
 def _spell(name: str) -> str:
     """型号里的空格可有可无；前后不能还连着字母数字：「S3」不是「S30」，「云脊 2」不是「云脊 20」。"""
     parts = re.findall(r"[a-z]+|[\d.]+|[^a-z\d. ]+", name)

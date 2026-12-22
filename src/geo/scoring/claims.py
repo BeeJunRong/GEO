@@ -666,6 +666,8 @@ def judge_claim(claim: str, category: str, facts: list[dict[str, Any]], brand_wo
     parsed = [_unknown(t.value) if _when(t, today) == "future" else t for t in parse_triples(claim, brand[0])]
     mine = [t for t in parsed if _category(t) == category]
     focus = [(replace(t, subject=_who(t.subject, brand, names)), _in_full_line(t.subject, brand)) for t in mine or parsed]
+    if names.another(claim):  # 拆句子时在产品名那里断开，后面的「+」「二代」丢了
+        focus = [(replace(c, subject=None) if any(c.subject == re.sub(r"\s", "", n) for _, n in names.titles) else c, covered) for c, covered in focus]
     timely = category == "价格区间" or not mine and bool(_PROMOTION.search(claim))
     dated = [(f, t, _when(t, today)) for f in facts for t in _fact_triples(f, brand, names)]
     known, past, coming = ([(f, t) for f, t, at in dated if at == when] for when in ("now", "past", "future"))
@@ -940,6 +942,8 @@ def _same_product(claim: str, opposite: bool, fact: dict[str, Any], about: set[s
             return False
         return said in about if about else any(t in ("*", said) or names.covers(t, said) for t in theirs)
     mentioned = names.mentions(claim)
+    if names.another(claim) or None in mentioned and not listing:  # 「K1 Pro」：拆句子时可能只认出「K1」
+        return False
     if naming.VERSUS.search(claim) and (listing or not mentioned <= about):  # 比较的话，依据里得两边都有
         return False
     if not listing and mentioned and about and (not mentioned & (about - {None}) or len(mentioned - {None}) > 1 and not mentioned <= about):

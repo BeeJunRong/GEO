@@ -285,7 +285,7 @@ def _tidy(clause: str, fact: bool, past: bool) -> str:
         clause = re.sub(rf"(?:{_YEAR})?(?:{PAST.pattern})?(?:购买|上市)?(?:时|的)?", "", clause)
     if fact:  # 资料说「只有云端版」「全部帐篷」，说法说「有云端版」「帐篷」，对得上；反过来不行。「不支持全部退款」是能退一部分
         clause = re.sub(r"只(?!\d)|仅(?!\d)" + ("" if re.search(_NEG, clause) else "|全部|所有|全系列?|全线"), "", clause)
-    clause = re.sub(r"(?:只有|仅有|只要|只需|仅需|仅仅|仅|只|才)(?=\d)", "", clause)
+    clause = re.sub(r"(?:只有|仅有|只要|只需|仅需|仅仅|仅|只|才)(?=\d)", lambda m: " " if clause[m.start() - 1:m.start()].isdigit() else "", clause)  # 「2.0 只有 3 千克」不能连成 2.03
     return re.sub(r"^(.*)的([^的是为]+)[是为]([^的\d]+)的$", r"\1\3\2", clause)  # 「锅体是不锈钢的」就是「不锈钢锅体」
 
 
