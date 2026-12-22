@@ -191,7 +191,7 @@ def patch_for_gap(gap_id: str, *, product_id: str) -> dict[str, Any]:
     """按缺口的原因改自己的页面，存成等人审核的草稿。"""
     gap = col("gap_reports").find_one(live({"report_id": gap_id, "product_id": product_id}))
     if not gap:
-        raise ValueError(f"gap not found: {gap_id}")
+        raise ValueError("缺口不存在")
     cause = gap.get("cause") or {"reason": "not_checked"}
     if cause["reason"] not in TEXT_REASONS or not gap.get("own_page"):
         return {"status": "advice", "reasons": [ADVICE[cause["reason"]]]}

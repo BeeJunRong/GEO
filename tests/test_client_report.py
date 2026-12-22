@@ -259,6 +259,16 @@ def test_admin_can_always_find_what_client_sees(api):
     assert rid in [r["run_id"] for r in _list(api, admin)]
 
 
+def test_missing_report_is_explained_in_chinese(api):
+    admin, cli = api.login("adm", "admin"), api.login("cli", "client")
+    rid = _make(api, admin)
+    for who in (admin, cli):
+        assert api.get("/api/reports/no-such/view", headers=who).json()["detail"] == "没有这份报表"
+    api.post(f"/api/reports/{rid}/review", headers=admin, json={"status": "approved"})
+    (generator.REPORT_DIR / f"{rid}.html").unlink()
+    assert "报表文件找不到了" in api.get(f"/api/reports/{rid}/view", headers=cli).json()["detail"]
+
+
 def test_client_list_hides_internal_fields(api):
     admin, cli = api.login("adm", "admin"), api.login("cli", "client")
     rid = _make(api, admin)

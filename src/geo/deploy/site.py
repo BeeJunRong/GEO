@@ -33,7 +33,7 @@ class DryRunSiteAdapter(SiteAdapter):
 def deploy_draft(draft_id: str, adapter: SiteAdapter | None = None) -> dict[str, Any]:
     draft = col("content_drafts").find_one(live({"draft_id": draft_id}))
     if not draft:
-        raise ValueError(f"draft not found: {draft_id}")
+        raise ValueError("草稿不存在或已删除")
     check_publishable(draft)  # 推送之前就要拦，不能等到登记
     existing = col("publish_records").find_one(version_of(draft_id, draft.get("rev") or 1), {"_id": 0})
     if existing:

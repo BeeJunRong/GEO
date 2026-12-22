@@ -49,7 +49,7 @@ def generate_for_gap(gap_id: str, entity: str | None = None,
                      *, product_id: str) -> dict[str, Any]:
     gap = col("gap_reports").find_one(live({"report_id": gap_id, "product_id": own(product_id)}))
     if not gap:
-        raise ValueError(f"gap not found: {gap_id}")
+        raise ValueError("缺口不存在")
     entity = entity or _brand_name(product_id)
     question = _question_text(gap)
     base = {"draft_id": f"d-{uuid.uuid4().hex[:8]}", "gap_id": gap_id, "entity": entity,

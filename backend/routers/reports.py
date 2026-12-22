@@ -86,11 +86,11 @@ def _report_html_path(run_id: str, user: dict) -> Path:
         query |= {**CLIENT_REPORT, "product_id": {"$in": user.get("products") or []}}
     d = col("report_runs").find_one(live(query))
     if not d or not d.get("html_path"):
-        raise HTTPException(status_code=404, detail="report not found")
+        raise HTTPException(status_code=404, detail="没有这份报表")
     check_product(d.get("product_id") or BASELINE_PRODUCT_ID, user)
     p = Path(d["html_path"]).resolve()
     if not p.is_file() or not p.is_relative_to(REPORT_DIR.resolve()):
-        raise HTTPException(status_code=404, detail="report file not found")
+        raise HTTPException(status_code=404, detail="报表文件找不到了，请重新生成一份")
     return p
 
 

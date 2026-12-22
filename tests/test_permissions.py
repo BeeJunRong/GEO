@@ -127,6 +127,12 @@ def test_content_is_not_written_for_a_gap_of_another_brand(api):
     assert not col("content_drafts").count_documents({})
 
 
+def test_missing_gap_is_explained_in_chinese(api):
+    for path in ("/content/generate", "/content/patch"):
+        r = api("POST", f"{path}?product_id=p-a&gap_id=no-such", "ed")
+        assert (r.status_code, r.json()["detail"]) == (404, "缺口不存在")
+
+
 def test_deleted_brand_and_gap_are_closed(api, tmp_path, monkeypatch):
     from geo.collector import doubao
     monkeypatch.setattr(doubao, "SCREENSHOT_DIR", tmp_path)
