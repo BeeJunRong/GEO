@@ -59,7 +59,7 @@ services:
       interval: 15s
       timeout: 10s
       retries: 3
-      start_period: 60s
+      start_period: 30s
       start_interval: 2s
 
   # 采集执行进程。在 .env 里写 COMPOSE_PROFILES=worker 才会启动
@@ -71,7 +71,8 @@ services:
   # 模型只监听 127.0.0.1、容器连不上时，用它转一道。只监听 Docker 网关地址，局域网访问不到（docs/28 第 3 节）
   model-proxy:
     profiles: [model-proxy]
-    image: nginx:1.28-alpine
+    image: geo-web:${GEO_VERSION:-dev}  # 只借用里面的 nginx
+    pull_policy: never
     network_mode: host
     environment:
       PROXY_LISTEN: ${MODEL_PROXY_LISTEN:-172.17.0.1:18012}
