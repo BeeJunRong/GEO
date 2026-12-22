@@ -2,8 +2,6 @@
 FROM python:3.11-slim
 WORKDIR /app
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 HOME=/tmp HF_HOME=/app/models GEO_NO_ASSIST=1
-# 运行时不自己联网下载模型，要下载时由人运行 docs/28 第 2 节的命令
-ENV HF_HUB_OFFLINE=1
 
 ARG PIP_INDEX_URL=https://pypi.org/simple
 ARG TORCH_INDEX_URL=https://download.pytorch.org/whl/cpu
@@ -12,6 +10,8 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir --no-deps --index-url "$TORCH_INDEX_URL" torch \
  && pip install --no-cache-dir --index-url "$PIP_INDEX_URL" -r requirements.txt
 
+# 运行时不自己联网下载模型，要下载时由人运行 docs/28 第 2 节的命令
+ENV HF_HUB_OFFLINE=1
 COPY . .
 # 容器不用 root 运行，代码要让所有人可读
 RUN chmod -R a+rX /app
