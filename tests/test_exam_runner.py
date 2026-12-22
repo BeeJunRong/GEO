@@ -113,7 +113,7 @@ def _hard(**changed):
     base = {f"hard-{i}": {"mention": "right", "recommend": "wrong", "rank": "unavailable"} for i in range(3)}
     for k, v in changed.items():
         base[k.replace("_", "-")] = v
-    return {"set": "hard", "llm": "off", "n_items": len(base), "items_sha256": "h", "status": base}
+    return {"set": "hard", "llm": "off", "n_items": len(base), "items_sha256": "h", "status": base, "points": {}}
 
 
 def test_gate_blocks_when_a_right_hard_item_turns_wrong():
@@ -137,6 +137,17 @@ def test_gate_refuses_a_run_with_a_dead_model_service(set_name):
     assert check_release({**run, "no_service": 3}, None).ok
     r = check_release({**run, "no_service": 4}, None)
     assert not r.ok and "4 题" in r.reasons[0] and "不算数" in r.reasons[0]
+
+
+def test_gate_refuses_a_run_where_the_model_gives_nothing_usable():
+    """2026-12-22 真出过：模型每次都有回应，但丢掉了系统提示词，54 题里 52 题没有测到，照样判了通过。"""
+    def run(unavailable, llm="on"):
+        items = {"right": 20 - unavailable, "wrong": 0, "unavailable": unavailable}
+        return {**_hard(), "llm": llm, "points": {"mention": {"items": items}, "rank": {"items": items}}}
+    assert check_release(run(4), None).ok
+    r = check_release(run(5), None)
+    assert not r.ok and "5 题" in r.reasons[0] and "不算数" in r.reasons[0]
+    assert check_release(run(20, llm="off"), None).ok  # 本来就没用模型
 
 
 def test_gate_treats_not_measured_as_a_loss():

@@ -4,9 +4,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from .metrics import POINTS
+from .metrics import NEED_MODEL, POINTS
 
 NO_SERVICE_LIMIT = 0.05  # 超过这么多的题碰到模型服务连不上或超时，成绩就不算数
+NO_RESULT_LIMIT = 0.2  # 模型有回应，但这么多的题给不出能用的结果，说明模型没配好，成绩也不算数
 SEALED_LIMIT = 2  # 封存份任何一个考点多错这么多题，就不许上线
 
 
@@ -38,6 +39,12 @@ def _problems(current: dict[str, Any], previous: dict[str, Any] | None) -> list[
     failed = current.get("no_service") or 0
     if failed > current["n_items"] * NO_SERVICE_LIMIT:
         return [f"有 {failed} 题碰到模型服务连不上或超时，这次的成绩不算数，等服务正常了重考"]
+    if current["llm"] == "on":
+        for p, m in current["points"].items():
+            n, total = m["items"]["unavailable"], sum(m["items"].values())
+            if p in NEED_MODEL and n > total * NO_RESULT_LIMIT:
+                return [f"{POINTS[p]}有 {n} 题没有测到（共 {total} 题），多半是模型给的内容不能用，"
+                        "这次的成绩不算数。先查模型配置，再重考"]
     if previous is None:
         return []
     if (current["set"], current["llm"]) != (previous["set"], previous["llm"]):

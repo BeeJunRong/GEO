@@ -298,7 +298,7 @@ html[data-theme="dark"] .kb-msg.user { color: #000; }
 .um-panel {
   color: var(--text);
   position: absolute; top: calc(100% + 8px); right: 0; z-index: 60;
-  width: 560px; max-width: 92vw; background: var(--surface); border: 1px solid var(--hairline);
+  width: 660px; max-width: 92vw; background: var(--surface); border: 1px solid var(--hairline);
   border-radius: 18px; box-shadow: 0 16px 44px rgba(0, 0, 0, .22); display: flex;
 }
 .um-tabs { width: 110px; flex-shrink: 0; border-right: 1px solid var(--hairline); padding: 10px 8px; display: flex; flex-direction: column; gap: 2px; }

@@ -152,7 +152,7 @@ export default function UserMenu({ user, company, onCompany, onLogout, product, 
                     {usr.map((u) => (
                       <tr key={u.user_id}>
                         <td>{u.username}</td>
-                        <td>{ROLE_LABEL[u.role] || u.role}</td>
+                        <td style={{ whiteSpace: 'nowrap' }}>{ROLE_LABEL[u.role] || u.role}</td>
                         <td className="muted">{u.role === 'admin' ? '全部'
                           : (u.products || []).map((id: string) => prods.find((p) => p.product_id === id)?.name || '已删除的品牌').join('、') || '未授权'}</td>
                         <td style={{ whiteSpace: 'nowrap' }}>
@@ -172,7 +172,7 @@ export default function UserMenu({ user, company, onCompany, onLogout, product, 
                     <button className="btn" onClick={() => setEdit(null)}>取消</button>
                   </div>
                 )}
-                <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 6 }}>
                   <input placeholder="新用户" value={nu.username} style={{ flex: 1 }}
                          onChange={(e) => setNu({ ...nu, username: e.target.value })} />
                   <input placeholder="口令" type="password" value={nu.password} style={{ flex: 1 }}
