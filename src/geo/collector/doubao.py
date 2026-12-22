@@ -307,7 +307,7 @@ def inspect_dom(headless: bool = False, test_question: str = "拍照效果好的
     with sync_playwright() as p:
         ctx, page = _open_page(p, headless)
         page.goto(ENTRY_URL, wait_until="domcontentloaded")
-        ensure_login(page, interactive=True)
+        logged_in = ensure_login(page, interactive=True)
         time.sleep(2)
         home = out / "doubao_after_login.html"
         home.write_text(page.content(), encoding="utf-8")
@@ -317,6 +317,9 @@ def inspect_dom(headless: bool = False, test_question: str = "拍照效果好的
         inp = (page.query_selector("textarea")
                or page.query_selector("[contenteditable='true']")
                or page.query_selector("input[type='text']"))
+        if not logged_in:
+            print("[inspect] 没有登录，不发送")
+            inp = None
         if inp is not None:
             time.sleep(quota.web_gap(PLATFORM))
             if stop := quota.take(PLATFORM):

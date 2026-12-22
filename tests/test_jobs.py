@@ -791,6 +791,13 @@ def test_inspect_asks_before_sending(inspect):
     assert "会向豆包真实发送 1 条" in inspect.prompts[0] and not inspect.sent
 
 
+def test_inspect_does_not_send_after_quitting_login(inspect, monkeypatch):
+    """登录那一步输入 q 退出，就不能再往页面上发。"""
+    monkeypatch.setattr(doubao, "ensure_login", lambda *a, **k: False)
+    inspect.run()
+    assert not inspect.sent and quota.remaining("doubao")["day"] == 100
+
+
 def test_inspect_counts_and_keeps_the_gap(env, inspect):
     quota.mark_sent("doubao")
     env.now += timedelta(seconds=5)
