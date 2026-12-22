@@ -68,6 +68,18 @@ def _chromium_exe() -> str | None:
     return max(cands, key=lambda p: int(re.search(r"chromium-(\d+)", p).group(1)))
 
 
+def has_browser() -> bool:
+    """这台机器上有没有浏览器。部署镜像里没有装，只能采 API。"""
+    if exe := _chromium_exe():
+        return Path(exe).exists()
+    from playwright.sync_api import sync_playwright
+    try:
+        with sync_playwright() as p:
+            return Path(p.chromium.executable_path).exists()
+    except Exception:  # noqa: BLE001  # Playwright 自己都起不来，浏览器也打不开
+        return False
+
+
 def _open_page(p: Any, headless: bool):
     """持久化 profile + 降低自动化特征。
 

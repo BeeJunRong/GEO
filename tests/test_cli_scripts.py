@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from geo.collector import doubao
 from geo.config import Settings
 from geo.db import col
 from geo.report import generator
@@ -20,6 +21,7 @@ PID = "p-huawei-phone"  # 自带题库所属的示例产品
 def run(monkeypatch, capsys, tmp_path):
     """按命令行的方式跑一个脚本，返回 (退出码, 打印的内容)。"""
     monkeypatch.setattr(generator, "REPORT_DIR", tmp_path)
+    monkeypatch.setattr(doubao, "has_browser", lambda: True)  # README 里先装浏览器，再采豆包
     col("products").insert_one({"product_id": PID, "name": "华为手机", "match": {"names": ["华为手机", "华为"]}})
 
     def go(name, *args):

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..collector import doubao
 from ..collector.platforms import API, CHANNEL_LABELS, WEB, channel_of, platform_label
 from ..db import col
 from . import cost, quota
@@ -35,6 +36,8 @@ def estimate(job: dict[str, Any]) -> dict[str, Any]:
     money = round(sum(costs) / len(costs) * total, 2) if costs and price else None
 
     problems, notes = [], []
+    if channel_of(platform) == WEB and not doubao.has_browser():
+        problems.append("这台机器不能采豆包：没有可用的浏览器")
     if not total:
         problems.append("这个题库里没有可以采集的问句")
     if (before := quota.asked_before(job, planned=True)) + total > limit:

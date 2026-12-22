@@ -63,6 +63,7 @@ def browser(monkeypatch):
         yield None
 
     monkeypatch.setattr("playwright.sync_api.sync_playwright", fake_playwright)
+    monkeypatch.setattr(doubao, "has_browser", lambda: True)
     page = SimpleNamespace(goto=lambda *a, **k: None, screenshot=lambda **k: None)
     monkeypatch.setattr(doubao, "_open_page", lambda p, h: (SimpleNamespace(close=lambda: None), page))
     monkeypatch.setattr(doubao, "ensure_login_web", lambda *a, **k: True)

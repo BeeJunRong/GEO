@@ -528,7 +528,7 @@ def test_log_after_finish(env):
 
 
 # ---- 预估和确认 ----
-def test_first_trial_round_fits_the_limit(env):
+def test_first_trial_round_fits_the_limit(env, monkeypatch):
     """首轮试跑：25 道不含品牌名的题 × 5 次 × 2 个平台，正好 250 次；含品牌名的题不问。"""
     col("questions").delete_many({})
     for i in range(41):
@@ -543,6 +543,7 @@ def test_first_trial_round_fits_the_limit(env):
     assert [_status(j["job_id"]) for j in jobs] == ["done", "done"]
     assert len(env.asked) == 250 and set(env.asked) == {f"问{i}" for i in range(25)}
     assert col("collect_tasks").count_documents({"status": "done"}) == 250
+    monkeypatch.setattr(doubao, "has_browser", lambda: True)
     assert "单轮最多问 250 次" in estimate(store.create_draft("formal", "doubao", product_id=PID, repeats=1))["problems"][0]
 
 
@@ -575,6 +576,30 @@ def test_estimate_blocks_what_cannot_start(env, monkeypatch):
     assert problems(platform="qwen_api") == ""  # 另一个平台可以同时采
     monkeypatch.setattr(quota, "API_PER_DAY", 0)
     assert "今天的提问次数用完了" in problems(platform="qwen_api")
+
+
+def test_no_browser_means_no_doubao(env, monkeypatch):
+    monkeypatch.setattr(doubao, "has_browser", lambda: False)
+    e = estimate(store.create_draft("formal", "doubao", product_id=PID))
+    assert e["problems"] == ["这台机器不能采豆包：没有可用的浏览器"]
+    with pytest.raises(JobError, match="不能采豆包"):
+        worker.collect_now("formal", "doubao", product_id=PID, confirmed=True)
+    assert not estimate(store.create_draft("formal", API, product_id=PID))["problems"]  # 接口不受影响
+
+
+def test_has_browser_looks_for_the_real_file(monkeypatch, tmp_path):
+    exe = tmp_path / "chrome"
+
+    @contextmanager
+    def playwright():
+        yield SimpleNamespace(chromium=SimpleNamespace(executable_path=str(exe)))
+    monkeypatch.setattr("playwright.sync_api.sync_playwright", playwright)
+    monkeypatch.setattr(doubao, "_chromium_exe", lambda: None)
+    assert not doubao.has_browser()
+    exe.touch()
+    assert doubao.has_browser()
+    monkeypatch.setattr(doubao, "_chromium_exe", lambda: str(tmp_path / "填错的路径"))  # GEO_CHROME 指定的优先
+    assert not doubao.has_browser()
 
 
 def test_estimate_warns_when_quota_is_short(env, monkeypatch):
