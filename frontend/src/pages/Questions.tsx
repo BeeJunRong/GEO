@@ -6,22 +6,29 @@ interface Q {
   contains_brand_word: boolean; source?: string;
 }
 
-export default function Questions({ role = 'admin' }: { role?: string }) {
+export default function Questions({ role = 'admin', product = '' }: { role?: string; product?: string }) {
   const [list, setList] = useState<Q[]>([]);
   const [err, setErr] = useState('');
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
   const [version, setVersion] = useState('formal');
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [gen, setGen] = useState({ brand: '华为手机', competitor: '', count: 10 });
+  const [gen, setGen] = useState({ brand: '', competitor: '', count: 10 });
   const [genRes, setGenRes] = useState<any>(null);
   const [batchText, setBatchText] = useState('');
+  const [prodName, setProdName] = useState('');
 
   const canAdd = role === 'admin' || role === 'operator';
   const canDel = role === 'admin';
 
   const load = () => { api.questions(version).then((r) => setList(r as Q[])).catch((e) => setErr(String(e))); };
   useEffect(() => { setSelected(new Set()); load(); }, [version]);
+  useEffect(() => {
+    api.products().then((ps) => {
+      const p = (ps as any[]).find((x) => x.product_id === product);
+      setProdName(p?.name || '');
+    }).catch(() => {});
+  }, [product]);
 
   const toggle = (id: string) => setSelected((s) => {
     const n = new Set(s);
@@ -53,7 +60,7 @@ export default function Questions({ role = 'admin' }: { role?: string }) {
 
   const doGen = async () => {
     setBusy(true); setErr('');
-    try { setGenRes(await api.genQuestions({ brand: gen.brand, competitor: gen.competitor || undefined, count: gen.count })); setVersion('candidate'); }
+    try { setGenRes(await api.genQuestions({ brand: gen.brand.trim() || undefined, competitor: gen.competitor || undefined, count: gen.count })); setVersion('candidate'); }
     catch (e) { setErr(String(e)); } finally { setBusy(false); }
   };
   const doBatch = async () => {
@@ -95,13 +102,19 @@ export default function Questions({ role = 'admin' }: { role?: string }) {
 
       <h2 style={{ fontSize: 15 }}>AI 生成基准问句（进备选库）</h2>
       <div className="toolbar">
-        <input placeholder="品牌" value={gen.brand} onChange={(e) => setGen({ ...gen, brand: e.target.value })} />
+        <input placeholder={prodName ? `品牌写法（自动匹配；留空=「${prodName}」）` : '品牌写法（自动匹配真实产品）'}
+               value={gen.brand} onChange={(e) => setGen({ ...gen, brand: e.target.value })} />
         <input placeholder="竞品(可选)" value={gen.competitor} onChange={(e) => setGen({ ...gen, competitor: e.target.value })} />
         <input type="number" placeholder="数量" style={{ width: 80 }} value={gen.count} onChange={(e) => setGen({ ...gen, count: +e.target.value })} />
         <button className="btn btn-primary" disabled={busy} onClick={doGen}>{busy ? '生成中…' : 'AI 生成'}</button>
       </div>
+      <div className="muted" style={{ margin: '-4px 0 10px', fontSize: 12 }}>
+        输入任意品牌写法（含别名）会自动匹配库中真实产品并按其产品生成；匹配不到会提示先创建产品。
+      </div>
       {genRes && (
         <div className="card" style={{ maxWidth: 640 }}>
+          {genRes.matched_product?.name ? <>已匹配真实产品：<b>{genRes.matched_product.name}</b>
+            <span className="muted">（{genRes.matched_product.product_id}）</span><br /></> : null}
           生成到备选库：added={genRes.added} skipped={genRes.skipped} 品牌词比={genRes.brand_ratio}
           {genRes.warnings?.length ? <div className="muted">警告：{genRes.warnings.join('；')}</div> : null}
         </div>

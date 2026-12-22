@@ -31,7 +31,7 @@ def post_seed(user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, 
 
 
 class GenIn(BaseModel):
-    brand: str = "华为手机"
+    brand: str | None = None
     competitor: str | None = None
     count: int = 10
     intent_layers: list[str] | None = None
@@ -41,13 +41,26 @@ class GenIn(BaseModel):
 
 @router.post("/generate")
 def post_generate(g: GenIn, user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
-    check_product(g.product_id, user)
-    from geo.questions.ai_gen import generate
+    """AI 生成基准问句：输入的品牌写法自动匹配库中真实产品（名称/别名），匹配不到则 422。"""
+    from geo.db import col
+    from geo.questions.ai_gen import generate, match_product
+    pid = g.product_id
+    matched = None
+    if g.brand and g.brand.strip():
+        matched = match_product(g.brand)
+        if not matched:
+            raise HTTPException(status_code=422, detail=(
+                f"品牌「{g.brand}」未匹配到真实产品：请先在左侧新建产品，或使用已有产品的名称/别名"))
+        pid = matched["product_id"]
+    check_product(pid, user)
     try:
-        return generate(brand=g.brand, competitor=g.competitor, count=g.count,
-                        intent_layers=g.intent_layers, language=g.language, product_id=g.product_id)
+        res = generate(brand=(g.brand or "").strip() or None, competitor=g.competitor, count=g.count,
+                       intent_layers=g.intent_layers, language=g.language, product_id=pid)
     except Exception as e:  # LLMError/httpx/解析错误统一 502，带明细
         raise HTTPException(status_code=502, detail=str(e)[:300])
+    prod = matched or col("products").find_one({"product_id": pid}) or {}
+    res["matched_product"] = {"product_id": pid, "name": prod.get("name")}
+    return res
 
 
 class BatchIn(BaseModel):
