@@ -78,6 +78,9 @@ export const api = {
   // SSE 无法带 Authorization 头，用 ?token=（后端仅对无头的请求读 query）
   runStreamUrl: () => `${BASE}${withP(`/runs/stream?token=${encodeURIComponent(token || '')}`)}`,
   runHistory: () => req<any[]>(withP('/runs')),
+  // 报表在线查看：iframe 不能带 Authorization 头，走 ?token=
+  reportViewUrl: (runId: string) =>
+    `${BASE}/reports/${encodeURIComponent(runId)}/view?token=${encodeURIComponent(token || '')}`,
   downloadReport: async (runId: string) => {
     const r = await fetch(`${BASE}/reports/${encodeURIComponent(runId)}/download`, { headers: authHeaders() });
     if (!r.ok) throw new Error(`${r.status} 下载失败`);

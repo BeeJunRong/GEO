@@ -5,6 +5,7 @@ import { api, type ReportRun } from '../api';
 export default function Reports() {
   const [list, setList] = useState<ReportRun[]>([]);
   const [err, setErr] = useState('');
+  const [view, setView] = useState<{ runId: string; ver: string; url: string } | null>(null);
 
   const last = useRef('');
   const load = () => {
@@ -29,7 +30,7 @@ export default function Reports() {
   return (
     <div>
       <h1 className="page-title">报表</h1>
-      <div className="page-sub">评测运行全流程自动产出 · 可下载 / 删除</div>
+      <div className="page-sub">评测运行全流程自动产出 · 可查看 / 下载 / 删除</div>
       {err && <div className="error">{err}</div>}
       {list.length === 0 ? (
         <div className="empty">暂无报表，请到「评测运行」点「运行（采集→打分→诊断→报表）」</div>
@@ -48,6 +49,9 @@ export default function Reports() {
                 <td>{r.row_count}</td>
                 <td className="muted">{r.created_at}</td>
                 <td>
+                  <button className="btn" onClick={() => setView({
+                    runId: r.run_id, ver: `${r.question_set_version} · ${r.platform} · ${r.language}`,
+                    url: api.reportViewUrl(r.run_id) })}>查看</button>{' '}
                   <button className="btn" onClick={() => download(r.run_id)}>下载 HTML</button>{' '}
                   <button className="btn" onClick={() => del(r.run_id)}>删除</button>
                 </td>
@@ -55,6 +59,19 @@ export default function Reports() {
             ))}
           </tbody>
         </table>
+      )}
+      {view && (
+        <div className="modal-mask" onClick={() => setView(null)}>
+          <div className="modal" style={{ width: '92vw', maxWidth: 1200, height: '88vh', display: 'flex', flexDirection: 'column' }}
+               onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              报表查看 · <code>{view.runId}</code>（{view.ver}）
+              <button className="btn" style={{ float: 'right' }} onClick={() => setView(null)}>关闭</button>
+            </div>
+            <iframe title="报表" src={view.url}
+                    style={{ flex: 1, width: '100%', border: '1px solid #ddd', borderRadius: 8, background: '#fff' }} />
+          </div>
+        </div>
       )}
     </div>
   );

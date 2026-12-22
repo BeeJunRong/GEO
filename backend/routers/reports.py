@@ -30,17 +30,32 @@ def post_report(version: str = "formal", platform: str = "doubao", language: str
                                 brand=brand, include_sample=include_sample, product_id=product_id)
 
 
-@router.get("/{run_id}/download")
-def download_report(run_id: str, user: dict = Depends(current_user)):
+def _report_html_path(run_id: str, user: dict) -> Path:
     from geo.db import col
+    from geo.report.generator import REPORT_DIR
     from geo.utils.soft_delete import live
     d = col("report_runs").find_one(live({"run_id": run_id}))
-    if d and d.get("html_path"):
-        check_product(d.get("product_id", "p-huawei-phone"), user)
-        p = Path(d["html_path"])
-        if p.exists():
-            return FileResponse(p, media_type="text/html", filename=p.name)
-    raise HTTPException(status_code=404, detail="report not found")
+    if not d or not d.get("html_path"):
+        raise HTTPException(status_code=404, detail="report not found")
+    check_product(d.get("product_id", "p-huawei-phone"), user)
+    p = Path(d["html_path"]).resolve()
+    if not p.is_file() or not p.is_relative_to(REPORT_DIR.resolve()):
+        raise HTTPException(status_code=404, detail="report file not found")
+    return p
+
+
+@router.get("/{run_id}/view")
+def view_report(run_id: str, user: dict = Depends(current_user)):
+    """在线查看：内联返回 HTML（不带 attachment），前端 iframe 嵌入。"""
+    from fastapi.responses import HTMLResponse
+    p = _report_html_path(run_id, user)
+    return HTMLResponse(p.read_text(encoding="utf-8"))
+
+
+@router.get("/{run_id}/download")
+def download_report(run_id: str, user: dict = Depends(current_user)):
+    p = _report_html_path(run_id, user)
+    return FileResponse(p, media_type="text/html", filename=p.name)
 
 
 @router.delete("/{run_id}")
