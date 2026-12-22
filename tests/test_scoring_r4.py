@@ -17,7 +17,7 @@ from geo.scoring import r4  # noqa: E402
 from geo.scoring.r1 import TraceabilityError  # noqa: E402
 
 ANSWER_21 = "盘点彩妆品牌：" + "、".join(f"{i}号品牌X{i}" for i in range(1, 21)) + \
-    "。小奥汀：眼线、彩妆色彩风格鲜明。"
+    "。星澜：眼线、彩妆色彩风格鲜明。"
 
 BASE = {
     "_id": "mem-r4-0001",
@@ -57,14 +57,14 @@ def _mock_llm(monkeypatch, brands=None, facts=None, rubric=None, fail_extract=Fa
 
 def test_db_replay_anchor_05365(monkeypatch):
     """对账锚点：DB 实样（rank21, neutral, 1 条 unverified 事实点→ACC 跳过）。"""
-    _mock_llm(monkeypatch, brands=[f"{i}号品牌X{i}" for i in range(1, 21)] + ["小奥汀"],
+    _mock_llm(monkeypatch, brands=[f"{i}号品牌X{i}" for i in range(1, 21)] + ["星澜"],
               facts=[{"category": "主营产品线", "claim": "眼线、彩妆色彩风格鲜明。",
-                      "span": "小奥汀：眼线、彩妆色彩风格鲜明。"}],
-              rubric={"category": "neutral", "basis": "小奥汀：眼线、彩妆色彩风格鲜明"})
-    doc, pending, writeback = r4.score_snapshot(_snap(ANSWER_21), "小奥汀", fact_entries=[], llm_enabled=True)
+                      "span": "星澜：眼线、彩妆色彩风格鲜明。"}],
+              rubric={"category": "neutral", "basis": "星澜：眼线、彩妆色彩风格鲜明"})
+    doc, pending, writeback = r4.score_snapshot(_snap(ANSWER_21), "星澜", fact_entries=[], llm_enabled=True)
     assert doc["dimensions"]["rank_pr"]["rank"] == 21
     assert doc["dimensions"]["rank_pr"]["score"] == 0.2242
-    assert doc["dimensions"]["rank_pr"]["order"][-1] == "小奥汀"
+    assert doc["dimensions"]["rank_pr"]["order"][-1] == "星澜"
     assert doc["dimensions"]["recommend"]["category"] == "neutral"
     assert "acc" not in doc["dimensions"]
     assert doc["total_score"] == pytest.approx(0.5365, abs=1e-4)
@@ -75,7 +75,7 @@ def test_db_replay_anchor_05365(monkeypatch):
 
 def test_llm_off_degrades(monkeypatch):
     """LLM 关闭：llm_mode=off、位次没测到、词表兜底分档、ACC 跳过。"""
-    doc, pending, writeback = r4.score_snapshot(_snap("推荐 A 品牌，小奥汀也不错，值得推荐。"), "小奥汀", llm_enabled=False)
+    doc, pending, writeback = r4.score_snapshot(_snap("推荐 A 品牌，星澜也不错，值得推荐。"), "星澜", llm_enabled=False)
     assert doc["llm_mode"] == "off"
     assert "rank_pr" not in doc["dimensions"] and doc["rank_status"] == "unavailable"
     assert doc["dimensions"]["recommend"]["method"] == "lexicon_offline"
@@ -87,8 +87,8 @@ def test_llm_off_degrades(monkeypatch):
 
 def test_extract_failure_keeps_other_dimensions(monkeypatch):
     """名单没抽到只影响位次，推荐分档照常。"""
-    _mock_llm(monkeypatch, fail_extract=True, rubric={"category": "first", "basis": "小奥汀"})
-    doc, _, _ = r4.score_snapshot(_snap("首选小奥汀。"), "小奥汀", llm_enabled=True)
+    _mock_llm(monkeypatch, fail_extract=True, rubric={"category": "first", "basis": "星澜"})
+    doc, _, _ = r4.score_snapshot(_snap("首选星澜。"), "星澜", llm_enabled=True)
     assert "rank_pr" not in doc["dimensions"]
     assert doc["dimensions"]["recommend"]["method"] == "llm_rubric"
     assert doc["dimensions"]["recommend"]["score"] == 1.0
@@ -160,13 +160,13 @@ def test_invented_number_falls_back_to_original_text(monkeypatch):
 
 
 def test_acc_exclusive_cross_brand_no_false_contradicted(monkeypatch):
-    """排他类目不得拿他品牌条目判错：库只有完美日记创立事实时，小奥汀成立断言→unverified（非 contradicted）。"""
-    _mock_llm(monkeypatch, brands=["完美日记", "小奥汀"],
-              facts=[{"category": "成立年份", "claim": "小奥汀于2013年创立。", "span": "小奥汀于2013年创立。"}],
-              rubric={"category": "neutral", "basis": "小奥汀"})
+    """排他类目不得拿他品牌条目判错：库只有云杉创立事实时，星澜成立断言→unverified（非 contradicted）。"""
+    _mock_llm(monkeypatch, brands=["云杉", "星澜"],
+              facts=[{"category": "成立年份", "claim": "星澜于2013年创立。", "span": "星澜于2013年创立。"}],
+              rubric={"category": "neutral", "basis": "星澜"})
     doc, pending, _ = r4.score_snapshot(
-        _snap("小奥汀于2013年创立。"), "小奥汀",
-        fact_entries=[{"fact": "2017年，完美日记创立，为冲破审美桎梏而来。"}], llm_enabled=True)
+        _snap("星澜于2013年创立。"), "星澜",
+        fact_entries=[{"fact": "2017年，云杉创立，为冲破审美桎梏而来。"}], llm_enabled=True)
     assert doc["acc_items"][0]["verdict"] == "unverified"
     assert doc["acc_risk"] == [] and "acc" not in doc["dimensions"]
     assert len(pending) == 1
@@ -174,12 +174,12 @@ def test_acc_exclusive_cross_brand_no_false_contradicted(monkeypatch):
 
 def test_acc_supported_brand_specific_ocr_spacing(monkeypatch):
     """品牌专属条目+OCR 隔空排版（「诞 生 于 2 0 1 3」）：归一后数值命中→supported，ACC 参与总分。"""
-    _mock_llm(monkeypatch, brands=["小奥汀"],
-              facts=[{"category": "成立年份", "claim": "小奥汀于2013年创立。", "span": "小奥汀于2013年创立。"}],
-              rubric={"category": "neutral", "basis": "小奥汀"})
+    _mock_llm(monkeypatch, brands=["星澜"],
+              facts=[{"category": "成立年份", "claim": "星澜于2013年创立。", "span": "星澜于2013年创立。"}],
+              rubric={"category": "neutral", "basis": "星澜"})
     doc, pending, _ = r4.score_snapshot(
-        _snap("小奥汀于2013年创立。"), "小奥汀",
-        fact_entries=[{"fact": "Little Ondine小奥汀诞生于2013年，于2019 年 6 月 加 入 逸仙 集团。"}],
+        _snap("星澜于2013年创立。"), "星澜",
+        fact_entries=[{"fact": "Little Xinglan星澜诞生于2013年，于2019 年 6 月 加 入 云海 集团。"}],
         llm_enabled=True)
     assert doc["acc_items"][0]["verdict"] == "supported"
     assert doc["dimensions"]["acc"]["score"] == 1.0
@@ -191,11 +191,11 @@ def test_sample_flag_deterministic():
 
 
 def test_guards():
-    bad = _snap("小奥汀不错")
+    bad = _snap("星澜不错")
     bad.pop("raw_answer_full")
     with pytest.raises(TraceabilityError):
-        r4.score_snapshot(bad, "小奥汀", llm_enabled=False)
-    bad2 = _snap("小奥汀不错")
+        r4.score_snapshot(bad, "星澜", llm_enabled=False)
+    bad2 = _snap("星澜不错")
     bad2["collect_path"] = "rag_attribution"
     with pytest.raises(ValueError):
-        r4.score_snapshot(bad2, "小奥汀", llm_enabled=False)
+        r4.score_snapshot(bad2, "星澜", llm_enabled=False)

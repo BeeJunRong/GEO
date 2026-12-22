@@ -31,7 +31,7 @@ def test_not_mentioned_scores_zero_without_llm(monkeypatch):
             "model_or_product_version": "未验证", "question_id": "q1", "product_id": PID,
             "collected_at": NOW, "collect_method": "playwright_c_web", "cited_urls": [],
             "raw_answer_full": "首选某某家，强烈推荐。"}
-    doc, _, writeback = r4.score_snapshot(snap, "小奥汀", llm_enabled=True)
+    doc, _, writeback = r4.score_snapshot(snap, "星澜", llm_enabled=True)
     assert doc["dimensions"]["recommend"]["score"] == 0.0
     assert doc["dimensions"]["recommend"]["category"] == "not_mentioned"
     assert doc["total_score"] == 0.0
@@ -108,7 +108,7 @@ def _add(qid, answer, brand=False, deleted=False, rnd=1):
         "question_id": qid, "question_set_version": "formal", "platform": "doubao", "collect_round": rnd,
         "collect_path": "c_web", "scoring_eligible": True, "is_sample": False, "product_id": PID,
         "model_or_product_version": "未验证", "collect_method": "playwright_c_web", "cited_urls": [],
-        "raw_answer_full": answer, "mentions_brand": "小奥汀" in answer,
+        "raw_answer_full": answer, "mentions_brand": "星澜" in answer,
         "collected_at": datetime.now(timezone.utc) - timedelta(minutes=1)})
 
 
@@ -116,17 +116,17 @@ def _add(qid, answer, brand=False, deleted=False, rnd=1):
 def data(monkeypatch):
     monkeypatch.setattr("geo.config.get_settings",
                         lambda: SimpleNamespace(llm_base_url="", report_language="zh"))
-    col("products").insert_one({"product_id": PID, "name": "小奥汀"})
-    _add("n1", "可以看看小奥汀。")
+    col("products").insert_one({"product_id": PID, "name": "星澜"})
+    _add("n1", "可以看看星澜。")
     _add("n2", "平价彩妆很多。")
     _add("n3", "")                                # 没采到
-    _add("b1", "小奥汀是彩妆品牌。", brand=True)
-    _add("d1", "小奥汀不错。", deleted=True)       # 问句已删
+    _add("b1", "星澜是彩妆品牌。", brand=True)
+    _add("d1", "星澜不错。", deleted=True)       # 问句已删
 
 
 def test_score_diagnose_skip_empty_and_deleted(data):
     assert _score_step("formal", "doubao", PID) == {"scored": 3, "trace_invalid": 0, "path_rejected": 0}
-    d = diagnose("formal", "doubao", entity="小奥汀", product_id=PID)
+    d = diagnose("formal", "doubao", entity="星澜", product_id=PID)
     assert d["snapshots"] == 3
     assert [g["question_id"] for g in d["gaps_detail"] if g["gap_type"] == "visibility"] == ["n2"]
 
@@ -137,7 +137,7 @@ def test_report_separates_brand_questions(data):
     assert {r["snapshot"]["question_id"] for r in rows} == {"n1", "n2", "b1"}
     counts = generator.question_counts("formal", PID, rows)
     assert counts == {"natural": 3, "branded": 1}
-    html = generator.render_html(rows, "zh", "小奥汀", False, counts)
+    html = generator.render_html(rows, "zh", "星澜", False, counts)
     assert "<tr><td>不含品牌名（主指标）</td><td>3</td><td>2</td>" in html
     assert "问句n1" in html and "问句d1" not in html
     natural = [r for r in rows if r["snapshot"]["question_id"] != "b1"]
@@ -153,7 +153,7 @@ def test_report_without_data_renders():
 def test_compare_uses_non_brand_questions(data):
     _add("n1", "没有提到。", rnd=2)
     _add("n2", "没有提到。", rnd=2)
-    _add("b1", "小奥汀还行。", brand=True, rnd=2)
+    _add("b1", "星澜还行。", brand=True, rnd=2)
     c = compare_rounds("formal", "doubao", 2, 1, product_id=PID)
     assert (c["base"]["n"], c["base"]["mention_rate"], c["cur"]["mention_rate"]) == (2, 0.5, 0.0)
     assert c["delta_mention"] == -0.5
