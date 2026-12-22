@@ -180,9 +180,10 @@ async def post_import(file: UploadFile = File(...), entity: str = "",
         tmp_path = tmp.name
     try:
         res = import_document(tmp_path, entity=ent, product_id=pid, filename=file.filename)
-        audit("document_imported", actor=user, target=file.filename,
-              detail={"entity": ent, "product_id": pid,
-                      "candidate_facts": res["candidate_facts"], "chunks": res["chunks"]})
+        if not res["reused"]:  # 以前导入过的，不能记成这个人导入的
+            audit("document_imported", actor=user, target=file.filename,
+                  detail={"entity": ent, "product_id": pid,
+                          "candidate_facts": res["candidate_facts"], "chunks": res["chunks"]})
         return res
     finally:
         os.unlink(tmp_path)

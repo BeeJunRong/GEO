@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+import docx
 import pytest
 from bson import ObjectId
 from fastapi.testclient import TestClient
@@ -11,6 +12,7 @@ from backend.app import app
 from geo.db import col
 from geo.facts.store import add_fact
 from geo.facts.versions import fact_marks
+from geo.ingest.store import import_document
 from geo.jobs import store
 from geo.report import generator
 from geo.scoring.r4 import RULE_VERSION
@@ -111,7 +113,7 @@ def client(tmp_path, monkeypatch):
     """要用模型的步骤换成假的：这里只看有没有留日志。"""
     monkeypatch.setattr(generator, "REPORT_DIR", tmp_path)
     monkeypatch.setattr("geo.questions.ai_gen.complete_json", lambda *a, **k: {"questions": [{"text": "家用咖啡机哪种好用"}]})
-    monkeypatch.setattr("backend.routers.facts.import_document", lambda *a, **k: {"candidate_facts": 1, "chunks": 1})
+    monkeypatch.setattr("backend.routers.facts.import_document", lambda *a, **k: {"candidate_facts": 1, "chunks": 1, "reused": False})
     monkeypatch.setattr("backend.services.make_report", lambda *a, **k: {"run_id": "r2"})
     monkeypatch.setattr("backend.routers.diagnose.run_diagnosis", lambda *a, **k: {"diagnose_run_id": "dg2"})
     monkeypatch.setattr("backend.routers.diagnose.check_gap", lambda *a: {"stage": "unknown", "reason": "no_own_page", "evidence": []})
@@ -167,9 +169,15 @@ def library():
     return {"job_id": job, "fact_id": fact["fact_id"], "keep_id": other["fact_id"]}
 
 
-def test_repeating_a_write_that_changes_nothing_is_not_logged_as_new(client, library):
-    """事实以前录过、这一版以前部署过：返回原来那条，日志里不能写成又是谁新加的。"""
+def test_repeating_a_write_that_changes_nothing_is_not_logged_as_new(client, library, tmp_path, monkeypatch):
+    """事实以前录过、资料以前导入过、这一版以前部署过：返回原来那条，日志里不能写成又是谁新加的。"""
+    monkeypatch.setattr("backend.routers.facts.import_document", import_document)
+    d = docx.Document()
+    d.add_paragraph("星澜咖啡机保修 2 年")
+    d.save(tmp_path / "保修.docx")
+    file = {"files": {"file": ("保修.docx", (tmp_path / "保修.docx").read_bytes())}}
     for path, call, action in (("/api/facts", {"json": FACT}, "fact_added"),
+                               ("/api/facts/import", file, "document_imported"),
                                ("/api/deploy", {"params": {"draft_id": "dr1"}}, "site_deploy_registered")):
         params = {"product_id": PID, **call.pop("params", {})}
         for _ in range(2):
