@@ -55,6 +55,41 @@ def test_deleted_first_admin_does_not_come_back():
     assert not col("users").find_one({"username": "admin"})
 
 
+def test_disabled_account_cannot_get_in_and_its_name_can_be_reused(api):
+    """停用只做标记：登不上、列表里没有、旧会话失效；同名重新开是一个新账号。"""
+    def login(pw):
+        with TestClient(app) as c:
+            return c.post("/api/auth/login", json={"username": "op", "password": pw}).status_code
+    old = sessions.create_session({"user_id": "op"})
+    assert api("DELETE", "/settings/users/op", "boss").status_code == 200
+    kept = col("users").find_one({"user_id": "op"})
+    assert kept["deleted_at"] and kept["deleted_by"] == "boss"
+    assert col("audit_logs").find_one({"action": "delete_user", "target": "op"})["actor"]["username"] == "boss"
+    assert login("pw") == 401 and sessions.get_session(old) is None
+    assert "op" not in [u["username"] for u in api("GET", "/settings/users", "boss").json()]
+    for method, path, kw in (("PUT", "/settings/users/op", {"json": {"password": "x"}}), ("DELETE", "/settings/users/op", {})):
+        assert api(method, path, "boss", **kw).status_code == 404
+
+    new = api("POST", "/settings/users", "boss", json={"username": "op", "password": "new-pw", "role": "operator"})
+    assert new.status_code == 200 and new.json()["user_id"] != "op"
+    assert (login("pw"), login("new-pw")) == (401, 200)
+    assert api("POST", "/settings/users", "boss", json={"username": "op", "password": "y"}).status_code == 409
+
+
+def test_session_of_a_disabled_account_is_refused(api):
+    """会话没清干净也进不来。"""
+    token = sessions.create_session({"user_id": "op"})
+    col("users").update_one({"user_id": "op"}, {"$set": {"deleted_at": NOW}})
+    assert sessions.get_session(token) is None
+
+
+def test_disabled_admins_do_not_count(api):
+    """两个管理员停用了一个，剩下的就是最后一个，不能再改成别的角色。"""
+    col("users").insert_one({"user_id": "boss2", "username": "boss2", "role": "admin", "password_hash": "x"})
+    assert api("DELETE", "/settings/users/boss2", "boss").status_code == 200
+    assert api("PUT", "/settings/users/boss", "boss", json={"role": "operator"}).status_code == 409
+
+
 def test_progress_stops_when_access_is_gone(api, monkeypatch):
     monkeypatch.setattr(runs.time, "sleep", lambda s: None)
     token = sessions.create_session({"user_id": "op"})
