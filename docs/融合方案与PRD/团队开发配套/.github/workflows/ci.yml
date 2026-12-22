@@ -1,0 +1,56 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  python-unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      # 打分引擎单测：纯内存，不依赖 Mongo 与浏览器
+      - name: scoring unit tests
+        run: python tests/test_scoring.py
+      # 后续新增的 stats/ 单测与复算对账放在这里（不得依赖外部服务）
+      # - name: stats unit tests
+      #   run: python tests/test_stats.py
+
+  secret-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # 简单模式扫描；占位值放行。正式可换 gitleaks。
+      - name: scan for obvious secrets
+        run: |
+          set -e
+          if git grep -nIE 'sk-[A-Za-z0-9]{20,}' -- . ':!*.md' ':!.env.example'; then
+            echo "疑似密钥，请检查"; exit 1
+          fi
+          if git grep -nIE 'mongodb(\+srv)?://[^:@/ ]+:[^@ ]{4,}@' -- . ':!*.md' ':!.env.example' ':!config/config.example.yaml'; then
+            echo "疑似带凭据的连接串，请检查"; exit 1
+          fi
+          if git ls-files | grep -E '(^|/)\.env$|\.browser_profile'; then
+            echo "不应提交 .env 或浏览器登录态"; exit 1
+          fi
+
+  frontend-build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run build
