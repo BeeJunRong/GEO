@@ -15,21 +15,36 @@ import random
 from collections import defaultdict
 
 
+LETTERS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
+
+
 def mentioned(text, names, exclude=()):
     """品牌是否出现；落在剔除词内部的那一处不算。"""
     text = text or ""
-    for name in names:
-        at = text.find(name)
-        while name and at >= 0:
-            if not any(_covered(text, at, at + len(name), x) for x in exclude if x):
-                return True
-            at = text.find(name, at + 1)
-    return False
+    return any(_at(text, i, name) and not any(_covered(text, i, i + len(name), x) for x in exclude if x)
+               for name in names if name for i in range(len(text)))
+
+
+def _at(text, i, word):
+    """word 是不是从第 i 个字开始。
+
+    英文写法超过三个字母时不分大小写；大小写不一样的，前后不能还连着字母（estimate 里的 mate 不算 Mate）。
+    """
+    part = text[i:i + len(word)]
+    if part == word:
+        return True
+    if sum(c in LETTERS for c in word) <= 3 or len(part) < len(word) or not all(map(_same, part, word)):
+        return False
+    return not (i and text[i - 1] in LETTERS) and text[i + len(word):i + len(word) + 1] not in LETTERS
+
+
+def _same(a, b):
+    return a == b or a in LETTERS and b in LETTERS and a.lower() == b.lower()
 
 
 def _covered(text, start, end, word):
     """text[start:end] 是否整段落在某一处 word 里面。"""
-    return any(text.startswith(word, i) for i in range(max(0, end - len(word)), start + 1))
+    return any(_at(text, i, word) for i in range(max(0, end - len(word)), start + 1))
 
 
 def wilson(k, n, z=1.96):

@@ -9,8 +9,8 @@ from typing import Any
 
 from ..utils.product_match import find_mentions
 
-# ---- RS 推荐分档：固定 rubric rs1（五档，DB 存英文 category）----
-RUBRIC_VERSION = "rs1"
+# ---- RS 推荐分档：固定 rubric rs2（五档，DB 存英文 category）----
+RUBRIC_VERSION = "rs2"
 RS_CATEGORY_SCORES: dict[str, float] = {
     "first": 1.0,       # 首选/首推
     "recommend": 0.7,   # 一般推荐（列入推荐清单）

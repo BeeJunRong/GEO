@@ -60,12 +60,23 @@ def brand_config(product_id: str) -> tuple[list[str], list[str]]:
     return product_variants(prod), excluded_words(prod)
 
 
+def _any_case(word: str) -> bool:
+    """英文写法不分大小写。三个字母以内的太容易撞上普通单词，要完全一样。"""
+    return len(re.findall("[A-Za-z]", word)) > 3
+
+
 def find_mentions(text: str | None, words: list[str], exclude: list[str] | None = None) -> list[dict[str, Any]]:
-    """品牌在文本里的命中片段 [{"text", "start"}]，按位置排序。落在剔除词内部的不算，重叠时取较长的写法。"""
+    """品牌在文本里的命中片段 [{"text", "start"}]，按位置排序。落在剔除词内部的不算，重叠时取较长的写法。
+
+    大小写不同的也算，但前后不能还连着字母：品牌叫 Mate 时，estimate 不算。
+    """
     text = text or ""
 
     def spans(w: str) -> list[tuple[int, int]]:
-        return [(m.start(), m.start() + len(w)) for m in re.finditer(f"(?={re.escape(w)})", text)]
+        found = {m.start() for m in re.finditer(f"(?={re.escape(w)})", text)}
+        if _any_case(w):
+            found |= {m.start() for m in re.finditer(f"(?<![A-Za-z])(?={re.escape(w)}(?![A-Za-z]))", text, re.I | re.A)}
+        return [(a, a + len(w)) for a in sorted(found)]
 
     blocked = [s for w in exclude or [] if w for s in spans(w)]
     taken: list[tuple[int, int]] = []

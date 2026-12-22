@@ -2,33 +2,33 @@
  "note": "这是当前规则做难题的底账，用来发现退步，不是合格线，也不是都答对了：right 对，wrong 错，unavailable 没有测到；claims 是每条说法判得对不对，1 对 0 不对。用 tools/run_exam.py --write-baseline 更新，不要手改。",
  "set": "hard",
  "llm": "off",
- "rule_version": "r4.5",
+ "rule_version": "r4.6",
  "n_items": 60,
  "items_sha256": "3636656ba673a6fe",
  "summary": {
   "mention": {
-   "right": 55,
-   "wrong": 5,
+   "right": 57,
+   "wrong": 3,
    "unavailable": 0
   },
   "recommend": {
-   "right": 6,
-   "wrong": 2,
-   "unavailable": 46
+   "right": 7,
+   "wrong": 0,
+   "unavailable": 47
   },
   "rank": {
    "right": 0,
-   "wrong": 2,
-   "unavailable": 52
+   "wrong": 0,
+   "unavailable": 54
   },
   "fact_extract": {
    "right": 0,
-   "wrong": 2,
-   "unavailable": 52
+   "wrong": 0,
+   "unavailable": 54
   },
   "fact_verdict": {
-   "right": 29,
-   "wrong": 23,
+   "right": 31,
+   "wrong": 21,
    "unavailable": 0
   },
   "time_sensitive": {
@@ -47,11 +47,11 @@
   "hard-007": {"mention": "right", "recommend": "unavailable", "rank": "unavailable", "fact_extract": "unavailable", "fact_verdict": "wrong", "claims": "0000"},
   "hard-008": {"mention": "right", "recommend": "unavailable", "rank": "unavailable", "fact_extract": "unavailable", "fact_verdict": "wrong", "claims": "10"},
   "hard-009": {"mention": "right", "recommend": "unavailable", "rank": "unavailable", "fact_extract": "unavailable", "fact_verdict": "right", "claims": "11"},
-  "hard-010": {"mention": "wrong", "recommend": "wrong", "rank": "wrong", "fact_extract": "wrong", "fact_verdict": "wrong", "claims": "0000"},
+  "hard-010": {"mention": "right", "recommend": "unavailable", "rank": "unavailable", "fact_extract": "unavailable", "fact_verdict": "right", "claims": "1111"},
   "hard-011": {"mention": "right", "recommend": "unavailable", "rank": "unavailable", "fact_extract": "unavailable", "fact_verdict": "right", "claims": "11"},
   "hard-012": {"mention": "right", "recommend": "unavailable", "rank": "unavailable", "fact_extract": "unavailable", "fact_verdict": "wrong", "claims": "01011100"},
   "hard-013": {"mention": "right"},
-  "hard-014": {"mention": "wrong", "recommend": "wrong", "rank": "wrong", "fact_extract": "wrong", "fact_verdict": "wrong", "claims": "000"},
+  "hard-014": {"mention": "right", "recommend": "right", "rank": "unavailable", "fact_extract": "unavailable", "fact_verdict": "right", "claims": "111"},
   "hard-015": {"mention": "right", "recommend": "right", "rank": "unavailable", "fact_extract": "unavailable", "fact_verdict": "wrong", "claims": "101"},
   "hard-016": {"mention": "right", "recommend": "right", "rank": "unavailable", "fact_extract": "unavailable", "fact_verdict": "right", "claims": "1"},
   "hard-017": {"mention": "right", "recommend": "right", "rank": "unavailable", "fact_extract": "unavailable", "fact_verdict": "right", "claims": "11"},

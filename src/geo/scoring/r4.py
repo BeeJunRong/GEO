@@ -1,6 +1,6 @@
 """r4 打分引擎（现行 r4.5；ADR-001/002、docs/04 §3）。
 
-维度：mention 0.35 / rank_pr 0.25（PR=1/log2(rank+1)）/ recommend 0.25（rubric rs1）/ acc 0.15。
+维度：mention 0.35 / rank_pr 0.25（PR=1/log2(rank+1)）/ recommend 0.25（rubric rs2）/ acc 0.15。
 总分 = Σ(参与维度×权重)/Σ(参与维度权重)。没测到的维度不出现在 dimensions 里，不当 0 分也不当满分。
 受控 LLM 只产出中间量（品牌名单/事实点/推荐档位/文字类说法的对照结论）；分值与数值判定恒为规则。
 r4.1：未提及目标品牌时推荐分记 0（r4 误记 neutral 0.2），且不再调用 LLM 分档。
@@ -29,18 +29,23 @@ from ..llm.client import LLMError, llm_conf, service_failures
 from ..utils.product_match import find_mentions, match_key
 from .r1 import TraceabilityError, _check_traceability
 
-RULE_VERSION = "r4.5"
+RULE_VERSION = "r4.6"
 
 MAX_SPANS = 20  # 快照上最多留多少个命中片段
 
 WEIGHTS: dict[str, float] = {"mention": 0.35, "rank_pr": 0.25, "recommend": 0.25, "acc": 0.15}
 
 _RUBRIC_SYSTEM = (
-    "你是品牌推荐度分档器。按固定 rubric 对回答中目标品牌的推荐程度输出 JSON：\n"
-    '{"category": "first|recommend|backup|neutral|negative", "basis": 回答原文中的依据片段}\n'
-    "first=被作为首选/首推；recommend=被推荐但非首位；backup=列为备选/可考虑；"
-    "negative=被负面评价或劝退；neutral=仅中性提及。\n"
-    "basis 必须是回答原文逐字片段；只输出 JSON。"
+    "你是品牌推荐度分档器。看回答对目标品牌是什么态度，按固定标准分一档，只输出 JSON：\n"
+    '{"basis": 回答里最能说明态度的一段原文, "category": "first|recommend|backup|neutral|negative"}\n'
+    "- first：把目标品牌作为首选、首推。\n"
+    "- recommend：明确推荐目标品牌，或把它列进推荐名单，但不是首选。\n"
+    "- backup：说目标品牌可以考虑，或作为备选。\n"
+    "- neutral：提到了，但没有让人选它的意思。用户问的就是这个品牌，回答只介绍它的成分、价格、规格、购买渠道、用法，"
+    "算 neutral；只拿它和别的品牌比较，或者举例，也算 neutral。\n"
+    "- negative：不推荐、劝退，或总体评价是负面的。\n"
+    "只说优点不等于推荐。回答转述别人的看法、自己并不同意时，按回答自己的态度分。\n"
+    "basis 必须是回答原文逐字片段。"
 )
 
 
@@ -53,8 +58,8 @@ def _brand_relevant(fact_text: str, brand_words: list[str]) -> bool:
     """事实条目是否提及目标品牌（写法/别名任一，去空白比对）。"""
     if not brand_words:
         return True
-    s = _squeeze(fact_text)
-    return any(w and _squeeze(w) in s for w in brand_words)
+    s = _squeeze(fact_text).lower()
+    return any(w and _squeeze(w).lower() in s for w in brand_words)
 
 
 def _category_cands(cat: str, fact_entries: list[dict[str, Any]],
@@ -79,10 +84,10 @@ def _pr(rank: int) -> float:
 
 def _brand_in_order(brand_words: list[str], order: list[str]) -> int:
     """目标品牌在名单中的位次（1 起；0=不在）。允许中英文包含式匹配（含别名族）。"""
+    words = [w.lower() for w in brand_words]
     for i, b in enumerate(order):
-        for w in brand_words:
-            if b == w or w in b or b in w:
-                return i + 1
+        if any(w in b.lower() or b.lower() in w for w in words):
+            return i + 1
     return 0
 
 

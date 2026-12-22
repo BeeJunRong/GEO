@@ -365,7 +365,7 @@ def render_html(rows: list[dict[str, Any]], language: str, brand_name: str, incl
     dim_defs = [
         ("MR 提及率", "mr", 0.35, "提及品牌的回答数/有效回答数"),
         ("PR 位次分", "pr", 0.25, "PR=1/log2(rank+1)，未提及=0" + missing("pr_missing", "位次")),
-        ("RS 推荐强度", "rs", 0.25, "rubric rs1：首选1/一般推荐0.7/备选0.4/中性0.2/负面0；未提及=0"
+        ("RS 推荐强度", "rs", 0.25, "rubric rs2：首选1/一般推荐0.7/备选0.4/中性0.2/负面0；未提及=0"
          + missing("rs_missing", "推荐态度")),
         ("ACC 准确率", "acc", 0.15, f"不含品牌名：{acc_ev(st)}；含品牌名：{acc_ev(bst)}"),
     ]

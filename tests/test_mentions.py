@@ -24,6 +24,13 @@ PID = "p-m"
     ("华为手机很好", ["华为手机"], ["华为"], [("华为手机", 0)]),                     # 剔除词更短，不影响
     ("苹果派好吃", ["苹果"], ["苹果派", "青苹果"], []),
     ("青苹果和苹果", ["苹果"], ["青苹果"], [("苹果", 4)]),
+    ("推荐 Menglii 和 MENGLII", ["MENGLII"], [], [("Menglii", 3), ("MENGLII", 13)]),  # 英文写法不分大小写
+    ("用menglii的人多", ["Menglii"], [], [("menglii", 1)]),
+    ("estimate 和 Estimates", ["Mate"], [], []),                                       # 大小写不同时，不能是别的单词的一部分
+    ("HUAWEIMate 60", ["Mate"], [], [("Mate", 6)]),                                    # 大小写一样的，和以前一样算
+    ("one 和 ONE", ["ONE"], [], [("ONE", 6)]),                                         # 三个字母以内的要完全一样
+    ("Menglii Care 洗衣液", ["MENGLII"], ["menglii care"], []),                        # 剔除词也不分大小写
+    ("Dr.wu 面膜", ["DR.WU"], [], [("Dr.wu", 0)]),
     ("", ["华为"], [], []), (None, ["华为"], [], []), ("任意", [""], [""], []),
 ])
 def test_find_mentions(text, words, exclude, want):
