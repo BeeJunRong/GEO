@@ -56,7 +56,7 @@ def test_rank_must_match_exactly_and_unavailable_counts_as_wrong():
 def test_missed_brand_does_not_earn_the_rank_point():
     r = _exam([("a", _k2(rank=None), _k2(False))])
     assert r["status"]["i0"] == {"mention": "wrong", "recommend": "wrong", "rank": "wrong", "fact_extract": "right",
-                                 "fact_verdict": None, "time_sensitive": None}
+                                 "fact_verdict": None, "time_sensitive": None, "claims": None}
 
 
 def test_span_pairs_need_more_than_half_overlap():
@@ -104,6 +104,13 @@ def test_time_sensitive_claims_stay_out_of_main_scores():
     assert (r["points"]["fact_extract"]["k"], r["points"]["fact_extract"]["n"]) == (2, 2)
     assert (r["time_sensitive"]["k"], r["time_sensitive"]["n"]) == (0, 1)
     assert r["status"]["i0"]["fact_verdict"] == "right" and r["status"]["i0"]["time_sensitive"] == "wrong"
+
+
+def test_status_keeps_every_claim_so_one_wrong_claim_does_not_hide_the_rest():
+    gold = _k2(facts=[_fact(0, 10, "supported"), _fact(20, 30, "contradicted"), _fact(40, 50, "supported", time_sensitive=True)])
+    out = _k2(facts=[_fact(0, 10, "supported"), _fact(20, 30, "unverified"), _fact(40, 50, "supported")])
+    r = _exam([("a", gold, out), ("b", gold, {**out, "facts": UNAVAILABLE}), ("c", _k2(), _k2())])
+    assert [r["status"][i]["claims"] for i in ("i0", "i1", "i2")] == ["101", "000", None]
 
 
 def test_facts_not_measured_is_wrong_and_counted_apart():

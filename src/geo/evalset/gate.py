@@ -8,13 +8,17 @@ from .metrics import POINTS
 
 SEALED_LIMIT = 2  # 封存份任何一个考点多错这么多题，就不许上线
 
-_NAMES = {**POINTS, "time_sensitive": "会过期的说法"}
-
 
 @dataclass
 class GateResult:
     ok: bool
     reasons: list[str] = field(default_factory=list)
+
+
+def right_ones(status: dict[str, Any]) -> list[str | int]:
+    """这题答对了哪些：考点名，或第几条说法。说法按条算，不然一题里有一条判错，其余的再判错就看不出来。"""
+    whole = [p for p in POINTS if p != "fact_verdict" and status.get(p) == "right"]
+    return whole + [i for i, ok in enumerate(status.get("claims") or "", 1) if ok == "1"]
 
 
 def check_release(current: dict[str, Any], previous: dict[str, Any] | None,
@@ -47,17 +51,26 @@ def _hard_problems(now: dict[str, dict], before: dict[str, dict]) -> list[str]:
         if item_id not in now:
             out.append(f"{item_id}：上次有这道题，这次没有")
             continue
-        out += [f"{item_id}：{_NAMES[p]}原来答对，现在{'没有测到' if now[item_id][p] == 'unavailable' else '答错了'}"
-                for p, s in old.items() if s == "right" and now[item_id][p] != "right"]
+        new = now[item_id]
+        for x in right_ones(old):
+            if x not in right_ones(new):
+                out.append(f"{item_id}：事实判定第 {x} 条说法原来判对，现在没判对" if isinstance(x, int) else
+                           f"{item_id}：{POINTS[x]}原来答对，现在{'没有测到' if new[x] == 'unavailable' else '答错了'}")
     return out
 
 
 def _sealed_problems(current: dict[str, Any], previous: dict[str, Any]) -> list[str]:
     if current["items_sha256"] != previous["items_sha256"]:
-        return ["封存份的题换过，和上次不能直接比。先用线上的版本把新的封存份考一遍并保存"]
+        return ["封存份的题换过，和上次不能直接比。先用线上的版本把新的封存份考一遍，"
+                "加上 --save 和 --override \"换题，重考线上版本\"，再考这个版本"]
     out = []
     for p, m in current["points"].items():
-        bad = [sum(x["items"][k] for k in ("wrong", "unavailable")) for x in (m, previous["points"][p])]
+        old = previous["points"][p]
+        bad = [sum(x["items"][k] for k in ("wrong", "unavailable")) for x in (m, old)]
         if bad[0] - bad[1] >= SEALED_LIMIT:
-            out.append(f"封存份的{_NAMES[p]}比上次多错 {bad[0] - bad[1]} 题（{bad[1]} → {bad[0]}）")
+            out.append(f"封存份的{POINTS[p]}比上次多错 {bad[0] - bad[1]} 题（{bad[1]} → {bad[0]}）")
+        # 原来就错的题里再多错几条说法，错题数不变，只能从分数上看出来
+        elif old["ci"] and m["value"] is not None and m["value"] < old["ci"][0]:
+            out.append(f"封存份的{POINTS[p]}从 {old['value']:.1%} 掉到 {m['value']:.1%}，"
+                       f"超出了上次的误差范围（最低 {old['ci'][0]:.1%}）")
     return out

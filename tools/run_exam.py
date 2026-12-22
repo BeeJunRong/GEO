@@ -23,7 +23,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from geo.config import get_settings  # noqa: E402
 from geo.db import col  # noqa: E402
-from geo.evalset.gate import GateResult, check_release  # noqa: E402
+from geo.evalset.gate import GateResult, check_release, right_ones  # noqa: E402
 from geo.evalset.metrics import POINTS  # noqa: E402
 from geo.evalset.runner import run_exam  # noqa: E402
 from geo.evalset.system import answer_item, rule_only  # noqa: E402
@@ -82,7 +82,7 @@ def last_release(run: dict[str, Any]) -> dict[str, Any] | None:
 
 def write_baseline(run: dict[str, Any], path: Path) -> None:
     head = {"note": "这是当前规则做难题的底账，用来发现退步，不是合格线，也不是都答对了："
-                    "right 对，wrong 错，unavailable 没有测到。用 tools/run_exam.py --write-baseline 更新，不要手改。",
+                    "right 对，wrong 错，unavailable 没有测到；claims 是每条说法判得对不对，1 对 0 不对。用 tools/run_exam.py --write-baseline 更新，不要手改。",
             **{k: run[k] for k in ("set", "llm", "rule_version", "n_items", "items_sha256")},
             "summary": {**{p: m["items"] for p, m in run["points"].items()},
                         "time_sensitive": run["time_sensitive"]["items"]}}
@@ -158,8 +158,8 @@ def show_gate(run: dict[str, Any], previous: dict[str, Any] | None, gate: GateRe
     for r in gate.reasons:
         print(f"  - {r}")
     if previous and run.get("status"):
-        better = sum(s == "right" and previous["status"].get(i, {}).get(p) != "right"
-                     for i, st in run["status"].items() for p, s in st.items())
+        better = sum(len(set(right_ones(st)) - set(right_ones(previous["status"].get(i, {}))))
+                     for i, st in run["status"].items())
         if better:
             print(f"比上次多答对 {better} 处。如果比的是基线文件，请用 --write-baseline 更新，不然以后退步了看不出来。")
 
@@ -177,6 +177,8 @@ def main(argv: list[str] | None = None) -> int:
     hard, llm = a.set_name == "hard", a.llm == "on"
     if not hard and not a.product:
         ap.error("考练习份和封存份要用 --product 指定产品")
+    if not hard and a.write_baseline:
+        ap.error("基线文件要放进公开仓库，只能存难题的。练习份和封存份用 --save 存进数据库")
     if llm and not get_settings().llm_base_url:
         sys.exit("没有配置模型地址 LLM_BASE_URL。先配好，或者加 --llm off 只考规则能做的部分")
 
@@ -187,7 +189,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         items, golds, source = load_labelled(a.product, a.set_name)
         versions = {i["facts_version"] for i in items if i.get("facts_version")}
-        facts = {v["version_id"]: v["facts"] for v in col("fact_versions").find({"version_id": {"$in": sorted(versions)}})}
+        facts = {v["version_id"]: v["facts"] for v in col("fact_versions").find(live({"version_id": {"$in": sorted(versions)}}))}
     run = exam(a.set_name, items, golds, facts, llm=llm, label_source=source, product_id=None if hard else a.product)
 
     if a.baseline:

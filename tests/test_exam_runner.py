@@ -65,7 +65,8 @@ def test_crash_on_one_item_is_recorded_as_not_measured():
         return GOLD
     run = _run(_items(), flaky)
     assert run["errors"] == 1 and "模型断了" in run["answers"]["practice-2"]["error"]
-    assert set(run["status"]["practice-2"].values()) == {"unavailable", None}
+    st = run["status"]["practice-2"]
+    assert st.pop("claims") == "0" and set(st.values()) == {"unavailable", None}
     assert run["points"]["mention"]["k"] == 3
 
 
@@ -95,6 +96,15 @@ def test_gate_blocks_when_a_right_hard_item_turns_wrong():
     assert not r.ok and len(r.reasons) == 1 and "hard-1" in r.reasons[0] and "提及" in r.reasons[0]
 
 
+def test_gate_sees_a_lost_claim_inside_an_already_wrong_item():
+    """这题本来就有一条判错，整题记「错」。另一条原来判对的现在判错了，也要拦下来。"""
+    before = _hard(hard_1={"mention": "right", "fact_verdict": "wrong", "claims": "1011"})
+    now = _hard(hard_1={"mention": "right", "fact_verdict": "wrong", "claims": "1101"})
+    r = check_release(now, before)
+    assert not r.ok and len(r.reasons) == 1 and "hard-1" in r.reasons[0] and "第 3 条" in r.reasons[0]
+    assert check_release(before, before).ok
+
+
 def test_gate_treats_not_measured_as_a_loss():
     assert not check_release(_hard(hard_1={"mention": "unavailable", "recommend": "wrong", "rank": "right"}), _hard()).ok
 
@@ -113,8 +123,8 @@ def test_gate_passes_when_nothing_got_worse():
 
 def _sealed(wrong=1, unavailable=0, sha="h", n=50):
     return {"set": "sealed", "llm": "on", "n_items": n, "items_sha256": sha, "points": {
-        "mention": {"items": {"right": n, "wrong": 0, "unavailable": 0}},
-        "rank": {"items": {"right": n - wrong - unavailable, "wrong": wrong, "unavailable": unavailable}}}}
+        "mention": {"value": 1.0, "ci": [0.9, 1.0], "items": {"right": n, "wrong": 0, "unavailable": 0}},
+        "rank": {"value": 0.9, "ci": [0.8, 1.0], "items": {"right": n - wrong - unavailable, "wrong": wrong, "unavailable": unavailable}}}}
 
 
 def test_gate_sealed_allows_one_more_error_but_not_two():
@@ -122,6 +132,21 @@ def test_gate_sealed_allows_one_more_error_but_not_two():
     r = check_release(_sealed(3), _sealed(1))
     assert not r.ok and "位次" in r.reasons[0] and "2" in r.reasons[0]
     assert not check_release(_sealed(1, unavailable=2), _sealed(1)).ok
+
+
+def test_gate_sees_a_big_drop_even_when_the_same_sealed_items_stay_wrong():
+    """每题 5 条说法，上次各对 4 条，这次全错。错题数没变，分数从 80% 掉到 0，不能放行。"""
+    items = [{**i, "group": i["item_id"]} for i in _items(12, split="sealed")]
+    facts = [{"span": "x", "start": n * 10, "end": n * 10 + 8, "verdict": "supported", "error_type": None,
+              "fact_id": "f-1", "time_sensitive": False} for n in range(5)]
+
+    def run(right):
+        out = {**GOLD, "facts": [f if n < right else {**f, "verdict": "unverified"} for n, f in enumerate(facts)]}
+        return run_exam(items, {i["item_id"]: {**GOLD, "facts": facts} for i in items}, {"fv-1": []},
+                        lambda item, _: out, {**META, "set": "sealed"})
+    r = check_release(run(0), run(4))
+    assert not r.ok and len(r.reasons) == 1 and "事实判定" in r.reasons[0] and "80" in r.reasons[0]
+    assert check_release(run(4), run(4)).ok
 
 
 def test_gate_refuses_to_compare_different_papers():

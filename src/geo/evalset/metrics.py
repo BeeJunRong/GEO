@@ -83,7 +83,7 @@ def score_exam(items: list[dict[str, Any]], golds: dict[str, K2], outputs: dict[
     """items 要有 item_id 和 group；golds、outputs 按 item_id 取。
 
     返回 points（五个考点）、time_sensitive（会过期的说法，单独算）、status（每题每考点：
-    right / wrong / unavailable，不考这一项时为 None）。
+    right / wrong / unavailable，不考这一项时为 None；claims 是每条说法判得对不对，1 对 0 不对）。
     """
     rows: dict[str, list[tuple[str, int, int]]] = defaultdict(list)
     status: dict[str, dict[str, str | None]] = {}
@@ -91,7 +91,7 @@ def score_exam(items: list[dict[str, Any]], golds: dict[str, K2], outputs: dict[
 
     for it in items:
         group, gold, out = it["group"], golds[it["item_id"]], outputs[it["item_id"]]
-        st: dict[str, str | None] = dict.fromkeys([*POINTS, "time_sensitive"])
+        st: dict[str, str | None] = dict.fromkeys([*POINTS, "time_sensitive", "claims"])
         status[it["item_id"]] = st
 
         def mark(point: str, ok: bool, measured: bool = True) -> None:
@@ -134,10 +134,12 @@ def score_exam(items: list[dict[str, Any]], golds: dict[str, K2], outputs: dict[
             mark("fact_extract", found == len(main) == n_sys, extracted)
 
         # 事实判定：没抽到的说法也就没有结论，按答错算，免得少抽反而分高
+        judged = [i in pairs and sys_facts[pairs[i]]["verdict"] == f["verdict"] for i, f in enumerate(gold_facts)]
+        st["claims"] = "".join("01"[ok] for ok in judged) or None
         for point, idx in (("fact_verdict", main), ("time_sensitive", sorted(timed))):
             if not idx:
                 continue
-            right = sum(i in pairs and sys_facts[pairs[i]]["verdict"] == gold_facts[i]["verdict"] for i in idx)
+            right = sum(judged[i] for i in idx)
             add(point, right, len(idx))
             mark(point, right == len(idx), measured)
         unjudged += sum(i not in pairs for i in main)

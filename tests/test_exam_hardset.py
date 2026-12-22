@@ -131,6 +131,17 @@ def test_a_broken_fact_rule_is_caught(baseline, monkeypatch):
     assert not r.ok and any("事实判定" in x for x in r.reasons)
 
 
+def test_breaking_one_right_claim_in_an_already_wrong_item_is_caught(baseline, monkeypatch):
+    """多数题本来就有判错的说法。只把其中一条判对的改错，整题还是「错」，也要拦下来。"""
+    item_id, claims = next((i, s["claims"]) for i, s in baseline["status"].items()
+                           if s.get("fact_verdict") == "wrong" and "1" in s["claims"])
+    target = GOLDS[item_id]["facts"][claims.index("1")]["claim"]
+    real = system.judge
+    monkeypatch.setattr(system, "judge", lambda c, *a: {**real(c, *a), "verdict": "坏了"} if c["claim"] == target else real(c, *a))
+    r = check_release(_exam(), baseline)
+    assert not r.ok and all(item_id in x for x in r.reasons)
+
+
 def test_a_broken_mention_rule_is_caught(baseline, monkeypatch):
     """故意改坏打分程序里的提及判定：不看剔除词。"""
     real = r4.find_mentions
@@ -242,6 +253,31 @@ def test_sealed_compares_within_the_same_product(real_set):
             "n_items": 5, "items_sha256": "x", "points": {}}
     col("gold_runs").insert_one({**good, "product_id": "p-other"})
     assert _cli("--set", "sealed", "--product", "p-1", "--llm", "off") == 0  # 别的产品的成绩不算上一次
+
+
+def test_changed_sealed_set_can_be_compared_again_after_the_documented_steps(real_set, capsys):
+    """封存份换了题：先用线上版本重考并写明原因，之后的版本就和这次比。"""
+    run = ("--set", "sealed", "--product", "p-1", "--llm", "off", "--save")
+    assert _cli(*run) == 0
+    real_set.pop()
+    assert _cli(*run) == 1
+    assert "--override" in capsys.readouterr().out  # 提示里要写清楚怎么走下去
+    assert _cli(*run, "--override", "封存份换题，重考线上版本") == 0
+    assert _cli(*run) == 0
+
+
+def test_only_hard_items_can_be_written_as_a_baseline(real_set, tmp_path):
+    for name in ("sealed", "practice"):
+        with pytest.raises(SystemExit) as e:
+            _cli("--set", name, "--product", "p-1", "--llm", "off", "--write-baseline", tmp_path / "b.json")
+        assert e.value.code == 2
+    assert not list(tmp_path.iterdir())
+
+
+def test_deleted_fact_version_is_not_used(real_set):
+    col("fact_versions").update_one({}, {"$set": {"deleted_at": datetime(2026, 1, 1, tzinfo=timezone.utc)}})
+    with pytest.raises(KeyError):
+        _cli("--set", "sealed", "--product", "p-1", "--llm", "off")
 
 
 def test_no_labelled_items_is_reported_not_scored(monkeypatch, capsys):
