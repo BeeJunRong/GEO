@@ -226,7 +226,8 @@ class _Reader:
         out: list[Point] = []
         for i, part in enumerate(parts):
             if quantities(part, more=True):
-                out += self._number(clause, base, lead, part, bool(verb and verb["neg"]), note, past)
+                who = self.head if starts and i and not verb and not self._new_subject(part) else base  # 「K1 噪音 62 分贝、水压 9 帕」：后一项说的还是 K1
+                out += unread if who is None else self._number(clause, who, lead, part, bool(verb and verb["neg"]), note, past)
                 continue
             # 「支持导出 PDF 和 Excel」也支持导出 Excel。只认外文名：「有室内健身房和泳池」，泳池不一定在室内
             shared = re.match(r"[\u4e00-\u9fff]+(?=[a-z])", parts[0]) if self.fact and i and re.match("[a-z]", part) else None
@@ -248,6 +249,8 @@ class _Reader:
     def _number(self, clause: str, base: str, lead: str, part: str, negative: bool, note: re.Match[str] | None, past: bool) -> list[Point]:
         numbers = quantities(part, more=True)
         q, before = numbers[0], base + lead + part[:numbers[0].start]
+        if re.search(r"约[为是有在]+$", clause[:clause.find(q.text)]):  # 「噪音约为 55 分贝」：「为」当动词拿走了，数字前面看不到「约」
+            q = replace(q, approx=True)
         if len(numbers) > 1 or negative:
             return [Point(clause, number=n) for n in numbers]
         tail = _clean(part[q.end:], q.unit)
