@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
 from ..collector.platforms import WEB, channel_of
 from ..db import col
@@ -51,8 +52,6 @@ def take(platform: str) -> str | None:
     if not _add_one(month, PER_MONTH):
         col("collect_limits").update_one({"_id": day}, {"$inc": {"n": -1}})
         return "quota_month"
-    if channel_of(platform) == WEB:
-        col("collect_limits").update_one({"_id": f"last:{platform}"}, {"$set": {"at": _now()}}, upsert=True)
     return None
 
 
@@ -65,6 +64,11 @@ def give_back(platform: str) -> None:
 def remaining(platform: str) -> dict[str, int]:
     day, month = _keys(platform)
     return {"day": max(0, _day_limit(platform) - _used(day)), "month": max(0, PER_MONTH - _used(month))}
+
+
+def mark_sent(platform: str) -> None:
+    """问题真正发出去时记一下时间。间隔从这时算，不能从打开页面算：页面有时快有时慢。"""
+    col("collect_limits").update_one({"_id": f"last:{platform}"}, {"$set": {"at": _now()}}, upsert=True)
 
 
 def web_gap(platform: str) -> float:
@@ -82,14 +86,27 @@ def round_limit(platform: str) -> int:
     return ROUND_MAX if capped and (channel_of(platform) == WEB or cost.price(platform)) else ROUND_MAX_NO_CAP
 
 
-def _spent(query: dict) -> float:
+def _same_round(job: dict[str, Any]) -> dict[str, Any]:
+    """同一轮的查询条件。命令行可以往一轮里补采，所以一轮可能有几个任务，上限要合起来算。"""
+    return {k: job[k] for k in ("product_id", "platform", "question_set_version", "collect_round")}
+
+
+def asked_before(job: dict[str, Any]) -> int:
+    """这一轮里，别的任务已经问过几次。还没定轮次的是新的一轮。"""
+    if not job["collect_round"]:
+        return 0
+    others = {**_same_round(job), "job_id": {"$ne": job["job_id"]}}
+    return sum(j["asked"] for j in col("collect_jobs").find(others, {"asked": 1}))
+
+
+def _spent(query: dict[str, Any]) -> float:
     return sum(t["cost"] for t in col("collect_tasks").find({**query, "cost": {"$ne": None}}, {"cost": 1}))
 
 
-def over_cost(job_id: str) -> str | None:
+def over_cost(job: dict[str, Any]) -> str | None:
     """费用到了上限时返回 cost_round 或 cost_month。"""
     cap = cost.round_cap()
-    if cap is not None and _spent({"job_id": job_id}) >= cap:
+    if cap is not None and job["collect_round"] and _spent(_same_round(job)) >= cap:
         return "cost_round"
     cap = cost.month_cap()
     if cap is not None:
@@ -99,7 +116,7 @@ def over_cost(job_id: str) -> str | None:
     return None
 
 
-def blocked(platform: str, job_id: str) -> str | None:
+def blocked(job: dict[str, Any]) -> str | None:
     """现在能不能开始问：不能时返回原因，不占用次数。"""
-    left = remaining(platform)
-    return ("quota_month" if not left["month"] else "quota_day" if not left["day"] else over_cost(job_id))
+    left = remaining(job["platform"])
+    return ("quota_month" if not left["month"] else "quota_day" if not left["day"] else over_cost(job))

@@ -67,9 +67,9 @@ def _open(job: dict[str, Any], no_tty: bool) -> ContextManager[Any]:
 def _reserve(job: dict[str, Any]) -> str | None:
     """提问前检查限额并占用一次。可以问返回 None，否则返回原因。"""
     platform, job_id = job["platform"], job["job_id"]
-    if stop := quota.over_cost(job_id) or quota.take(platform):
+    if stop := quota.over_cost(job) or quota.take(platform):
         return stop
-    if store.begin_ask(job_id, quota.round_limit(platform)):
+    if store.begin_ask(job_id, quota.round_limit(platform) - quota.asked_before(job)):
         return None
     quota.give_back(platform)
     return "round" if store.get_job(job_id)["status"] in ACTIVE else "stopped"
@@ -100,7 +100,9 @@ def _do_task(job: dict[str, Any], task: dict[str, Any], ask: Any, worker: str) -
         raise  # 不是这道题的问题：品牌删了就整个停下；数据库断了就等租约过期，重新问
     except Exception as exc:  # noqa: BLE001
         print(f"[FAIL] {task['task_id']}: {exc}")
-        fails = store.fail_task(task, worker, str(exc)[:200], round(time.monotonic() - t0, 2))
+        usage = getattr(exc, "usage", {})
+        fails = store.fail_task(task, worker, str(exc)[:200], round(time.monotonic() - t0, 2), usage,
+                                cost.cost_of(platform, usage))
         kind = getattr(exc, "pause", None) or ("failures" if fails >= doubao.MAX_CONSECUTIVE_FAILS else None)
         if kind:
             store.pause(job_id, kind, detail=str(exc)[:200])

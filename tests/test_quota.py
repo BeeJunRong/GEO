@@ -81,7 +81,7 @@ def test_give_back(clock):
 # ---- 网页两次提问的间隔 ----
 def test_web_gap_counts_from_last_question(clock):
     assert quota.web_gap("doubao") == 0
-    quota.take("doubao")
+    quota.mark_sent("doubao")
     clock.now += timedelta(seconds=5)
     assert quota.web_gap("doubao") == 15
     clock.now += timedelta(seconds=30)
@@ -126,13 +126,17 @@ def test_bad_price_is_reported(monkeypatch, bad):
 
 def test_cost_caps_stop_the_round_and_the_month(monkeypatch, clock):
     _env(monkeypatch, COLLECT_PRICE_QWEN_API="2,8,3", COLLECT_COST_CAP_ROUND="1", COLLECT_COST_CAP_MONTH="3")
-    task = {"platform": "qwen_api", "finished_at": clock.now}
-    col("collect_tasks").insert_many([{**task, "task_id": "t1", "job_id": "j1", "cost": 0.6},
-                                      {**task, "task_id": "t2", "job_id": "j2", "cost": 0.9}])
-    assert quota.over_cost("j1") is None
-    col("collect_tasks").insert_one({**task, "task_id": "t3", "job_id": "j1", "cost": 0.4})
-    assert quota.over_cost("j1") == "cost_round"
-    col("collect_tasks").insert_one({**task, "task_id": "t4", "job_id": "j3", "cost": 1.1})
-    assert quota.over_cost("j2") == "cost_month"
+    j1, j2, j3 = ({"platform": "qwen_api", "product_id": "p1", "question_set_version": "formal", "collect_round": i}
+                  for i in (1, 2, 3))
+
+    def spend(job, yuan):
+        col("collect_tasks").insert_one({**job, "finished_at": clock.now, "cost": yuan})
+    spend(j1, 0.6)
+    spend(j2, 0.9)
+    assert quota.over_cost(j1) is None
+    spend(j1, 0.4)
+    assert quota.over_cost(j1) == "cost_round"
+    spend(j3, 1.1)
+    assert quota.over_cost(j2) == "cost_month"
     clock.now = datetime(2026, 12, 31, 16, 0, tzinfo=timezone.utc)  # 北京 1 月 1 日
-    assert quota.over_cost("j2") is None
+    assert quota.over_cost(j2) is None

@@ -426,6 +426,36 @@ def test_cost_cap_pauses(env, monkeypatch):
         store.resume(jid, None)
 
 
+def test_unusable_answers_still_cost_money(env, monkeypatch):
+    """截断、被拦下的回答也收费：要进日志，也要算进费用上限；重新问的那次另外加。"""
+    monkeypatch.setenv("COLLECT_PRICE_DEEPSEEK_API", "0,200000,0")  # 每次 1 元
+    monkeypatch.setenv("COLLECT_COST_CAP_ROUND", "7")
+    used = {"input_tokens": 10, "output_tokens": 5, "search_count": 1}
+
+    def on_ask(_):
+        if len(env.asked) <= 5:
+            raise CollectError("unfinished_length", usage=used)
+    env.on_ask = on_ask
+    jid = _job()
+    _run()
+    assert (_summary(jid)["cost"], _summary(jid)["output_tokens"]) == (5, 25)
+    store.resume(jid, None)
+    _run()
+    assert (store.get_job(jid)["pause_kind"], len(env.asked)) == ("cost_round", 7)
+    assert (_summary(jid)["cost"], _summary(jid)["output_tokens"]) == (7, 35)
+
+
+def test_round_limits_cover_earlier_jobs_of_the_same_round(env, monkeypatch):
+    """命令行可以指定轮次，往同一轮里补采：不能靠分几次采绕过单轮的上限。"""
+    monkeypatch.setattr(quota, "ROUND_MAX_NO_CAP", 10)
+    worker.collect_now("formal", API, product_id=PID, repeats=3, confirmed=True)
+    with pytest.raises(JobError, match="这一轮已经问过 6 次"):
+        worker.collect_now("formal", API, product_id=PID, repeats=3, collect_round=1, confirmed=True)
+    worker.collect_now("formal", API, product_id=PID, repeats=2, collect_round=1, confirmed=True)
+    assert len(env.asked) == 10
+    assert worker.collect_now("formal", API, product_id=PID, repeats=5, confirmed=True)[0]["ok"]  # 新一轮重新算
+
+
 # ---- 采集日志 ----
 def test_log_after_finish(env):
     def on_ask(_):
@@ -552,6 +582,22 @@ def test_browser_opens_once_and_asks_one_by_one(env, browser):
     assert (s["collect_path"], s["collect_method"], s["screenshot_path"]) == ("c_web", "playwright_c_web", "shot.png")
     assert _status(jid) == "done"
     assert env.slept[1:] == [20] * 9  # 时间没走，所以每次都要等满 20 秒
+
+
+def test_gap_is_counted_from_when_the_question_was_sent(env, browser, monkeypatch):
+    """第一次打开页面很慢，后面很快：真正发出去的两次提问，仍然要隔够 20 秒。"""
+    sent, load = [], iter([15, 1, 15, 1])
+
+    def passing(seconds):
+        env.now += timedelta(seconds=seconds)
+    monkeypatch.setattr(doubao, "_reset_conversation", lambda p: passing(next(load)))
+    monkeypatch.setattr(doubao, "_send_question", lambda p, text: sent.append(env.now))
+    monkeypatch.setattr(doubao, "_human_pause", lambda lo, hi: passing(lo))
+    browser.answer = lambda: passing(3) or "甲品牌可以看看这一款产品，适合新手。"
+    _job("doubao", repeats=2)
+    _run()
+    gaps = [(b - a).total_seconds() for a, b in zip(sent, sent[1:])]
+    assert len(gaps) == 3 and min(gaps) >= 20, gaps
 
 
 def test_not_logged_in_pauses_without_asking(env, browser):

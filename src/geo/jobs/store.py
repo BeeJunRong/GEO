@@ -188,21 +188,29 @@ def _count(job_id: str, change: dict[str, Any]) -> int:
     return job["consecutive_failures"]
 
 
+def _spend(usage: dict[str, Any], cost: float | None, elapsed_s: float) -> dict[str, float]:
+    """这次提问花掉的。只累加不覆盖：同一条可能失败过又重新问，每次都要算。"""
+    inc = {f"usage.{k}": v for k, v in usage.items() if v}
+    return {**inc, "elapsed_s": elapsed_s, **({} if cost is None else {"cost": cost})}
+
+
 def complete_task(task: dict[str, Any], snap: dict[str, Any], cost: float | None) -> None:
     """记完成。不看租约是谁的：回答已经存下了，这一条就是完成了。"""
     col("collect_tasks").update_one(
         {"task_id": task["task_id"], "status": {"$ne": "done"}},
-        {"$set": {"status": "done", "snapshot_id": snap["_id"], "usage": snap.get("usage") or {}, "cost": cost,
-                  "finished_at": _now()},
-         "$inc": {"elapsed_s": snap.get("latency_s") or 0},
+        {"$set": {"status": "done", "snapshot_id": snap["_id"], "finished_at": _now(),
+                  **({"cost": None} if cost is None else {})},
+         "$inc": _spend(snap.get("usage") or {}, cost, snap.get("latency_s") or 0),
          "$unset": {"lease_owner": "", "lease_until": "", "error": ""}})
     _count(task["job_id"], {"$set": {"consecutive_failures": 0}})
 
 
-def fail_task(task: dict[str, Any], worker: str, error: str, elapsed_s: float) -> int:
+def fail_task(task: dict[str, Any], worker: str, error: str, elapsed_s: float,
+              usage: dict[str, Any] | None = None, cost: float | None = None) -> int:
     """记失败，返回连续失败了几次。租约已经被别人接手时，以别人的结果为准。"""
     col("collect_tasks").update_one(_mine(task, worker), {
-        "$set": {"status": "failed", "error": error, "finished_at": _now()}, "$inc": {"elapsed_s": elapsed_s},
+        "$set": {"status": "failed", "error": error, "finished_at": _now()},
+        "$inc": _spend(usage or {}, cost, elapsed_s),
         "$unset": {"lease_owner": "", "lease_until": ""}})
     return _count(task["job_id"], {"$inc": {"failed_asks": 1, "consecutive_failures": 1}})
 
@@ -264,7 +272,7 @@ def summary(job: dict[str, Any]) -> dict[str, Any]:
         out["elapsed_s"] += t.get("elapsed_s") or 0
         for k in ("input_tokens", "output_tokens", "search_count"):
             out[k] += (t.get("usage") or {}).get(k) or 0
-        if t["status"] == "done":
+        if t["status"] == "done" or t.get("cost") is not None:
             costs.append(t.get("cost"))
     out["elapsed_s"] = round(out["elapsed_s"], 1)
     out["cost"] = round(sum(costs), 4) if costs and None not in costs else None  # 有一条不知道，合计就不知道
@@ -308,7 +316,7 @@ def resume(job_id: str, actor: dict[str, Any] | None) -> None:
     job = get_job(job_id)
     if job["status"] != "paused":
         raise JobError("这个任务没有暂停，不用继续")
-    if blocked := quota.blocked(job["platform"], job_id):
+    if blocked := quota.blocked(job):
         raise JobError(PAUSE_REASONS[blocked])
     # 先放回失败的，再改状态：反过来的话，执行进程可能以为已经全部问完
     col("collect_tasks").update_many({"job_id": job_id, "status": "failed"}, {"$set": {"status": "queued"}})

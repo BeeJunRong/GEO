@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 from ..db import col
+from ..jobs import quota
 from .answers import Answer, CollectError, save_answer
 
 ENTRY_URL = "https://www.doubao.com/chat/"
@@ -383,6 +384,7 @@ def _ask(page: Any, task: dict[str, Any]) -> Answer:
     t0 = time.monotonic()
     _reset_conversation(page)  # 每题新建会话，避免上下文污染
     _send_question(page, task["text"])
+    quota.mark_sent(PLATFORM)
     raw = _extract_answer(page)
     if _is_rate_notice(raw):
         raise CollectError("rate_limited", pause="rate_limited")
