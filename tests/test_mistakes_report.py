@@ -167,9 +167,9 @@ def test_operator_is_reminded_and_client_is_not(price):
         c.post(f"/api/reports/{r['run_id']}/review", headers={"Authorization": f"Bearer {token}"}, json={"status": "approved"})
         got = c.get(f"/api/reports?product_id={PID}", headers=cli)
         assert len(got.json()) == 1 and "unreviewed" not in got.text and "review" not in got.text
-        for path in ("/api/verify", "/api/verify?status=done", f"/api/export?product_id={PID}", f"/api/facts?product_id={PID}"):
+        for path in ("/api/verify", "/api/verify?status=done", f"/api/export/raw?product_id={PID}&version=formal&platform=doubao", f"/api/facts?product_id={PID}"):
             url = path if "product_id" in path else f"{path}{'&' if '?' in path else '?'}product_id={PID}"
-            assert c.get(url, headers=cli).status_code in (403, 404), path
+            assert c.get(url, headers=cli).status_code == 403, path
 
 
 # ---- 内部版 ----
