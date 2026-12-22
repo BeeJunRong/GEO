@@ -37,6 +37,9 @@ def health() -> dict:
 def user_from_request(request: Request) -> dict | None:
     header = request.headers.get("Authorization", "")
     token = header[7:] if header.startswith("Bearer ") else ""
+    if not token:
+        # EventSource（SSE）无法带 Header，仅流式端点用 ?token=
+        token = request.query_params.get("token", "")
     return get_session(token)
 
 

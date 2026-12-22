@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api, type ReportRun } from '../api';
 
 // 报表页只展示评测运行产出的报表；生成走「评测运行」全流程按钮。
@@ -6,8 +6,12 @@ export default function Reports() {
   const [list, setList] = useState<ReportRun[]>([]);
   const [err, setErr] = useState('');
 
+  const last = useRef('');
   const load = () => {
-    api.reports().then(setList).catch((e) => setErr(String(e)));
+    api.reports().then((d) => {
+      const s = JSON.stringify(d);
+      if (s !== last.current) { last.current = s; setList(d); }
+    }).catch((e) => setErr(String(e)));
   };
   // 评测运行异步产出报表：每 5s 自动刷新，新报表实时出现
   useEffect(() => { load(); const t = setInterval(load, 5000); return () => clearInterval(t); }, []);

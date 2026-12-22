@@ -17,8 +17,7 @@ router = APIRouter(prefix="/reports", tags=["reports"])
 def get_reports(product_id: str = "p-huawei-phone",
                 user: dict = Depends(require_role(*ALL_ROLES))) -> list[dict[str, Any]]:
     check_product(product_id, user)
-    return [r for r in services.list_reports()
-            if r.get("product_id", "p-huawei-phone") == product_id]
+    return services.list_reports(product_id)
 
 
 @router.post("")
@@ -33,14 +32,14 @@ def post_report(version: str = "formal", platform: str = "doubao", language: str
 
 @router.get("/{run_id}/download")
 def download_report(run_id: str, user: dict = Depends(current_user)):
-    docs = services.list_reports()
-    for d in docs:
-        if d.get("run_id") == run_id:
-            check_product(d.get("product_id", "p-huawei-phone"), user)
-            if d.get("html_path"):
-                p = Path(d["html_path"])
-                if p.exists():
-                    return FileResponse(p, media_type="text/html", filename=p.name)
+    from geo.db import col
+    from geo.utils.soft_delete import live
+    d = col("report_runs").find_one(live({"run_id": run_id}))
+    if d and d.get("html_path"):
+        check_product(d.get("product_id", "p-huawei-phone"), user)
+        p = Path(d["html_path"])
+        if p.exists():
+            return FileResponse(p, media_type="text/html", filename=p.name)
     raise HTTPException(status_code=404, detail="report not found")
 
 

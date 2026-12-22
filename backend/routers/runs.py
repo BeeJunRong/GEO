@@ -1,10 +1,13 @@
-"""评测运行路由。触发=后台线程调用固定 DAG（非 Agent）；进度经 eval_runs + /runs/current 轮询。"""
+"""评测运行路由。触发=后台线程调用固定 DAG（非 Agent）；进度经 eval_runs + /runs SSE 推送。"""
 from __future__ import annotations
 
+import json
+import time
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Iterator
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import StreamingResponse
 
 from geo.db import col
 from geo.scoring.engine import RULE_VERSION
@@ -27,23 +30,20 @@ def post_run(version: str = "formal", platform: str = "doubao", brand: str | Non
         raise HTTPException(status_code=409, detail=(
             f"该产品已有评测运行进行中（{running['eval_run_id']}，当前阶段 {running.get('stage', 'collect')}），"
             "请在评测运行页等待或查看进度"))
-    # 异步启动：登录/采集失败不再同步抛出，经 /runs/current 的 stage/error 实时反映
+    # 异步启动：登录/采集失败不再同步抛出，经 /runs/stream 的 stage/error 实时反映
     return services.start_run(version, platform=platform, brand=brand, product_id=product_id,
                               scope=scope, collect_round=collect_round, headless=headless)
 
 
-@router.get("/current")
-def get_run_current(product_id: str = "p-huawei-phone",
-                    user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
-    """最近一次运行 + 实时进度（采集计数/打分计数/最近诊断/最近报表），前端轮询。"""
-    check_product(product_id, user)
+def _current_payload(product_id: str) -> dict[str, Any]:
+    """最近一次运行 + 本轮实时计数（计数一律以 started_at 为界，只数本轮新产出）。"""
     run = col("eval_runs").find({"product_id": product_id}).sort("started_at", -1).limit(1)
     r = next(iter(run), None)
     if not r:
         return {"current": None}
     version, platform = r["question_set_version"], r["platform"]
     rnd = r.get("collect_round", 1)
-    started = r.get("started_at")
+    started = r["started_at"]
 
     qs = list(col("questions").find({"question_set_version": version, "frozen": True,
                                      "product_id": product_id}))
@@ -56,18 +56,16 @@ def get_run_current(product_id: str = "p-huawei-phone",
     else:
         total_q = len(qs)
     snap_q = {"product_id": product_id, "platform": platform, "collect_round": rnd,
-              "question_set_version": version}
+              "question_set_version": version, "collected_at": {"$gte": started}}
     collected = col("eval_snapshots").count_documents(snap_q)
-    snap_ids = [s["_id"] for s in col("eval_snapshots").find(snap_q, {"_id": 1})]
-    scored = col("scores").count_documents({"product_id": product_id,
-                                            "rule_version": RULE_VERSION,
-                                            "snapshot_id": {"$in": snap_ids}}) if snap_ids else 0
+    scored = col("scores").count_documents({"product_id": product_id, "rule_version": RULE_VERSION,
+                                            "computed_at": {"$gte": started}})
 
     drun = next(iter(col("diagnose_runs")
                      .find({"product_id": product_id, "started_at": {"$gte": started}})
-                     .sort("started_at", -1).limit(1)), None) if started else None
+                     .sort("started_at", -1).limit(1)), None)
     rep_count = col("report_runs").count_documents(
-        {"product_id": product_id, "created_at": {"$gte": started}}) if started else 0
+        {"product_id": product_id, "created_at": {"$gte": started}})
     last_rep = next(iter(col("report_runs")
                          .find({"product_id": product_id}).sort("created_at", -1).limit(1)), None)
 
@@ -76,7 +74,7 @@ def get_run_current(product_id: str = "p-huawei-phone",
         "status": r["status"], "stage": r.get("stage"), "chain": r.get("chain"),
         "version": version, "platform": platform, "scope": r.get("scope"),
         "collect_round": rnd,
-        "started_at": str(started) if started else None,
+        "started_at": str(started),
         "ended_at": str(r["ended_at"]) if r.get("ended_at") else None,
         "error": (r.get("error") or "")[:800] or None,
         "collect_failures": len(r.get("collect_failures") or []),
@@ -89,6 +87,41 @@ def get_run_current(product_id: str = "p-huawei-phone",
                          if drun else None),
             "report": {"new_count": rep_count,
                        "last_created_at": str(last_rep["created_at"]) if last_rep and last_rep.get("created_at") else None}}
+
+
+@router.get("/current")
+def get_run_current(product_id: str = "p-huawei-phone",
+                    user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
+    check_product(product_id, user)
+    return _current_payload(product_id)
+
+
+@router.get("/stream")
+def run_stream(product_id: str = "p-huawei-phone",
+               user: dict = Depends(require_role(ADMIN, OPERATOR))) -> StreamingResponse:
+    """SSE：只在进度变化时推送；空闲时发心跳注释保持连接。前端 EventSource 增量渲染。"""
+    check_product(product_id, user)
+
+    def gen() -> Iterator[str]:
+        last_key: str | None = None
+        idle = 0
+        while True:
+            payload = _current_payload(product_id)
+            key = json.dumps(payload, ensure_ascii=False, default=str)
+            running = bool(payload.get("current") and payload["current"]["status"] == "running")
+            if key != last_key:
+                yield f"data: {key}\n\n"
+                last_key = key
+                idle = 0
+            else:
+                idle += 1
+                if idle >= 8:
+                    yield ": ping\n\n"
+                    idle = 0
+            time.sleep(1.0 if running else 3.0)
+
+    return StreamingResponse(gen(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 @router.get("")

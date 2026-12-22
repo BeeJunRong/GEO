@@ -2,7 +2,7 @@ import { useEffect, useState, type CSSProperties } from 'react';
 import { api, getProduct, type RunCurrent } from '../api';
 
 // 评测运行 = 全流程唯一入口：采集 → 打分 → 诊断 → 报表（固定 DAG，非 Agent）。
-// 后端异步执行，前端每 2s 轮询 /runs/current 实时反映阶段与进度。
+// 后端异步执行；进度经 SSE（/runs/stream）仅变化时推送，前端只更新进度区域。
 const STAGES = [
   { key: 'collect', label: '采集' },
   { key: 'score', label: '打分' },
@@ -26,11 +26,10 @@ export default function Runs() {
   }, []);
 
   useEffect(() => {
-    let stop = false;
-    const tick = () => { if (!stop) api.runCurrent().then(setCur).catch(() => {}); };
-    tick();
-    const t = setInterval(tick, 2000);
-    return () => { stop = true; clearInterval(t); };
+    api.runCurrent().then(setCur).catch(() => {});
+    const es = new EventSource(api.runStreamUrl());
+    es.onmessage = (e) => { try { setCur(JSON.parse(e.data)); } catch { /* 忽略心跳/坏帧 */ } };
+    return () => es.close();
   }, []);
 
   const runInfo = cur?.current ?? null;
@@ -38,10 +37,8 @@ export default function Runs() {
 
   const run = async () => {
     setBusy(true); setErr('');
-    try {
-      await api.triggerRun(version, platform, scope);
-      setTimeout(() => api.runCurrent().then(setCur).catch(() => {}), 800);
-    } catch (e) { setErr(String(e)); }
+    try { await api.triggerRun(version, platform, scope); }
+    catch (e) { setErr(String(e)); }
     finally { setBusy(false); }
   };
 
@@ -51,18 +48,6 @@ export default function Runs() {
     if (runInfo.status === 'finished') return 'done';
     if (runInfo.status === 'failed') return i < stageIdx ? 'done' : i === stageIdx ? 'failed' : 'pending';
     return i < stageIdx ? 'done' : i === stageIdx ? 'active' : 'pending';
-  };
-
-  const [ri, setRi] = useState('');
-  const [riMsg, setRiMsg] = useState('');
-  const sendRi = async (keys: string[] = []) => {
-    const text = keys.length ? '' : ri;
-    if (!text && !keys.length) return;
-    try {
-      const r = await api.assistSend(text, keys);
-      setRiMsg(`已送入 ${r.queued} 项（到 noVNC 窗口查看效果）`);
-      if (!keys.length) setRi('');
-    } catch (e) { setRiMsg(String(e)); }
   };
 
   const pct = (d?: number, t?: number) => (t ? Math.min(100, Math.round(((d || 0) / t) * 100)) : 0);
@@ -136,7 +121,7 @@ export default function Runs() {
         <div className="card">
           <div className="k">采集进度</div>
           <div className="v">{cur?.collect?.done ?? 0}<span className="muted" style={{ fontSize: 13 }}> / {cur?.collect?.total ?? 0}</span></div>
-          <div className="muted">{pct(cur?.collect?.done, cur?.collect?.total)}%{running && runInfo?.stage === 'collect' ? ' · 若弹登录：noVNC 鼠标点登录，验证码走下方远程输入' : ''}</div>
+          <div className="muted">{pct(cur?.collect?.done, cur?.collect?.total)}%{running && runInfo?.stage === 'collect' ? ' · 若弹登录：在 noVNC 窗口点登录并输入手机号/验证码' : ''}</div>
         </div>
         <div className="card">
           <div className="k">打分进度（r4）</div>
@@ -150,7 +135,7 @@ export default function Runs() {
               <div className="v">{cur.diagnose.gaps ?? 0}<span className="muted" style={{ fontSize: 13 }}> 个缺口</span></div>
               <div className="muted">{cur.diagnose.status === 'running' ? '诊断中…' : `事实点 ${cur.diagnose.facts ?? 0} · 已完成`}</div>
             </>
-          ) : <div className="muted">本轮尚未开始</div>}
+          ) : <div className="muted">{running ? '等待上游' : '尚未运行'}</div>}
         </div>
         <div className="card">
           <div className="k">报表</div>
@@ -161,19 +146,6 @@ export default function Runs() {
             </>
           ) : <div className="muted">{running ? '等待生成' : '本轮无新报表'}</div>}
         </div>
-      </div>
-
-      <div className="card" style={{ maxWidth: 860, marginTop: 12 }}>
-        <div className="k">远程输入（登录/验证码时用）</div>
-        <div className="muted" style={{ margin: '4px 0 8px' }}>noVNC 里先用鼠标点中目标输入框（鼠标可用、键盘不可用），再在这里输入文字发送。</div>
-        <div style={{ display: 'flex', gap: 8 }}>
-          <input value={ri} style={{ flex: 1 }} placeholder="要输入的文本（手机号/验证码…）"
-            onChange={(e) => setRi(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') sendRi(); }} />
-          <button className="btn" onClick={() => sendRi()}>发送文本</button>
-          <button className="btn" onClick={() => sendRi(['Enter'])}>回车</button>
-          <button className="btn" onClick={() => sendRi(['Backspace'])}>退格</button>
-        </div>
-        {riMsg && <div className="muted" style={{ marginTop: 6 }}>{riMsg}</div>}
       </div>
     </div>
   );

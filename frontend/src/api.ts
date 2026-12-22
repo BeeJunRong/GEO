@@ -75,6 +75,8 @@ export const api = {
   triggerRun: (version = 'formal', platform = 'doubao', scope = 'standard') =>
     req<RunSummary>(withP(`/runs?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}&scope=${encodeURIComponent(scope)}`), { method: 'POST' }),
   runCurrent: () => req<RunCurrent>(withP('/runs/current')),
+  // SSE 无法带 Authorization 头，用 ?token=（后端仅对无头的请求读 query）
+  runStreamUrl: () => `${BASE}${withP(`/runs/stream?token=${encodeURIComponent(token || '')}`)}`,
   runHistory: () => req<any[]>(withP('/runs')),
   downloadReport: async (runId: string) => {
     const r = await fetch(`${BASE}/reports/${encodeURIComponent(runId)}/download`, { headers: authHeaders() });
