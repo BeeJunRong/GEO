@@ -7,17 +7,20 @@ openbox 一并拉起（窗口焦点/交互更正常）。GEO_NO_ASSIST=1 则不�
 注意：noVNC 键盘在本环境（Xvfb+Chromium）始终无效——XTEST 注入的按键被 Chromium 丢弃
 （有无 WM 均实测如此），故提供「远程输入」队列：Web 端按键入队，采集在登录/校验等待
 循环里 pump() 送进页面（Playwright CDP 路径，不经 X）。鼠标（点登录按钮/拖滑块）经 noVNC 可用。
+网页服务和采集进程是两个进程，所以队列放在数据库里；内容可能是手机号和验证码，取走就删，没人取的两分钟后作废。
 """
 from __future__ import annotations
 
 import os
-import queue
 import shutil
 import socket
 import subprocess
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+
+from ..db import col
 
 DISPLAY = ":99"
 VNC_PORT = 5900
@@ -98,30 +101,36 @@ def ensure_assist() -> str | None:
 
 
 # ---- 远程输入桥（noVNC 键盘不可用的替代）：Web 入队 → 采集等待循环 pump 到页面 ----
-_KEYQ: "queue.Queue[tuple[str, str]]" = queue.Queue()
+INPUT_TTL = timedelta(minutes=2)
+
+
+def _push(kind: str, value: str) -> None:
+    q = col("assist_inputs")
+    q.create_index("at", expireAfterSeconds=int(INPUT_TTL.total_seconds()))
+    q.insert_one({"kind": kind, "value": value, "at": datetime.now(timezone.utc)})
 
 
 def push_text(text: str) -> None:
-    _KEYQ.put(("text", text))
+    _push("text", text)
 
 
 def push_key(key: str) -> None:
-    _KEYQ.put(("key", key))
+    _push("key", key)
 
 
 def pump(page: Any) -> int:
     """把队列中的远程输入发到页面当前焦点控件（Playwright CDP，不经 X）。返回发送条数。"""
     n = 0
     while True:
-        try:
-            kind, val = _KEYQ.get_nowait()
-        except queue.Empty:
+        item = col("assist_inputs").find_one_and_delete(
+            {"at": {"$gte": datetime.now(timezone.utc) - INPUT_TTL}}, sort=[("_id", 1)])
+        if not item:
             return n
         try:
-            if kind == "text":
-                page.keyboard.type(val, delay=25)
+            if item["kind"] == "text":
+                page.keyboard.type(item["value"], delay=25)
             else:
-                page.keyboard.press(val)
+                page.keyboard.press(item["value"])
             n += 1
         except Exception as exc:  # noqa: BLE001
-            print(f"[assist] 远程输入发送失败: {exc}")
+            print(f"[assist] 远程输入发送失败: {type(exc).__name__}")  # 不打印内容，里面可能有验证码

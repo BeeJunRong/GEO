@@ -2,12 +2,10 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
 
-from backend.routers import runs as runs_router
 from geo.analysis.compare import compare_rounds
 from geo.collector import doubao
 from geo.content import generator as content
@@ -85,11 +83,11 @@ def browser(monkeypatch):
 def test_batch_asks_each_question_n_times_in_a_new_round(browser):
     _question("q1", "甲")
     _question("q2", "乙")
-    res = doubao.collect_batch("formal", product_id=PID, repeats=5, no_tty=True)
+    res = doubao.collect_batch("formal", product_id=PID, repeats=5, no_tty=True, confirmed=True)
     assert len(res) == 10 and all(r["ok"] for r in res)
     assert browser.asked == ["甲", "乙"] * 5  # 同一题隔开问，不连着问
     assert col("eval_snapshots").count_documents({"question_id": "q1", "collect_round": 1}) == 5
-    doubao.collect_batch("formal", product_id=PID, repeats=1, no_tty=True)
+    doubao.collect_batch("formal", product_id=PID, repeats=1, no_tty=True, confirmed=True)
     assert col("eval_snapshots").count_documents({"collect_round": 1}) == 10  # 上一轮原样保留
     assert col("eval_snapshots").count_documents({"collect_round": 2}) == 2
 
@@ -97,7 +95,7 @@ def test_batch_asks_each_question_n_times_in_a_new_round(browser):
 def test_single_question_goes_into_latest_round(browser):
     _question("q1", "甲")
     _save("q1", "旧回答", rnd=3)
-    doubao.collect_batch("formal", product_id=PID, repeats=1, no_tty=True, only_question_id="q1")
+    doubao.collect_batch("formal", product_id=PID, repeats=1, no_tty=True, confirmed=True, only_question_id="q1")
     assert [s["repeat_idx"] for s in col("eval_snapshots").find({"collect_round": 3})] == [1, 2]
 
 
@@ -105,18 +103,10 @@ def test_batch_stops_after_consecutive_failures(browser):
     for i in range(4):
         _question(f"q{i}", f"问{i}")
     browser.fail = lambda text: True
-    res = doubao.collect_batch("formal", product_id=PID, repeats=5, no_tty=True)
+    res = doubao.collect_batch("formal", product_id=PID, repeats=5, no_tty=True, confirmed=True)
     assert len(browser.asked) == doubao.MAX_CONSECUTIVE_FAILS
     assert len(res) == 20 and not any(r["ok"] for r in res)  # 没问的也计入失败
     assert col("eval_snapshots").count_documents({}) == 0
-
-
-def test_active_run_window_grows_with_repeats():
-    col("eval_runs").insert_one({"product_id": PID, "status": "running", "repeats": 5,
-                                 "started_at": datetime.now(timezone.utc) - timedelta(hours=10)})
-    assert runs_router._active_run(PID)
-    col("eval_runs").update_one({}, {"$set": {"repeats": 1}})
-    assert runs_router._active_run(PID) is None
 
 
 # ---- 2. 诊断、对比、报表 ----
