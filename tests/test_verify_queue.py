@@ -14,6 +14,8 @@ from geo.facts.versions import fact_marks
 from geo.llm import client as llm_client
 from geo.llm.client import LLMError
 from geo.pipeline.run import _score_step
+from geo.report import generator
+from geo.report.client import generate_client_report
 from geo.report.mistakes import client_html
 from geo.scoring import extract
 from geo.scoring.claims import _JUDGE_SYSTEM
@@ -311,6 +313,105 @@ def test_confirmed_mistake_stays_when_only_its_neighbour_was_listed(said, facts)
     said["facts"] = [{**wrong, "claim": "星澜面霜售价 88 元"}]
     assert [i["verdict"] for i in _score()["acc_items"]] == ["unverified"]
     assert _only()["current"] is True
+
+
+def test_confirmed_mistake_stays_when_only_the_wording_changed(model, kitchen):
+    """模型每次抽出来的话不完全一样。同一处还是矛盾：确认过的照旧给客户看，换了说法的那条等人看；都确认了也只列一次。"""
+    model["facts"] = [{**model["facts"][0], "claim": "星澜咖啡机适合小户型的厨房", "span": "星澜咖啡机适合小户型厨房"}]
+    kitchen()
+    rows = queue.entries({"product_id": PID})
+    assert sorted((e["status"], e["current"]) for e in rows) == [("done", True), ("pending", True)]
+    assert "星澜咖啡机适合小户型厨房。" in client_html(rows, True)
+    queue.decide(next(e["review_id"] for e in rows if e["status"] == "pending"), "said_wrong", ME)
+    page = client_html(queue.entries({"product_id": PID}), True)
+    assert page.count("星澜咖啡机适合小户型厨房。") == 1 and "个回答这么说" not in page
+
+
+def test_confirmed_mistake_survives_the_rule_upgrade(model, kitchen, monkeypatch, tmp_path):
+    """从升级到客户版走一遍：旧规则的分数重打，先碰上模型超时，恢复后说法又换了几个字，最后才真的改判。"""
+    monkeypatch.setattr(generator, "REPORT_DIR", tmp_path)
+
+    def report():
+        run = generate_client_report("formal", "doubao", product_id=PID)
+        page = open(run["html_path"], encoding="utf-8").read()
+        return "星澜咖啡机适合小户型厨房。" in page, "没有人工确认说错的内容" in page, run["unreviewed"]
+    listed = (True, False, 0)
+    assert report() == listed
+    col("scores").update_one({}, {"$set": {"rule_version": "r4.6"}})
+    old, model["judge"] = model["judge"], None
+    assert _score_step("formal", "doubao", PID)["scored"] == 1 and report() == listed
+    model["judge"], model["facts"] = old, [{**model["facts"][0], "claim": "星澜咖啡机适合小户型的厨房"}]
+    assert [_score_step("formal", "doubao", PID)["scored"] for _ in range(2)] == [1, 0]
+    assert report() == (True, False, 1)                       # 换了说法的那条还没人看
+    model["facts"][0]["claim"] = "星澜咖啡机适合小户型厨房"
+    model["judge"] = {"basis": "", "verdict": "unverified", "error_type": None}
+    kitchen()
+    assert report() == (False, True, 0)
+
+
+def test_confirmed_mistake_stays_when_another_fact_contradicts_it(model, kitchen):
+    """这次对照的是另一条资料，结果还是矛盾：不是改判。"""
+    add_fact("星澜", "星澜咖啡机机身太大，小户型厨房放不下", "feature", "https://example.com/size", product_id=PID)
+    model["judge"] = {**model["judge"], "basis": "小户型厨房放不下"}
+    kitchen()
+    assert sorted((e["status"], e["current"]) for e in queue.entries({"product_id": PID})) == [("done", True), ("pending", True)]
+
+
+def test_same_claim_in_another_category_is_the_same_item(model, kitchen):
+    """分类说明改过，同一条说法可能换了类别：还是矛盾的沿用人工结论；判下来不是矛盾的照旧关掉。"""
+    model["facts"] = [{**model["facts"][0], "category": "主营产品线"}]
+    kitchen()
+    assert (_only()["category"], _only()["status"], _only()["current"]) == ("主营产品线", "done", True)
+    model["facts"] = [{**model["facts"][0], "category": "功效宣称"}]
+    model["judge"] = {"basis": "", "verdict": "unverified", "error_type": None}
+    kitchen(aliases=["XL-CAFE"])
+    assert _only()["current"] is False
+
+
+def test_fragments_that_only_overlap_are_the_same_place(model, facts):
+    """两次取的片段错开一截，谁也不包含谁：还是同一处。"""
+    _snap()
+    model["facts"] = [{**WRONG, "span": "星澜精华售价 399 元"}]
+    _score()
+    queue.decide(_only()["review_id"], "said_wrong", ME)
+    model["facts"] = [{**WRONG, "span": "售价 399 元，含 5% 烟酰胺"}]
+    _score()
+    assert (_only()["status"], _only()["current"]) == ("done", True)
+
+
+def test_neighbour_backed_by_the_same_fact_does_not_close_it(model, facts):
+    """一条资料写了两款的价格。这次只列了说对的那一款：确认过说错的那款没有重新判，要留着。"""
+    update_fact(facts[0], {"fact": "星澜精华售价 299 元，星澜面霜售价 399 元"}, ME)
+    _snap(answer="星澜精华和星澜面霜售价都是 399 元。")
+    model["facts"] = [{**WRONG, "claim": f"星澜{x}售价 399 元", "span": "售价都是 399 元"} for x in ("精华", "面霜")]
+    assert [i["verdict"] for i in _score()["acc_items"]] == ["contradicted", "supported"]
+    queue.decide(_only()["review_id"], "said_wrong", ME)
+    model["facts"] = model["facts"][1:]
+    assert [i["verdict"] for i in _score()["acc_items"]] == ["supported"]
+    assert _only()["current"] is True
+
+
+def test_confirmed_fragment_stays_when_it_is_no_longer_judged(model, facts):
+    """以前拿「售价 399 元」这种片段直接判过、人也确认了。现在没说是谁的片段不判，不等于改判。"""
+    _snap()
+    model["facts"] = [WRONG]
+    _score()
+    queue.decide(_only()["review_id"], "said_wrong", ME)
+    col("review_queue").update_one({}, {"$set": {"claim": "售价 399 元"}})
+    model["facts"] = [{**WRONG, "claim": ""}]
+    assert [i["verdict"] for i in _score()["acc_items"]] == ["unverified"]
+    assert _only()["current"] is True
+
+
+def test_pending_mistake_stays_when_the_switch_is_off_and_a_neighbour_was_judged(model, kitchen, monkeypatch):
+    """开关关了，这次又只列了旁边规则能判的那条：模型判过的这条没有问，不能关。"""
+    add_fact("星澜", "星澜咖啡机适合一人使用", "feature", "https://example.com/size", product_id=PID)
+    col("review_queue").update_one({}, {"$set": {"decision": None}})
+    col("eval_snapshots").update_one({}, {"$set": {"raw_answer_full": KITCHEN[:-1] + "，适合一人使用。"}})
+    monkeypatch.setenv("GEO_CLAIM_LLM", "off")
+    model["facts"] = [{**model["facts"][0], "claim": "星澜咖啡机适合一人使用", "span": "适合小户型厨房，适合一人使用"}]
+    assert [i["method"] for i in kitchen()["acc_items"]] == ["rule"]
+    assert _only()["status"] == "pending"
 
 
 def test_closed_when_the_model_did_judge_it_again(model, kitchen):

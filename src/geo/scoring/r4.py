@@ -39,6 +39,7 @@ log = logging.getLogger(__name__)
 RULE_VERSION = "r4.7"
 
 MAX_SPANS = 20  # 快照上最多留多少个命中片段
+NAMELESS = "模型写的说法和回答对不上，原文这一段又没说是谁"  # 这样的说法没有拿去判，复核队列靠这句话认出来
 
 WEIGHTS: dict[str, float] = {"mention": 0.35, "rank_pr": 0.25, "recommend": 0.25, "acc": 0.15}
 
@@ -219,7 +220,7 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
     for f in facts:
         if f.get("fallback") and not find_mentions(f["claim"], variants + products, exclude_words):
             # 「两百元」没说是谁的价格，拿去判会当成品牌的
-            verdict = Verdict(UNVERIFIED, basis="模型写的说法和回答对不上，原文这一段又没说是谁")
+            verdict = Verdict(UNVERIFIED, basis=NAMELESS)
         else:
             verdict = judge_claim(f["claim"], f["category"], fact_entries, variants,
                                   llm=extract.ask_json if claim_llm else None, day=asked_on)

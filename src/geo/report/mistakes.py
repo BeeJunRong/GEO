@@ -118,11 +118,14 @@ def client_html(entries: list[dict[str, Any]], answered: bool) -> str:
     for x in entries:
         if x["current"] and (x["decision"] or {}).get("result") == "said_wrong":
             groups.setdefault((x["question"], normalize(x["span"]), x["fact_id"], x["decision"]["error_type"]), []).append(x)
+    shown: dict[tuple, set] = {}
+    for (question, _, _, error), same in sorted(groups.items(), key=lambda g: g[0][0]):
+        # 模型换过说法的，同一句话可能确认过两次：写出来一样的合成一行
+        row = (question, sentence(same[0]["answer"], same[0]["span"], same[0]["start"]), same[0]["fact"], ERROR_NAMES[error])
+        shown.setdefault(row, set()).update(x["snapshot_id"] for x in same)
     rows = "".join(
-        f"<tr><td>{e(question)}</td><td>{e(sentence(same[0]['answer'], same[0]['span'], same[0]['start']))}"
-        + (f"<div class='note'>{n} 个回答这么说</div>" if (n := len({x["snapshot_id"] for x in same})) > 1 else "")
-        + f"</td><td>{e(same[0]['fact'])}</td><td>{e(ERROR_NAMES[error])}</td></tr>"
-        for (question, _, _, error), same in sorted(groups.items(), key=lambda g: g[0][0]))
+        f"<tr><td>{e(question)}</td><td>{e(quote)}" + (f"<div class='note'>{len(said)} 个回答这么说</div>" if len(said) > 1 else "")
+        + f"</td><td>{e(fact)}</td><td>{e(error)}</td></tr>" for (question, quote, fact, error), said in shown.items())
     table = (f"<table><tr><th>问题</th><th>AI 的原话</th><th>正确说法</th><th>错在哪里</th></tr>{rows}</table>" if rows
              else "<p>这一轮没有人工确认说错的内容。</p>")
     return f"""<section>
