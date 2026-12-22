@@ -268,6 +268,37 @@ def test_confirmed_mistake_stays_when_the_model_did_not_list_it(said, facts):
         said["facts"] = [WRONG, RIGHT]
 
 
+def test_confirmed_mistake_is_not_listed_twice_when_the_fragment_grows(said, facts):
+    """这次取的原文片段长了一点，还是判为矛盾：同一句话只算一条，人工结论跟着走。"""
+    _snap()
+    _score()
+    queue.decide(_only()["review_id"], "said_wrong", ME)
+    said["facts"] = [{**WRONG, "span": "星澜精华售价 399 元"}, RIGHT]
+    _score()
+    assert (_only()["span"], _only()["status"], _only()["current"]) == ("星澜精华售价 399 元", "done", True)
+
+
+def test_longer_fragment_judged_otherwise_closes_the_confirmed_one(model, kitchen):
+    """片段长了一点，模型这次真的判了、不是矛盾：这算重新判过，照旧关掉。"""
+    model["facts"] = [{**model["facts"][0], "span": "星澜咖啡机适合小户型厨房"}]
+    model["judge"] = {"basis": "", "verdict": "unverified", "error_type": None}
+    kitchen()
+    assert _only()["current"] is False
+
+
+def test_confirmed_mistake_stays_when_only_its_neighbour_was_listed(said, facts):
+    """同一段原文里有两条说法，这次只列了另一条：确认过的那条没有重新判，要留着。"""
+    span = "星澜精华售价 399 元，星澜面霜售价 88 元"
+    wrong = {"category": "价格区间", "claim": "星澜精华售价 399 元", "span": span}
+    _snap(answer=f"可以看看星澜。{span}。")
+    said["facts"] = [wrong]
+    _score()
+    queue.decide(_only()["review_id"], "said_wrong", ME)
+    said["facts"] = [{**wrong, "claim": "星澜面霜售价 88 元"}]
+    assert [i["verdict"] for i in _score()["acc_items"]] == ["unverified"]
+    assert _only()["current"] is True
+
+
 def test_closed_when_the_model_did_judge_it_again(model, kitchen):
     model["judge"] = {"basis": "", "verdict": "unverified", "error_type": None}
     kitchen()

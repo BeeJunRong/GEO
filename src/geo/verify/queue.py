@@ -49,6 +49,11 @@ def sync(snapshot: dict[str, Any], doc: dict[str, Any], facts: list[dict[str, An
         mark = fingerprint(fact)
         key = [str(snapshot["_id"]), item["category"], normalize(item["span"]), _meaning(item["claim"], doc["brand_word"]), item["fact_id"], mark]
         rid = "rq-" + hashlib.sha1(json.dumps(key, ensure_ascii=False).encode()).hexdigest()[:16]
+        # 片段长一点短一点，说的还是同一件事：接着用人工判过的那一条，不然要重判一遍，报表里也会列两次
+        judged = [e for e in col("review_queue").find({"snapshot_id": snapshot["_id"], "fact_id": item["fact_id"], "fact_mark": mark,
+                                                       "decision": {"$ne": None}}) if _same_place(e, item) and _same_meaning(e, item, doc)]
+        if judged and rid not in {e["_id"] for e in judged}:
+            rid = judged[0]["_id"]
         item["review_id"] = rid
         seen.append(rid)
         col("review_queue").update_one({"_id": rid}, {
@@ -66,16 +71,24 @@ def sync(snapshot: dict[str, Any], doc: dict[str, Any], facts: list[dict[str, An
 def _not_judged(entry: dict[str, Any], doc: dict[str, Any]) -> bool:
     """以前判为矛盾的这一条，这次其实没有判，不能当成「没说错」关掉：没交给模型，模型回的不能用，退回的片段没说是谁，
     或者抽取时漏列了。漏列的只留人确认过说错的，其余的照旧关掉，不然队列里全是找不回来的旧说法。"""
-    def meaning(x: dict[str, Any]) -> list[list[Any]]:
-        return _meaning(x["claim"], doc["brand_word"])
-    here = [i for i in doc["acc_items"] if i["category"] == entry["category"] and normalize(i["span"]) == normalize(entry["span"])]
-    same = [i for i in here if meaning(i) == meaning(entry)]
+    here = [i for i in doc["acc_items"] if _same_place(entry, i)]
+    same = [i for i in here if _same_meaning(entry, i, doc)]
     by_model = entry["method"] == "llm"
-    if not here:
-        return (entry["decision"] or {}).get("result") == "said_wrong" or by_model and doc.get("claim_llm") == "off"
+    if (entry["decision"] or {}).get("result") == "said_wrong":
+        # 旁边的说法判过了不算；规则每次都会判，同一条说法在就是判过了
+        return not (same and not by_model or any(i["method"] != "none" and (i in same or i["fact_id"] == entry["fact_id"]) for i in here))
     if by_model:
-        return all(i["method"] == "none" for i in same or here)
-    return not same and any(i["method"] == "none" and i["claim"] == i["span"] for i in here)  # 规则每次都会判，除非只剩一段没说是谁的原文
+        return all(i["method"] == "none" for i in same or here) if here else doc.get("claim_llm") == "off"
+    return not same and any(i["method"] == "none" and i["claim"] == i["span"] for i in here)
+
+
+def _same_place(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    x, y = normalize(a["span"]), normalize(b["span"])
+    return a["category"] == b["category"] and (x in y or y in x)
+
+
+def _same_meaning(a: dict[str, Any], b: dict[str, Any], doc: dict[str, Any]) -> bool:
+    return _meaning(a["claim"], doc["brand_word"]) == _meaning(b["claim"], doc["brand_word"])
 
 
 def _meaning(claim: str, brand: str) -> list[list[Any]]:
