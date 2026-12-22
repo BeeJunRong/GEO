@@ -42,3 +42,33 @@ def test_fact_entity_auto_match() -> None:
         r4 = c.get(f"/api/facts?entity=Ondine&product_id={PID}", headers=h)
         assert r4.status_code == 200 and len(r4.json()) == 2
     _cleanup()
+
+
+def test_confirm_all_scoped_to_product() -> None:
+    """confirm_all：只确认当前产品的待确认事实（未确认→打分不可见，批量放行免逐条点）。"""
+    _cleanup()
+    PID2 = "p-tm-fact2"
+    col("products").insert_one({"product_id": PID, "name": "小奥汀", "status": "active"})
+    col("products").insert_one({"product_id": PID2, "name": "测试他牌", "status": "active"})
+    col("brand_facts").insert_many([
+        {"fact_id": f"f-{i}", "entity": "小奥汀", "product_id": PID, "fact": f"待确认{i}",
+         "fact_type": "claim", "confirmed": False} for i in range(3)
+    ] + [
+        {"fact_id": "f-other", "entity": "测试他牌", "product_id": PID2, "fact": "别家事实",
+         "fact_type": "claim", "confirmed": False}
+    ])
+    try:
+        with TestClient(app) as c:
+            col("users").update_one({"username": "admin"},
+                                    {"$set": {"password_hash": hash_password("pw-fm")}})
+            t = c.post("/api/auth/login", json={"username": "admin", "password": "pw-fm"}).json()["token"]
+            h = {"Authorization": f"Bearer {t}"}
+            r = c.post(f"/api/facts/confirm_all?product_id={PID}", headers=h)
+            assert r.status_code == 200 and r.json()["confirmed"] == 3
+            assert col("brand_facts").count_documents({"product_id": PID, "confirmed": True}) == 3
+            assert col("brand_facts").find_one({"fact_id": "f-other"})["confirmed"] is False
+    finally:
+        col("brand_facts").delete_many({"product_id": PID2})
+        col("products").delete_many({"product_id": PID2})
+        col("audit_logs").delete_many({"target": {"$in": [PID, PID2]}})
+        _cleanup()

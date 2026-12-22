@@ -132,6 +132,18 @@ def post_confirm(fact_id: str, user: dict = Depends(_REVIEW)) -> dict:
     return {"ok": True}
 
 
+@router.post("/confirm_all")
+def post_confirm_all(product_id: str = "p-huawei-phone",
+                     user: dict = Depends(_REVIEW)) -> dict:
+    """批量确认当前产品全部待确认事实（导入一批后免逐条点）。"""
+    r = col("brand_facts").update_many(
+        live({"product_id": product_id, "confirmed": {"$ne": True}}),
+        {"$set": {"confirmed": True}})
+    audit("facts_confirmed_all", actor=user, target=product_id,
+          detail={"confirmed": r.modified_count})
+    return {"ok": True, "confirmed": r.modified_count}
+
+
 class AskIn(BaseModel):
     question: str
     entity: str | None = None

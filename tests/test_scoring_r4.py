@@ -116,7 +116,7 @@ def test_acc_exclusive_contradicted(monkeypatch):
               facts=[{"category": "价格区间", "claim": "售价 299 元", "span": "售价 299 元"},
                      {"category": "价格区间", "claim": "售价 199 元", "span": "售价 199 元"}],
               rubric={"category": "neutral", "basis": "小奥汀"})
-    facts_kb = [{"fact": "眼线液笔价格 199 元"}]
+    facts_kb = [{"fact": "小奥汀眼线液笔价格 199 元"}]  # 排他类候选须品牌专属
     doc, pending, _ = r4.score_snapshot(
         _snap("小奥汀眼线液笔售价 199 元，另有售价 299 元版本。"), "小奥汀",
         fact_entries=facts_kb, llm_enabled=True)
@@ -125,6 +125,33 @@ def test_acc_exclusive_contradicted(monkeypatch):
     assert doc["dimensions"]["acc"]["score"] == 0.5
     assert doc["acc_risk"] == [{"category": "价格区间", "claim": "售价 299 元", "span": "售价 299 元"}]
     assert "acc" in doc["dimensions"]
+    assert pending == []
+
+
+def test_acc_exclusive_cross_brand_no_false_contradicted(monkeypatch):
+    """排他类目不得拿他品牌条目判错：库只有完美日记创立事实时，小奥汀成立断言→unverified（非 contradicted）。"""
+    _mock_llm(monkeypatch, brands=["完美日记", "小奥汀"],
+              facts=[{"category": "成立年份", "claim": "小奥汀于2013年创立。", "span": "小奥汀于2013年创立。"}],
+              rubric={"category": "neutral", "basis": "小奥汀"})
+    doc, pending, _ = r4.score_snapshot(
+        _snap("小奥汀于2013年创立。"), "小奥汀",
+        fact_entries=[{"fact": "2017年，完美日记创立，为冲破审美桎梏而来。"}], llm_enabled=True)
+    assert doc["acc_items"][0]["verdict"] == "unverified"
+    assert "acc_risk" not in doc and "acc" not in doc["dimensions"]
+    assert len(pending) == 1
+
+
+def test_acc_supported_brand_specific_ocr_spacing(monkeypatch):
+    """品牌专属条目+OCR 隔空排版（「诞 生 于 2 0 1 3」）：归一后数值命中→supported，ACC 参与总分。"""
+    _mock_llm(monkeypatch, brands=["小奥汀"],
+              facts=[{"category": "成立年份", "claim": "小奥汀于2013年创立。", "span": "小奥汀于2013年创立。"}],
+              rubric={"category": "neutral", "basis": "小奥汀"})
+    doc, pending, _ = r4.score_snapshot(
+        _snap("小奥汀于2013年创立。"), "小奥汀",
+        fact_entries=[{"fact": "Little Ondine小奥汀诞生于2013年，于2019 年 6 月 加 入 逸仙 集团。"}],
+        llm_enabled=True)
+    assert doc["acc_items"][0]["verdict"] == "supported"
+    assert doc["dimensions"]["acc"]["score"] == 1.0
     assert pending == []
 
 

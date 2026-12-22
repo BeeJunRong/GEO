@@ -130,6 +130,7 @@ export const api = {
     return req(withP(`/facts/import${entity ? `?entity=${encodeURIComponent(entity)}` : ''}`), { method: 'POST', body: fd });
   },
   confirmFact: (factId: string) => req(`/facts/${encodeURIComponent(factId)}/confirm`, { method: 'POST' }),
+  confirmFactsAll: () => req<{ ok: boolean; confirmed: number }>(withP('/facts/confirm_all'), { method: 'POST' }),
   documents: () => req(withP('/facts/documents')),
   chunks: (docId?: string) => req(`/facts/chunks${docId ? `?doc_id=${encodeURIComponent(docId)}` : ''}`),
   ask: (question: string, entity?: string) =>

@@ -41,17 +41,45 @@ def _text_overlap(a: str, b: str) -> bool:
     return False
 
 
-def _judge_fact(fact: dict[str, str], fact_entries: list[dict[str, Any]]) -> str:
-    """三值判定（规则）：supported / contradicted / unverified。"""
-    cat, claim = fact["category"], fact["claim"]
+def _squeeze(text: str) -> str:
+    """去所有空白：OCR 条常见「2 0 1 3 年」「诞 生 于」隔空排版，归一后才可比对。"""
+    return re.sub(r"\s+", "", text)
+
+
+def _brand_relevant(fact_text: str, brand_words: list[str]) -> bool:
+    """事实条目是否提及目标品牌（写法/别名任一，去空白比对）。"""
+    if not brand_words:
+        return True
+    s = _squeeze(fact_text)
+    return any(w and _squeeze(w) in s for w in brand_words)
+
+
+def _category_cands(cat: str, fact_entries: list[dict[str, Any]],
+                    brand_words: list[str]) -> list[dict[str, Any]]:
+    """类目候选：排他类只认提及目标品牌的条目——集团库含完美日记/EVE LOM 等
+    兄弟品牌，拿他品牌唯一值判排他类目会产生假 contradicted；品牌专属条目不存在时
+    宁缺毋滥（落 unverified→pending 补库）。非排他类沿用全部候选（未命中只落
+    unverified，无假 contradicted 风险）。"""
     kws = ACC_CATEGORY_KEYWORDS.get(cat, [])
     cands = [e for e in fact_entries if any(k in str(e.get("fact", "")) for k in kws)]
+    if cat in ACC_EXCLUSIVE and brand_words:
+        return [e for e in cands if _brand_relevant(str(e.get("fact", "")), brand_words)]
+    return cands
+
+
+def _judge_fact(fact: dict[str, str], fact_entries: list[dict[str, Any]],
+                brand_words: list[str] | None = None) -> str:
+    """三值判定（规则）：supported / contradicted / unverified。候选限同类目且提及目标品牌。"""
+    cat, claim = fact["category"], fact["claim"]
+    cands = _category_cands(cat, fact_entries, brand_words or [])
     if not cands:
         return "unverified"
     nums = _num_tokens(claim)
+    claim_ns = _squeeze(claim)
     for e in cands:
         txt = str(e.get("fact", ""))
-        if nums & _num_tokens(txt) or (not nums and _text_overlap(claim, txt)):
+        txt_ns = _squeeze(txt)
+        if nums & (_num_tokens(txt) | _num_tokens(txt_ns)) or (not nums and _text_overlap(claim_ns, txt_ns)):
             return "supported"
     return "contradicted" if cat in ACC_EXCLUSIVE else "unverified"
 
@@ -173,15 +201,14 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
     acc_risk: list[dict[str, str]] = []
     n_sup = n_con = 0
     for f in facts:
-        verdict = _judge_fact(f, fact_entries)
+        verdict = _judge_fact(f, fact_entries, variants)
         acc_items.append({**f, "verdict": verdict})
         if verdict == "supported":
             n_sup += 1
         elif verdict == "contradicted":
             n_con += 1
             acc_risk.append({"category": f["category"], "claim": f["claim"], "span": f["span"]})
-        elif not any(str(e.get("fact", "")) for e in fact_entries
-                     if any(k in str(e.get("fact", "")) for k in ACC_CATEGORY_KEYWORDS.get(f["category"], []))):
+        elif not _category_cands(f["category"], fact_entries, variants):
             acc_pending.append({"entity": brand_word, "source": "acc",
                                 "missing_desc": f"ACC 未核实：回答称「{f['claim']}」，知识库缺「{f['category']}」类条目"})
     if (n_sup + n_con) > 0:

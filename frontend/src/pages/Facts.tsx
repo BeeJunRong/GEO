@@ -50,6 +50,11 @@ export default function Facts({ product = '' }: { product?: string }) {
     setErr('');
     try { await api.confirmFact(id); load(); } catch (e) { setErr(String(e)); }
   };
+  const confirmAll = async () => {
+    setErr('');
+    try { const r = await api.confirmFactsAll(); setMsg(`已确认 ${r.confirmed} 条事实（进入打分与问答）`); load(); }
+    catch (e) { setErr(String(e)); }
+  };
   const delDoc = async (id: string) => { setErr(''); try { await api.delDocument(id); load(); } catch (e) { setErr(String(e)); } };
   const delFact = async (id: string) => { setErr(''); try { await api.delFact(id); load(); } catch (e) { setErr(String(e)); } };
   const send = async () => {
@@ -94,6 +99,12 @@ export default function Facts({ product = '' }: { product?: string }) {
               </tbody></table>
           )}
           <h2 style={{ fontSize: 15 }}>事实条目</h2>
+          {list.some((f) => f.confirmed === false) && (
+            <div className="toolbar">
+              <span className="muted">{list.filter((f) => f.confirmed === false).length} 条待确认——确认后才会进入打分（ACC）与问答</span>
+              <button className="btn btn-primary" onClick={confirmAll}>全部确认</button>
+            </div>
+          )}
           <div className="toolbar">
             <input placeholder="实体（自动匹配品牌写法/别名）"
                    value={form.entity} onChange={(e) => setForm({ ...form, entity: e.target.value })} />
