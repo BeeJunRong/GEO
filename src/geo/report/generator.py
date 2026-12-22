@@ -180,8 +180,8 @@ def _stats(rows: list[dict[str, Any]]) -> dict[str, Any]:
     totals = [r["score"]["total_score"] for r in scored]
 
     def dim_avg(key: str) -> float | None:
-        dims = [r["score"].get("dimensions", {}).get(key) for r in scored]
-        vals = [d["score"] for d in dims if d]  # 没测到的维度不在里面，不能当 0 分平均
+        # 缺这个维度表示没测到，不能当 0 分计入平均
+        vals = [d["score"] for r in scored if (d := r["score"].get("dimensions", {}).get(key))]
         return round(sum(vals) / len(vals), 4) if vals else None
 
     mr = dim_avg("mention")
