@@ -9,6 +9,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
+from ..collector.platforms import channel_of
 from ..db import col
 from ..scoring.engine import RULE_VERSION
 from ..utils.snapshots import is_brand_question, round_filter, valid_snapshots
@@ -17,7 +18,7 @@ from ..utils.snapshots import is_brand_question, round_filter, valid_snapshots
 def _round_pairs(version: str, platform: str, round_no: int, product_id: str) -> list[tuple]:
     return valid_snapshots({
         "question_set_version": version, "platform": platform, "collect_round": round_filter(round_no),
-        "collect_path": "c_web", "scoring_eligible": True, "is_sample": {"$ne": True},
+        "collect_path": channel_of(platform), "scoring_eligible": True, "is_sample": {"$ne": True},
         "product_id": product_id,
     })
 

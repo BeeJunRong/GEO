@@ -61,7 +61,7 @@
 | **官方 API 监测** | 趋势口径 | `collect_path = "official_api"` | ⏸ 暂缓（schema 保留） |
 | **自建 RAG 归因** | 仅诊断，不进评分 | `collect_path = "rag_attribution"`，`scoring_eligible = false` | ⏸ 暂缓 |
 
-**强约束**：任何打分/报表只消费 `collect_path = "c_web"` 且 `scoring_eligible = true` 的快照；其余路径数据**禁止进入评分与报表**。打分节点必须校验该字段，否则拒算并报错。
+**强约束**：打分/报表只消费 `scoring_eligible = true` 且通道为 `c_web` 或 `official_api` 的快照，其余路径**禁止进入评分与报表**，打分节点校验后拒算。两个通道**分开存、分开出数字，不合并**：一个平台代号只属于一个通道（`collector/platforms.py`），统计一律按平台取数。
 
 ## 5. 模块与接口（M1 范围）
 

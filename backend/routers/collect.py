@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 
 from geo.collector.doubao import DEFAULT_REPEATS
+from geo.collector.platforms import channel_of
 from geo.db import col
 from geo.utils.snapshots import latest_round, next_round, round_filter
 
@@ -64,7 +65,7 @@ def get_status(version: str = "formal", collect_round: int | None = None,
     done = len(col("eval_snapshots").distinct("question_id", live({  # 已有回答的问句数，重复提问不多算
         "question_set_version": version, "platform": "doubao",
         "collect_round": round_filter(collect_round),
-        "collect_path": "c_web", "is_sample": {"$ne": True}, "product_id": product_id,
+        "collect_path": channel_of("doubao"), "is_sample": {"$ne": True}, "product_id": product_id,
     })))
     return {"version": version, "round": collect_round, "total": total, "done": done,
             "progress": round(done / total, 3) if total else 0}

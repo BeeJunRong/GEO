@@ -1,4 +1,4 @@
-"""打分脚本：对未打分的 c_web 快照规则打分（可重跑、幂等）。
+"""打分脚本：对未打分的快照规则打分（可重跑、幂等）。
 
 用法：python scripts/run_score.py [--version v1] [--platform doubao]
 """
@@ -10,6 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from geo.collector.platforms import channel_of  # noqa: E402
 from geo.db import col  # noqa: E402
 from geo.scoring.engine import RULE_VERSION, TraceabilityError  # noqa: E402
 from geo.scoring.persist import load_scoring_inputs, score_and_store  # noqa: E402
@@ -23,7 +24,7 @@ def main() -> None:
     ap.add_argument("--product", required=True, help="产品编号 product_id")
     args = ap.parse_args()
 
-    query: dict = {"collect_path": "c_web", "scoring_eligible": True, "platform": args.platform,
+    query: dict = {"collect_path": channel_of(args.platform), "scoring_eligible": True, "platform": args.platform,
                    "is_sample": {"$ne": True}, "product_id": args.product}
     if args.version:
         query["question_set_version"] = args.version

@@ -1,7 +1,7 @@
 """报表生成器（M1）。
 
 - 先输出 HTML（可本地验证）；PDF 用 playwright page.pdf()，浏览器未装则跳过并标「未验证」。
-- 仅消费 collect_path=c_web 且 scoring_eligible=true 的快照；默认排除示例数据（is_sample）。
+- 一份报表只含一个平台（即一个通道），仅消费 scoring_eligible=true 的快照；默认排除示例数据（is_sample）。
 - 一份报表只看一轮采集（缺省取最新一轮），不同轮次不混在一起算。
 - 提及率同时给两个口径，都带 95% Wilson 区间：按回答数、按问句数（有提及的问句占比）。
 - 主指标只算不含品牌名的问句；含品牌名的问句单列。空回答和已删除问句不进报表。
@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from ..collector.platforms import channel_of
 from ..config import get_settings
 from ..db import col
 from ..scoring.engine import RULE_VERSION
@@ -146,7 +147,7 @@ def collect_run_data(question_set_version: str, platform: str, include_sample: b
         "question_set_version": question_set_version,
         "platform": platform,
         "collect_round": round_filter(collect_round),
-        "collect_path": "c_web",
+        "collect_path": channel_of(platform),
         "scoring_eligible": True,
         "product_id": product_id,
     }

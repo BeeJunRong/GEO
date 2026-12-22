@@ -2,7 +2,7 @@
 
 三类缺口：visibility（提及/位次/情感）、fact_support（答案断言 vs 事实库）、coverage（知识库覆盖）。
 每条缺口带 evidence（snapshot/fact 引用）；重跑幂等（同 version+platform 覆盖）。
-仅消费 collect_path=c_web 且 scoring_eligible 且非示例的快照（A-04）。
+仅消费该平台对应通道、scoring_eligible 且非示例的快照。
 """
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
+from ..collector.platforms import channel_of
 from ..db import col
 from ..utils.product_match import product_name
 from ..utils.snapshots import latest_round, round_filter, valid_snapshots
@@ -50,7 +51,7 @@ def diagnose(version: str = "formal", platform: str = "doubao",
     collect_round = collect_round or latest_round(version, platform, product_id) or 1
     snaps = [s for s, _ in valid_snapshots({
         "question_set_version": version, "platform": platform,
-        "collect_round": round_filter(collect_round), "collect_path": "c_web", "scoring_eligible": True, "is_sample": {"$ne": True},
+        "collect_round": round_filter(collect_round), "collect_path": channel_of(platform), "scoring_eligible": True, "is_sample": {"$ne": True},
         "product_id": product_id,
     })]
     facts = list(col("brand_facts").find(live({"entity": entity, "product_id": product_id})))

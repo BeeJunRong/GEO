@@ -165,6 +165,6 @@ def test_guards():
     with pytest.raises(TraceabilityError):
         r4.score_snapshot(bad, "小奥汀", llm_enabled=False)
     bad2 = _snap("小奥汀不错")
-    bad2["collect_path"] = "official_api"
+    bad2["collect_path"] = "rag_attribution"
     with pytest.raises(ValueError):
         r4.score_snapshot(bad2, "小奥汀", llm_enabled=False)

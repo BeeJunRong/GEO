@@ -16,6 +16,7 @@ from typing import Any
 
 from .lexicon import (ACC_CATEGORY_KEYWORDS, ACC_EXCLUSIVE, RUBRIC_VERSION,
                       RS_CATEGORY_SCORES, RS_NOT_MENTIONED, recommend_by_lexicon)
+from ..collector.platforms import CHANNELS
 from ..utils.product_match import find_mentions, match_key
 from .r1 import TraceabilityError, _check_traceability
 
@@ -128,8 +129,8 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
     brand_match（B3 产品即品牌）：{names, aliases, exclude}；缺省退化为只用 brand_word。
     """
     _check_traceability(snapshot)
-    if snapshot.get("collect_path") != "c_web" or not snapshot.get("scoring_eligible", False):
-        raise ValueError("非 c_web 或 scoring_eligible=false 的快照禁止进入评分（A-04）")
+    if snapshot.get("collect_path") not in CHANNELS or not snapshot.get("scoring_eligible", False):
+        raise ValueError("通道不明或 scoring_eligible=false 的快照禁止进入评分（A-04）")
 
     from ..config import get_settings
     from ..llm.client import LLMError, complete_json

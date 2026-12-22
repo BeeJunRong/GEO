@@ -8,6 +8,7 @@ from __future__ import annotations
 from typing import Any
 
 from ..collector.doubao import DEFAULT_REPEATS, collect_batch
+from ..collector.platforms import channel_of
 from ..diagnosis.engine import diagnose
 from ..questions.seed import seed_question_set
 from ..report.generator import generate_report
@@ -22,7 +23,7 @@ from ..utils.snapshots import latest_round, next_round, valid_snapshots
 
 def _score_step(version: str | None, platform: str,
                 product_id: str) -> dict[str, int]:
-    query: dict[str, Any] = {"collect_path": "c_web", "scoring_eligible": True,
+    query: dict[str, Any] = {"collect_path": channel_of(platform), "scoring_eligible": True,
                              "platform": platform, "is_sample": {"$ne": True},
                              "product_id": product_id}
     if version:

@@ -57,6 +57,19 @@ COLLECTIONS = {
     "sessions": "sessions",
     "audit_logs": "audit_logs",
     "settings": "settings",
+    # 评测集
+    "gold_items": "gold_items",
+    "gold_labels": "gold_labels",
+    "gold_runs": "gold_runs",
+    # 事实库：修改历史、固定版本、三元组
+    "fact_history": "fact_history",
+    "fact_versions": "fact_versions",
+    "fact_triples": "fact_triples",
+    # 采集任务
+    "collect_jobs": "collect_jobs",
+    "collect_tasks": "collect_tasks",
+    # 判为「矛盾」的说法，等人复核
+    "review_queue": "review_queue",
 }
 
 
