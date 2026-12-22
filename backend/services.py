@@ -33,6 +33,23 @@ def trigger_run(version: str, platform: str = "doubao", brand: str | None = None
                         scope=scope, collect_round=collect_round, headless=headless)
 
 
+def start_run(version: str, platform: str = "doubao", brand: str | None = None,
+              product_id: str = "p-huawei-phone", scope: str = "standard",
+              collect_round: int = 1, headless: bool = False) -> dict[str, Any]:
+    """后台线程跑 trigger_run（eval_runs 追踪 stage/状态，前端轮询 /runs/current）。"""
+    import threading
+
+    def _job():
+        try:
+            trigger_run(version, platform=platform, brand=brand, product_id=product_id,
+                        scope=scope, collect_round=collect_round, headless=headless)
+        except Exception as exc:  # noqa: BLE001  # 详情已写 eval_runs.error
+            print(f"[run] 评测运行失败: {exc}")
+
+    threading.Thread(target=_job, daemon=True, name=f"eval-run-{product_id}").start()
+    return {"started": True, "product_id": product_id}
+
+
 def list_reports(product_id: str = "p-huawei-phone") -> list[dict[str, Any]]:
     from geo.utils.soft_delete import live
     docs = list(col("report_runs").find(live({"product_id": product_id}), {"_id": 0})

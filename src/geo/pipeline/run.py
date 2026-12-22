@@ -12,7 +12,7 @@ from ..diagnosis.engine import diagnose
 from ..questions.seed import seed_question_set
 from ..report.generator import generate_report
 from ..runs.trace import (finish_diagnose_run, finish_eval_run, format_exc,
-                          start_diagnose_run, start_eval_run)
+                          stage_eval_run, start_diagnose_run, start_eval_run)
 from ..db import col
 from ..scoring.engine import RULE_VERSION, TraceabilityError
 from ..scoring.persist import load_scoring_inputs, score_and_store
@@ -63,6 +63,7 @@ def run_pipeline(version: str = "formal", platform: str = "doubao",
 
         # 2. 采集（⚠️ 未验证：需登录 + 选择器实测）
         if do_collect:
+            stage_eval_run(eval_run_id, "collect")
             results = collect_batch(version, collect_round=collect_round, headless=headless,
                                     scope=scope, product_id=product_id)
             collect_failures = [{"question_id": r["question_id"], "error": r.get("error", "")}
@@ -71,10 +72,12 @@ def run_pipeline(version: str = "formal", platform: str = "doubao",
 
         # 3. 规则打分（r4）
         if do_score:
+            stage_eval_run(eval_run_id, "score")
             summary["score"] = _score_step(version, platform, product_id)
 
         # 4. 缺口诊断（纯规则，每运行一文档 diagnose_runs）
         if do_diagnose:
+            stage_eval_run(eval_run_id, "diagnose")
             drun = start_diagnose_run(product_id, version, platform, brand)
             try:
                 dres = diagnose(version, platform, entity=brand, product_id=product_id)
@@ -86,6 +89,7 @@ def run_pipeline(version: str = "formal", platform: str = "doubao",
 
         # 5. 报表
         if do_report:
+            stage_eval_run(eval_run_id, "report")
             summary["report"] = generate_report(version, platform, brand_name=brand,
                                                 include_sample=include_sample, make_pdf=make_pdf,
                                                 product_id=product_id)

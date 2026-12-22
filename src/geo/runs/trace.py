@@ -42,6 +42,10 @@ def start_eval_run(product_id: str, question_set_version: str, platform: str,
     return doc
 
 
+def stage_eval_run(eval_run_id: str, stage: str) -> None:
+    col("eval_runs").update_one({"eval_run_id": eval_run_id}, {"$set": {"stage": stage}})
+
+
 def finish_eval_run(eval_run_id: str, status: str = "finished",
                     collect_failures: list[dict[str, Any]] | None = None,
                     error: str | None = None) -> None:

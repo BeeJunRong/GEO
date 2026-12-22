@@ -9,7 +9,8 @@ export default function Reports() {
   const load = () => {
     api.reports().then(setList).catch((e) => setErr(String(e)));
   };
-  useEffect(load, []);
+  // 评测运行异步产出报表：每 5s 自动刷新，新报表实时出现
+  useEffect(() => { load(); const t = setInterval(load, 5000); return () => clearInterval(t); }, []);
 
   const del = async (runId: string) => {
     setErr('');

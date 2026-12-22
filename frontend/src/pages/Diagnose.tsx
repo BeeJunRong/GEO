@@ -8,7 +8,8 @@ export default function Diagnose() {
   const [err, setErr] = useState('');
 
   const load = () => { api.gaps().then(setGaps).catch((e) => setErr(String(e))); };
-  useEffect(load, []);
+  // 评测运行异步产出缺口：每 5s 自动刷新，新缺口实时出现
+  useEffect(() => { load(); const t = setInterval(load, 5000); return () => clearInterval(t); }, []);
 
   return (
     <div>

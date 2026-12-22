@@ -47,6 +47,17 @@ export interface ReportRun {
   html_path: string; pdf_path: string | null; row_count: number; created_at: string;
 }
 export interface RunSummary { [k: string]: unknown }
+export interface RunCurrent {
+  current: null | {
+    eval_run_id: string; eval_number?: number; status: string; stage?: string;
+    chain?: string[]; version: string; platform: string; scope?: string; collect_round: number;
+    started_at: string | null; ended_at: string | null; error: string | null; collect_failures: number;
+  };
+  collect?: { done: number; total: number };
+  score?: { done: number; total: number };
+  diagnose?: null | { diagnose_run_id: string; status: string; gaps?: number; facts?: number };
+  report?: { new_count: number; last_created_at: string | null };
+}
 
 export const api = {
   health: () => req<{ mongo: boolean }>('/health'),
@@ -63,6 +74,8 @@ export const api = {
   reports: () => req<ReportRun[]>(withP('/reports')),
   triggerRun: (version = 'formal', platform = 'doubao', scope = 'standard') =>
     req<RunSummary>(withP(`/runs?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}&scope=${encodeURIComponent(scope)}`), { method: 'POST' }),
+  runCurrent: () => req<RunCurrent>(withP('/runs/current')),
+  runHistory: () => req<any[]>(withP('/runs')),
   downloadReport: async (runId: string) => {
     const r = await fetch(`${BASE}/reports/${encodeURIComponent(runId)}/download`, { headers: authHeaders() });
     if (!r.ok) throw new Error(`${r.status} 下载失败`);
