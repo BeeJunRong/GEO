@@ -177,7 +177,7 @@ export const api = {
   goldSave: (b: { item_id: string; answer: GoldAnswer | null; skipped: boolean; note: string }) =>
     req('/goldset/labels', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }),
   goldProgress: () => req<GoldProgress>(withP('/goldset/progress')),
-  goldItems: () => req<{ item_id: string; question: string; labelled: boolean; differs: boolean | null; outdated: boolean | null; needs_human?: boolean }[]>(withP('/goldset/items')),
+  goldItems: () => req<{ item_id: string; question: string; labelled: boolean; can_open: boolean; differs: boolean | null; outdated: boolean | null; needs_human?: boolean }[]>(withP('/goldset/items')),
   goldOpen: (id: string, confirm: boolean) => req(`/goldset/items/${encodeURIComponent(id)}/open?confirm=${confirm}`, { method: 'POST' }),
   goldAgreement: () => req<Agreement[]>(withP('/goldset/agreement')),
   goldRuns: () => req<GoldRun[]>(withP('/goldset/runs')),

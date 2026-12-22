@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from backend.app import app
 from geo.auth.passwords import hash_password
 from geo.db import col
-from geo.evalset.store import add_label
+from geo.evalset.store import add_label, item_labels, resolve
 from geo.facts.store import add_fact
 
 PID = "p-xl"
@@ -120,11 +120,12 @@ def test_items_hides_other_people_until_i_have_labelled(client):
     _label_all(client, _h(client, "anno2"), _yes(rank=3))
     h = _h(client)
     rows = client.get("/api/goldset/items", headers=h, params=P).json()
-    assert rows == [{"item_id": f"i{k:02}", "question": f"第 {k} 个问题？", "labelled": False, "differs": None, "outdated": None}
+    assert rows == [{"item_id": f"i{k:02}", "question": f"第 {k} 个问题？", "labelled": False, "can_open": False,
+                     "differs": None, "outdated": None}
                     for k in range(2)]
-    _save(client, h, "i00", _yes(rank=1))
+    _save(client, h, "i00", NO)
     rows = client.get("/api/goldset/items", headers=h, params=P).json()
-    assert [(r["labelled"], r["differs"]) for r in rows] == [(True, True), (False, None)]
+    assert [(r["labelled"], r["can_open"], r["differs"]) for r in rows] == [(True, True, True), (False, False, None)]
 
 
 def test_admin_items_show_which_ones_need_attention(client):
@@ -197,7 +198,7 @@ def test_skipped_items_come_last(client):
     assert _next(client, h) == {"item": None, "why": None}
 
 
-def test_ai_disagreement_goes_first_but_only_admin_sees_the_count(client):
+def test_order_does_not_tell_where_the_ais_disagree(client):
     items = _items(4)
     for k in (0, 3):
         add_label(items[k], {"type": "ai", "name": "模型甲"}, NO)
@@ -205,11 +206,11 @@ def test_ai_disagreement_goes_first_but_only_admin_sees_the_count(client):
     h, admin = _h(client), _h(client, "boss", "admin")
     p = _progress(client, admin)
     assert (p["needs_human"], p["by_ai"], p["todo"]) == (1, 1, 4)  # 不一致的不算有答案
-    # 不一致的排在最前，标注员要是还看得到剩几题，就能猜出眼前这题 AI 有分歧
+    # 剩下的题全都有分歧时，看个数就能猜出眼前这题，所以只给管理员
     p = _progress(client, h)
     assert p["needs_human"] is None and p["by_ai"] is None  # 总数减去人工和 AI 也能算出来，所以两个都不给
-    assert _next(client, h)["item"]["item_id"] == "i03"
-    _save(client, h, "i03")
+    # 清单按题号排。有分歧的题要是插到前面，和清单一对就露馅了
+    assert _label_all(client, h) == ["i00", "i01", "i02", "i03"]
     assert _progress(client, admin)["needs_human"] == 0
 
 
@@ -246,9 +247,10 @@ def test_relabel_after_seven_days_without_the_old_answer(client):
 
 def test_agreement_between_people_ignores_answers_set_after_discussion(client):
     _items(2)
+    _fix_facts(client)
     a, b = _h(client), _h(client, "anno2")
     _label_all(client, a, NO)
-    _label_all(client, b, _yes())
+    _label_all(client, b, _yes([]))
     client.post("/api/goldset/items/i00/open", headers=b, params={"confirm": True})
     assert _save(client, b, "i00", NO).status_code == 200  # 商量后定的
     assert col("gold_labels").find_one({"item_id": "i00", "seq": 2})["kind"] == "final"
@@ -301,6 +303,58 @@ def test_annotator_must_label_before_seeing_details(client):
     assert client.post("/api/goldset/items/i00/open", headers=admin).status_code == 200
     # 管理员看过答案，这题就不再让他盲标
     assert _label_all(client, admin) == ["i01"]
+
+
+def _cite(fid: str, verdict: str = "supported", **extra) -> dict:
+    at = ANSWER.index(CLAIM)
+    return _yes([{"span": CLAIM, "start": at, "end": at + len(CLAIM), "verdict": verdict, "fact_id": fid, **extra}])
+
+
+def test_half_labelled_item_stays_closed(client):
+    """说法还没标，就不能先看别人（或 AI）划了哪些说法。"""
+    _items(1)
+    h = _h(client)
+    _save(client, h, "i00", _yes())
+    fid = _fix_facts(client)
+    add_label(col("gold_items").find_one({}), {"type": "ai", "name": "模型甲"}, _cite(fid))
+    assert _next(client, h)["why"] == "facts_ready"
+    r = client.post("/api/goldset/items/i00/open", headers=h, params={"confirm": True})
+    assert r.status_code == 409 and CLAIM not in r.text
+    row = client.get("/api/goldset/items", headers=h, params=P).json()[0]
+    assert row["can_open"] is False and row["differs"] is None
+    _save(client, h, "i00", _cite(fid))
+    assert client.post("/api/goldset/items/i00/open", headers=h, params={"confirm": True}).status_code == 200
+
+
+def test_item_sent_back_for_relabelling_is_closed_again(client):
+    """事实改了要重标，重标之前看不到别人按新事实标的答案，也不提示和别人不一样。"""
+    _items(1)
+    fid = _fix_facts(client)
+    a, b, rev = _h(client), _h(client, "anno2"), _h(client, "rev", "fact_reviewer")
+    for h in (a, b):
+        _save(client, h, "i00", _cite(fid))
+    client.put(f"/api/facts/{fid}", headers=rev, json={"fact": "精华含 10% 烟酰胺"})
+    client.post("/api/facts/versions", headers=rev, params=P)
+    _save(client, b, "i00", _cite(fid, "contradicted", error_type="factual"))
+    assert _next(client, a)["why"] == "facts_changed"
+    assert client.post("/api/goldset/items/i00/open", headers=a, params={"confirm": True}).status_code == 409
+    assert client.get("/api/goldset/items", headers=a, params=P).json()[0]["differs"] is None
+
+
+def test_answer_settled_after_discussion_stands(client):
+    """两人不一致、商量定了以后，不再提示不一致；后来的人盲标也盖不掉它。"""
+    items = _items(1, split="practice")
+    _fix_facts(client)
+    a, b = _h(client), _h(client, "anno2")
+    _save(client, a, "i00", _yes([], rank=1))
+    _save(client, b, "i00", _yes([], rank=2))
+    differs = lambda: client.get("/api/goldset/items", headers=a, params=P).json()[0]["differs"]  # noqa: E731
+    assert differs() is True
+    client.post("/api/goldset/items/i00/open", headers=b)
+    _save(client, b, "i00", _yes([], rank=2), note="商量后按第 2")
+    assert differs() is False
+    _save(client, _h(client, "anno3"), "i00", _yes([], rank=9))
+    assert differs() is False and resolve(item_labels(items[0]))["rank"] == 2
 
 
 # ---- 事实改动 ----

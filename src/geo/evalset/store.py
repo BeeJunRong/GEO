@@ -152,8 +152,16 @@ def _latest(labels: list[dict[str, Any]], kind: str) -> list[dict[str, Any]]:
 
 
 def _complete(labels: list[dict[str, Any]], kind: str) -> list[dict[str, Any]]:
-    """说法也标了的才算标完。"""
-    return [x for x in _latest(labels, kind) if x["answer"]["facts"] is not None]
+    """说法也标了的才算标完。商量后定的排最后，后来的盲标盖不掉它。"""
+    done = [x for x in _latest(labels, kind) if x["answer"]["facts"] is not None]
+    return sorted(done, key=lambda x: x.get("kind") == "final")
+
+
+def _people_differ(labels: list[dict[str, Any]]) -> bool:
+    """几个人标的不一样，又还没商量出结果。"""
+    people = _latest(labels, "human")
+    return not any(x["kind"] == "final" for x in people) and any(
+        not same_answer(x["answer"], y["answer"]) for x, y in combinations(people, 2))
 
 
 def needs_human(labels: list[dict[str, Any]]) -> bool:
@@ -226,9 +234,9 @@ def _utc(at: datetime) -> datetime:
 
 
 def _board(product_id: str, name: str) -> dict[str, Any]:
-    """这个人的标注进度：todo 要标的、repeat 可以重标的、mine 我每题最近一次标的（包括要重标的）。"""
+    """这个人的标注进度：todo 要标的、repeat 可以重标的、mine 标过的（包括要重标的）、may_open 可以看详情的。"""
     versions, labels = _versions(product_id), _labels(product_id)
-    todo, later, done, own, waiting, repeated = [], [], {}, {}, [], 0
+    todo, later, done, own, may_open, waiting, repeated = [], [], {}, set(), set(), [], 0
     for item in _items(product_id):
         mine = [x for x in labels[item["item_id"]] if x["labeler"] == {"type": "human", "name": name}]
         finished = [x for x in mine if not x["skipped"]]
@@ -237,14 +245,17 @@ def _board(product_id: str, name: str) -> dict[str, Any]:
         again = any(x["kind"] == "repeat" for x in finished)
         repeated += again
         if finished:
-            own[item["item_id"]] = finished[-1]
+            own.add(item["item_id"])
+        # 只标了一半的、要重标的都还得再盲标一次，这之前不能看
+        if opened or (finished and not why and finished[-1]["answer"]["facts"] is not None):
+            may_open.add(item["item_id"])
         if finished and not why:
             done[item["item_id"]] = finished[-1]
         elif not opened:
             if mine and mine[-1]["skipped"]:
                 later.append((mine[-1]["at"], item, why or "skipped"))
-            else:  # AI 之间不一致的先标
-                todo.append((not needs_human(labels[item["item_id"]]), item, why))
+            else:  # 按题号排。不能把 AI 有分歧的插到前面，和题目清单一对就看得出来
+                todo.append((item, why))
         if not opened and not again:
             waiting.append((mine[-1]["at"] if mine and mine[-1]["skipped"] else datetime.min, item))
 
@@ -253,10 +264,10 @@ def _board(product_id: str, name: str) -> dict[str, Any]:
     waiting = waiting[:max(0, REPEAT_N - repeated)]
     ready_at = {i["item_id"]: _utc(done[i["item_id"]]["at"]) + REPEAT_AFTER for _, i in waiting if i["item_id"] in done}
     ready = [x for x in waiting if ready_at.get(x[1]["item_id"], now() + REPEAT_AFTER) <= now()]
-    todo.sort(key=lambda x: x[0])
     later.sort(key=lambda x: x[0])
     ready.sort(key=lambda x: x[0])
-    return {"todo": [(i, why) for _, i, why in todo + later], "skipped": len(later), "done": len(done), "mine": own,
+    return {"todo": todo + [(i, why) for _, i, why in later], "skipped": len(later), "done": len(done), "mine": own,
+            "may_open": may_open,
             "repeat": [(i, "repeat") for _, i in ready], "repeat_left": len(waiting), "repeat_done": repeated,
             "repeat_from": min(ready_at.values(), default=None), "labels": labels}
 
@@ -312,6 +323,11 @@ def same_question(item: dict[str, Any]) -> int:
     return len(_items(item["product_id"], group=item["group"], split="sealed"))
 
 
+def may_open(item: dict[str, Any], name: str) -> bool:
+    """标注员自己标完了这题，才能看别人的答案。"""
+    return item["item_id"] in _board(item["product_id"], name)["may_open"]
+
+
 def item_labels(item: dict[str, Any]) -> list[dict[str, Any]]:
     return _labels(item["product_id"])[item["item_id"]]
 
@@ -322,12 +338,12 @@ def item_list(product_id: str, name: str, admin: bool) -> list[dict[str, Any]]:
     out = []
     for i in _items(product_id):
         labels, labelled = b["labels"][i["item_id"]], i["item_id"] in b["mine"]
-        row = {"item_id": i["item_id"], "question": i["question"], "labelled": labelled, "differs": None, "outdated": None}
+        can_open = admin or i["item_id"] in b["may_open"]
+        row = {"item_id": i["item_id"], "question": i["question"], "labelled": labelled, "can_open": can_open,
+               "differs": _people_differ(labels) if can_open else None,
+               "outdated": i["item_id"] in outdated if labelled or admin else None}
         if admin:
             row["needs_human"] = needs_human(labels)
-        if labelled or admin:
-            row["differs"] = any(not same_answer(x["answer"], y["answer"]) for x, y in combinations(_latest(labels, "human"), 2))
-            row["outdated"] = i["item_id"] in outdated
         out.append(row)
     return out
 

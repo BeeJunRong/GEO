@@ -73,7 +73,7 @@ def post_label(b: LabelIn, user: dict = Depends(_LABEL)) -> dict[str, Any]:
 def get_progress(product_id: str = Query(...), user: dict = Depends(_LABEL)) -> dict[str, Any]:
     check_product(product_id, user)
     p = store.progress(product_id, user["username"])
-    # AI 不一致的题排在最前面。标注员看到或算出剩几题，就能猜出眼前这题 AI 有分歧
+    # 剩下的题要是全有分歧，标注员看到或算出个数，就能猜出眼前这题 AI 不一致
     return p if user["role"] == ADMIN else {**p, "needs_human": None, "by_ai": None}
 
 
@@ -87,16 +87,15 @@ def get_items(product_id: str = Query(...), user: dict = Depends(_LABEL)) -> lis
 def post_open(item_id: str, confirm: bool = False, user: dict = Depends(_LABEL)) -> dict[str, Any]:
     """看一道题的全部标注。封存份的题先提醒，确认后整个问题转到练习份。"""
     item = _item(item_id, user)
-    labels = store.item_labels(item)
-    mine = any(x["labeler"] == {"type": "human", "name": user["username"]} and not x["skipped"] for x in labels)
-    if user["role"] != ADMIN and not mine:
-        raise HTTPException(status_code=409, detail="你还没标这道题，先标完再看，免得受别人的答案影响")
+    if user["role"] != ADMIN and not store.may_open(item, user["username"]):
+        raise HTTPException(status_code=409, detail="这道题你还没标完，先标完再看，免得受别人的答案影响")
     if item["split"] == "sealed" and not confirm:
         return {"need_confirm": True, "same_question": store.same_question(item)}
     moved = store.open_item(item, user)
     return {"need_confirm": False, "moved": moved, "item": _question(item),
             "about": {k: item.get(k) for k in ("engine", "channel", "date", "model", "case_type")},
-            "labels": [{k: x.get(k) for k in ("labeler", "kind", "seq", "at", "answer", "skipped", "note")} for x in labels]}
+            "labels": [{k: x.get(k) for k in ("labeler", "kind", "seq", "at", "answer", "skipped", "note")}
+                       for x in store.item_labels(item)]}
 
 
 @router.get("/agreement")
