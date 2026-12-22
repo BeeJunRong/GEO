@@ -12,8 +12,9 @@ from typing import Any
 
 from ..llm.client import LLMError
 from ..utils.product_match import find_mentions
-from .extract import ask_json, same_numbers, valid_facts
+from .extract import ask_json, valid_facts
 from .lexicon import ACC_CATEGORIES
+from .quantities import same_numbers_text
 
 LLM = Callable[..., dict[str, Any]]
 
@@ -103,7 +104,7 @@ class _Steps:
         for row in _items(self._ask(RESOLVE, context, picked, self.temperature), "sentences"):
             n, text = (_number(row.get("n")), row.get("text")) if isinstance(row, dict) else (0, None)
             if (n in picked and isinstance(text, str) and find_mentions(text, self.words, self.exclude)
-                    and not _VAGUE.match(text) and same_numbers(text, self.answer)):
+                    and not _VAGUE.match(text) and same_numbers_text(text, self.answer)):
                 out[n] = text.strip()
         return out
 
@@ -113,7 +114,7 @@ class _Steps:
         for f in _items(self._ask(DECOMPOSE, "", rows, 0), "facts"):
             n = _number(f.get("n")) if isinstance(f, dict) else 0
             claim = str(f.get("claim") or "").strip() if n in resolved else ""
-            if not claim or _VAGUE.match(claim) or not same_numbers(claim, self.answer):
+            if not claim or _VAGUE.match(claim) or not same_numbers_text(claim, self.answer):
                 continue
             span = str(f.get("span") or "").strip()
             facts.append({**f, "span": span if span and span in picked[n] else picked[n]})

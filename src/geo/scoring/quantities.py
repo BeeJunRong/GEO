@@ -195,6 +195,25 @@ def years(text: str) -> list[Quantity]:
             for m in _YEAR.finditer(text)]
 
 
+# 占位的最小实现：正式的由「数值」那一块写，合并时以那边的为准
+_NUMBER = re.compile(rf"(?P<n>\d+(?:\.\d+)?|[零〇一二两三四五六七八九十百千万亿]+(?={_any_of(_UNIT | _MORE)}))(?P<k>[百千万亿]*)")
+
+
+def same_numbers_text(a: str, b: str) -> bool:
+    """a 里的数字，b 里是不是都有。「三十家」和「30 家」、「3 千」和「3000」算同一个数。a 里写成中文的不查：「一款」「两种」不是回答里的数。"""
+    def read(text: str) -> list[tuple[str, float]]:
+        """[(原来的写法, 换算后的值)]，写成中文的原来的写法是空串。"""
+        out = []
+        for m in _NUMBER.finditer(normalize(text)):
+            arabic = m["n"][0].isdigit()
+            for x in (float(m["n"]),) if arabic else _cn_number(m["n"]) or ():
+                out.append((m["n"] if arabic else "", round(x * math.prod(_SCALE[c] for c in m["k"]), 6)))
+        return out
+    said = read(b)
+    raw, values = {n for n, _ in said}, {v for _, v in said}
+    return all(n in raw or v in values for n, v in read(a) if n)
+
+
 def compare(claim: Quantity, fact: Quantity) -> str:
     """同一单位的两个数值：same 相符、different 不符、unsure 拿不准。只有明显对不上才算不符。"""
     gap = max(claim.lo - fact.hi, fact.lo - claim.hi, 0.0)

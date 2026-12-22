@@ -23,7 +23,7 @@ from functools import lru_cache
 from typing import Any
 
 from . import extract
-from .claims import claim_llm_on, judge_claim, to_day
+from .claims import UNVERIFIED, Verdict, claim_llm_on, judge_claim, to_day
 from .extract_steps import claim_mode, extract_claims
 from .lexicon import (ACC_CATEGORY_KEYWORDS, ACC_EXCLUSIVE, RUBRIC_VERSION,
                       RS_CATEGORY_SCORES, RS_NOT_MENTIONED, recommend_by_lexicon)
@@ -157,6 +157,7 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
     brands: list[str] = []
     facts: list[dict[str, str]] = []
     facts_ok = not mentioned  # 没提到品牌就没有要抽的事实，不算没测到
+    products = sorted({str(p) for e in fact_entries for p in e.get("products") or []})
     if llm_on and mentioned:
         try:
             out = extract.extract_from_answer(answer, brand_word, aliases=aliases,
@@ -167,7 +168,6 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
         except LLMError:
             pass
         if mode != "single":
-            products = sorted({str(p) for e in fact_entries for p in e.get("products") or []})
             try:
                 facts, facts_ok = extract_claims(answer, variants, products, mode=mode, exclude=exclude_words), True
             except LLMError:
@@ -214,9 +214,13 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
     n_sup = n_con = 0
     asked_on = to_day(snapshot["collected_at"])
     for f in facts:
-        verdict = judge_claim(f["claim"], f["category"], fact_entries, variants,
-                              llm=extract.ask_json if claim_llm else None, day=asked_on)
-        acc_items.append({**f, **asdict(verdict)})
+        if f.get("fallback") and not find_mentions(f["claim"], variants + products, exclude_words):
+            # 「两百元」没说是谁的价格，拿去判会当成品牌的
+            verdict = Verdict(UNVERIFIED, basis="模型写的说法和回答对不上，原文这一段又没说是谁")
+        else:
+            verdict = judge_claim(f["claim"], f["category"], fact_entries, variants,
+                                  llm=extract.ask_json if claim_llm else None, day=asked_on)
+        acc_items.append({**{k: f[k] for k in ("category", "claim", "span")}, **asdict(verdict)})
         if verdict.verdict == "supported":
             n_sup += 1
         elif verdict.verdict == "contradicted":

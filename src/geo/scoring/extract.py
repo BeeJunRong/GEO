@@ -4,14 +4,13 @@
 """
 from __future__ import annotations
 
-import re
 from typing import Any
 
 from ..evalset.ai_labeler import locate
 from ..llm import client as llm_client
 from ..llm.client import LLMError
 from .lexicon import ACC_CATEGORIES, is_channel_or_platform
-from .quantities import normalize
+from .quantities import same_numbers_text
 
 # 只给类别名时模型漏得多，所以每类写清包含什么
 _CATEGORY_HELP = {
@@ -73,19 +72,13 @@ def _as_list(value: Any) -> list[Any]:
     return value if isinstance(value, list) else []
 
 
-def same_numbers(text: str, answer: str) -> bool:
-    """改写出来的话里，数字都要在回答里出现过。"""
-    def digits(s: str) -> set[str]:
-        return set(re.findall(r"\d+(?:\.\d+)?", normalize(s)))
-    return digits(text) <= digits(answer)
-
-
-def valid_facts(items: Any, answer: str) -> list[dict[str, str]]:
+def valid_facts(items: Any, answer: str) -> list[dict[str, Any]]:
     """只留类别对、原文里找得到的事实点。改写时多出数字的，换回原文那一段。
 
     模型抄片段时常丢掉空格、** 和 |，所以比对时不看这些，找到后 span 换成原文那一段。
+    用原文片段顶替说法的带 fallback：片段往往很短，没说是谁，能不能拿去判由 r4 决定。
     """
-    facts: list[dict[str, str]] = []
+    facts: list[dict[str, Any]] = []
     for f in _as_list(items):
         if not isinstance(f, dict):
             continue
@@ -94,11 +87,11 @@ def valid_facts(items: Any, answer: str) -> list[dict[str, str]]:
         if cat not in ACC_CATEGORIES or not at:
             continue
         span = answer[at[0]:at[1]]
-        if not claim or not same_numbers(claim, answer):
+        fallback = not claim or not same_numbers_text(claim, answer)
+        if fallback:
             claim = span
-        fact = {"category": cat, "claim": claim, "span": span}
-        if fact not in facts:
-            facts.append(fact)
+        if all((cat, claim, span) != (x["category"], x["claim"], x["span"]) for x in facts):
+            facts.append({"category": cat, "claim": claim, "span": span, **({"fallback": True} if fallback else {})})
     return facts
 
 
