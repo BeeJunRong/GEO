@@ -10,11 +10,10 @@
 from __future__ import annotations
 
 import html
-from collections import Counter
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
 from ..collector.platforms import channel_of
 from ..config import get_settings
@@ -23,13 +22,15 @@ from ..scoring.engine import RULE_VERSION
 from ..utils.product_match import product_name
 from ..utils.snapshots import is_brand_question, latest_round, round_filter, valid_snapshots
 from ..utils.soft_delete import live
-from ..utils.stats import wilson
+from ..utils.stats import ppi_helps, ppi_rate, tally, wilson
+from .sources import count_sites, resident_sites
 
 # generator.py 位于 src/geo/report/，parents[3] 到项目根 GEO/
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 REPORT_DIR = PROJECT_ROOT / "artifacts" / "reports"
 TOP_SITES = 15
-PLATFORM_HOSTS = ("doubao.com",)  # 平台自己的页面链接，不算引用来源
+RECOMMENDED = ("first", "recommend", "backup")  # 算「推荐」的档位，和评测集的口径一致
+MIN_LABELED = 20  # 抽检少于 20 条时，校正后的区间不可靠（按模拟数据定）
 
 LABELS: dict[str, dict[str, str]] = {
     "zh": {
@@ -52,6 +53,14 @@ LABELS: dict[str, dict[str, str]] = {
         "site": "网站",
         "sites_note": "数字为引用了该网站的回答数/有效回答数，同一回答引用同一网站多个页面只算一次。带引用链接的回答：{n}/{total}。",
         "no_sites": "本轮没有抓到引用链接。",
+        "resident": "常驻来源",
+        "resident_note": "同一个问题多次问，至少八成回答都引用的网站（问 5 次时是 4 次）。问不到 3 次的问题不判。",
+        "resident_sites": "网站（出现次数/回答次数）",
+        "no_source_data": "没有来源数据。",
+        "no_resident": "没有反复出现的网站。",
+        "not_measured": "没测到",
+        "rec_check": "推荐率校正（不含品牌名的问句）",
+        "rec_check_note": "模型判的推荐率会有偏差。这里用本品牌、本轮随机抽检的人工结果校正。抽检页会先显示机器结果，人工判断可能受影响，只作内部参考。",
         "round": "采集轮次",
         "collected": "采集日期",
         "repeat_no": "第几次",
@@ -103,6 +112,14 @@ LABELS: dict[str, dict[str, str]] = {
         "site": "Website",
         "sites_note": "Answers citing the site / valid answers; several pages of one site in one answer count once. Answers with citations: {n}/{total}.",
         "no_sites": "No citation links captured in this round.",
+        "resident": "Recurring Sources",
+        "resident_note": "Sites cited in at least 80% of the repeated answers to one question (4 of 5). Questions asked fewer than 3 times are not judged.",
+        "resident_sites": "Sites (answers citing it / answers)",
+        "no_source_data": "No source data.",
+        "no_resident": "No recurring sites.",
+        "not_measured": "not measured",
+        "rec_check": "Recommendation Rate Correction (questions without brand name)",
+        "rec_check_note": "Corrects model bias with this round's randomly sampled human checks. Reviewers see the machine result first, so treat it as internal reference only.",
         "round": "Round",
         "collected": "Collected",
         "repeat_no": "Repeat",
@@ -178,7 +195,8 @@ def _stats(rows: list[dict[str, Any]]) -> dict[str, Any]:
     totals = [r["score"]["total_score"] for r in scored]
 
     def dim_avg(key: str) -> float | None:
-        vals = [(r["score"].get("dimensions", {}).get(key) or {}).get("score", 0.0) for r in scored]
+        # 缺这个维度表示没测到，不能当 0 分计入平均
+        vals = [d["score"] for r in scored if (d := r["score"].get("dimensions", {}).get(key))]
         return round(sum(vals) / len(vals), 4) if vals else None
 
     mr = dim_avg("mention")
@@ -201,47 +219,56 @@ def _stats(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "scored": len(scored),
         "avg_score": round(sum(totals) / len(totals), 4) if totals else None,
         "mr": mr, "pr": pr, "rs": rs, "acc": acc,
+        "rank_missing": sum("rank_pr" not in r["score"].get("dimensions", {}) for r in scored),
         "acc_qs": acc_qs, "n_sup": n_sup, "n_con": n_con, "n_unv": n_unv,
     }
 
 
-def _reliability(rows: list[dict[str, Any]]) -> dict[str, Any]:
-    """提及率的样本量：按回答数和按问句数各算一次，另给重复次数和不一致的问句数。"""
-    by_q: dict[Any, list[bool]] = {}
-    for r in rows:
-        if r["score"]:
-            hit = bool((r["score"].get("dimensions", {}).get("mention") or {}).get("score"))
-            by_q.setdefault(r["snapshot"].get("question_id"), []).append(hit)
-    times = [len(v) for v in by_q.values()]
-    return {
-        "k": sum(sum(v) for v in by_q.values()), "n": sum(times),
-        "k_q": sum(any(v) for v in by_q.values()), "n_q": len(by_q),
-        "min_rep": min(times, default=0), "max_rep": max(times, default=0),
-        "unstable": sum(any(v) and not all(v) for v in by_q.values()),
-    }
+def _reliability(rows: list[dict[str, Any]]) -> dict[str, int]:
+    """已打分回答的提及计数：按回答数、按问句数各一份。"""
+    return tally((r["snapshot"].get("question_id"),
+                  bool((r["score"].get("dimensions", {}).get("mention") or {}).get("score")))
+                 for r in rows if r["score"])
 
 
-def _site(url: str) -> str | None:
-    """引用链接归到网站；平台自己的链接和无法解析的链接返回 None。"""
-    try:
-        host = (urlsplit(url).hostname or "").lower()
-    except ValueError:
-        return None
-    host = host.removeprefix("www.")
-    if not host or any(host == h or host.endswith("." + h) for h in PLATFORM_HOSTS):
-        return None
-    return host
+def _human_category(score: dict[str, Any]) -> str | None:
+    """人工抽检认定的推荐档位；标了不一致但没写正确档位时返回 None。"""
+    review = score["manual_review"]
+    if review.get("agree"):
+        return score["dimensions"]["recommend"].get("category")
+    return review.get("category")
 
 
-def _sites(rows: list[dict[str, Any]]) -> tuple[Counter, int]:
-    """(网站 -> 引用它的回答数, 带引用的回答数)。"""
-    count: Counter = Counter()
-    with_cite = 0
-    for r in rows:
-        hosts = {h for h in map(_site, r["snapshot"].get("cited_urls") or []) if h}
-        with_cite += bool(hosts)
-        count.update(hosts)
-    return count, with_cite
+def _recommend_check(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """推荐率：模型判的比例，和用人工抽检校正后的比例。不满足校正前提时 corrected 为 None，reason 写原因。
+
+    抽检样本按快照编号的哈希抽取，和回答内容无关，等于随机抽；只有全部看完才算数，
+    挑着看的几条不是随机样本。rows 来自同一品牌同一轮，所以不会混进别处的标注。
+    """
+    scores = [r["score"] for r in rows if r["score"] and "recommend" in r["score"].get("dimensions", {})]
+    model = [s["dimensions"]["recommend"].get("category") in RECOMMENDED for s in scores]
+    out = {**ppi_rate(model, [], []), "reason": None}
+    if not scores:
+        return {**out, "reason": "没有数据"}
+
+    sampled = [(s, m) for s, m in zip(scores, model) if s.get("sample_flag")]
+    # 重新打过分的，之前的人工意见针对的是旧结果，不能再用
+    done = [(s, m) for s, m in sampled
+            if (at := (s.get("manual_review") or {}).get("reviewed_at")) and at >= s["computed_at"]]
+    known = [(cat in RECOMMENDED, m) for s, m in done if (cat := _human_category(s))]
+    out["n_labeled"] = len(known)
+    if len(done) < len(sampled):
+        return {**out, "reason": f"抽检还没做完（{len(done)}/{len(sampled)}），做完才能校正"}
+    if len(known) < len(done):
+        return {**out, "reason": f"有 {len(done) - len(known)} 条标了不一致，但没有写明正确的推荐档位"}
+    if len(known) < MIN_LABELED:
+        return {**out, "reason": f"抽检只有 {len(known)} 条，至少要 {MIN_LABELED} 条"}
+    human, judged = [h for h, _ in known], [m for _, m in known]
+    if not ppi_helps(judged, human):
+        k, n = sum(human), len(human)
+        lo, hi = wilson(k, n)
+        return {**out, "reason": f"模型和人工差得太多，校正帮不上忙，请只看人工结果：{k}/{n}（{lo:.1%}–{hi:.1%}）"}
+    return {**ppi_rate(model, judged, human), "reason": None}
 
 
 def render_html(rows: list[dict[str, Any]], language: str, brand_name: str, include_sample: bool,
@@ -276,7 +303,7 @@ def render_html(rows: list[dict[str, Any]], language: str, brand_name: str, incl
         for key, x in (("natural", rel), ("branded", brel))
     )
 
-    (site_n, cite_n), (site_b, cite_b) = _sites(natural), _sites(branded)
+    (site_n, cite_n), (site_b, cite_b) = count_sites(natural), count_sites(branded)
     top = sorted(set(site_n) | set(site_b), key=lambda h: (-site_n[h], -site_b[h], h))[:TOP_SITES]
     if top:
         site_rows = "".join(f"<tr><td>{e(h)}</td><td>{site_n[h]}/{len(natural)}</td>"
@@ -287,15 +314,34 @@ def render_html(rows: list[dict[str, Any]], language: str, brand_name: str, incl
     else:
         sites_html = f"<p class=\"meta\">{e(L['no_sites'])}</p>"
 
+    resident = [(q["question"], "、".join(f"{h}（{n}/{q['asked']}）" for h, n in q["sites"]))
+                for q in resident_sites(rows) if q["sites"]]
+    if resident:
+        resident_html = (f"<table><tr><th>{e(L['question'])}</th><th>{e(L['resident_sites'])}</th></tr>"
+                         + "".join(f"<tr><td>{e(q)}</td><td>{e(hosts)}</td></tr>" for q, hosts in resident)
+                         + "</table>")
+    else:
+        resident_html = f"<p>{e(L['no_resident'] if top else L['no_source_data'])}</p>"
+
+    rec = _recommend_check(natural)
+    raw = f"模型判的推荐率 {rec['raw']:.1%}" if rec["raw"] is not None else "推荐率"
+    if rec["corrected"] is None:
+        rec_text = f"{raw}，暂不校正：{rec['reason']}。"
+    else:
+        rec_text = (f"{raw}；随机抽检 {rec['n_labeled']} 条，校正后 {rec['corrected']:.1%}"
+                    f"（95% 区间 {rec['ci'][0]:.1%}–{rec['ci'][1]:.1%}）。")
+
     days = sorted(str(r["snapshot"]["collected_at"])[:10] for r in rows if r["snapshot"].get("collected_at"))
     period = (days[0] if days[0] == days[-1] else f"{days[0]} – {days[-1]}") if days else "-"
 
     def acc_ev(s: dict[str, Any]) -> str:
         return f"支持{s['n_sup']}/反驳{s['n_con']}/未核实{s['n_unv']}（{s['acc_qs']} 条回答）"
 
+    missing = st["rank_missing"] + bst["rank_missing"]
     dim_defs = [
         ("MR 提及率", "mr", 0.35, "提及品牌的回答数/有效回答数"),
-        ("PR 位次分", "pr", 0.25, "PR=1/log2(rank+1)，未提及=0"),
+        ("PR 位次分", "pr", 0.25, "PR=1/log2(rank+1)，未提及=0"
+         + (f"；{missing} 条没测到位次，不计入平均" if missing else "")),
         ("RS 推荐强度", "rs", 0.25, "rubric rs1：首选1/一般推荐0.7/备选0.4/中性0.2/负面0；未提及=0"),
         ("ACC 准确率", "acc", 0.15, f"不含品牌名：{acc_ev(st)}；含品牌名：{acc_ev(bst)}"),
     ]
@@ -320,14 +366,16 @@ def render_html(rows: list[dict[str, Any]], language: str, brand_name: str, incl
         sup = sum(1 for it in acc_items if it.get("verdict") == "supported")
         con = sum(1 for it in acc_items if it.get("verdict") == "contradicted")
         unv = len(acc_items) - sup - con
-        rank_txt = (f"{pr_d.get('rank', '-')}"
-                    if mr_d.get("score") else "-")
+        if pr_d:
+            rank_txt = f"{pr_d.get('rank', '-') if mr_d.get('score') else '-'}（{pr_d.get('score', 0)}）"
+        else:
+            rank_txt = L["not_measured"] if sc else "-"
         q_rows += (
             f"<tr><td>{e(str(q.get('text') or s.get('question_id') or ''))}</td>"
             f"<td>{e(L['branded'] if is_brand_question(q) else L['natural'])}</td>"
             f"<td>{s.get('repeat_idx') or 1}</td>"
             f"<td>{'✓' if mr_d.get('score') else '✗'}</td>"
-            f"<td>{rank_txt}（{pr_d.get('score', 0)}）</td>"
+            f"<td>{e(rank_txt)}</td>"
             f"<td>{e(str(rs_d.get('category', '-')))}（{rs_d.get('score', 0)}）</td>"
             f"<td>{sup}/{con}/{unv}{'（跳过）' if 'acc' not in dims else ''}</td>"
             f"<td>{sc.get('total_score','')}</td><td>{e(str(s.get('_id','')))}</td></tr>"
@@ -366,9 +414,15 @@ th{{background:#f5f5f5}}
 <p class="meta">{e(L['reliability_note'])}</p>
 <h2>{e(L['sites'])}</h2>
 {sites_html}
+<h2>{e(L['resident'])}</h2>
+{resident_html}
+<p class="meta">{e(L['resident_note'])}</p>
 <h2>{e(L['dimensions'])}</h2>
 <table><tr><th>{e(L['dimension'])}</th><th>{e(L['score'])} · {e(L['natural'])}</th><th>{e(L['score'])} · {e(L['branded'])}</th><th>{e(L['weight'])}</th><th>{e(L['evidence'])}</th></tr>
 {dim_rows}</table>
+<h2>{e(L['rec_check'])}</h2>
+<p>{e(rec_text)}</p>
+<p class="meta">{e(L['rec_check_note'])}</p>
 <h2>{e(L['per_question'])}</h2>
 <table><tr><th>{e(L['question'])}</th><th>{e(L['group'])}</th><th>{e(L['repeat_no'])}</th><th>{e(L['mentioned'])}</th><th>{e(L['rank'])}</th>
 <th>{e(L['recommend'])}</th><th>{e(L['acc_detail'])}</th><th>{e(L['total'])}</th><th>{e(L['traceability'])}</th></tr>
@@ -397,6 +451,11 @@ def html_to_pdf(html_path: Path, pdf_path: Path) -> tuple[Path | None, str]:
         return None, f"PDF 转换失败（未验证）: {exc}"
 
 
+def new_run_id(prefix: str) -> str:
+    """报表编号，也是文件名。带随机后缀：两个品牌同一秒出报表时不能互相覆盖。"""
+    return f"{prefix}-{datetime.now(timezone.utc):%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:6]}"
+
+
 def generate_report(
     question_set_version: str,
     platform: str,
@@ -419,8 +478,7 @@ def generate_report(
                            question_counts(question_set_version, product_id, rows), collect_round)
 
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-    run_id = f"run-{question_set_version}-{platform}-{stamp}"
+    run_id = new_run_id(f"run-{question_set_version}-{platform}")
     html_path = REPORT_DIR / f"{run_id}.html"
     html_path.write_text(html_str, encoding="utf-8")
 
@@ -431,6 +489,8 @@ def generate_report(
 
     col("report_runs").insert_one({
         "run_id": run_id,
+        "audience": "internal",
+        "review": {"status": "draft", "by": None, "at": None, "note": ""},
         "question_set_version": question_set_version,
         "platform": platform,
         "language": lang,
