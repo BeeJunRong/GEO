@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# 安装或更新到当前目录里的代码：备份 → 构建 → 试跑 → 切换 → 检查。不正常就自动退回上一版。
+# 安装或更新到当前目录里的代码：备份 → 构建 → 试跑 → 考试 → 切换 → 检查。不正常就自动退回上一版。
+# 连封存份一起考：EXAM_PRODUCT=产品编号 ops/release.sh
+# 考试没通过仍要上线：EXAM_OVERRIDE="理由" ops/release.sh
 # 数据库坏了、没法先备份时：SKIP_BACKUP=1 ops/release.sh
 source "$(dirname "$0")/lib.sh"
 source "$(dirname "$0")/switch.sh"
 
-say "提醒：上线前先考封存份（docs/26 第 2 节），通过了再发。没考过就按 Ctrl+C 停下"
+[[ -n "${EXAM_PRODUCT:-}" ]] || say "提醒：这次不会考封存份。要考就按 Ctrl+C 停下，运行 EXAM_PRODUCT=产品编号 ops/release.sh"
 trap remind_cron EXIT  # 放到最后才显示，免得被构建的日志冲掉
 
 exec 9>"$STATE_DIR/lock"
@@ -34,6 +36,23 @@ say "试跑新镜像"
 { GEO_VERSION="$new" dc run --rm --no-deps -T backend python -c "import backend.app" \
     && GEO_VERSION="$new" dc run --rm --no-deps -T web nginx -t; } \
   || { drop_images "$new"; die "新版跑不起来，没有更新。现在的服务不受影响"; }
+
+# 考的是刚构建的镜像。--no-deps：不然会按新版的 compose 文件重建正在用的数据库
+exam() { # 名字 参数…
+  local name="$1"; shift
+  say "用新版考$name"
+  GEO_VERSION="$new" dc run --rm --no-deps -T backend python tools/run_exam.py "$@" \
+    ${EXAM_OVERRIDE:+--override "$EXAM_OVERRIDE"} && return
+  drop_images "$new"
+  die "$name没有通过，原因在上面，没有更新。现在的服务不受影响。确实要上线，运行 EXAM_OVERRIDE=\"理由\" ops/release.sh"
+}
+exam 难题 --set hard --llm off --baseline tests/data/gold_hard_baseline.json
+if [[ -n "${EXAM_PRODUCT:-}" ]]; then
+  exam 封存份 --set sealed --product "$EXAM_PRODUCT" --save
+else
+  say "没有考封存份，不知道真实回答有没有判得更差。要考就运行 EXAM_PRODUCT=产品编号 ops/release.sh（docs/26 第 2 节）"
+fi
+[[ -z "${EXAM_OVERRIDE:-}" ]] || say "$new 带着放行理由上线：$EXAM_OVERRIDE" | tee -a "$STATE_DIR/exam-override.log"
 
 say "切换到 $new"
 cp "$ROOT/docker-compose.yml" "$STATE_DIR/$new.yml"

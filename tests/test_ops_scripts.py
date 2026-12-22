@@ -178,10 +178,95 @@ source ops/lib.sh; remind_cron'''
     assert ("crontab -e" in out) == bool(missing)
 
 
-def test_release_reminds_of_the_sealed_exam_before_doing_anything(installed):
+# ---- 发版前的考试：Windows 上也跑。docker 等换成函数，做了什么依次记在 steps 里 ----
+
+RELEASE_FAKES = r"""
+docker() {
+  local v="${GEO_VERSION:-$(sed -n 's/^GEO_VERSION=//p' .env | tail -n 1)}"
+  case "$*" in
+    "ps "*) ;;
+    "image rm "*) echo "删掉 $3" >> steps ;;
+    *" build") echo "构建 $v" >> steps ;;
+    *tools/run_exam.py*)
+      { printf '考试 %s' "$v"; printf '|%s' "$@"; echo; } >> steps
+      [[ -z "${EXAM_FAILS:-}" || "$*" != *"--set $EXAM_FAILS"* ]] ;;
+    *" up "*) echo "切换 $v" >> steps; [[ "$v" != "${BAD:-没有}"-* ]] ;;
+  esac
+}
+curl() { printf '{"mongo":true,"version":"%s"}' "$(sed -n 's/^GEO_VERSION=//p' .env | tail -n 1)"; }
+flock() { :; }; crontab() { :; }; python3() { :; }
+export -f docker curl flock crontab python3
+"""
+
+
+@pytest.fixture()
+def release(tmp_path):
+    """已经装好 v1。发一版，返回 (成功没有, 打印的内容, 依次做了什么)。"""
+    if not BASH:
+        pytest.skip("没有 bash")
+    root = tmp_path / "geo"
+    shutil.copytree(ROOT / "ops", root / "ops")
+    (root / "docker-compose.yml").write_text(COMPOSE, encoding="utf-8")
+    (root / ".env").write_text("COMPOSE_PROJECT_NAME=geo\nGEO_VERSION=\n", encoding="utf-8")
+
+    def go(name: str, **env: str) -> tuple[bool, str, list[str]]:
+        (root / "ops" / "VERSION").write_text(name + "\n", encoding="utf-8")
+        (root / "steps").unlink(missing_ok=True)
+        out = subprocess.run([BASH, "-c", RELEASE_FAKES + "bash ops/release.sh 2>&1"], cwd=root, capture_output=True,
+                             stdin=subprocess.DEVNULL, timeout=120, env={**os.environ, "SKIP_BACKUP": "1", **env})
+        steps = (root / "steps").read_text(encoding="utf-8").splitlines()
+        return out.returncode == 0, out.stdout.decode("utf-8", "replace"), steps
+    go.root = root
+    ok, text, _ = go("v1")
+    assert ok, text
+    return go
+
+
+def test_the_new_version_is_examined_before_it_goes_live(release):
+    """考的必须是刚构建的镜像，不是正在用的那一版。"""
+    ok, text, steps = release("v2")
+    assert ok, text
+    built, exam, switched = steps
+    assert built.startswith("构建 v2-") and switched.startswith("切换 v2-") and exam.startswith("考试 v2-")
+    assert exam.endswith("|--set|hard|--llm|off|--baseline|tests/data/gold_hard_baseline.json")
+    assert "|--no-deps|" in exam  # 不然会按新版的 compose 文件重建正在用的数据库
+    assert "没有考封存份" in text and "EXAM_PRODUCT=产品编号 ops/release.sh" in text
+
+
+@pytest.mark.parametrize("fails, exams", [("hard", 1), ("sealed", 2)])
+def test_a_version_that_fails_the_exam_does_not_go_live(release, fails, exams):
+    ok, text, steps = release("v2", EXAM_FAILS=fails, EXAM_PRODUCT="p-1")
+    assert not ok and "EXAM_OVERRIDE" in text and "现在的服务不受影响" in text
+    assert sum(s.startswith("考试 v2-") for s in steps) == exams
+    assert not any(s.startswith("切换") for s in steps) and steps[-1].startswith("删掉 geo-backend:v2-")
+    assert "GEO_VERSION=v1-" in (release.root / ".env").read_text(encoding="utf-8")
+
+
+def test_the_sealed_exam_is_taken_when_a_product_is_given(release):
+    ok, text, steps = release("v2", EXAM_PRODUCT="p-1")
+    assert ok and "没有考封存份" not in text
+    [sealed] = [s for s in steps if "|sealed|" in s]
+    assert sealed.startswith("考试 v2-") and sealed.endswith("|--set|sealed|--product|p-1|--save") and "|--no-deps|" in sealed
+
+
+def test_letting_a_worse_version_through_needs_a_reason_and_is_recorded(release):
+    ok, text, steps = release("v2", EXAM_PRODUCT="p-1", EXAM_OVERRIDE="换了题 先上线")
+    assert ok, text
+    assert [s.endswith("|--override|换了题 先上线") for s in steps if s.startswith("考试")] == [True, True]
+    log = (release.root / "runtime/release/exam-override.log").read_text(encoding="utf-8")
+    assert "v2-" in log and "换了题 先上线" in log
+
+
+def test_a_bad_release_still_goes_back_to_the_version_before_it(release):
+    before = release.root.joinpath(".env").read_text(encoding="utf-8")
+    ok, text, steps = release("v2", BAD="v2")
+    assert not ok and "已自动退回 v1-" in text
+    assert steps[-2].startswith("切换 v1-") and release.root.joinpath(".env").read_text(encoding="utf-8") == before
+
+
+def test_release_checks_cron_every_time(installed):
     out = installed.release("v2")
     assert out.returncode == 0
-    assert -1 < out.stdout.index("封存份") < out.stdout.index("先备份")
     assert "crontab -e" in out.stdout
     installed.write("cron", f"10 3 * * * cd {installed.root} && ops/backup.sh\n*/5 * * * * cd {installed.root} && ops/watch.sh\n")
     assert "crontab -e" not in installed.release("v3").stdout
