@@ -13,9 +13,10 @@ from typing import Any
 
 from ..utils.soft_delete import live
 
+from ..content.redlines import RedlineBlocked, blocked
 from ..db import col
 from ..utils.product_match import product_name
-from .parsers import parse_file
+from .parsers import hidden_text, parse_file
 
 _NUM = re.compile(r"\d+(?:\.\d+)?(?:元|万|亿|mm|mAh|fps|Hz|W|GB|TB|英寸)?")
 
@@ -25,6 +26,15 @@ def _file_hash(path: Path) -> str:
     h.update(path.name.encode())
     h.update(str(path.stat().st_size).encode())
     return h.hexdigest()[:16]
+
+
+def _refuse_redlines(path: Path, chunks: list[tuple[str, str]]) -> None:
+    """有隐藏文字或写给 AI 的指令就整份不导入，防止资料里藏的话影响系统。"""
+    bad = [(where, "有读者看不见的文字", text) for where, text in hidden_text(path)]
+    bad += [(where, h.message, h.quote) for where, text in chunks for h in blocked(text)]
+    if bad:
+        where, why, quote = bad[0]
+        raise RedlineBlocked(f"资料没有导入：{where} {why}「{quote[:80]}」，共 {len(bad)} 处。请和客户确认，删掉后重新导入。")
 
 
 def import_document(path: str | Path, entity: str | None = None,
@@ -38,6 +48,7 @@ def import_document(path: str | Path, entity: str | None = None,
         return {"doc_id": existing["doc_id"], "reused": True, "chunks": 0, "candidate_facts": 0}
 
     chunks = parse_file(p)
+    _refuse_redlines(p, chunks)
     doc_id = f"doc-{uuid.uuid4().hex[:8]}"
     docs.insert_one({"doc_id": doc_id, "product_id": product_id, "filename": p.name,
                      "filetype": p.suffix.lower().lstrip("."), "file_hash": fh,

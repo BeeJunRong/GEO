@@ -80,6 +80,25 @@ export const fmtTime = (s: string) => {
   const t = s.replace(' ', 'T');
   return new Date(/Z|[+-]\d\d:\d\d$/.test(t) ? t : `${t}Z`).toLocaleString('zh-CN', { dateStyle: 'short', timeStyle: 'short' });
 };
+// 没被引用的原因：stage 为 unknown 时表示「无法判断」
+export interface Evidence { text: string; quote?: string; own_quote?: string; url?: string }
+export interface Cause {
+  stage: 'read' | 'answer' | 'usable' | 'external' | 'unknown';
+  reason: string; label: string; advice: string; patchable: boolean; evidence: Evidence[]; checked_at?: string;
+}
+export interface GenResult { status: 'approved' | 'pending_fact' | 'advice'; draft_id?: string; reasons: string[]; message?: string }
+export type ReviewKind = 'editor' | 'fact';
+export interface Review { by: string; at: string; ok: boolean; note: string }
+export interface Draft {
+  draft_id: string; kind?: 'patch'; status: string; title?: string; question_text?: string; last_reasons?: string[];
+  reviews: Partial<Record<ReviewKind, Review>>; publishable: boolean; block: string; created_at: string;
+}
+export type Pieces = [text: string, changed: boolean][];
+export interface DraftDetail extends Draft {
+  rev: number; summary?: string; body_paragraphs: string[]; page_url?: string; tips?: string[];
+  changes?: { what: string }[]; facts: { fact_id: string; fact: string; source_url?: string }[];
+  rows: { where: string; changed: boolean; before: Pieces; after: Pieces }[];
+}
 export interface TrashItem { kind: string; id: string; title: string; deleted_at: string; deleted_by: string | null }
 // 评测集：答案格式和后端 K2 一致
 export interface GoldClaim {
@@ -194,8 +213,21 @@ export const api = {
     `${BASE}/gaps/${encodeURIComponent(reportId)}/screenshot?token=${encodeURIComponent(token || '')}`,
   // 品牌名由后端按当前产品取，前端不传
   genContent: (gapId: string) =>
-    req(withP(`/content/generate?gap_id=${encodeURIComponent(gapId)}`), { method: 'POST' }),
-  drafts: () => req(withP('/content/drafts')),
+    req<GenResult>(withP(`/content/generate?gap_id=${encodeURIComponent(gapId)}`), { method: 'POST' }),
+  // 查没被引用的原因：要抓网页、调模型，最长一分多钟
+  checkCause: (reportId: string, ownUrl: string) =>
+    req<Cause>(`/gaps/${encodeURIComponent(reportId)}/cause`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ own_url: ownUrl }) }),
+  patchContent: (gapId: string) =>
+    req<GenResult>(withP(`/content/patch?gap_id=${encodeURIComponent(gapId)}`), { method: 'POST' }),
+  draft: (draftId: string) => req<DraftDetail>(`/content/drafts/${encodeURIComponent(draftId)}`),
+  editDraft: (draftId: string, b: { rev: number; title: string; summary: string; body_paragraphs: string[] }) =>
+    req<{ rev: number }>(`/content/drafts/${encodeURIComponent(draftId)}`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }),
+  reviewDraft: (draftId: string, b: { kind: ReviewKind; ok: boolean; rev: number; note: string }) =>
+    req<{ publishable: boolean }>(`/content/drafts/${encodeURIComponent(draftId)}/review`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }),
+  drafts: () => req<Draft[]>(withP('/content/drafts')),
   pending: () => req(withP('/content/pending')),
   publish: (b: { draft_id: string; channel: string; published_url: string; owner: string }) =>
     req('/publish', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }),

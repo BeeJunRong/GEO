@@ -42,6 +42,60 @@ def parse_xlsx(path: Path) -> list[tuple[str, str]]:
     return chunks
 
 
+def _near_white(rgb: str) -> bool:
+    """FFFFFF 或只差一点的颜色，例如 FEFEFE。"""
+    return all(int(rgb[i:i + 2], 16) >= 0xF0 for i in (0, 2, 4))
+
+
+def _hidden_docx(path: Path) -> list[tuple[str, str]]:
+    """Word 里读者看不见的字：设了「隐藏」、字号不超过 2 磅、白字白底。
+
+    只查正文段落的白字：表格的底色常写在表格样式里，查不准。
+    """
+    import docx
+    from docx.oxml.ns import qn
+    from docx.shared import Pt
+
+    found: list[tuple[str, str]] = []
+    d = docx.Document(str(path))
+    cells = [(f"table{ti}!row{ri}", p) for ti, t in enumerate(d.tables, 1)
+             for ri, row in enumerate(t.rows, 1) for c in row.cells for p in c.paragraphs]
+    for where, p in [(f"para{i}", p) for i, p in enumerate(d.paragraphs, 1)] + cells:
+        shaded = where.startswith("table") or next(p._p.iter(qn("w:shd"), qn("w:highlight")), None) is not None
+        for run in (r for x in p.iter_inner_content() for r in getattr(x, "runs", [x])):  # 链接里的字不在 p.runs 里
+            fonts = [run.font, run.style.font, p.style.font]  # 自己没设的，看字符样式和段落样式
+            hidden = next((f.hidden for f in fonts if f.hidden is not None), False)
+            size = next((f.size for f in fonts if f.size is not None), None)
+            rgb = run.font.color.rgb
+            white = rgb is not None and _near_white(str(rgb)) and not shaded
+            if run.text.strip() and (hidden or white or (size is not None and size <= Pt(2))):
+                found.append((where, run.text.strip()))
+    return found
+
+
+def _hidden_xlsx(path: Path) -> list[tuple[str, str]]:
+    """Excel 里没有底色的白字。隐藏的行列和工作表不算，正常表格也常用。"""
+    import openpyxl
+
+    def white(color) -> bool:  # 从调色板选的白色存成 theme 0，不是色值
+        if color is None or color.type not in ("theme", "rgb"):
+            return False
+        return color.theme == 0 if color.type == "theme" else _near_white(color.rgb[-6:])
+
+    wb = openpyxl.load_workbook(str(path), read_only=True, data_only=True)
+    return [(f"{ws.title}!row{ri}", c.value.strip())
+            for ws in wb.worksheets for ri, row in enumerate(ws.iter_rows(), 1) for c in row
+            if isinstance(c.value, str) and c.value.strip()
+            and white(c.font.color) and c.fill.fill_type is None]
+
+
+def hidden_text(path: str | Path) -> list[tuple[str, str]]:
+    """文件里读者看不见的文字 [(位置, 文字)]。PDF 查不出来，只能靠文字规则。"""
+    p = Path(path)
+    find = {"docx": _hidden_docx, "xlsx": _hidden_xlsx}.get(p.suffix.lower().lstrip("."))
+    return find(p) if find else []
+
+
 PARSERS = {"pdf": parse_pdf, "docx": parse_docx, "doc": parse_docx,
            "xlsx": parse_xlsx, "xls": parse_xlsx}
 

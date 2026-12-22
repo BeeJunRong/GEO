@@ -7,6 +7,8 @@ from fastapi.responses import JSONResponse
 
 from geo.auth.sessions import ensure_admin
 from geo.config import get_settings
+from geo.content.redlines import RedlineBlocked
+from geo.content.review import EditRejected, ReviewError
 from geo.jobs.cost import ConfigError
 from geo.jobs.store import JobError
 from geo.utils.product_match import ProductNotFound
@@ -33,9 +35,16 @@ def product_not_found(_: Request, exc: ProductNotFound) -> JSONResponse:
     return JSONResponse(status_code=404, content={"detail": str(exc)})
 
 
+@app.exception_handler(RedlineBlocked)
+@app.exception_handler(EditRejected)
+def content_rejected(_: Request, exc: ValueError) -> JSONResponse:
+    return JSONResponse(status_code=422, content={"detail": str(exc)})
+
+
+@app.exception_handler(ReviewError)
 @app.exception_handler(JobError)
 @app.exception_handler(ConfigError)
-def cannot_collect(_: Request, exc: ValueError) -> JSONResponse:
+def not_now(_: Request, exc: ValueError) -> JSONResponse:
     return JSONResponse(status_code=409, content={"detail": str(exc)})
 
 

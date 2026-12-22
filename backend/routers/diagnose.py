@@ -1,19 +1,30 @@
-"""缺口诊断路由：触发诊断 + 缺口列表。"""
+"""缺口诊断路由：触发诊断 + 缺口列表 + 查没被引用的原因。"""
 from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 
 from geo.db import col
+from geo.content.patch import ADVICE, TEXT_REASONS
+from geo.diagnosis.cause import cause_view, check_gap
 from geo.diagnosis.engine import diagnose
 from geo.utils.product_match import product_name
 from geo.runs.trace import finish_diagnose_run, format_exc, start_diagnose_run
+from geo.utils.soft_delete import audit, live
 
-from ..deps import ADMIN, OPERATOR, check_product, require_role
+from ..deps import ADMIN, EDITOR, OPERATOR, check_doc, check_product, require_role
 
 router = APIRouter(tags=["diagnose"])
+
+_READ = require_role(ADMIN, OPERATOR, EDITOR)  # 编辑从缺口生成内容，要能看
+
+
+def _cause(gap: dict[str, Any]) -> dict[str, Any]:
+    c = cause_view(gap)
+    return {**c, "advice": ADVICE[c["reason"]], "patchable": c["reason"] in TEXT_REASONS}
 
 
 @router.post("/diagnose")
@@ -40,7 +51,7 @@ def get_gap_rounds(version: str = "formal", platform: str = "doubao",
                    product_id: str = Query(...),
                    user: dict = Depends(require_role(ADMIN, OPERATOR))) -> list[dict[str, Any]]:
     """诊断轮次列表（第几轮/时间/缺口数），新→旧。"""
-    from geo.utils.soft_delete import live
+    check_product(product_id, user)
     pipe = list(col("gap_reports").aggregate([
         {"$match": live({"question_set_version": version, "platform": platform,
                          "product_id": product_id})},
@@ -55,9 +66,9 @@ def get_gap_rounds(version: str = "formal", platform: str = "doubao",
 @router.get("/gaps")
 def get_gaps(version: str = "formal", platform: str = "doubao", round: int | None = None,
              product_id: str = Query(...),
-             user: dict = Depends(require_role(ADMIN, OPERATOR))) -> list[dict[str, Any]]:
+             user: dict = Depends(_READ)) -> list[dict[str, Any]]:
     """缺口列表；round=第几轮诊断（缺省=最新轮）。带问句原文便于展示。"""
-    from geo.utils.soft_delete import live
+    check_product(product_id, user)
     q: dict[str, Any] = {"question_set_version": version, "platform": platform,
                          "product_id": product_id}
     if round is None:
@@ -67,7 +78,7 @@ def get_gaps(version: str = "formal", platform: str = "doubao", round: int | Non
             q["diagnose_number"] = latest.get("diagnose_number")
     else:
         q["diagnose_number"] = round
-    gs = list(col("gap_reports").find(live(q)))
+    gs = list(col("gap_reports").find(live(q), {"own_page": 0}))  # 页面正文太长，列表不带
     qtexts = {d["question_id"]: d.get("text", "")
               for d in col("questions").find({"question_id": {"$in": [g.get("question_id") for g in gs]}})}
     for g in gs:
@@ -75,11 +86,29 @@ def get_gaps(version: str = "formal", platform: str = "doubao", round: int | Non
         if g.get("snapshot_id") is not None:
             g["snapshot_id"] = str(g["snapshot_id"])
         g["question_text"] = qtexts.get(g.get("question_id"), "")
+        g["cause"] = _cause(g)
     return gs
 
 
+class CauseIn(BaseModel):
+    own_url: str = ""
+
+
+@router.post("/gaps/{report_id}/cause")
+def post_gap_cause(report_id: str, c: CauseIn,
+                   user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
+    """拿自己的页面和这一轮被引用的页面对比，查没被引用的原因。要抓网页和调模型，最长一分多钟。"""
+    gap = check_doc("gap_reports", live({"report_id": report_id}), user)
+    if not gap:
+        raise HTTPException(status_code=404, detail="缺口不存在")
+    cause = check_gap(gap, c.own_url)
+    audit("gap_cause_checked", actor=user, target=report_id,
+          detail={"own_url": c.own_url, "stage": cause["stage"], "reason": cause["reason"]})
+    return _cause({"cause": cause})
+
+
 @router.get("/gaps/{report_id}/detail")
-def get_gap_detail(report_id: str, user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
+def get_gap_detail(report_id: str, user: dict = Depends(_READ)) -> dict[str, Any]:
     """诊断详情：完整问题 + 大模型回复全文 + 截图（有则给 URL）+ 证据上下文。"""
     g = col("gap_reports").find_one({"report_id": report_id})
     if not g:
@@ -92,6 +121,7 @@ def get_gap_detail(report_id: str, user: dict = Depends(require_role(ADMIN, OPER
         snap = col("eval_snapshots").find_one({"_id": ObjectId(str(g["snapshot_id"]))})
     out = {k: g[k] for k in ("report_id", "question_id", "gap_type", "severity", "evidence",
                              "diagnose_number", "diagnose_run_id", "created_at") if k in g}
+    out["cause"], out["own_url"] = _cause(g), g.get("own_url") or ""
     if g.get("snapshot_id") is not None:
         out["snapshot_id"] = str(g["snapshot_id"])
     out["question"] = {"question_id": q.get("question_id"), "text": q.get("text", ""),
@@ -113,7 +143,7 @@ def get_gap_detail(report_id: str, user: dict = Depends(require_role(ADMIN, OPER
 
 
 @router.get("/gaps/{report_id}/screenshot")
-def get_gap_screenshot(report_id: str, user: dict = Depends(require_role(ADMIN, OPERATOR))):
+def get_gap_screenshot(report_id: str, user: dict = Depends(_READ)):
     """出图：仅限 artifacts/screenshots 下的文件（防穿越）。"""
     from fastapi.responses import FileResponse
     from geo.collector.doubao import SCREENSHOT_DIR

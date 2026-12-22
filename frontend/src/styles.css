@@ -188,7 +188,6 @@ h2 { font-size: 19px; font-weight: 600; letter-spacing: -0.018em; margin: 26px 0
 .badge-blue { background: var(--wash-blue); color: var(--num-blue); }
 .badge-gray { background: var(--hover); color: var(--muted); }
 .badge-green { background: rgba(26, 127, 55, .1); color: var(--num-green); }
-.badge-red { background: rgba(207, 34, 46, .1); color: var(--num-red); }
 
 .toolbar { display: flex; gap: 10px; align-items: center; margin-bottom: 18px; flex-wrap: wrap; }
 .toolbar select, .toolbar input, .login-card input, .modal input, .modal select, .um-body input, .um-body select {
@@ -365,3 +364,23 @@ html[data-theme="dark"] .kb-msg.user { color: #000; }
 /* ===== 交付页面 ===== */
 .table-scroll { overflow-x: auto; }
 .row-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+/* ===== 查原因、内容对比与审核 ===== */
+.badge-red { background: rgba(196, 54, 29, .1); color: var(--num-red); }
+.modal-wide { width: 1040px; max-height: 88vh; overflow: auto; }
+.modal h3 { font-size: 14px; font-weight: 600; margin: 18px 0 8px; }
+.modal textarea {
+  width: 100%; padding: 10px 14px; border: 1px solid var(--hairline-strong); border-radius: 12px;
+  font: inherit; font-size: 13px; line-height: 1.6; background: var(--surface); color: var(--text); resize: vertical;
+}
+.modal textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--wash-blue); }
+.note-box { border: 1px solid var(--hairline); border-radius: 12px; padding: 12px 14px; background: var(--surface-2); font-size: 13px; line-height: 1.6; }
+.note-box + .note-box { margin-top: 8px; }
+.quote { border-left: 3px solid var(--hairline-strong); padding-left: 10px; margin: 4px 0; color: var(--muted); overflow-wrap: anywhere; }
+.diff td { width: 50%; vertical-align: top; font-size: 13px; line-height: 1.7; overflow-wrap: anywhere; }
+.diff td + td { border-left: 1px solid var(--hairline); }
+.diff .where { font-size: 11.5px; color: var(--muted); }
+.diff del { background: rgba(196, 54, 29, .14); text-decoration: line-through; }
+.diff ins { background: rgba(26, 127, 55, .16); text-decoration: none; }
+.review-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.review-pair .note-box { margin: 0; }
+.review-pair .toolbar { margin: 10px 0 0; }
