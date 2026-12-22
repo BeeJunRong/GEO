@@ -326,16 +326,16 @@ def resume(job_id: str, actor: dict[str, Any] | None) -> None:
     audit("collect_resume", actor=actor, target=job_id)
 
 
-def cancel(job_id: str, actor: dict[str, Any] | None) -> None:
-    """取消。已经采到的回答留着。"""
+def cancel(job_id: str, actor: dict[str, Any] | None, reason: str | None = None) -> None:
+    """取消。已经采到的回答留着。reason：不是人点的取消，写明为什么。"""
     job = get_job(job_id)
     if job.get("stage") == "report" and job["status"] in ACTIVE:
         raise JobError("采集已经结束，正在打分和出报表，不能取消")
-    if not _close(job_id, OPEN, "cancelled"):
+    if not _close(job_id, OPEN, "cancelled", error=reason):
         raise JobError("这个任务已经结束了")
     col("collect_tasks").update_many({"job_id": job_id, "status": "queued"}, {"$set": {"status": "cancelled"}})
     if job.get("eval_run_id"):
-        finish_eval_run(job["eval_run_id"], "cancelled")
+        finish_eval_run(job["eval_run_id"], "cancelled", error=reason)
     audit("collect_cancel", actor=actor, target=job_id)
 
 

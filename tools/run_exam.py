@@ -21,7 +21,6 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from geo.config import get_settings  # noqa: E402
 from geo.db import col  # noqa: E402
 from geo.evalset.gate import GateResult, check_release, right_ones  # noqa: E402
 from geo.evalset.metrics import NEED_MODEL, POINTS, not_measured  # noqa: E402
@@ -176,8 +175,8 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("考练习份和封存份要用 --product 指定产品")
     if not hard and a.write_baseline:
         ap.error("基线文件要放进公开仓库，只能存难题的。练习份和封存份用 --save 存进数据库")
-    if llm and not get_settings().llm_base_url:
-        sys.exit("没有配置模型地址 LLM_BASE_URL。先配好，或者加 --llm off 只考规则能做的部分")
+    if llm and not llm_conf()[0]:
+        sys.exit("没有配置模型地址。先在设置页或 .env 的 LLM_BASE_URL 里填好，或者加 --llm off 只考规则能做的部分")
 
     if hard:
         items, golds, facts = load_hard()

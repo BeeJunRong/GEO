@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, getUser, fmtTime, percent, type ReportRun } from '../api';
+import { api, getUser, fmtTime, percent, PLATFORMS, type ReportRun } from '../api';
 
 const STATUS = {
   draft: ['badge-purple', '待审核'], approved: ['badge-green', '已通过，客户可见'], withdrawn: ['badge-gray', '已撤回'],
@@ -16,6 +16,7 @@ export default function Reports() {
   const [warn, setWarn] = useState('');
   const [busy, setBusy] = useState(false);
   const [view, setView] = useState<ReportRun | null>(null);
+  const [platform, setPlatform] = useState('doubao');
 
   const last = useRef('');
   const load = () => {
@@ -58,6 +59,15 @@ export default function Reports() {
       {err && <div className="error">{err}</div>}
       {msg && <div className="ok">{msg}</div>}
       {warn && <div className="warn">{warn}</div>}
+      {canMake && (
+        <div className="toolbar">
+          <select aria-label="AI 平台" value={platform} onChange={(e) => setPlatform(e.target.value)}>
+            {PLATFORMS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+          </select>
+          <button className="btn" disabled={busy} onClick={() => act(() => api.makeReport(platform), '内部报表已经重新生成')}>重新打分并出报表</button>
+          <span className="muted">上次打分、出报表失败，或者有没测到的，用它重做最近采完的一轮，不用重新提问。可能要几分钟。</span>
+        </div>
+      )}
       {list === null ? null : list.length === 0 ? (
         <div className="empty">{isClient ? '还没有可以查看的报告' : '还没有报表，请到「评测运行」跑一次'}</div>
       ) : isClient ? (

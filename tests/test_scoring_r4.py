@@ -11,7 +11,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import pytest  # noqa: E402
 
-from geo.config import Settings  # noqa: E402
 from geo.llm import client as llm_client  # noqa: E402
 from geo.scoring import extract as extract_mod  # noqa: E402
 from geo.scoring import r4  # noqa: E402
@@ -35,16 +34,9 @@ def _snap(answer: str) -> dict:
     return s
 
 
-class _StubSettings(Settings):
-    def __init__(self):  # noqa: D107
-        self.llm_base_url = "http://stub:1/v1"
-        self.llm_api_key = "k"
-        self.llm_model = "m"
-
-
 @pytest.fixture(autouse=True)
-def _stub_settings(monkeypatch):
-    monkeypatch.setattr("geo.config.get_settings", lambda: _StubSettings())
+def _stub_model(monkeypatch):
+    monkeypatch.setattr("geo.scoring.r4.llm_conf", lambda: ("http://stub:1/v1", "m", "k"))
 
 
 def _mock_llm(monkeypatch, brands=None, facts=None, rubric=None, fail_extract=False, fail_rubric=False):

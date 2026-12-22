@@ -11,7 +11,7 @@ import sys
 import threading
 import time
 import uuid
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext, suppress
 from typing import Any, ContextManager, Iterator
 
 from pymongo.errors import PyMongoError
@@ -96,8 +96,11 @@ def _do_task(job: dict[str, Any], task: dict[str, Any], ask: Any, worker: str) -
     try:
         ans = ask(task)
         snap = save_answer(task, ans, platform, task["collect_round"], task["repeat_idx"], task["task_id"])
-    except (ProductNotFound, PyMongoError):
-        raise  # 不是这道题的问题：品牌删了就整个停下；数据库断了就等租约过期，重新问
+    except ProductNotFound:  # 品牌删了，不是这道题的问题：放回去，跟着整个任务一起取消
+        store.release_task(task, worker)
+        raise
+    except PyMongoError:
+        raise  # 数据库断了，等租约过期，重新问
     except Exception as exc:  # noqa: BLE001
         print(f"[FAIL] {task['task_id']}: {exc}")
         usage = getattr(exc, "usage", {})
@@ -123,8 +126,9 @@ def _collect(job: dict[str, Any], worker: str, no_tty: bool) -> None:
             opened = True
             while (task := store.claim_task(job["job_id"], worker)) and _do_task(job, task, ask, worker):
                 pass
-    except ProductNotFound:
-        _fail(job, "品牌已经被删除")
+    except ProductNotFound:  # 记成取消：品牌恢复以后，这一轮不会被当成采完了
+        with suppress(JobError):  # 刚好有人先取消了
+            store.cancel(job["job_id"], None, "品牌已经被删除")
     except Exception as exc:  # noqa: BLE001
         if opened or isinstance(exc, PyMongoError):
             raise

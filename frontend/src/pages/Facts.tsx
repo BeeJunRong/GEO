@@ -5,6 +5,7 @@ import FactVersions from '../components/FactVersions';
 
 interface Fact {
   fact_id: string; entity: string; fact: string; fact_type: string; source_url: string; conflict_flag: boolean; confirmed?: boolean;
+  conflicts?: { fact_id: string; fact: string }[];
   reviewed?: { by: string; at: string; kind: string; decision: string }; products?: string[]; product_list_complete?: boolean;
   resolved_by?: string | null; triples?: FactPoint[]; triples_edited?: { by: string; at: string } | null; triples_stale?: boolean;
   due: (FactPoint & { expired: boolean })[];
@@ -70,6 +71,7 @@ export default function Facts({ product = '' }: { product?: string }) {
   const delDoc = async (id: string) => { setErr(''); try { await api.delDocument(id); load(); } catch (e) { setErr(String(e)); } };
   const delFact = async (id: string) => { setErr(''); try { await api.delFact(id); load(); } catch (e) { setErr(String(e)); } };
   const keep = async (id: string) => { setErr(''); try { await api.keepFact(id); load(); } catch (e) { setErr(String(e)); } };
+  const resolve = async (dropId: string, keepId: string) => { setErr(''); try { await api.resolveFact(dropId, keepId); load(); } catch (e) { setErr(String(e)); } };
   const showHistory = async (id: string) => { setErr(''); try { setHistory(await api.factHistory(id)); } catch (e) { setErr(String(e)); } };
   const openEdit = (f: Fact) => { setEditErr(''); setEdit({ ...f, productText: (f.products || []).join('、') }); };
   const saved = (labels: number) => {
@@ -126,7 +128,7 @@ export default function Facts({ product = '' }: { product?: string }) {
               <table><thead><tr><th>文件名</th><th>类型</th><th>状态</th><th>操作</th></tr></thead>
                 <tbody>{docs.map((d) => (
                   <tr key={d.doc_id}><td>{d.filename}</td><td>{d.filetype}</td><td>{d.status}</td>
-                    <td><button className="btn" onClick={() => delDoc(d.doc_id)}>删除</button></td></tr>))}
+                    <td>{canReview && <button className="btn" onClick={() => delDoc(d.doc_id)}>删除</button>}</td></tr>))}
                 </tbody></table>
             </div>
           )}
@@ -135,8 +137,8 @@ export default function Facts({ product = '' }: { product?: string }) {
                         unreviewed={list.filter((f) => f.confirmed !== false && !f.reviewed).length} />
           {list.some((f) => f.confirmed === false) && (
             <div className="toolbar">
-              <span className="muted">{list.filter((f) => f.confirmed === false).length} 条待确认——确认后才会进入打分（ACC）与问答</span>
-              <button className="btn btn-primary" onClick={confirmAll}>全部确认</button>
+              <span className="muted">{list.filter((f) => f.confirmed === false).length} 条待确认——{canReview ? '' : '等审核员'}确认后才会进入打分（ACC）与问答</span>
+              {canReview && <button className="btn btn-primary" onClick={confirmAll}>全部确认</button>}
             </div>
           )}
           <DuePoints facts={list} onOpen={(id) => setPoints(list.find((f) => f.fact_id === id)!)} />
@@ -156,7 +158,12 @@ export default function Facts({ product = '' }: { product?: string }) {
               <thead><tr><th>事实</th><th>类型</th><th>状态</th><th /></tr></thead>
               <tbody>{list.map((f) => (
                 <tr key={f.fact_id}>
-                  <td className="fact-text" title={f.fact}>{f.fact}{f.product_list_complete && <span className="muted">（完整的产品清单）</span>}</td>
+                  <td className="fact-text" title={f.fact}>{f.fact}{f.product_list_complete && <span className="muted">（完整的产品清单）</span>}
+                    {f.conflict_flag && f.conflicts?.length === 0 && <div className="muted">对不上的那条已经改了或删了。核对后点「已审，保留」。</div>}
+                    {f.conflict_flag && f.conflicts?.map((o) => (
+                      <div key={o.fact_id} className="muted">和这条对不上：{o.fact}{canReview && <>{' '}
+                        <button className="src-toggle" onClick={() => resolve(o.fact_id, f.fact_id)}>只用上面这条</button>{' '}
+                        <button className="src-toggle" onClick={() => resolve(f.fact_id, o.fact_id)}>只用这条</button></>}</div>))}</td>
                   <td>{FACT_TYPE[f.fact_type] || f.fact_type}</td>
                   <td>{f.conflict_flag ? <span className="badge badge-gray">冲突</span>
                     : f.confirmed === false ? <span className="badge badge-gray">待确认</span>
@@ -168,11 +175,11 @@ export default function Facts({ product = '' }: { product?: string }) {
                     {f.reviewed && <div><span className="badge badge-green" title={`${f.reviewed.by}，${fmtTime(f.reviewed.at)}`}>
                       {f.reviewed.kind === 'ai' ? 'AI 已审' : '已审'}{f.reviewed.decision === 'edited' && '，改过'}</span></div>}</td>
                   <td className="fact-ops">
-                    {f.confirmed === false && <button className="btn" onClick={() => confirm(f.fact_id)}>确认</button>}
-                    {canReview && (!f.reviewed || f.resolved_by) && <button className="btn" title="内容没有问题，留着用" onClick={() => keep(f.fact_id)}>已审，保留</button>}
+                    {canReview && f.confirmed === false && <button className="btn" onClick={() => confirm(f.fact_id)}>确认</button>}
+                    {canReview && (f.reviewed?.kind !== 'human' || f.conflict_flag || f.resolved_by) && <button className="btn" title="内容没有问题，留着用；标了冲突的，两条都留" onClick={() => keep(f.fact_id)}>已审，保留</button>}
                     {canReview && <button className="btn" onClick={() => openEdit(f)}>修改</button>}
                     {f.triples && <button className="btn" title="拆出来核对 AI 说法的要点，可以改、可以填有效期" onClick={() => setPoints(f)}>核对要点</button>}
-                    <button className="btn" onClick={() => delFact(f.fact_id)}>删除</button>
+                    {canReview && <button className="btn" onClick={() => delFact(f.fact_id)}>删除</button>}
                     {(f.reviewed?.decision === 'edited' || f.triples_edited) && <button className="src-toggle" onClick={() => showHistory(f.fact_id)}>改之前的内容</button>}
                   </td>
                 </tr>))}

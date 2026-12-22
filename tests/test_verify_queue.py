@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -55,7 +54,7 @@ def said(monkeypatch):
         if box["facts"] is None:
             raise LLMError("超时")
         return {"brands": ["星澜"], "facts": [dict(f) for f in box["facts"]]}
-    monkeypatch.setattr("geo.config.get_settings", lambda: SimpleNamespace(llm_base_url="http://stub"))
+    monkeypatch.setattr("geo.scoring.r4.llm_conf", lambda: ("http://stub", "m", ""))
     monkeypatch.setattr(extract, "extract_from_answer", extracted)
     monkeypatch.setattr(extract, "ask_json", lambda *a, **k: {"category": "neutral", "basis": "星澜"})
     return box

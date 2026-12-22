@@ -16,6 +16,7 @@ from .review import UNREVIEWED
 from .verifier import verify_draft
 
 MAX_ATTEMPTS = 2  # M3-R2 默认重生成上限
+NO_RESULT = "模型没有写成，请再点一次；还是不行，就人工写。"
 
 
 def _now():
@@ -69,15 +70,15 @@ def generate_for_gap(gap_id: str, entity: str | None = None,
         return {"status": "pending_fact", "draft_id": base["draft_id"], "reasons": [reason], "message": why}
 
     used = facts
-    last_reasons: list[str] = []
+    last_reasons: list[str] = []  # 空的表示模型没写成：超时、报错或格式不对，和事实够不够没有关系
     for attempt in range(1, max_attempts + 1):
         try:
             out = complete_json(SYSTEM, build_user(gap, used, question, entity))
         except Exception as e:  # noqa: BLE001  # 超时、半截 JSON、格式不对都算没写成
-            last_reasons = [f"模型调用失败: {e}"]
-            continue
+            print(f"[generate] {gap_id}: {str(e)[:200]}")
+            out = None
         if not isinstance(out, dict):
-            last_reasons = ["模型返回的内容格式不对"]
+            last_reasons = []
             continue
         if out.get("answerable") is False:  # 事实答不了这个问题：转人工补事实，不硬写
             last_reasons = [f"现有事实答不了这个问题，还缺: {out.get('missing') or '未说明'}"]
@@ -85,7 +86,7 @@ def generate_for_gap(gap_id: str, entity: str | None = None,
         title, summary, paras, ids = (out.get(k) for k in ("title", "summary", "body_paragraphs", "used_fact_ids"))
         if not (title and paras and ids and isinstance(paras, list) and isinstance(ids, list)
                 and all(isinstance(x, str) for x in [title, summary or "", *paras, *ids])):
-            last_reasons = ["模型返回的内容不完整，或没有注明用了哪条事实"]  # 空内容没有数字可查，不拦就会被当成通过
+            last_reasons = []  # 空内容没有数字可查，不拦就会被当成通过
             continue
         draft = {**base, "title": title, "summary": summary, "body_paragraphs": paras, "used_fact_ids": ids,
                  "source_urls": out.get("source_urls") or [], "attempt": attempt}
@@ -99,6 +100,8 @@ def generate_for_gap(gap_id: str, entity: str | None = None,
             return {"status": "approved", "draft_id": draft["draft_id"], "reasons": []}
         last_reasons = reasons
 
+    if not last_reasons:
+        return {"status": "advice", "reasons": [NO_RESULT]}
     # 仍不过 → 待补事实/人工，不产脏草稿
     _add_pending(gap, entity, "; ".join(last_reasons)[:300], product_id)
     col("content_drafts").insert_one({**base, "status": "pending_fact", "attempt": attempt,

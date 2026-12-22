@@ -6,7 +6,7 @@ from typing import Any
 from ..db import col
 from ..utils.product_match import product_name
 from ..utils.soft_delete import audit, live, now
-from .store import add_fact
+from .store import add_fact, confirm_facts
 
 
 def to_review(product_id: str) -> list[dict[str, Any]]:
@@ -56,11 +56,14 @@ def apply_review(product_id: str, results: list[dict[str, Any]], models: list[st
 
     results: [{"fact_id", "fact", "keep"}]。审完以后内容又改过的、人已经审过的，不动。
     """
-    done = {"kept": 0, "to_human": 0}
+    done, kept = {"kept": 0, "to_human": 0}, []
     for r in results:
-        mine = {"product_id": product_id, "fact_id": r["fact_id"], "fact": r["fact"], "reviewed.kind": {"$ne": "human"}}
-        change = {"$set": {"confirmed": True, "reviewed": _mark(models)}} if r["keep"] else \
-            {"$set": {"confirmed": False}, "$unset": {"reviewed": ""}}
-        done["kept" if r["keep"] else "to_human"] += col("brand_facts").update_one(live(mine), change).matched_count
+        mine = live({"product_id": product_id, "fact_id": r["fact_id"], "fact": r["fact"], "reviewed.kind": {"$ne": "human"}})
+        if r["keep"]:
+            kept += col("brand_facts").find(mine)
+        else:
+            done["to_human"] += col("brand_facts").update_one(
+                mine, {"$set": {"confirmed": False}, "$unset": {"reviewed": ""}}).matched_count
+    done["kept"] = confirm_facts(product_id, kept, reviewed=_mark(models))
     audit("facts_ai_reviewed", target=product_id, detail={**done, "models": models})
     return done

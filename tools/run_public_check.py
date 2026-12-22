@@ -25,9 +25,8 @@ import httpx
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from geo.config import get_settings  # noqa: E402
 from geo.evalset.system import judge  # noqa: E402
-from geo.llm.client import complete_json  # noqa: E402
+from geo.llm.client import complete_json, llm_conf  # noqa: E402
 
 # 数据：https://huggingface.co/datasets/yq27/Face4RAG，许可证 Apache-2.0（2026-12-22 在页面上核对）
 # 论文：Xu 等，Face4RAG，KDD 2024，https://arxiv.org/abs/2407.01080
@@ -113,8 +112,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("-n", type=int, default=200, help="抽多少题，默认 200")
     ap.add_argument("--llm", choices=("on", "off"), default="on", help="off：只用规则")
     a = ap.parse_args(argv)
-    if a.llm == "on" and not get_settings().llm_base_url:
-        sys.exit("没有配置模型地址 LLM_BASE_URL。先配好，或者加 --llm off 只用规则")
+    if a.llm == "on" and not llm_conf()[0]:
+        sys.exit("没有配置模型地址。先在设置页或 .env 的 LLM_BASE_URL 里填好，或者加 --llm off 只用规则")
     fetch(FOLDER / NAME)
     rows = sample(FOLDER / NAME, a.n)
     table, mistakes = check(rows, complete_json if a.llm == "on" else None)

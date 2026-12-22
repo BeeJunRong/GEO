@@ -24,7 +24,7 @@ from .extract_steps import claim_mode, extract_claims
 from .lexicon import (ACC_CATEGORY_KEYWORDS, ACC_EXCLUSIVE, RUBRIC_VERSION,
                       RS_CATEGORY_SCORES, RS_NOT_MENTIONED, recommend_by_lexicon)
 from ..collector.platforms import CHANNELS
-from ..llm.client import LLMError, service_failures
+from ..llm.client import LLMError, llm_conf, service_failures
 from ..utils.product_match import find_mentions, match_key
 from .r1 import TraceabilityError, _check_traceability
 
@@ -110,8 +110,7 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
     if snapshot.get("collect_path") not in CHANNELS or not snapshot.get("scoring_eligible", False):
         raise ValueError("通道不明或 scoring_eligible=false 的快照禁止进入评分（A-04）")
 
-    from ..config import get_settings
-    llm_on = bool(llm_enabled and get_settings().llm_base_url)
+    llm_on = bool(llm_enabled and llm_conf()[0])
     down_before = service_failures()[0]
     mode = claim_mode()  # 在读过 .env 之后取
     answer: str = snapshot["raw_answer_full"]

@@ -291,7 +291,7 @@ def test_gaps_without_a_diagnose_run_are_still_listed(api):
 # ---- 运行页 ----
 
 def test_scoring_progress_counts_this_round_only(api):
-    col("eval_runs").insert_one({"eval_run_id": "e", "question_set_version": "formal", "platform": "doubao", "collect_round": 2,
+    col("eval_runs").insert_one({"eval_run_id": "e", "chain": ["collect", "score"], "question_set_version": "formal", "platform": "doubao", "collect_round": 2,
                                  "status": "running", "started_at": AT - timedelta(hours=1), **P})
     for sid, rnd in (("old", 1), ("new", 2)):
         snap(sid, rnd=rnd, at=AT - timedelta(days=2) if rnd == 1 else AT)

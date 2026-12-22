@@ -201,6 +201,8 @@ export const api = {
   reportViewUrl: (runId: string) =>
     `${BASE}/reports/${encodeURIComponent(runId)}/view?token=${encodeURIComponent(token || '')}`,
   downloadReport: (runId: string) => saveFile(`/reports/${encodeURIComponent(runId)}/download`, `${runId}.html`),
+  // 用已经采到的回答重新打分、出内部报表，不再提问
+  makeReport: (platform: string) => req<{ run_id: string }>(withP(`/reports?platform=${encodeURIComponent(platform)}`), { method: 'POST' }),
   makeClientReport: (version: string, platform: string, round?: number) =>
     req<{ run_id: string; unreviewed: number }>(withP(`/reports/client?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}${round ? `&collect_round=${round}` : ''}`), { method: 'POST' }),
   reviewReport: (runId: string, status: ReviewStatus, note = '') =>
@@ -272,6 +274,9 @@ export const api = {
   saveFactPoints: (factId: string, triples: FactPoint[] | null) =>
     req<{ labels_to_review: number }>(`/facts/${encodeURIComponent(factId)}/triples`, jsonBody('PUT', { triples })),
   keepFact: (factId: string) => req(`/facts/${encodeURIComponent(factId)}/review`, { method: 'POST' }),
+  // 两条事实对不上时，定下用哪一条
+  resolveFact: (factId: string, keepId: string) =>
+    req(`/facts/resolve?fact_id=${encodeURIComponent(factId)}&keep_id=${encodeURIComponent(keepId)}`, { method: 'POST' }),
   factHistory: (factId: string) => req<any[]>(`/facts/${encodeURIComponent(factId)}/history`),
   factVersions: () => req<FactVersion[]>(withP('/facts/versions')),
   factVersion: (id: string) => req<FactVersion & { facts: any[] }>(`/facts/versions/${encodeURIComponent(id)}`),

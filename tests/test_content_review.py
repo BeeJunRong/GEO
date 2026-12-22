@@ -188,7 +188,7 @@ def test_broken_model_output_is_not_a_draft(monkeypatch, out):
     """空内容没有数字、没有绝对化用语，不能因此算通过检查。"""
     from geo.content import generator
     col("products").insert_one({"name": "甲", **P})
-    col("questions").insert_one({"question_id": "q1", "text": "甲精华多少钱", **P})
+    col("questions").insert_one({"question_id": "q1", "text": "甲精华售价多少元", **P})
     col("gap_reports").insert_one({"report_id": "g1", "question_id": "q1", **P})
     col("brand_facts").insert_one(dict(FACT))
 
@@ -197,8 +197,8 @@ def test_broken_model_output_is_not_a_draft(monkeypatch, out):
             raise out
         return out
     monkeypatch.setattr(generator, "complete_json", llm)
-    assert generator.generate_for_gap("g1", product_id=PID)["status"] == "pending_fact"
-    assert not col("content_drafts").count_documents({"status": "approved"})
+    assert generator.generate_for_gap("g1", product_id=PID)["status"] == "advice"
+    assert not col("content_drafts").count_documents({})
 
 
 @pytest.mark.parametrize("other_first", [True, False])

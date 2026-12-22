@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-from types import SimpleNamespace
 
 import pytest
 
@@ -187,7 +186,7 @@ def test_unknown_mode():
 @pytest.fixture()
 def scored(monkeypatch):
     """打一次分。模型按提示词回话；broken 里的步骤会超时。"""
-    monkeypatch.setattr("geo.config.get_settings", lambda: SimpleNamespace(llm_base_url="http://127.0.0.1/v1"))
+    monkeypatch.setattr("geo.scoring.r4.llm_conf", lambda: ("http://127.0.0.1/v1", "m", ""))
 
     def go(mode=None, broken=()):
         if mode is None:

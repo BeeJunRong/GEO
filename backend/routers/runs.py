@@ -63,7 +63,7 @@ def post_job_action(job_id: str, action: Literal["pause", "resume", "cancel"],
 def _current_payload(product_id: str) -> dict[str, Any]:
     """采集任务 + 最近一次运行 + 本轮实时计数（计数一律以 started_at 为界，只数本轮新产出）。"""
     jobs = {"jobs": services.list_jobs(product_id), "worker_alive": store.worker_alive()}
-    run = col("eval_runs").find({"product_id": product_id}).sort("started_at", -1).limit(1)
+    run = col("eval_runs").find({"product_id": product_id, "chain": "collect"}).sort("started_at", -1).limit(1)  # 只重出报表的不算
     r = next(iter(run), None)
     if not r:
         return {"current": None, **jobs}

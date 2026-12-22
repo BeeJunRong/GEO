@@ -4,25 +4,20 @@ docs/06：人工录入为主；source_url/collected_at 必填；fact_id 唯一�
 """
 from __future__ import annotations
 
-import re
 import uuid
 from datetime import date, datetime, timezone
 from typing import Any
 
 from ..db import col
+from ..scoring.claims import CONTRADICTED, judge_claim
 from ..utils.soft_delete import audit, now
 from .triples import check, fill, in_force, split
 
 FACT_TYPES = {"spec", "price", "feature", "claim"}
-_NUM = re.compile(r"\d+(?:\.\d+)?")
 
 
 class DuplicateFact(ValueError):
     """改成了和另一条一样的内容。"""
-
-
-def _numbers(text: str) -> set[str]:
-    return set(_NUM.findall(text or ""))
 
 
 def _check(fact: str, fact_type: str, source_url: str) -> None:
@@ -34,22 +29,25 @@ def _check(fact: str, fact_type: str, source_url: str) -> None:
         raise ValueError("事实内容不能为空")
 
 
-def _conflicts(fact: str, fact_type: str, product_id: str, skip_id: str | None = None) -> bool:
-    """同一个产品、同类型、现在还能用的事实里，有没有数字完全对不上的。不看 entity：品牌改过名，旧事实里还是旧名。"""
-    fn = _numbers(fact)
-    for other in col("brand_facts").find(live({"fact_type": fact_type, "product_id": product_id})):
-        if other["fact"] == fact or other.get("fact_id") == skip_id or not (usable(other) and in_force(other)):
-            continue
-        on = _numbers(other["fact"])
-        if on and fn and not (on & fn):
-            return True
-    return False
+def conflicts(fact: dict[str, Any], others: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+    """同一个品牌现在能用的事实里，和这条对不上的。others 不传就现查。不看 entity：品牌改过名，旧事实里还是旧名。
+
+    和打分用同一套规则：把这条当成一句说法去核对，判成矛盾的就是冲突。两个产品的价格不一样，不算。
+    """
+    if others is None:
+        others = usable_facts(fact.get("product_id"))
+    rest = [o for o in others if o["fact_id"] != fact["fact_id"] and o["fact"] != fact["fact"]]
+    names, found = [fact["entity"], *{o["entity"] for o in rest}], []
+    while (v := judge_claim(fact["fact"], "", rest, names)).verdict == CONTRADICTED:  # 一次只说出一条
+        found += [o for o in rest if o["fact_id"] == v.fact_id]
+        rest = [o for o in rest if o["fact_id"] != v.fact_id]
+    return found
 
 
 def add_fact(entity: str, fact: str, fact_type: str, source_url: str,
              input_mode: str = "manual", collected_at: Any = None,
              *, product_id: str) -> dict[str, Any]:
-    """录入事实卡。同一个产品里内容相同的不重复录；同类型、数字对不上的标冲突。"""
+    """录入事实卡。同一个产品里内容相同的不重复录；和已有的对不上，标冲突。"""
     _check(fact, fact_type, source_url)
     coll = col("brand_facts")
     existing = coll.find_one(live({"fact": fact, "product_id": product_id}))  # 删掉的可以重新录
@@ -62,11 +60,11 @@ def add_fact(entity: str, fact: str, fact_type: str, source_url: str,
         "fact_type": fact_type,
         "source_url": source_url,
         "collected_at": collected_at or datetime.now(timezone.utc),
-        "conflict_flag": _conflicts(fact, fact_type, product_id),
         "input_mode": input_mode, "product_id": product_id,
         "created_at": datetime.now(timezone.utc),
     }
     doc["triples"] = split(doc)
+    doc["conflict_flag"] = bool(conflicts(doc))
     coll.insert_one(doc)
     return doc
 
@@ -114,7 +112,7 @@ def update_fact(fact_id: str, changes: dict[str, Any], actor: dict[str, Any]) ->
     _remember(old, actor)
     coll.update_one({"fact_id": fact_id}, {"$set": {
         **changes, "confirmed": True, "reviewed": _reviewed(actor, "edited"),
-        "conflict_flag": _conflicts(new["fact"], new["fact_type"], pid, skip_id=fact_id)}})
+        "conflict_flag": bool(conflicts(new))}})
     audit("fact_edited", actor=actor, target=fact_id, detail={"fields": fields})
     return coll.find_one({"fact_id": fact_id})
 
@@ -147,14 +145,30 @@ def _remember(old: dict[str, Any], actor: dict[str, Any]) -> None:
 def keep_fact(fact_id: str, actor: dict[str, Any]) -> dict[str, Any]:
     """人看过、确定留下。看过就不用再确认一遍，也不再标冲突；以前裁决不用的，重新能用。"""
     coll = col("brand_facts")
-    res = coll.update_one(live({"fact_id": fact_id}), {"$set": {
-        "confirmed": True, "conflict_flag": False, "resolved_by": None, "reviewed": _reviewed(actor, "keep")}})
-    if not res.matched_count:
+    old = coll.find_one(live({"fact_id": fact_id}))
+    if not old:
         raise KeyError(fact_id)
+    unseen = old.get("confirmed") is False and not old.get("conflict_flag")  # 还没查过冲突，看的人不知道
+    coll.update_one({"_id": old["_id"]}, {"$set": {
+        "confirmed": True, "conflict_flag": unseen and bool(conflicts(old)), "resolved_by": None,
+        "reviewed": _reviewed(actor, "keep")}})
     audit("fact_reviewed", actor=actor, target=fact_id)
     doc = coll.find_one({"fact_id": fact_id})
     fill(doc.get("product_id"))
     return coll.find_one({"fact_id": fact_id})
+
+
+def confirm_facts(product_id: str, facts: list[dict[str, Any]], **fields: Any) -> int:
+    """确认一批事实，逐条看和已经在用的有没有冲突：导入时还不能用，到这一步才查。返回确认了几条。"""
+    in_use = usable_facts(product_id)
+    for f in facts:
+        change = {**fields, "confirmed": True}
+        if f.get("confirmed") is False:
+            change["conflict_flag"] = bool(conflicts(f, in_use))
+            in_use.append(f)
+        col("brand_facts").update_one({"_id": f["_id"], "fact": f["fact"]}, {"$set": change})
+    fill(product_id)
+    return len(facts)
 
 
 def _reviewed(actor: dict[str, Any], decision: str) -> dict[str, Any]:
