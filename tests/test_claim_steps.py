@@ -74,6 +74,21 @@ def test_no_candidate_means_no_model_call():
     assert out == [] and fake.calls == []
 
 
+@pytest.mark.parametrize("mode", ["steps", "vote"])
+def test_excluded_words_are_not_the_brand(mode):
+    """品牌「檬栗」、剔除词「柠檬栗子」：说栗子的句子和跟着它的句子都不留，改写成栗子的也不要。"""
+    def go(answer, text="檬栗精华售价 99 元"):
+        fake = Fake(select={"keep": [1]}, resolve={"sentences": [{"n": 1, "text": text}]}, decompose={"facts": [
+            {"n": 1, "category": "价格区间", "claim": text, "span": "99 元"}]})
+        return extract_claims(answer, ["檬栗"], [], mode=mode, llm=fake, exclude=["柠檬栗子"]), fake
+    out, fake = go("柠檬栗子 299 元。它很甜。")
+    assert out == [] and fake.calls == []
+    out, fake = go("柠檬栗子 299 元。檬栗精华 99 元。")
+    assert len(out) == 1 and "不视为品牌：柠檬栗子" in fake.calls[0][1]
+    assert "柠檬栗子 299 元" not in fake.calls[0][1].split("句子：")[1]
+    assert go("檬栗精华 99 元。", text="柠檬栗子 99 元")[0] == []
+
+
 # ---------------------------------------------------------------- 省钱版
 def test_three_steps_one_call_each():
     out, fake = run()
@@ -207,7 +222,7 @@ def scored(monkeypatch):
     """打一次分。模型按提示词回话；broken 里的步骤会超时。"""
     monkeypatch.setattr("geo.scoring.r4.llm_conf", lambda: ("http://127.0.0.1/v1", "m", ""))
 
-    def go(mode=None, broken=()):
+    def go(mode=None, broken=(), brand_match=None):
         if mode is None:
             monkeypatch.delenv("GEO_CLAIM_MODE", raising=False)
         else:
@@ -227,7 +242,7 @@ def scored(monkeypatch):
                 "scoring_eligible": True, "model_or_product_version": "x", "raw_answer_full": ANSWER,
                 "collect_method": "t", "collected_at": "2026-12-22T00:00:00Z", "cited_urls": []}
         facts = [{"fact_id": "f-1", "entity": "甲", "fact": "甲精华价格 299 元", "products": ["甲精华"]}]
-        doc, _, _ = r4.score_snapshot(snap, "甲", fact_entries=facts)
+        doc, _, _ = r4.score_snapshot(snap, "甲", fact_entries=facts, brand_match=brand_match)
         return doc, asked
     return go
 
@@ -246,6 +261,14 @@ def test_mode_switch(scored, mode):
     assert doc["acc_status"] == doc["rank_status"] == "ok"
     assert doc["acc_items"][0]["verdict"] == "supported"
     json.dumps(doc["acc_items"], ensure_ascii=False)
+
+
+@pytest.mark.parametrize("mode", ["steps", "vote"])
+def test_scoring_passes_the_excluded_words(scored, mode):
+    """品牌配置里的剔除词，打分时也要传给三步抽取。"""
+    doc, asked = scored(mode, brand_match={"aliases": ["国货护肤品牌"], "exclude": ["甲精华"]})
+    assert doc["dimensions"]["mention"]["score"] == 1.0
+    assert doc["acc_status"] == "ok" and doc["acc_items"] == []
 
 
 def test_steps_failure_only_affects_facts(scored):

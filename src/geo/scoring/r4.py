@@ -154,7 +154,7 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
         if mode != "single":
             products = sorted({str(p) for e in fact_entries for p in e.get("products") or []})
             try:
-                facts, facts_ok = extract_claims(answer, variants, products, mode=mode), True
+                facts, facts_ok = extract_claims(answer, variants, products, mode=mode, exclude=exclude_words), True
             except LLMError:
                 pass
 

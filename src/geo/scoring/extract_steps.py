@@ -59,11 +59,11 @@ def sentences(answer: str) -> list[str]:
     return [s for s in rows if re.search(r"\w", s)]
 
 
-def candidates(rows: list[str], words: list[str]) -> list[int]:
-    """留下提到品牌或产品的句子，以及紧跟着的、说的还是它的句子。"""
+def candidates(rows: list[str], words: list[str], exclude: list[str] | None = None) -> list[int]:
+    """留下提到品牌或产品的句子，以及紧跟着的、说的还是它的句子。落在剔除词里的不算提到。"""
     kept: list[int] = []
     for i, s in enumerate(rows):
-        if find_mentions(s, words) or kept and kept[-1] == i - 1 and _FOLLOW.match(s):
+        if find_mentions(s, words, exclude) or kept and kept[-1] == i - 1 and _FOLLOW.match(s):
             kept.append(i)
     return kept
 
@@ -82,9 +82,11 @@ def _number(value: Any) -> int:
 class _Steps:
     """三步各问一次。picked 是 {编号: 原句}。temperature 只管前两步，拆单条不投票，总用 0。"""
 
-    def __init__(self, brand_words: list[str], products: list[str], answer: str, llm: LLM, temperature: float):
-        self.words, self.answer, self.llm, self.temperature = brand_words + products, answer, llm, temperature
-        self.target = f"目标品牌：{'、'.join(brand_words)}" + (f"\n目标品牌的产品：{'、'.join(products)}" if products else "")
+    def __init__(self, brand_words: list[str], products: list[str], exclude: list[str], answer: str, llm: LLM, temperature: float):
+        self.words, self.exclude = brand_words + products, exclude
+        self.answer, self.llm, self.temperature = answer, llm, temperature
+        self.target = (f"目标品牌：{'、'.join(brand_words)}" + (f"\n目标品牌的产品：{'、'.join(products)}" if products else "")
+                       + (f"\n不视为品牌：{'、'.join(exclude)}" if exclude else ""))
 
     def _ask(self, system: str, context: str, rows: dict[int, str], temperature: float) -> dict[str, Any]:
         listed = "\n".join(f"[{n}] {s}" for n, s in rows.items())
@@ -100,7 +102,7 @@ class _Steps:
         out: dict[int, str] = {}
         for row in _items(self._ask(RESOLVE, context, picked, self.temperature), "sentences"):
             n, text = (_number(row.get("n")), row.get("text")) if isinstance(row, dict) else (0, None)
-            if (n in picked and isinstance(text, str) and find_mentions(text, self.words)
+            if (n in picked and isinstance(text, str) and find_mentions(text, self.words, self.exclude)
                     and not _VAGUE.match(text) and same_numbers(text, self.answer)):
                 out[n] = text.strip()
         return out
@@ -148,13 +150,13 @@ def _vote(call: Callable[[], dict[int, str]]) -> dict[int, str]:
 
 
 def extract_claims(answer: str, brand_words: list[str], products: list[str], mode: str = "steps",
-                   llm: LLM = ask_json) -> list[dict[str, str]]:
+                   llm: LLM = ask_json, exclude: list[str] | None = None) -> list[dict[str, str]]:
     """返回 [{category, claim, span}]，格式和一次调用的抽取相同。"""
     if mode not in ("steps", "vote"):
         raise ValueError(f"没有这种抽取方式：{mode}")
-    ask = _Steps(brand_words, products, answer, llm, VOTE_TEMPERATURE if mode == "vote" else 0)
+    ask = _Steps(brand_words, products, exclude or [], answer, llm, VOTE_TEMPERATURE if mode == "vote" else 0)
     rows = sentences(answer)
-    kept = candidates(rows, ask.words)
+    kept = candidates(rows, ask.words, ask.exclude)
     if mode == "steps":
         picked = ask.select(answer, {n: rows[i] for n, i in enumerate(kept, 1)}) if kept else {}
         resolved = ask.resolve(answer, picked) if picked else {}
