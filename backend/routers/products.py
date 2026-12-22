@@ -69,11 +69,7 @@ def create_product(p: ProdIn, user: dict = Depends(require_role(ADMIN))) -> dict
     cid = p.company_id
     if not cid:
         c = col("companies").find_one() or {}
-        cid = c.get("company_id")
-        if not cid:
-            cid = f"c-{uuid.uuid4().hex[:8]}"
-            col("companies").insert_one({"company_id": cid, "name": "默认公司",
-                                         "created_at": datetime.now(timezone.utc)})
+        cid = c.get("company_id")  # 未填公司名则留空，PUT /settings/company 时回填
     match = p.match or {}
     doc = {"product_id": f"p-{uuid.uuid4().hex[:8]}", "company_id": cid, "name": p.name,
            "category": p.category, "status": "active",

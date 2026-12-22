@@ -149,6 +149,21 @@ export const api = {
   // ---- 抽检（ADR-002） ----
   inspection: () => req(withP('/inspection')),
   inspectionStats: () => req(withP('/inspection/stats')),
+  // ---- 公司 / 账号 / API（「输入公司」面板） ----
+  company: () => req<{ company_id: string; name: string } | null>('/settings/company'),
+  setCompany: (name: string) =>
+    req<{ company_id: string; name: string }>('/settings/company', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) }),
+  users: () => req<any[]>('/settings/users'),
+  userAdd: (b: { username: string; password: string; role: string }) =>
+    req('/settings/users', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }),
+  userUpd: (id: string, b: { password?: string; role?: string; products?: string[] }) =>
+    req(`/settings/users/${encodeURIComponent(id)}`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }),
+  userDel: (id: string) => req(`/settings/users/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  llmSave: (b: { base_url?: string; model?: string; api_key?: string }) =>
+    req('/settings/llm', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }),
+  llmProbe: () => req<{ ok: boolean; msg: string }>('/settings/llm/probe', { method: 'POST' }),
   reviewSample: (snapshotId: string, agree: boolean, note = '', category?: string) =>
     req(`/inspection/${encodeURIComponent(snapshotId)}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },

@@ -56,6 +56,7 @@ COLLECTIONS = {
     "users": "users",
     "sessions": "sessions",
     "audit_logs": "audit_logs",
+    "settings": "settings",
 }
 
 

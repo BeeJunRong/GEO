@@ -73,6 +73,59 @@ export default function Sidebar({ page, onNavigate, product, onProduct, role }: 
   };
   const loadProds = () => { api.products().then(setProds).catch(() => {}); };
   useEffect(loadProds, []);
+
+  const [company, setCompany] = useState<any | null>(null);
+  const companyTitle = company?.name || '';
+  useEffect(() => { api.company().then(setCompany).catch(() => {}); }, []);
+  const [showCo, setShowCo] = useState(false);
+  const [coName, setCoName] = useState('');
+  const [coMsg, setCoMsg] = useState('');
+  const [usr, setUsr] = useState<any[]>([]);
+  const [nu, setNu] = useState({ username: '', password: '', role: 'operator' });
+  const [lf, setLf] = useState({ base_url: '', model: '', api_key: '' });
+  const ROLE_LABEL: Record<string, string> = {
+    admin: '管理员', operator: '运营', fact_reviewer: '审核员',
+    annotator: '标注员', editor: '编辑', client: '客户',
+  };
+  const openCompany = () => {
+    setShowCo(true); setCoName(companyTitle); setCoMsg('');
+    api.users().then(setUsr).catch(() => {});
+    api.settingsLlm().then((c) => setLf({ base_url: c.base_url || '', model: c.model || '', api_key: '' })).catch(() => {});
+  };
+  const saveCo = async () => {
+    try {
+      const c = await api.setCompany(coName);
+      setCompany(c); setCoMsg('公司名已保存'); loadProds();
+    } catch (e) { setCoMsg(String(e)); }
+  };
+  const addUser = async () => {
+    if (!nu.username.trim() || !nu.password) { setCoMsg('用户名与口令必填'); return; }
+    try {
+      await api.userAdd({ username: nu.username.trim(), password: nu.password, role: nu.role });
+      setNu({ username: '', password: '', role: 'operator' }); setCoMsg('');
+      api.users().then(setUsr).catch(() => {});
+    } catch (e) { setCoMsg(String(e)); }
+  };
+  const resetPw = async (id: string, name: string) => {
+    const p = window.prompt(`为「${name}」设置新口令（该账号会被强制重新登录）`);
+    if (!p) return;
+    try { await api.userUpd(id, { password: p }); setCoMsg('口令已重置'); } catch (e) { setCoMsg(String(e)); }
+  };
+  const delUsr = async (id: string, name: string) => {
+    if (!window.confirm(`删除账号「${name}」？`)) return;
+    try { await api.userDel(id); api.users().then(setUsr).catch(() => {}); } catch (e) { setCoMsg(String(e)); }
+  };
+  const saveLlm = async () => {
+    try {
+      await api.llmSave({ base_url: lf.base_url || undefined, model: lf.model || undefined, api_key: lf.api_key || undefined });
+      setLf({ ...lf, api_key: '' }); setCoMsg('API 配置已保存');
+    } catch (e) { setCoMsg(String(e)); }
+  };
+  const probeLlm = async () => {
+    setCoMsg('探活中…');
+    try { const r = await api.llmProbe(); setCoMsg(r.ok ? `API 可达（${r.msg}）` : `API 不可达：${r.msg}`); }
+    catch (e) { setCoMsg(String(e)); }
+  };
   const delProd = async (id: string) => {
     try {
       await api.delProduct(id);
@@ -106,11 +159,11 @@ export default function Sidebar({ page, onNavigate, product, onProduct, role }: 
       {isAdmin && <button className="new-btn" onClick={() => setShowProd(true)}>＋ 新建产品</button>}
 
       <div className="wb-card">
-        <div className="section-label" style={{ padding: '0 0 4px' }}><span>工作台</span></div>
+        <div className="section-label" style={{ padding: '0 0 4px' }}><span>{companyTitle}</span></div>
         <div className="wb-list">
           {Object.entries(byCompany).map(([cname, ps]) => (
-            <div key={cname}>
-              <div className="tree-company">🏢 {cname}</div>
+            <div key={cname || '_'}>
+              {cname && cname !== companyTitle && <div className="tree-company">🏢 {cname}</div>}
               {ps.map((p) => (
                 <div key={p.product_id} className={`tree-item${product === p.product_id ? ' active' : ''}`}
                      onClick={() => onProduct(p.product_id)}>
@@ -150,7 +203,65 @@ export default function Sidebar({ page, onNavigate, product, onProduct, role }: 
 
       {canSettings && (
         <div className="sidebar-foot">
+          {isAdmin && <div className="nav-item" onClick={openCompany}><span>🏢</span><span>输入公司</span></div>}
           <div className="nav-item" onClick={openSettings}><span>⚙</span><span>设置</span></div>
+        </div>
+      )}
+      {showCo && (
+        <div className="modal-mask" onClick={() => setShowCo(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()} style={{ width: 460, maxWidth: '92vw' }}>
+            <div className="modal-head">公司 · 账号 · API</div>
+            {coMsg && <div className="muted" style={{ marginBottom: 8 }}>{coMsg}</div>}
+            <div className="section-label" style={{ padding: '2px 0' }}><span>公司名称</span></div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <input placeholder="未输入则留空" value={coName} style={{ flex: 1 }}
+                     onChange={(e) => setCoName(e.target.value)} />
+              <button className="btn btn-primary" onClick={saveCo}>保存</button>
+            </div>
+            <div className="section-label" style={{ padding: '10px 0 2px' }}><span>账号管理</span></div>
+            <table style={{ fontSize: 12 }}>
+              <thead><tr><th>用户名</th><th>角色</th><th>授权产品</th><th></th></tr></thead>
+              <tbody>
+                {usr.map((u) => (
+                  <tr key={u.user_id}>
+                    <td>{u.username}</td>
+                    <td>{ROLE_LABEL[u.role] || u.role}</td>
+                    <td className="muted">{(u.products || []).length || '全部'}</td>
+                    <td style={{ whiteSpace: 'nowrap' }}>
+                      <button className="btn" onClick={() => resetPw(u.user_id, u.username)}>重置口令</button>{' '}
+                      <button className="btn" onClick={() => delUsr(u.user_id, u.username)}>删除</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
+              <input placeholder="新用户" value={nu.username} style={{ flex: 1 }}
+                     onChange={(e) => setNu({ ...nu, username: e.target.value })} />
+              <input placeholder="口令" type="password" value={nu.password} style={{ flex: 1 }}
+                     onChange={(e) => setNu({ ...nu, password: e.target.value })} />
+              <select value={nu.role} onChange={(e) => setNu({ ...nu, role: e.target.value })}>
+                {Object.entries(ROLE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              </select>
+              <button className="btn" style={{ whiteSpace: 'nowrap' }} onClick={addUser}>新增</button>
+            </div>
+            <div className="section-label" style={{ padding: '10px 0 2px' }}><span>API（LLM）</span></div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <input placeholder="base_url（如 http://127.0.0.1:8082/v1）" value={lf.base_url}
+                     onChange={(e) => setLf({ ...lf, base_url: e.target.value })} />
+              <input placeholder="model" value={lf.model}
+                     onChange={(e) => setLf({ ...lf, model: e.target.value })} />
+              <input placeholder="api_key（留空保持原值）" type="password" value={lf.api_key}
+                     onChange={(e) => setLf({ ...lf, api_key: e.target.value })} />
+              <div style={{ textAlign: 'right' }}>
+                <button className="btn" onClick={probeLlm}>探活</button>{' '}
+                <button className="btn btn-primary" onClick={saveLlm}>保存</button>
+              </div>
+            </div>
+            <div style={{ marginTop: 10, textAlign: 'right' }}>
+              <button className="btn" onClick={() => setShowCo(false)}>关闭</button>
+            </div>
+          </div>
         </div>
       )}
       {showProd && (
