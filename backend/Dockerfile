@@ -6,8 +6,8 @@ ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 HOME=/tmp HF_HOME=/app/models G
 ARG PIP_INDEX_URL=https://pypi.org/simple
 ARG TORCH_INDEX_URL=https://download.pytorch.org/whl/cpu
 COPY requirements.txt .
-# 先装只用 CPU 的 torch：默认版本带显卡组件，镜像会大好几 GB
-RUN pip install --no-cache-dir --index-url "$TORCH_INDEX_URL" torch \
+# 先装只用 CPU 的 torch：默认版本带显卡组件，镜像会大好几 GB。它依赖的包由第二步一起装，那个源快得多
+RUN pip install --no-cache-dir --no-deps --index-url "$TORCH_INDEX_URL" torch \
  && pip install --no-cache-dir --index-url "$PIP_INDEX_URL" -r requirements.txt
 
 COPY . .

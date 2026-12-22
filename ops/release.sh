@@ -16,7 +16,7 @@ if [[ -n "$prev" && -z "${SKIP_BACKUP:-}" ]]; then
 fi
 
 say "构建 $new"
-GEO_VERSION="$new" dc build || die "构建失败，没有更新。现在的服务不受影响"
+GEO_VERSION="$new" dc build || { drop_images "$new"; die "构建失败，没有更新。现在的服务不受影响"; }
 
 say "试跑新镜像"
 { GEO_VERSION="$new" dc run --rm --no-deps -T backend python -c "import backend.app" \

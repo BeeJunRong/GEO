@@ -7,6 +7,7 @@ x-logging: &logging
 
 x-app: &app
   image: geo-backend:${GEO_VERSION:-dev}
+  pull_policy: never  # 自己构建的，不去公网找同名镜像
   user: "${GEO_UID:-1000}:${GEO_GID:-1000}"  # 和宿主机上的运维账号相同，备份脚本才读得到报表和截图
   env_file: .env
   environment:
@@ -69,6 +70,7 @@ services:
 
   web:
     image: geo-web:${GEO_VERSION:-dev}
+    pull_policy: never
     build: ./frontend
     ports: ["${GEO_BIND:-127.0.0.1}:${GEO_WEB_PORT:-8080}:80"]
     depends_on:

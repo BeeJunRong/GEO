@@ -17,7 +17,13 @@ cfg() {
 }
 
 set_cfg() { # 名字 值（值里只能有字母、数字和 . - _ / :）
-  if grep -q "^$1=" "$ENV_FILE"; then sed -i "s|^$1=.*|$1=$2|" "$ENV_FILE"; else printf '%s=%s\n' "$1" "$2" >> "$ENV_FILE"; fi
+  if grep -q "^$1=" "$ENV_FILE"; then
+    sed -i "s|^$1=.*|$1=$2|" "$ENV_FILE"
+  else
+    # 最后一行可能没有换行，直接追加会和它连在一起
+    [[ -z "$(tail -c 1 "$ENV_FILE")" ]] || echo >> "$ENV_FILE"
+    echo "$1=$2" >> "$ENV_FILE"
+  fi
 }
 
 abs() { case "$1" in /*) printf '%s' "$1" ;; *) printf '%s' "$ROOT/${1#./}" ;; esac; }
