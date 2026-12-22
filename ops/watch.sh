@@ -43,5 +43,5 @@ for i in 1 2 3; do
   [[ -n "$p" ]] || break
   ((i == 3)) || sleep 10
 done
-if [[ -n "$p" ]]; then report service_down "GEO 服务不正常" "$p"; fi
+if [[ -n "$p" ]]; then report service_down "GEO：$p" "处理办法见 docs/28 第 8 节"; fi
 if [[ "$(date +%H)" == 09 ]]; then check_backup; fi
