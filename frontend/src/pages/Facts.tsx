@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { api } from '../api';
+import { api, FACT_TYPE, fmtTime, getUser } from '../api';
+import FactVersions from '../components/FactVersions';
 
-interface Fact { fact_id: string; entity: string; fact: string; fact_type: string; source_url: string; conflict_flag: boolean; confirmed?: boolean }
+interface Fact {
+  fact_id: string; entity: string; fact: string; fact_type: string; source_url: string; conflict_flag: boolean; confirmed?: boolean;
+  reviewed?: { by: string; at: string; kind: string; decision: string }; products?: string[]; product_list_complete?: boolean;
+}
 interface Doc { doc_id: string; filename: string; filetype: string; status: string }
 interface Src { filename?: string; locator: string; excerpt: string }
 interface Msg { role: 'user' | 'assistant'; text: string; sources?: Src[]; srcCollapsed?: boolean; srcOpen?: number | null }
@@ -13,6 +17,10 @@ export default function Facts({ product = '' }: { product?: string }) {
   const [msg, setMsg] = useState('');
   const [form, setForm] = useState({ entity: '', fact: '', fact_type: 'spec', source_url: '' });
   const fileRef = useRef<HTMLInputElement>(null);
+  const [edit, setEdit] = useState<(Fact & { productText: string }) | null>(null);
+  const [editErr, setEditErr] = useState('');
+  const [history, setHistory] = useState<any[] | null>(null);
+  const canReview = ['admin', 'fact_reviewer'].includes(getUser()?.role || '');
 
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [input, setInput] = useState('');
@@ -57,6 +65,20 @@ export default function Facts({ product = '' }: { product?: string }) {
   };
   const delDoc = async (id: string) => { setErr(''); try { await api.delDocument(id); load(); } catch (e) { setErr(String(e)); } };
   const delFact = async (id: string) => { setErr(''); try { await api.delFact(id); load(); } catch (e) { setErr(String(e)); } };
+  const keep = async (id: string) => { setErr(''); try { await api.keepFact(id); load(); } catch (e) { setErr(String(e)); } };
+  const showHistory = async (id: string) => { setErr(''); try { setHistory(await api.factHistory(id)); } catch (e) { setErr(String(e)); } };
+  const openEdit = (f: Fact) => { setEditErr(''); setEdit({ ...f, productText: (f.products || []).join('、') }); };
+  const saveEdit = async () => {
+    if (!edit) return;
+    try {
+      const r = await api.editFact(edit.fact_id, {
+        fact: edit.fact, fact_type: edit.fact_type, source_url: edit.source_url,
+        products: edit.productText.split(/[、,，]/), product_list_complete: !!edit.product_list_complete,
+      });
+      setMsg(r.labels_to_review ? `已保存。评测集里有 ${r.labels_to_review} 题的答案引用了改过的事实，需要重看；存一个新的固定版本后，它们会回到待标。` : '已保存');
+      setEdit(null); load();
+    } catch (e) { setEditErr((e as Error).message); }
+  };
   const send = async () => {
     const q = input.trim();
     if (!q || busy) return;
@@ -101,6 +123,8 @@ export default function Facts({ product = '' }: { product?: string }) {
             </div>
           )}
           <h2>事实条目</h2>
+          <FactVersions canSave={canReview} onMsg={setMsg}
+                        unreviewed={list.filter((f) => f.confirmed !== false && !f.reviewed).length} />
           {list.some((f) => f.confirmed === false) && (
             <div className="toolbar">
               <span className="muted">{list.filter((f) => f.confirmed === false).length} 条待确认——确认后才会进入打分（ACC）与问答</span>
@@ -112,7 +136,7 @@ export default function Facts({ product = '' }: { product?: string }) {
                    value={form.entity} onChange={(e) => setForm({ ...form, entity: e.target.value })} />
             <input placeholder="事实" value={form.fact} onChange={(e) => setForm({ ...form, fact: e.target.value })} />
             <select value={form.fact_type} onChange={(e) => setForm({ ...form, fact_type: e.target.value })}>
-              {['spec', 'price', 'feature', 'claim'].map((t) => <option key={t}>{t}</option>)}
+              {Object.entries(FACT_TYPE).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
             </select>
             <input placeholder="来源URL" value={form.source_url} onChange={(e) => setForm({ ...form, source_url: e.target.value })} />
             <button className="btn btn-primary" onClick={submit}>录入</button>
@@ -120,16 +144,22 @@ export default function Facts({ product = '' }: { product?: string }) {
           {list.length === 0 ? <div className="empty">暂无事实</div> : (
             <div className="kb-pane kb-factlist">
             <table>
-              <thead><tr><th>事实</th><th>类型</th><th>确认</th><th /></tr></thead>
+              <thead><tr><th>事实</th><th>类型</th><th>状态</th><th /></tr></thead>
               <tbody>{list.map((f) => (
                 <tr key={f.fact_id}>
-                  <td className="fact-text" title={f.fact}>{f.fact}</td><td>{f.fact_type}</td>
+                  <td className="fact-text" title={f.fact}>{f.fact}{f.product_list_complete && <span className="muted">（完整的产品清单）</span>}</td>
+                  <td>{FACT_TYPE[f.fact_type] || f.fact_type}</td>
                   <td>{f.conflict_flag ? <span className="badge badge-gray">冲突</span>
                     : f.confirmed === false ? <span className="badge badge-gray">待确认</span>
-                    : <span className="badge badge-blue">已确认</span>}</td>
-                  <td>
-                    {f.confirmed === false && <button className="btn" onClick={() => confirm(f.fact_id)}>确认</button>}{' '}
+                    : <span className="badge badge-blue">已确认</span>}
+                    {f.reviewed && <div><span className="badge badge-green" title={`${f.reviewed.by}，${fmtTime(f.reviewed.at)}`}>
+                      {f.reviewed.kind === 'ai' ? 'AI 已审' : '已审'}{f.reviewed.decision === 'edited' && '，改过'}</span></div>}</td>
+                  <td className="fact-ops">
+                    {f.confirmed === false && <button className="btn" onClick={() => confirm(f.fact_id)}>确认</button>}
+                    {canReview && !f.reviewed && <button className="btn" title="内容没有问题，留着用" onClick={() => keep(f.fact_id)}>已审，保留</button>}
+                    {canReview && <button className="btn" onClick={() => openEdit(f)}>修改</button>}
                     <button className="btn" onClick={() => delFact(f.fact_id)}>删除</button>
+                    {f.reviewed?.decision === 'edited' && <button className="src-toggle" onClick={() => showHistory(f.fact_id)}>改之前的内容</button>}
                   </td>
                 </tr>))}
               </tbody>
@@ -137,6 +167,41 @@ export default function Facts({ product = '' }: { product?: string }) {
             </div>
           )}
         </div>
+
+        {edit && (
+          <div className="modal-mask" onClick={() => setEdit(null)}>
+            <div className="modal" onClick={(e) => e.stopPropagation()}>
+              <div className="modal-head">修改事实</div>
+              {editErr && <div className="error">{editErr}</div>}
+              <div className="fact-edit">
+                <label>内容<textarea rows={4} value={edit.fact} onChange={(e) => setEdit({ ...edit, fact: e.target.value })} /></label>
+                <label>类型<select value={edit.fact_type} onChange={(e) => setEdit({ ...edit, fact_type: e.target.value })}>
+                  {Object.entries(FACT_TYPE).map(([k, label]) => <option key={k} value={k}>{label}</option>)}</select></label>
+                <label>来源<input value={edit.source_url} onChange={(e) => setEdit({ ...edit, source_url: e.target.value })} /></label>
+                <label>提到的产品（用顿号隔开，没有就不写）<input value={edit.productText} onChange={(e) => setEdit({ ...edit, productText: e.target.value })} /></label>
+                <span className="gold-choice"><label><input type="checkbox" checked={!!edit.product_list_complete}
+                  onChange={(e) => setEdit({ ...edit, product_list_complete: e.target.checked })} />这是完整的产品清单，不在里面的产品就是不存在</label></span>
+                <div className="muted">改之前的内容会留着。改完算作已审。</div>
+              </div>
+              <div style={{ marginTop: 16, textAlign: 'right' }}>
+                <button className="btn" onClick={() => setEdit(null)}>取消</button>{' '}
+                <button className="btn btn-primary" onClick={saveEdit}>保存</button>
+              </div>
+            </div>
+          </div>
+        )}
+        {history && (
+          <div className="modal-mask" onClick={() => setHistory(null)}>
+            <div className="modal" onClick={(e) => e.stopPropagation()}>
+              <div className="modal-head">改之前的内容</div>
+              <div className="fact-list">{history.map((h) => (
+                <div key={h.history_id} className="gold-claim"><span>{h.fact.fact}</span>
+                  <span className="muted">{fmtTime(h.at)} 由 {h.by} 改掉；来源：{h.fact.source_url}</span></div>
+              ))}</div>
+              <div style={{ marginTop: 16, textAlign: 'right' }}><button className="btn" onClick={() => setHistory(null)}>关闭</button></div>
+            </div>
+          </div>
+        )}
 
         {/* 右：DSH 风格聊天对话框 */}
         <div className="kb-right">
