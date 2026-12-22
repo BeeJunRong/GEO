@@ -8,9 +8,10 @@ from pydantic import BaseModel
 
 from geo.content.compare import diff_rows
 from geo.content.generator import generate_for_gap
+from geo.content.patch import patch_for_gap
 from geo.content.review import edit_draft, publish_block, review_draft
 from geo.db import col
-from geo.utils.soft_delete import live
+from geo.utils.soft_delete import audit, live
 
 from ..deps import ADMIN, ANNOTATOR, EDITOR, FACT_REVIEWER, OPERATOR, check_doc, check_product, require_role
 
@@ -31,6 +32,18 @@ def post_generate(gap_id: str, entity: str = "", product_id: str = Query(...),
         return generate_for_gap(gap_id, entity=entity or None, product_id=product_id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/patch")
+def post_patch(gap_id: str, product_id: str = Query(...), user: dict = Depends(_DRAFT)) -> dict[str, Any]:
+    """按查出来的原因改自己的页面，只改有问题的一段。"""
+    check_product(product_id, user)
+    try:
+        res = patch_for_gap(gap_id, product_id=product_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="缺口不存在") from exc
+    audit("content_patched", actor=user, target=gap_id, detail={"status": res["status"], "draft_id": res.get("draft_id")})
+    return res
 
 
 def _state(d: dict[str, Any]) -> dict[str, Any]:

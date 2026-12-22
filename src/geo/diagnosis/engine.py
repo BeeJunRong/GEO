@@ -1,4 +1,4 @@
-"""缺口诊断引擎（M2）：纯规则，非模型。docs/07。
+"""缺口诊断引擎（M2）：纯规则，非模型。docs/07。为什么没被引用由 cause.py 另外查，这里只标「还没有查」。
 
 三类缺口：visibility（提及/位次/情感）、fact_support（答案断言 vs 事实库）、coverage（知识库覆盖）。
 每条缺口带 evidence（snapshot/fact 引用）；重跑幂等（同 version+platform 覆盖）。
@@ -38,6 +38,7 @@ def _gap(qid: str, gap_type: str, severity: str, evidence: str,
         "evidence": evidence,
         "snapshot_id": snapshot_id,
         "missing_fact_ids": missing_fact_ids or [],
+        "cause": {"stage": "unknown", "reason": "not_checked", "evidence": []},
     }
 
 
@@ -99,6 +100,10 @@ def diagnose(version: str = "formal", platform: str = "doubao",
     if not facts:
         gaps.append(_gap("-", "coverage", "high", f"知识库无实体「{entity}」的事实", None))
 
+    # 上次给这个问题填过的自己的页面，带到新一轮，不用重填
+    own_urls = {g["question_id"]: g["own_url"] for g in col("gap_reports").find(
+        {"product_id": product_id, "own_url": {"$nin": [None, ""]}}).sort("created_at", 1)}
+
     # 轮次保留：缺口挂 diagnose_run_id/diagnose_number（第几轮）；跨轮不 wipe，
     # 幂等仅在重放同一 diagnose_run 时覆盖该轮。
     del_q: dict[str, Any] = {"question_set_version": version, "platform": platform,
@@ -115,6 +120,7 @@ def diagnose(version: str = "formal", platform: str = "doubao",
         g["diagnose_run_id"] = diagnose_run_id
         g["diagnose_number"] = diagnose_number
         g["created_at"] = now
+        g["own_url"] = own_urls.get(g["question_id"], "")
         col("gap_reports").insert_one(g)
 
     by_type: dict[str, int] = {}
