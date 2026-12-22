@@ -174,7 +174,20 @@ code { background: #f3f4f6; padding: 1px 5px; border-radius: 4px; font-size: 12p
 .login-title { text-align: center; font-weight: 700; font-size: 15px; }
 .login-card input { padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 13px; }
 .login-card input:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
-.user-chip { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; margin-right: 10px; }
+.user-menu { margin-left: auto; position: relative; }
+.user-chip { display: inline-flex; align-items: center; gap: 6px; margin-right: 10px; padding: 5px 8px; border-radius: 8px; cursor: pointer; }
+.user-chip:hover { background: var(--hover); }
 .user-chip .uname { font-size: 13px; font-weight: 600; }
 .user-chip .urole { font-size: 11px; color: var(--muted); background: var(--accent-soft); border-radius: 4px; padding: 2px 6px; }
+.um-panel {
+  position: absolute; top: calc(100% + 4px); right: 8px; z-index: 60;
+  width: 560px; max-width: 90vw; background: var(--bg); border: 1px solid var(--border);
+  border-radius: 10px; box-shadow: 0 12px 32px rgba(0,0,0,.14); display: flex;
+}
+.um-tabs { width: 104px; flex-shrink: 0; border-right: 1px solid var(--border); padding: 8px 6px; display: flex; flex-direction: column; gap: 2px; }
+.um-tab { padding: 7px 10px; border-radius: 6px; font-size: 13px; cursor: pointer; }
+.um-tab:hover { background: var(--hover); }
+.um-tab.active { background: var(--accent-soft); color: var(--accent); }
+.um-tab.danger { color: #dc2626; }
+.um-body { flex: 1; padding: 12px 14px; max-height: 62vh; overflow: auto; }
 .ok { color: #15803d; background: #f0fdf4; border: 1px solid #bbf7d0; padding: 8px 12px; border-radius: 8px; margin-bottom: 12px; }

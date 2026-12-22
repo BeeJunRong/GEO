@@ -53,6 +53,7 @@ export default function App() {
   const [page, setPage] = useState<PageKey>('dashboard');
   const [product, setProductState] = useState(getProduct());
   const setProduct = (id: string) => { setProductState(id); setApiProduct(id); };
+  const [company, setCompany] = useState<any | null>(null);
 
   useEffect(() => {
     const onLogout = () => setUser(null);
@@ -67,6 +68,7 @@ export default function App() {
     api.products().then((ps) => {
       if (ps.length && !ps.some((p: any) => p.product_id === getProduct())) setProduct(ps[0].product_id);
     }).catch(() => {});
+    api.company().then(setCompany).catch(() => {});
   }, [user]);
 
   // 角色无权访问当前页时回仪表盘
@@ -80,9 +82,10 @@ export default function App() {
 
   return (
     <div className="app">
-      <Sidebar page={page} onNavigate={setPage} product={product} onProduct={setProduct} role={user.role} />
+      <Sidebar page={page} onNavigate={setPage} product={product} onProduct={setProduct}
+               role={user.role} company={company} />
       <div className="main">
-        <Topbar page={page} user={user} onLogout={logout} />
+        <Topbar page={page} user={user} company={company} onCompany={setCompany} onLogout={logout} />
         <div className="content">
           {page === 'dashboard' && <Dashboard key={product} onNavigate={setPage} />}
           {page === 'questions' && <Questions key={product} role={user.role} />}
