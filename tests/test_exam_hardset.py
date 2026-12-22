@@ -208,7 +208,7 @@ def test_cli_passes_against_repo_baseline_without_a_database(monkeypatch, capsys
     assert _cli("--set", "hard", "--llm", "off", "--baseline", tool.HARD_BASELINE) == 0
     out = capsys.readouterr().out
     assert "提及" in out and "没有测到" in out and "上线检查：通过" in out
-    assert "没有人核对" in out
+    assert "没有人核对" in out and "没有记录一致率" in out
 
 
 def test_cli_exits_1_when_worse_and_0_with_reason(tmp_path, monkeypatch, capsys):

@@ -101,11 +101,12 @@ def _score(m: dict[str, Any]) -> str:
 
 
 def _show_labels(source: dict[str, Any]) -> None:
-    """答案是谁标的、有多一致。难题不记标的人和一致率。"""
+    """答案是谁标的、有多一致。"""
     people, models = (f"（{source[k]} {unit}标）" if source.get(k) else "" for k, unit in (("people", "个人"), ("models", "个模型")))
     print(f"标准答案：人工 {source['human']} 条{people}，AI {source['ai']} 条{models}。"
           + (f"AI 的这些里，有 {source['half']} 条的提及、推荐、位次是人标的。" if source.get("half") else "")
-          + ("AI 的答案还没有人核对，这次的分数只能叫「和 AI 答案的一致率」。" if source["ai"] else ""))
+          + ("AI 的答案还没有人核对，这次的分数只能叫「和 AI 答案的一致率」。" if source["ai"] else "")
+          + ("" if "agreement" in source else "没有记录一致率。"))
     for kind, name, used in (("human", "人工", people), ("ai", "AI ", models)):
         rows = [r for r in source.get("agreement", []) if r["a"]["type"] == kind]
         if used and not rows:
