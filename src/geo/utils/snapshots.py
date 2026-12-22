@@ -1,6 +1,9 @@
 """可进入统计的快照：打分、报表、诊断、复测对比统一从这里取，口径一致。
 
 排除两类：空回答（验证码或超时，没采到）；对应问句已软删除。
+
+轮次与重复：一次评测运行是一轮（collect_round），同一轮里同一问句问多次，用 repeat_idx 区分。
+每次提问各存一行，不覆盖旧回答。早期快照没有 repeat_idx，按第 1 次处理。
 """
 from __future__ import annotations
 
@@ -9,6 +12,37 @@ from typing import Any
 
 from ..db import col
 from .soft_delete import live
+
+
+def round_filter(collect_round: int) -> Any:
+    """按轮次过滤的查询条件；早期快照可能没有 collect_round，按第 1 轮处理。"""
+    return {"$in": [1, None]} if collect_round == 1 else collect_round
+
+
+def _rounds(query: dict[str, Any]) -> list[int]:
+    return [s.get("collect_round") or 1 for s in col("eval_snapshots").find(query, {"collect_round": 1})]
+
+
+def latest_round(version: str, platform: str, product_id: str, include_sample: bool = False) -> int | None:
+    """已有快照的最新一轮；一条都没有时返回 None。"""
+    query: dict[str, Any] = {"question_set_version": version, "platform": platform, "product_id": product_id}
+    if not include_sample:
+        query["is_sample"] = {"$ne": True}
+    return max(_rounds(live(query)), default=None)
+
+
+def next_round(version: str, platform: str, product_id: str) -> int:
+    """新一轮的编号。已软删的快照也算占用，避免编号重复。"""
+    return max(_rounds({"question_set_version": version, "platform": platform,
+                        "product_id": product_id}), default=0) + 1
+
+
+def next_repeat_idx(question_id: str, version: str, platform: str, collect_round: int, product_id: str) -> int:
+    """该问句在本轮的下一个重复序号，从 1 开始。"""
+    idx = [s.get("repeat_idx") or 1 for s in col("eval_snapshots").find(
+        {"question_id": question_id, "question_set_version": version, "platform": platform,
+         "collect_round": round_filter(collect_round), "product_id": product_id}, {"repeat_idx": 1})]
+    return max(idx, default=0) + 1
 
 
 def valid_snapshots(query: dict[str, Any]) -> list[tuple[dict[str, Any], dict[str, Any] | None]]:

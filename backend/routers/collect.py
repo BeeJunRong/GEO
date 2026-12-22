@@ -6,10 +6,12 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 
+from geo.collector.doubao import DEFAULT_REPEATS
 from geo.db import col
+from geo.utils.snapshots import latest_round, next_round, round_filter
 
 from ..deps import ADMIN, OPERATOR, check_product, require_role
 
@@ -18,18 +20,20 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 @router.post("")
-def post_collect(version: str = "formal", collect_round: int = 1, scope: str = "standard",
+def post_collect(version: str = "formal", collect_round: int | None = None, scope: str = "standard",
+                 repeats: int = Query(DEFAULT_REPEATS, ge=1, le=10),
                  product_id: str = "p-huawei-phone",
                  user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
     check_product(product_id, user)
+    collect_round = collect_round or next_round(version, "doubao", product_id)
     script = ROOT / "scripts" / "run_collect_web.py"
     subprocess.Popen(
         [sys.executable, str(script), "--version", version, "--round", str(collect_round),
-         "--scope", scope, "--product", product_id],
+         "--scope", scope, "--product", product_id, "--repeats", str(repeats)],
         cwd=str(ROOT),
     )
     return {"started": True, "version": version, "round": collect_round, "scope": scope,
-            "product_id": product_id}
+            "repeats": repeats, "product_id": product_id}
 
 
 class AssistIn(BaseModel):
@@ -49,16 +53,18 @@ def post_assist(b: AssistIn, user: dict = Depends(require_role(ADMIN, OPERATOR))
 
 
 @router.get("/status")
-def get_status(version: str = "formal", collect_round: int = 1,
+def get_status(version: str = "formal", collect_round: int | None = None,
                product_id: str = "p-huawei-phone",
                user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
     check_product(product_id, user)
     from geo.utils.soft_delete import live
+    collect_round = collect_round or latest_round(version, "doubao", product_id) or 1
     total = col("questions").count_documents(live({"question_set_version": version, "frozen": True,
                                                     "product_id": product_id}))
-    done = col("eval_snapshots").count_documents(live({
-        "question_set_version": version, "platform": "doubao", "collect_round": collect_round,
+    done = len(col("eval_snapshots").distinct("question_id", live({  # 已有回答的问句数，重复提问不多算
+        "question_set_version": version, "platform": "doubao",
+        "collect_round": round_filter(collect_round),
         "collect_path": "c_web", "is_sample": {"$ne": True}, "product_id": product_id,
-    }))
+    })))
     return {"version": version, "round": collect_round, "total": total, "done": done,
             "progress": round(done / total, 3) if total else 0}

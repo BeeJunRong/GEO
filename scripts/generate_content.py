@@ -20,17 +20,19 @@ def main() -> None:
     ap.add_argument("--all", action="store_true")
     ap.add_argument("--version", default="v1")
     ap.add_argument("--platform", default="doubao")
-    ap.add_argument("--entity", default="华为手机")
+    ap.add_argument("--entity", default=None, help="品牌名，不填取产品名")
+    ap.add_argument("--product", default="p-huawei-phone")
     args = ap.parse_args()
 
     if args.gap_id:
-        print(generate_for_gap(args.gap_id, entity=args.entity))
+        print(generate_for_gap(args.gap_id, entity=args.entity, product_id=args.product))
         return
     if args.all:
-        gaps = list(col("gap_reports").find({"question_set_version": args.version, "platform": args.platform}))
+        gaps = list(col("gap_reports").find({"question_set_version": args.version, "platform": args.platform,
+                                             "product_id": args.product}))
         done = {"approved": 0, "pending_fact": 0}
         for g in gaps:
-            r = generate_for_gap(g["report_id"], entity=args.entity)
+            r = generate_for_gap(g["report_id"], entity=args.entity, product_id=args.product)
             done[r["status"]] = done.get(r["status"], 0) + 1
         print(f"生成完成: {done} / 共 {len(gaps)}")
         return

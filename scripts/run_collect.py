@@ -13,7 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from geo.collector.doubao import collect_batch, collect_one  # noqa: E402
+from geo.collector.doubao import DEFAULT_REPEATS, collect_batch, collect_one  # noqa: E402
 from geo.db import col  # noqa: E402
 
 
@@ -21,7 +21,8 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--version", default="v1")
     ap.add_argument("--question", default=None, help="仅采集某 question_id")
-    ap.add_argument("--round", type=int, default=1)
+    ap.add_argument("--round", type=int, default=None, help="不填：批量新开一轮，单题补进最新一轮")
+    ap.add_argument("--repeats", type=int, default=DEFAULT_REPEATS, help="批量采集时每题问几次")
     ap.add_argument("--headless", action="store_true")
     ap.add_argument("--inspect", action="store_true", help="登录后 dump 真实 DOM 供校正选择器（R-02）")
     args = ap.parse_args()
@@ -40,7 +41,8 @@ def main() -> None:
                            collect_round=args.round, headless=args.headless)
         print(f"采集完成 snapshot_id={snap['_id']} mentions={snap['mentions_brand']} rank={snap['brand_rank']}")
     else:
-        results = collect_batch(args.version, collect_round=args.round, headless=args.headless)
+        results = collect_batch(args.version, collect_round=args.round, headless=args.headless,
+                                repeats=args.repeats)
         ok = sum(1 for r in results if r["ok"])
         print(f"\n采集完成：{ok}/{len(results)} 成功")
 

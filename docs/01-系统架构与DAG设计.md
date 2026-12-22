@@ -44,7 +44,7 @@
 
 | 节点 | 读 | 写 | 幂等键 | 失败重跑 |
 |---|---|---|---|---|
-| C 采集 | `questions`(冻结版本) | `eval_snapshots` | 现行 (question_id, platform, collect_round)——**有覆盖缺陷**；PRD 目标键含 product + repeat_idx（`22` §3、`12` R-19） | 可重跑，覆盖同键 |
+| C 采集 | `questions`(冻结版本) | `eval_snapshots` | (question_id, question_set_version, platform, collect_round, repeat_idx, product_id) | 可重跑，每次新增，不覆盖旧回答 |
 | S 打分 | `eval_snapshots` | `scores` | (snapshot_id, rule_version) | 可重跑 |
 | R 报表 | `scores`(+ `questions`) | 报表文件 + `report_runs` | (run_id) | 可重跑 |
 | K 事实库 | 人工录入 | `brand_facts` | fact_id | 可重跑 |

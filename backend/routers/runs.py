@@ -6,9 +6,10 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterator
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 
+from geo.collector.doubao import DEFAULT_REPEATS
 from geo.db import col
 from geo.scoring.engine import RULE_VERSION
 from geo.utils.soft_delete import live
@@ -19,21 +20,34 @@ from ..deps import ADMIN, OPERATOR, check_product, require_role
 router = APIRouter(prefix="/runs", tags=["runs"])
 
 
+def _active_run(product_id: str) -> dict[str, Any] | None:
+    """仍在进行的运行。超过每遍 3 小时的视为已中断，重复次数越多允许的时间越长。"""
+    now = datetime.now(timezone.utc)
+    for r in col("eval_runs").find({"product_id": product_id, "status": "running"}).sort("started_at", -1):
+        started = r["started_at"]
+        if started.tzinfo is None:
+            started = started.replace(tzinfo=timezone.utc)
+        if now - started <= timedelta(hours=3 * max(1, r.get("repeats") or 1)):
+            return r
+    return None
+
+
 @router.post("")
 def post_run(version: str = "formal", platform: str = "doubao", brand: str | None = None,
-             scope: str = "standard", collect_round: int = 1, headless: bool = False,
+             scope: str = "standard", collect_round: int | None = None, headless: bool = False,
+             repeats: int = Query(DEFAULT_REPEATS, ge=1, le=10),
              product_id: str = "p-huawei-phone",
              user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
     check_product(product_id, user)
-    running = col("eval_runs").find_one({"product_id": product_id, "status": "running",
-                                         "started_at": {"$gte": datetime.now(timezone.utc) - timedelta(hours=3)}})
+    running = _active_run(product_id)
     if running:
         raise HTTPException(status_code=409, detail=(
             f"该产品已有评测运行进行中（{running['eval_run_id']}，当前阶段 {running.get('stage', 'collect')}），"
             "请在评测运行页等待或查看进度"))
     # 异步启动：登录/采集失败不再同步抛出，经 /runs/stream 的 stage/error 实时反映
     return services.start_run(version, platform=platform, brand=brand, product_id=product_id,
-                              scope=scope, collect_round=collect_round, headless=headless)
+                              scope=scope, collect_round=collect_round, headless=headless,
+                              repeats=repeats)
 
 
 def _current_payload(product_id: str) -> dict[str, Any]:
@@ -56,6 +70,7 @@ def _current_payload(product_id: str) -> dict[str, Any]:
         total_q = sum(min(2, n) for n in by_layer.values())
     else:
         total_q = len(qs)
+    total_q *= r.get("repeats") or 1  # 进度按回答数算
     snap_q = {"product_id": product_id, "platform": platform, "collect_round": rnd,
               "question_set_version": version, "collected_at": {"$gte": started}}
     collected = col("eval_snapshots").count_documents(snap_q)
@@ -74,7 +89,7 @@ def _current_payload(product_id: str) -> dict[str, Any]:
         "eval_run_id": r["eval_run_id"], "eval_number": r.get("eval_number"),
         "status": r["status"], "stage": r.get("stage"), "chain": r.get("chain"),
         "version": version, "platform": platform, "scope": r.get("scope"),
-        "collect_round": rnd,
+        "collect_round": rnd, "repeats": r.get("repeats") or 1,
         "started_at": str(started),
         "ended_at": str(r["ended_at"]) if r.get("ended_at") else None,
         "error": (r.get("error") or "")[:800] or None,

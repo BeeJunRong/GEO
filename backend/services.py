@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from geo.collector.doubao import DEFAULT_REPEATS
 from geo.db import col
 from geo.pipeline.run import run_pipeline
 from geo.questions.seed import seed_question_set
@@ -23,26 +24,30 @@ def seed_questions(product_id: str = "p-huawei-phone") -> dict[str, Any]:
 
 def trigger_run(version: str, platform: str = "doubao", brand: str | None = None,
                 product_id: str = "p-huawei-phone", scope: str = "standard",
-                collect_round: int = 1, headless: bool = False) -> dict[str, Any]:
+                collect_round: int | None = None, headless: bool = False,
+              repeats: int = DEFAULT_REPEATS) -> dict[str, Any]:
     """触发全流程固定 DAG：采集→打分→诊断→报表（Web 唯一入口）。brand 缺省取产品名。"""
     if not brand:
         prod = col("products").find_one({"product_id": product_id}) or {}
         brand = prod.get("name") or "华为手机"
     return run_pipeline(version=version, platform=platform, do_collect=True, do_score=True,
                         do_diagnose=True, do_report=True, brand=brand, product_id=product_id,
-                        scope=scope, collect_round=collect_round, headless=headless)
+                        scope=scope, collect_round=collect_round, headless=headless,
+                        repeats=repeats)
 
 
 def start_run(version: str, platform: str = "doubao", brand: str | None = None,
               product_id: str = "p-huawei-phone", scope: str = "standard",
-              collect_round: int = 1, headless: bool = False) -> dict[str, Any]:
+              collect_round: int | None = None, headless: bool = False,
+              repeats: int = DEFAULT_REPEATS) -> dict[str, Any]:
     """后台线程跑 trigger_run（eval_runs 追踪 stage/状态，前端轮询 /runs/current）。"""
     import threading
 
     def _job():
         try:
             trigger_run(version, platform=platform, brand=brand, product_id=product_id,
-                        scope=scope, collect_round=collect_round, headless=headless)
+                        scope=scope, collect_round=collect_round, headless=headless,
+                        repeats=repeats)
         except Exception as exc:  # noqa: BLE001  # 详情已写 eval_runs.error
             print(f"[run] 评测运行失败: {exc}")
 
