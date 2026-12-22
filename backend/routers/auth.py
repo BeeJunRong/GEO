@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from geo.auth.passwords import verify_password
 from geo.auth.sessions import create_session, delete_session
 from geo.db import col
+from geo.utils.soft_delete import live
 
 from ..deps import current_user
 
@@ -44,7 +45,7 @@ def post_login(body: LoginIn, request: Request) -> dict[str, Any]:
         from geo.utils.soft_delete import audit
         audit("login_rate_limited", target=body.username, detail={"ip": ip})
         raise HTTPException(status_code=429, detail="失败次数过多，请稍后再试")
-    user = col("users").find_one({"username": body.username})
+    user = col("users").find_one(live({"username": body.username}))
     if not user or not verify_password(body.password, user.get("password_hash", "")):
         _record_fail(key)
         raise HTTPException(status_code=401, detail="用户名或密码错误")

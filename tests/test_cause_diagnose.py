@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 
 import pytest
 from fastapi.testclient import TestClient
@@ -195,8 +196,19 @@ def api():
 
 def test_new_gap_starts_as_unknown(api):
     _seed()
-    for g in api("GET", f"/gaps?product_id={PID}").json():
+    gaps = api("GET", f"/gaps?product_id={PID}&round=1").json()
+    assert gaps
+    for g in gaps:
         assert g["cause"]["stage"] == "unknown" and "无法判断" in g["cause"]["label"] and "own_page" not in g
+
+
+def test_deleted_question_is_not_shown_or_written_about(api):
+    rid = _seed()
+    col("questions").update_one({"question_id": "q1"}, {"$set": {"deleted_at": datetime(2026, 12, 1)}})
+    [listed] = [g for g in api("GET", f"/gaps?product_id={PID}&round=1").json() if g["report_id"] == rid]
+    assert listed["question_text"] == api("GET", f"/gaps/{rid}/detail").json()["question"]["text"] == ""
+    r = api("POST", f"/content/generate?product_id={PID}&gap_id={rid}", user="editor").json()
+    assert r["status"] == "pending_fact" and "找不到这个缺口对应的问题" in r["message"]
 
 
 def test_check_cause_uses_cited_pages_of_this_round(api, monkeypatch):
@@ -216,6 +228,56 @@ def test_check_cause_uses_cited_pages_of_this_round(api, monkeypatch):
     diagnose("formal", "doubao", product_id=PID, diagnose_number=2, diagnose_run_id="dr2")
     g = col("gap_reports").find_one({"diagnose_run_id": "dr2", "gap_type": "visibility"})
     assert (g["cause"]["reason"], g["own_url"]) == ("not_checked", OWN_URL)
+
+
+def _found(rid, reason, stage="usable"):
+    """直接写上查出来的原因。"""
+    col("gap_reports").update_one({"report_id": rid}, {"$set": {"cause": {"stage": stage, "reason": reason, "evidence": []}}})
+
+
+def test_a_person_can_say_whether_the_cause_is_right(api):
+    rid = _seed()
+
+    def judge(user="operator", **body):
+        return api("POST", f"/gaps/{rid}/cause/review", user=user, json=body)
+    assert judge(seen="not_checked", ok=True).status_code == 409  # 还没查出原因
+    _found(rid, "buried")
+    assert judge(seen="missing_info", ok=True).status_code == 409  # 页面上看的是旧结果
+    assert [judge(seen="buried", ok=False, reason=r).status_code for r in ("buried", "not_checked", "乱填")] == [422] * 3
+    assert [judge(user=u, seen="buried", ok=True).status_code for u in ("editor", "client", "other")] == [403] * 3
+
+    assert judge(seen="buried", ok=True).json()["review"]["ok"] is True
+    review = judge(seen="buried", ok=False, reason="missing_info").json()["review"]
+    assert (review["ok"], review["label"], review["by"]) == (False, "缺少回答这个问题的关键信息", "operator") and review["at"]
+    [listed] = [g for g in api("GET", f"/gaps?product_id={PID}&round=1").json() if g["report_id"] == rid]
+    assert listed["cause"]["review"]["ok"] is False and listed["cause"]["reason"] == "buried"
+    logs = list(col("audit_logs").find({"action": "gap_cause_reviewed", "target": rid}))
+    assert [x["detail"] for x in logs] == [{"cause": "buried", "ok": True, "reason": None},
+                                           {"cause": "buried", "ok": False, "reason": "missing_info"}]
+    assert judge(seen="buried", ok=False).json()["review"]["label"] is None  # 说不清是哪一种
+    # 重新查过，以前判的就不算了
+    api("POST", f"/gaps/{rid}/cause", json={"own_url": ""})
+    d = api("GET", f"/gaps/{rid}/detail").json()
+    assert "review" not in d["cause"] and "buried" in d["reasons"] and "not_checked" not in d["reasons"]
+
+
+@pytest.mark.parametrize("later, asked, judged, sites", [
+    ([CITED_URL] * 3, 5, True, [["media.example", 5]]),  # 每次都引用
+    (["https://b.example/1", "https://c.example/1", "https://d.example/1"], 5, True, []),  # 每次都不一样
+    ([], 2, False, []),  # 问得太少，看不出来
+])
+def test_external_cause_lists_the_sites_cited_again_and_again(api, later, asked, judged, sites):
+    rid = _seed()
+    old = col("eval_snapshots").find_one({}, {"_id": 0})
+    for url in later:
+        col("eval_snapshots").insert_one({**old, "cited_urls": [url]})
+    col("eval_snapshots").insert_one({**old, "cited_urls": [], "cited_urls_status": "unavailable"})  # 没拿到来源的不算
+    col("eval_snapshots").insert_one({**old, "collect_round": 2, "cited_urls": ["https://z.example/1"]})  # 别的轮次不算
+    assert "resident" not in api("GET", f"/gaps/{rid}/detail").json()
+    _found(rid, "external", "external")
+    assert api("GET", f"/gaps/{rid}/detail").json()["resident"] == {"asked": asked, "judged": judged, "sites": sites}
+    col("eval_snapshots").delete_many({})
+    assert api("GET", f"/gaps/{rid}/detail").json()["resident"] == {"asked": 0, "judged": False, "sites": []}
 
 
 def test_own_page_already_cited(api, monkeypatch):
@@ -251,8 +313,8 @@ def test_cause_permissions(api):
     assert api("POST", f"/gaps/{rid}/cause", user="other", **body).status_code == 403
     assert api("POST", f"/gaps/{rid}/cause", user="editor", **body).status_code == 403
     assert api("POST", "/gaps/nope/cause", **body).status_code == 404
-    assert api("GET", f"/gaps?product_id={PID}", user="editor").status_code == 200  # 编辑要从缺口生成内容
+    assert api("GET", f"/gaps?product_id={PID}&round=1", user="editor").status_code == 200  # 编辑要从缺口生成内容
     for path in ("/gaps", "/gaps/rounds"):
         assert api("GET", f"{path}?product_id={PID}", user="other").status_code == 403
     for user in ("annotator", "client"):
-        assert api("GET", f"/gaps?product_id={PID}", user=user).status_code == 403
+        assert api("GET", f"/gaps?product_id={PID}&round=1", user=user).status_code == 403

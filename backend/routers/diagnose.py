@@ -9,10 +9,8 @@ from pydantic import BaseModel
 
 from geo.db import col
 from geo.content.patch import ADVICE, TEXT_REASONS
-from geo.diagnosis.cause import cause_view, check_gap
-from geo.diagnosis.engine import diagnose
-from geo.utils.product_match import product_name
-from geo.runs.trace import finish_diagnose_run, format_exc, start_diagnose_run
+from geo.diagnosis.cause import LABELS, REASONS, cause_view, check_gap, resident, review_cause
+from geo.diagnosis.engine import run_diagnosis
 from geo.utils.soft_delete import audit, live
 
 from ..deps import ADMIN, EDITOR, OPERATOR, check_doc, check_product, require_role
@@ -32,18 +30,9 @@ def post_diagnose(version: str = "formal", platform: str = "doubao", entity: str
                   product_id: str = Query(...),
                   user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
     check_product(product_id, user)
-    entity = entity or product_name(product_id)  # B3：实体默认取产品名（产品即品牌）
-    run = start_diagnose_run(product_id, version, platform, entity)
-    try:
-        result = diagnose(version, platform, entity, product_id=product_id,
-                          diagnose_run_id=run["diagnose_run_id"],
-                          diagnose_number=run["diagnose_number"])
-    except Exception as exc:  # noqa: BLE001
-        finish_diagnose_run(run["diagnose_run_id"], {}, error=format_exc(exc))
-        raise
-    finish_diagnose_run(run["diagnose_run_id"], result)
-    return {"diagnose_run_id": run["diagnose_run_id"], "diagnose_number": run["diagnose_number"],
-            **result}
+    result = run_diagnosis(version, platform, entity, product_id=product_id)
+    audit("diagnose", actor=user, target=result["diagnose_run_id"], detail={"product_id": product_id, "platform": platform})
+    return result
 
 
 @router.get("/gaps/rounds")
@@ -78,7 +67,7 @@ def get_gaps(version: str = "formal", platform: str = "doubao", round: int | Non
     q["diagnose_number"] = round
     gs = list(col("gap_reports").find(live(q), {"own_page": 0}))  # 页面正文太长，列表不带
     qtexts = {d["question_id"]: d.get("text", "")
-              for d in col("questions").find({"question_id": {"$in": [g.get("question_id") for g in gs]}})}
+              for d in col("questions").find(live({"question_id": {"$in": [g.get("question_id") for g in gs]}}))}
     for g in gs:
         g["_id"] = str(g["_id"])
         if g.get("snapshot_id") is not None:
@@ -105,13 +94,35 @@ def post_gap_cause(report_id: str, c: CauseIn,
     return _cause({"cause": cause})
 
 
+class CauseReviewIn(BaseModel):
+    seen: str  # 页面上显示的原因，免得判的是重新查之前的
+    ok: bool
+    reason: str | None = None  # 判为不对时，正确的原因；说不清就不填
+
+
+@router.post("/gaps/{report_id}/cause/review")
+def post_cause_review(report_id: str, r: CauseReviewIn,
+                      user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
+    """抽查：这条原因判得对不对。"""
+    if not check_doc("gap_reports", live({"report_id": report_id}), user):
+        raise HTTPException(status_code=404, detail="缺口不存在")
+    if not r.ok and r.reason and (r.reason not in REASONS or r.reason == r.seen):
+        raise HTTPException(status_code=422, detail="请选一个正确的原因，不能和现在的一样")
+    gap = review_cause(report_id, r.seen, r.ok, r.reason or None, user["username"])
+    if not gap:
+        raise HTTPException(status_code=409, detail="还没有查出原因，或者刚重新查过，请刷新后再判")
+    audit("gap_cause_reviewed", actor=user, target=report_id,
+          detail={"cause": r.seen, "ok": r.ok, "reason": gap["cause"]["review"]["reason"]})
+    return _cause(gap)
+
+
 @router.get("/gaps/{report_id}/detail")
 def get_gap_detail(report_id: str, user: dict = Depends(_READ)) -> dict[str, Any]:
     """诊断详情：完整问题 + 大模型回复全文 + 截图（有则给 URL）+ 证据上下文。"""
     g = check_doc("gap_reports", live({"report_id": report_id}), user)
     if not g:
         raise HTTPException(status_code=404, detail="缺口不存在")
-    q = col("questions").find_one({"question_id": g.get("question_id")}) or {}
+    q = col("questions").find_one(live({"question_id": g.get("question_id")})) or {}
     snap = None
     if g.get("snapshot_id") is not None:
         from bson import ObjectId
@@ -119,6 +130,9 @@ def get_gap_detail(report_id: str, user: dict = Depends(_READ)) -> dict[str, Any
     out = {k: g[k] for k in ("report_id", "question_id", "gap_type", "severity", "evidence",
                              "diagnose_number", "diagnose_run_id", "created_at") if k in g}
     out["cause"], out["own_url"] = _cause(g), g.get("own_url") or ""
+    out["reasons"] = {r: LABELS[r] for r in REASONS}  # 抽查判为不对时，从这里选正确的原因
+    if out["cause"]["reason"] == "external":  # 改页面没用，告诉人可以去哪些网站发内容
+        out["resident"] = resident(g)
     if g.get("snapshot_id") is not None:
         out["snapshot_id"] = str(g["snapshot_id"])
     out["question"] = {"question_id": q.get("question_id"), "text": q.get("text", ""),

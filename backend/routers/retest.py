@@ -25,11 +25,13 @@ def post_retest(version: str = "formal", platform: str = "doubao",
                 user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
     check_product(product_id, user)
     try:
-        return run_retest(version, platform, baseline=baseline, product_id=product_id)
+        res = run_retest(version, platform, baseline=baseline, product_id=product_id)
     except ProductNotFound:
         raise
     except ValueError as exc:  # 没有数据、平台代号不对：告诉操作的人原因
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    audit("create_comparison", actor=user, target=res["comparison_id"], detail={"platform": platform, "baseline": baseline})
+    return res
 
 
 class ControlsIn(BaseModel):

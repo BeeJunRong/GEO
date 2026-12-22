@@ -141,7 +141,7 @@ def test_resident_sites_and_registered_content():
     t = text(page())
     assert "a.example 10 次 2 个问题 登记过" in t
     assert "b.example 5 次 1 个问题 没有登记" in t
-    assert "咖啡机怎么挑q1 a.example 5/5 b.example 5/5" in t
+    assert "咖啡机怎么挑q1 a.example 5/5，登记过 b.example 5/5，没有登记" in t
 
 
 def test_brand_questions_listed_separately():
@@ -257,6 +257,16 @@ def test_admin_can_always_find_what_client_sees(api):
                                      "created_at": datetime(2027, 1, 1)} for i in range(60)])
     assert [r["run_id"] for r in _list(api, cli)] == [rid]
     assert rid in [r["run_id"] for r in _list(api, admin)]
+
+
+def test_missing_report_is_explained_in_chinese(api):
+    admin, cli = api.login("adm", "admin"), api.login("cli", "client")
+    rid = _make(api, admin)
+    for who in (admin, cli):
+        assert api.get("/api/reports/no-such/view", headers=who).json()["detail"] == "没有这份报表"
+    api.post(f"/api/reports/{rid}/review", headers=admin, json={"status": "approved"})
+    (generator.REPORT_DIR / f"{rid}.html").unlink()
+    assert "报表文件找不到了" in api.get(f"/api/reports/{rid}/view", headers=cli).json()["detail"]
 
 
 def test_client_list_hides_internal_fields(api):

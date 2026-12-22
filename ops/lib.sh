@@ -36,7 +36,8 @@ if [[ -f "$ENV_FILE" ]]; then
   STATE_DIR="$DATA_DIR/release"
   DB="$(cfg MONGO_DB geo)"
   # 硬盘没挂上时这一步会失败，不能就此退出，否则连告警都发不出去
-  mkdir -p "$DATA_DIR"/{artifacts/screenshots,artifacts/reports,models,release} || true
+  # 定时任务的日志固定写在 runtime，数据目录换到别的硬盘也一样
+  mkdir -p "$ROOT/runtime" "$DATA_DIR"/{artifacts/screenshots,artifacts/reports,models,release} || true
 fi
 
 # 默认用正在运行那一版的 compose 文件：发版失败退回后，目录里的那份还是新版的
@@ -49,6 +50,26 @@ dc() {
 alert() { # 类别 标题 [详情]
   ALERT_WEBHOOK_URL="$(cfg ALERT_WEBHOOK_URL)" GEO_ALERT_STATE_DIR="$DATA_DIR/artifacts/alerts" \
     PYTHONPATH="$ROOT/src" python3 -m geo.alerts "$@"
+}
+
+# ---- 定时任务。只给出要加的内容，由人运行 crontab -e 去加 ----
+
+declare -A CRON=([backup]="10 3 * * *" [watch]="*/5 * * * *")
+cron_line() { echo "${CRON[$1]} cd $ROOT && ops/$1.sh >> runtime/$1.log 2>&1"; }
+
+has_cron() { # backup|watch：当前用户有没有加这个目录的这一条，注释掉的不算
+  local line
+  while read -r line; do
+    line="${line//\~\//$HOME/}"; line="${line//\$HOME/$HOME}"
+    [[ "$line" != \#* && "$line" == *"$ROOT"[!A-Za-z0-9_.-]*"ops/$1.sh"* ]] && return
+  done < <(crontab -l 2>/dev/null)
+  return 1
+}
+
+remind_cron() { # 缺了只提醒，不拦
+  local job missing=""
+  for job in backup watch; do has_cron "$job" || missing+="$(cron_line "$job")"$'\n'; done
+  [[ -z "$missing" ]] || printf '\n提醒：定时任务没有加全，缺了就没有每天的备份或服务检查。运行 crontab -e，加上：\n%s' "$missing"
 }
 
 # ---- 数据库。密码在容器里取，不出现在任何进程的参数里 ----

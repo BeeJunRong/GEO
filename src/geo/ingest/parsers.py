@@ -1,6 +1,7 @@
 """文档解析：pdf/docx/xlsx → (locator, text) chunks。扫描版 PDF/OCR 不做。"""
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 
@@ -89,10 +90,39 @@ def _hidden_xlsx(path: Path) -> list[tuple[str, str]]:
             and white(c.font.color) and c.fill.fill_type is None]
 
 
+def _hidden_pdf(path: Path) -> list[tuple[str, str]]:
+    """PDF 里实际显示不到 2 磅的字。白字查不出来，导入后提醒人看一眼。"""
+    from pypdf import PdfReader
+    found: list[tuple[str, str]] = []
+    for i, page in enumerate(PdfReader(str(path)).pages, 1):
+        outer = [float(page.user_unit)]  # 嵌在图形里的字，还要乘上图形本身的缩放
+        drawn: list[float] = []  # 每次画字时的缩放：同一行里可能只有后半段缩小了
+
+        def scale(cm, tm) -> float:
+            return outer[-1] * math.hypot(tm[2] * cm[0] + tm[3] * cm[2], tm[2] * cm[1] + tm[3] * cm[3])
+
+        def enter(op, _args, cm, _tm) -> None:
+            if op == b"Do":
+                outer.append(outer[-1] * math.hypot(cm[2], cm[3]))
+
+        def leave(op, _args, cm, tm) -> None:
+            if op == b"Do":
+                outer.pop()
+            elif op in (b"Tj", b"TJ", b"'", b'"'):
+                drawn.append(scale(cm, tm))
+
+        def show(text, cm, tm, _font, size) -> None:
+            if text.strip() and abs(size) * min([*drawn, scale(cm, tm)]) < 2:
+                found.append((f"page{i}", text.strip()))
+            drawn.clear()
+        page.extract_text(visitor_operand_before=enter, visitor_operand_after=leave, visitor_text=show)
+    return found
+
+
 def hidden_text(path: str | Path) -> list[tuple[str, str]]:
-    """文件里读者看不见的文字 [(位置, 文字)]。PDF 查不出来，只能靠文字规则。"""
+    """文件里读者看不见的文字 [(位置, 文字)]。"""
     p = Path(path)
-    find = {"docx": _hidden_docx, "xlsx": _hidden_xlsx}.get(p.suffix.lower().lstrip("."))
+    find = {"pdf": _hidden_pdf, "docx": _hidden_docx, "xlsx": _hidden_xlsx}.get(p.suffix.lower().lstrip("."))
     return find(p) if find else []
 
 

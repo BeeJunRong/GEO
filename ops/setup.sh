@@ -25,6 +25,10 @@ cat <<TIP
 接下来：
   1. 打开 $ROOT/.env，按里面的说明改端口、模型地址和告警群地址。
      管理员第一次登录的密码是其中的 ADMIN_PASSWORD，登录后在右上角菜单里改掉。
-  2. 把 $ROOT/backup.pass 另存一份到这台机器以外的安全地方。丢了它，备份就打不开。
+  2. 把 $ROOT/backup.pass 另存一份到密码管理器。丢了它，备份就打不开。
   3. 运行 ops/release.sh 启动。
+  4. 运行 crontab -e，加上下面两行：每天备份，每 5 分钟检查一次服务。
+
+$(cron_line backup)
+$(cron_line watch)
 TIP

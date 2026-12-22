@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from ..db import col
+from ..utils.soft_delete import live
 
 TTL = timedelta(hours=12)
 
@@ -37,7 +38,7 @@ def get_session(token: str) -> dict[str, Any] | None:
     doc = col("sessions").find_one({"token_hash": hashlib.sha256(token.encode()).hexdigest()})
     if not doc or _as_utc(doc["expires_at"]) < _now():
         return None
-    user = col("users").find_one({"user_id": doc["user_id"]})
+    user = col("users").find_one(live({"user_id": doc["user_id"]}))
     if not user:
         return None
     return {"user_id": user["user_id"], "username": user.get("username"),

@@ -67,6 +67,7 @@ def create_product(p: ProdIn, user: dict = Depends(require_role(ADMIN))) -> dict
                      "exclude": match.get("exclude") or []},
            "created_at": datetime.now(timezone.utc)}
     col("products").insert_one(doc)
+    audit("create_product", actor=user, target=doc["product_id"], detail={"name": p.name})
     doc["_id"] = str(doc.get("_id", ""))
     return doc
 

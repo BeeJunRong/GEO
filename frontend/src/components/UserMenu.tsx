@@ -85,8 +85,8 @@ export default function UserMenu({ user, company, onCompany, onLogout, product, 
     try { await api.userUpd(id, { password: p }); setMsg('口令已重置'); } catch (e) { setMsg(String(e)); }
   };
   const delUsr = async (id: string, name: string) => {
-    if (!window.confirm(`删除账号「${name}」？`)) return;
-    try { await api.userDel(id); setMsg('账号已删除'); loadUsers(); }
+    if (!window.confirm(`停用账号「${name}」？停用后马上登不上。审核和标注按用户名认人，换了人请用新的名字。`)) return;
+    try { await api.userDel(id); setMsg('账号已停用'); loadUsers(); }
     catch (e) { setMsg(String(e)); }
   };
   const saveLlm = async () => {
@@ -158,7 +158,7 @@ export default function UserMenu({ user, company, onCompany, onLogout, product, 
                         <td style={{ whiteSpace: 'nowrap' }}>
                           {u.role !== 'admin' && <button className="btn" onClick={() => setEdit({ ...u, products: u.products || [] })}>选品牌</button>}{' '}
                           <button className="btn" onClick={() => resetPw(u.user_id, u.username)}>重置口令</button>{' '}
-                          <button className="btn" onClick={() => delUsr(u.user_id, u.username)}>删除</button>
+                          <button className="btn" onClick={() => delUsr(u.user_id, u.username)}>停用</button>
                         </td>
                       </tr>
                     ))}

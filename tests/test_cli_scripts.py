@@ -76,6 +76,27 @@ def test_run_score_scores_again_after_the_brand_changes(run):
     assert mentioned() == 1
 
 
+def test_write_for_all_gaps_takes_only_the_latest_diagnosis(run, monkeypatch):
+    """以前每次诊断的缺口都留着，不能把旧的也写一遍；早期没记第几次的照样能写。"""
+    scope = {"question_set_version": "formal", "platform": "doubao", "product_id": "p-x"}
+    written = []
+    monkeypatch.setattr("geo.content.generator.generate_for_gap",
+                        lambda gap_id, **k: written.append(gap_id) or {"status": "approved"})
+
+    def write_all():
+        written.clear()
+        assert "共 1" in run("generate_content.py", "--product", "p-x", "--all")[1]
+        return written
+    col("gap_reports").insert_many([{**scope, "report_id": "g0", "diagnose_number": None},
+                                    {**scope, "report_id": "g1", "diagnose_number": 1},
+                                    {**scope, "report_id": "g2", "diagnose_number": 2},
+                                    {**scope, "report_id": "g3", "diagnose_number": 2, "deleted_at": datetime(2026, 12, 21)}])
+    assert write_all() == ["g0"]
+    col("diagnose_runs").insert_many([{**scope, "diagnose_number": n, "status": s}
+                                      for n, s in ((1, "finished"), (2, "finished"), (3, "failed"))])
+    assert write_all() == ["g2"]
+
+
 @pytest.mark.parametrize("env, want", [("en", "en"), ("", "zh"), (None, "zh")])
 def test_report_language_in_env_wins(monkeypatch, env, want):
     if env is None:

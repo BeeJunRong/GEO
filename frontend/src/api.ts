@@ -84,11 +84,14 @@ export const fmtTime = (s: string) => {
   const t = s.replace(' ', 'T');
   return new Date(/Z|[+-]\d\d:\d\d$/.test(t) ? t : `${t}Z`).toLocaleString('zh-CN', { dateStyle: 'short', timeStyle: 'short' });
 };
+// 缺口对应的问题。- 是整套问题一起的缺口；别的查不到原文，就是问题删了
+export const questionText = (id: string, text?: string) => text || (id === '-' ? '（整套问题）' : '（问题已删除）');
 // 没被引用的原因：stage 为 unknown 时表示「无法判断」
 export interface Evidence { text: string; quote?: string; own_quote?: string; url?: string }
 export interface Cause {
   stage: 'read' | 'answer' | 'usable' | 'external' | 'unknown';
   reason: string; label: string; advice: string; patchable: boolean; evidence: Evidence[]; checked_at?: string;
+  review?: { ok: boolean; reason: string | null; label: string | null; by: string; at: string }; // 人工抽查
 }
 export interface GenResult { status: 'approved' | 'pending_fact' | 'advice'; draft_id?: string; reasons: string[]; message?: string }
 export type ReviewKind = 'editor' | 'fact';
@@ -249,6 +252,8 @@ export const api = {
   checkCause: (reportId: string, ownUrl: string) =>
     req<Cause>(`/gaps/${encodeURIComponent(reportId)}/cause`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ own_url: ownUrl }) }),
+  reviewCause: (reportId: string, seen: string, ok: boolean, reason?: string) =>
+    req<Cause>(`/gaps/${encodeURIComponent(reportId)}/cause/review`, jsonBody('POST', { seen, ok, reason })),
   patchContent: (gapId: string) =>
     req<GenResult>(withP(`/content/patch?gap_id=${encodeURIComponent(gapId)}`), { method: 'POST' }),
   draft: (draftId: string) => req<DraftDetail>(`/content/drafts/${encodeURIComponent(draftId)}`),

@@ -12,6 +12,8 @@ from docx.oxml import OxmlElement
 from docx.shared import Pt, RGBColor
 from fastapi.testclient import TestClient
 from openpyxl.styles import Color, Font, PatternFill
+from pypdf import PdfWriter
+from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 from backend.app import app
 from geo.auth.passwords import hash_password
@@ -258,6 +260,54 @@ def test_import_excel_white_text(tmp_path):
     with pytest.raises(RedlineBlocked, match="表头"):
         _import(save("c.xlsx", fill=False, color=Color(theme=0)))
     assert _import(save("b.xlsx", fill=True))["chunks"] == 2  # 深色底白字是正常表头
+
+
+def _pdf(content, form=""):
+    """一页 PDF。content 是页面里的绘图命令，form 是嵌在里面的图形，用 /Fm1 Do 画出来。"""
+    w, n = PdfWriter(), NameObject
+    fonts = DictionaryObject({n("/Font"): DictionaryObject({n("/F1"): DictionaryObject({
+        n("/Type"): n("/Font"), n("/Subtype"): n("/Type1"), n("/BaseFont"): n("/Helvetica")})})})
+
+    def stream(text, **keys):
+        s = DecodedStreamObject()
+        s.set_data(text.encode())
+        s.update({n(f"/{k}"): v for k, v in keys.items()})
+        return w._add_object(s)
+    page = w.add_blank_page(612, 792)
+    inner = stream(form, Type=n("/XObject"), Subtype=n("/Form"), BBox=page.mediabox, Resources=fonts)
+    page[n("/Resources")] = DictionaryObject({**fonts, n("/XObject"): DictionaryObject({n("/Fm1"): inner})})
+    page[n("/Contents")] = stream("BT /F1 12 Tf 72 700 Td (Jia 30 ml) Tj ET\n" + content)
+    w.write(buf := io.BytesIO())
+    return buf.getvalue()
+
+
+@pytest.mark.parametrize("content, form", [
+    ("BT /F1 1 Tf 72 600 Td (HIDDEN) Tj ET", ""),
+    ("BT /F1 12 Tf 0.1 0 0 0.1 72 600 Tm (HIDDEN) Tj ET", ""),  # 字号正常，整体缩小了
+    ("q 0.1 0 0 0.1 0 0 cm BT /F1 12 Tf 720 6000 Td (HIDDEN) Tj ET Q", ""),
+    ("q 0.1 0 0 0.1 0 0 cm /Fm1 Do Q", "BT /F1 12 Tf 720 6000 Td (HIDDEN) Tj ET"),
+])
+def test_import_refuses_tiny_pdf_text(upload, content, form):
+    r = upload("a.pdf", _pdf(content, form))
+    assert r.status_code == 422 and "page1 有读者看不见的文字「HIDDEN」" in r.json()["detail"]
+    assert not col("documents").count_documents({})
+
+
+@pytest.mark.parametrize("shrink", ["0.1 0 0 0.1 200 600 Tm (HIDDEN) Tj", "0.1 0 0 0.1 200 600 Tm [(HID) (DEN)] TJ"])
+def test_import_refuses_tiny_text_after_normal_text_on_the_same_line(upload, shrink):
+    r = upload("a.pdf", _pdf(f"BT /F1 12 Tf 72 600 Td (Normal) Tj {shrink} ET"))
+    assert r.status_code == 422 and "HIDDEN" in r.json()["detail"]
+
+
+@pytest.mark.parametrize("content, form", [
+    ("BT /F1 2 Tf 72 600 Td (small) Tj ET", ""),
+    ("BT /F1 1 Tf 12 0 0 12 72 600 Tm (normal) Tj ET", ""),  # 字号写 1、再放大 12 倍，是常见的写法
+    ("q 12 0 0 12 0 0 cm /Fm1 Do Q", "BT /F1 1 Tf 6 50 Td (normal) Tj ET"),
+])
+def test_readable_pdf_is_imported_with_a_reminder(upload, content, form):
+    r = upload("a.pdf", _pdf(content, form)).json()
+    assert (r["chunks"], r["notice"]) == (1, "PDF 里的白字查不出来，请人工看一眼")
+    assert "notice" not in upload("a.docx", _word("甲精华容量 30ml")).json()
 
 
 @pytest.fixture

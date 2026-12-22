@@ -8,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from geo.diagnosis.engine import diagnose  # noqa: E402
+from geo.diagnosis.engine import run_diagnosis  # noqa: E402
 
 
 def main() -> None:
@@ -18,7 +18,7 @@ def main() -> None:
     ap.add_argument("--product", required=True, help="产品编号 product_id")
     ap.add_argument("--entity", default=None, help="不填取产品名")
     args = ap.parse_args()
-    result = diagnose(args.version, args.platform, args.entity, product_id=args.product)
+    result = run_diagnosis(args.version, args.platform, args.entity, product_id=args.product)
     print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
 
 

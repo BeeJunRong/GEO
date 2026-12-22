@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from geo.collector.platforms import channel_of
 from geo.db import col
 from geo.utils.snapshots import latest_round, round_filter
+from geo.utils.soft_delete import audit
 
 from ..deps import ADMIN, OPERATOR, check_product, require_role
 
@@ -28,7 +29,9 @@ def post_assist(b: AssistIn, user: dict = Depends(require_role(ADMIN, OPERATOR))
         push_text(b.text)
     for k in b.keys:
         push_key(k)
-    return {"queued": (1 if b.text else 0) + len(b.keys)}
+    queued = {"queued": (1 if b.text else 0) + len(b.keys)}
+    audit("collect_assist_input", actor=user, detail=queued)  # 内容可能是手机号和验证码，只记条数
+    return queued
 
 
 @router.get("/status")

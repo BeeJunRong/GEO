@@ -135,6 +135,9 @@ def _sources_html(rows: list[dict[str, Any]], own_sites: set[str]) -> str:
         return ("<section class='keep'><h2>回答参考了哪些网站</h2><p>没有来源数据。</p>"
                 "<p class='note'>这一轮的回答里没有拿到参考链接，所以不做判断。</p></section>")
     e = html.escape
+
+    def registered(h: str) -> str:
+        return "登记过" if h in own_sites else "没有登记"
     resident = resident_sites(known)
     judged = [q for q in resident if q["judged"]]
     in_questions: dict[str, int] = {}
@@ -145,7 +148,7 @@ def _sources_html(rows: list[dict[str, Any]], own_sites: set[str]) -> str:
     site_rows = "".join(
         f"<tr><td>{e(h)}</td><td class='num'>{count[h]} 次</td>"
         f"<td class='num'>{str(in_questions.get(h, 0)) + ' 个问题' if judged else '不判断'}</td>"
-        f"<td class='num'>{'登记过' if h in own_sites else '没有登记'}</td></tr>" for h in top)
+        f"<td class='num'>{registered(h)}</td></tr>" for h in top)
     more = f"共 {len(count)} 个网站，只列前 {TOP_SITES} 个。" if len(count) > TOP_SITES else ""
 
     if not judged:
@@ -153,10 +156,11 @@ def _sources_html(rows: list[dict[str, Any]], own_sites: set[str]) -> str:
     elif not in_questions:
         detail = "<p>没有反复出现的网站：同一个问题每次参考的网站都不一样。</p>"
     else:
-        listed = [(q["question"], "".join(f"<div>{e(h)} {n}/{q['asked']}</div>" for h, n in q["sites"]))
+        listed = [(q["question"], "".join(f"<div>{e(h)} {n}/{q['asked']}，{registered(h)}</div>" for h, n in q["sites"]))
                   for q in judged if q["sites"]]
-        detail = ("<table><tr><th>问题</th><th>反复参考的网站（出现次数/回答次数）</th></tr>"
-                  + "".join(f"<tr><td>{e(q)}</td><td>{hosts}</td></tr>" for q, hosts in listed) + "</table>")
+        detail = ("<table><tr><th>问题</th><th>反复参考的网站（出现次数/回答次数，有没有登记过品牌内容）</th></tr>"
+                  + "".join(f"<tr><td>{e(q)}</td><td>{hosts}</td></tr>" for q, hosts in listed) + "</table>"
+                  "<p class='note'>没有登记，只说明投放登记里没有这个网站的链接，不等于上面没有品牌的内容。</p>")
     return f"""<section>
 <h2>回答参考了哪些网站</h2>
 <p class="note">只算没写品牌名的问题。{len(known)} 个回答里，{with_links} 个给出了参考链接。{more}</p>

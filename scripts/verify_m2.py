@@ -1,4 +1,4 @@
-"""M2 自检：事实录入幂等/冲突/校验 + 诊断可追溯/幂等。用法：python scripts/verify_m2.py"""
+"""M2 自检：事实录入幂等/冲突/校验 + 诊断可追溯、可重做。用法：python scripts/verify_m2.py"""
 from __future__ import annotations
 
 import sys
@@ -7,7 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from geo.db import col  # noqa: E402
-from geo.diagnosis.engine import diagnose  # noqa: E402
+from geo.diagnosis.engine import run_diagnosis  # noqa: E402
 from geo.facts.store import add_fact  # noqa: E402
 
 ENT = "华为手机"
@@ -37,8 +37,8 @@ def main() -> None:
     except ValueError:
         print("[3] OK url 强制")
 
-    # 4. 诊断产出 + 可追溯 + 幂等
-    r = diagnose("formal", "doubao", ENT, product_id=PID)
+    # 4. 诊断产出 + 可追溯 + 再诊断一次结果一样
+    r = run_diagnosis("formal", "doubao", ENT, product_id=PID)
     print("[4] diagnose:", r)
     gaps = list(col("gap_reports").find({"question_set_version": "formal", "platform": "doubao"}))
     vis = [g for g in gaps if g["gap_type"] == "visibility"]
@@ -46,8 +46,8 @@ def main() -> None:
     print("[4] visibility gaps:", len(vis), "| 全部带 evidence:", traceable)
     ok = ok and len(vis) >= 1 and traceable
 
-    r2 = diagnose("formal", "doubao", ENT, product_id=PID)
-    print("[4] 诊断幂等:", r2["gaps"] == r["gaps"])
+    r2 = run_diagnosis("formal", "doubao", ENT, product_id=PID)
+    print("[4] 再诊断一次，缺口数一样:", r2["gaps"] == r["gaps"])
     ok = ok and r2["gaps"] == r["gaps"]
 
     print("\n==== M2 自检:", "PASS" if ok else "FAIL", "====")

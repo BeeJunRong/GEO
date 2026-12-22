@@ -12,7 +12,7 @@ from geo.collector.platforms import PLATFORMS, platform_label
 from geo.db import col
 from geo.report.review import CLIENT_REPORT, ReviewConflict, set_review
 from geo.utils.product_match import BASELINE_PRODUCT_ID
-from geo.utils.soft_delete import live
+from geo.utils.soft_delete import audit, live
 
 from .. import services
 from ..deps import ADMIN, ALL_ROLES, CLIENT, OPERATOR, check_product, current_user, require_role
@@ -40,8 +40,10 @@ def post_report(version: str = "formal", platform: str = "doubao", language: Lit
                 user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
     """重新打分并出内部报表，不用重新采集：上次收尾失败，或者打分时模型断开，恢复后用它。"""
     check_product(product_id, user)
-    return services.make_report(version, platform=platform, language=language,
-                                brand=brand, include_sample=include_sample, product_id=product_id)
+    res = services.make_report(version, platform=platform, language=language,
+                               brand=brand, include_sample=include_sample, product_id=product_id)
+    audit("create_internal_report", actor=user, target=res["run_id"], detail={"platform": platform})
+    return res
 
 
 @router.post("/client")
@@ -84,11 +86,11 @@ def _report_html_path(run_id: str, user: dict) -> Path:
         query |= {**CLIENT_REPORT, "product_id": {"$in": user.get("products") or []}}
     d = col("report_runs").find_one(live(query))
     if not d or not d.get("html_path"):
-        raise HTTPException(status_code=404, detail="report not found")
+        raise HTTPException(status_code=404, detail="没有这份报表")
     check_product(d.get("product_id") or BASELINE_PRODUCT_ID, user)
     p = Path(d["html_path"]).resolve()
     if not p.is_file() or not p.is_relative_to(REPORT_DIR.resolve()):
-        raise HTTPException(status_code=404, detail="report file not found")
+        raise HTTPException(status_code=404, detail="报表文件找不到了，请重新生成一份")
     return p
 
 

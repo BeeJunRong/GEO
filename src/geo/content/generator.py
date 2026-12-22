@@ -30,7 +30,7 @@ def _brand_name(product_id: str) -> str:
 
 def _question_text(gap: dict) -> str:
     """缺口对应的用户原问题；优先同一产品、同一问句集版本。"""
-    docs = [q for q in col("questions").find({"question_id": gap.get("question_id")})
+    docs = [q for q in col("questions").find(live({"question_id": gap.get("question_id")}))
             if q.get("product_id") in (gap.get("product_id"), None)]
     docs = [q for q in docs if q.get("question_set_version") == gap.get("question_set_version")] or docs
     return str(docs[0].get("text") or "").strip() if docs else ""
@@ -49,7 +49,7 @@ def generate_for_gap(gap_id: str, entity: str | None = None,
                      *, product_id: str) -> dict[str, Any]:
     gap = col("gap_reports").find_one(live({"report_id": gap_id, "product_id": own(product_id)}))
     if not gap:
-        raise ValueError(f"gap not found: {gap_id}")
+        raise ValueError("缺口不存在")
     entity = entity or _brand_name(product_id)
     question = _question_text(gap)
     base = {"draft_id": f"d-{uuid.uuid4().hex[:8]}", "gap_id": gap_id, "entity": entity,
