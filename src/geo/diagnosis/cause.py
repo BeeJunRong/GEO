@@ -22,6 +22,7 @@ from ..content.redlines import blocked
 from ..db import col
 from ..llm.client import complete_json
 from ..rag.index import _bm25, _tokens
+from ..report.sources import resident_sites
 from ..utils.snapshots import round_filter, valid_snapshots
 from ..utils.soft_delete import live
 from .fetch import Page, fetch_page
@@ -219,14 +220,25 @@ def _host(url: str) -> str:
     return _parts(url)[0]
 
 
-def _cited_urls(gap: dict[str, Any]) -> list[str]:
-    """这一轮里，大模型回答这个问题时引用过的网页，次数多的在前。"""
+def _answers(gap: dict[str, Any]) -> list[dict[str, Any]]:
+    """这个问题在这一轮的全部回答。"""
     snap = col("eval_snapshots").find_one({"_id": gap.get("snapshot_id")}) if gap.get("snapshot_id") else None
     if not snap:
         return []
-    group = valid_snapshots({k: snap.get(k) for k in ("question_id", "question_set_version", "platform", "product_id")}
-                            | {"collect_round": round_filter(snap.get("collect_round") or 1)})
-    count = Counter(u for s, _ in group for u in set(s.get("cited_urls") or []))
+    return [{"snapshot": s, "question": q} for s, q in valid_snapshots(
+        {k: snap.get(k) for k in ("question_id", "question_set_version", "platform", "product_id")}
+        | {"collect_round": round_filter(snap.get("collect_round") or 1)})]
+
+
+def resident(gap: dict[str, Any]) -> dict[str, Any]:
+    """这个问题在这一轮的常驻来源网站。asked 是带来源信息的回答数，太少时 judged 为 False。"""
+    [found] = resident_sites(_answers(gap)) or [{"asked": 0, "judged": False, "sites": []}]
+    return {k: found[k] for k in ("asked", "judged", "sites")}
+
+
+def _cited_urls(gap: dict[str, Any]) -> list[str]:
+    """这一轮里，大模型回答这个问题时引用过的网页，次数多的在前。"""
+    count = Counter(u for r in _answers(gap) for u in set(r["snapshot"].get("cited_urls") or []))
     return [u for u, _ in count.most_common() if _host(u) and not _host(u).endswith("doubao.com")]  # 平台自己的链接不算来源
 
 

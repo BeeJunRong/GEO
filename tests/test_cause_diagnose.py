@@ -261,6 +261,25 @@ def test_a_person_can_say_whether_the_cause_is_right(api):
     assert "review" not in d["cause"] and "buried" in d["reasons"] and "not_checked" not in d["reasons"]
 
 
+@pytest.mark.parametrize("later, asked, judged, sites", [
+    ([CITED_URL] * 3, 5, True, [["media.example", 5]]),  # 每次都引用
+    (["https://b.example/1", "https://c.example/1", "https://d.example/1"], 5, True, []),  # 每次都不一样
+    ([], 2, False, []),  # 问得太少，看不出来
+])
+def test_external_cause_lists_the_sites_cited_again_and_again(api, later, asked, judged, sites):
+    rid = _seed()
+    old = col("eval_snapshots").find_one({}, {"_id": 0})
+    for url in later:
+        col("eval_snapshots").insert_one({**old, "cited_urls": [url]})
+    col("eval_snapshots").insert_one({**old, "cited_urls": [], "cited_urls_status": "unavailable"})  # 没拿到来源的不算
+    col("eval_snapshots").insert_one({**old, "collect_round": 2, "cited_urls": ["https://z.example/1"]})  # 别的轮次不算
+    assert "resident" not in api("GET", f"/gaps/{rid}/detail").json()
+    _found(rid, "external", "external")
+    assert api("GET", f"/gaps/{rid}/detail").json()["resident"] == {"asked": asked, "judged": judged, "sites": sites}
+    col("eval_snapshots").delete_many({})
+    assert api("GET", f"/gaps/{rid}/detail").json()["resident"] == {"asked": 0, "judged": False, "sites": []}
+
+
 def test_own_page_already_cited(api, monkeypatch):
     rid = _seed([OWN_URL + "/"])
     monkeypatch.setattr(mod, "fetch_page", lambda u: pytest.fail("不用抓"))

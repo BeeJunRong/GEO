@@ -19,6 +19,18 @@ const causeBadge = (c: Cause) => (
         style={{ whiteSpace: 'normal' }}>{c.label}</span>
 );
 
+function Resident({ asked, judged, sites }: { asked: number; judged: boolean; sites: [host: string, times: number][] }) {
+  return (
+    <div className="note-box">
+      <b>这道题固定引用的网站</b><span className="muted">（这一轮八成以上的回答都引用）</span>
+      {!asked ? <div>这一轮没有拿到来源数据，看不出来。</div>
+        : !judged ? <div>只有 {asked} 次回答带来源信息，次数太少，看不出来。</div>
+        : !sites.length ? <div>这道题没有固定引用的网站。</div>
+        : sites.map(([host, times]) => <div key={host}>{host}，{asked} 次回答里引用了 {times} 次</div>)}
+    </div>
+  );
+}
+
 export default function Diagnose() {
   const [gaps, setGaps] = useState<Gap[] | null>(null);
   const [rounds, setRounds] = useState<Round[]>([]);
@@ -56,8 +68,9 @@ export default function Diagnose() {
     const id = detail.report_id;
     setDetailErr(''); setChecking(true); setRight(null);
     try {
-      const cause = await api.checkCause(id, ownUrl);
-      setDetail((d: any) => (d?.report_id === id ? { ...d, cause } : d)); // 查的过程中可能已经换了一条
+      await api.checkCause(id, ownUrl);
+      const now = await api.gapDetail(id);
+      setDetail((d: any) => (d?.report_id === id ? now : d)); // 查的过程中可能已经换了一条
       load();
     } catch (e) { setDetailErr(errText(e)); } finally { setChecking(false); }
   };
@@ -134,6 +147,7 @@ export default function Diagnose() {
               {causeBadge(cause)}
               <div style={{ marginTop: 6 }}><b>怎么办：</b>{cause.advice}</div>
             </div>
+            {detail.resident && <Resident {...detail.resident} />}
             {cause.stage !== 'unknown' && (canJudge || review) && (
               <div className="note-box">
                 <b>抽查：</b>{!review ? '这条原因判得对不对，还没有人看过。'

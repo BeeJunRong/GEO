@@ -9,7 +9,7 @@ from pydantic import BaseModel
 
 from geo.db import col
 from geo.content.patch import ADVICE, TEXT_REASONS
-from geo.diagnosis.cause import LABELS, REASONS, cause_view, check_gap, review_cause
+from geo.diagnosis.cause import LABELS, REASONS, cause_view, check_gap, resident, review_cause
 from geo.diagnosis.engine import run_diagnosis
 from geo.utils.soft_delete import audit, live
 
@@ -131,6 +131,8 @@ def get_gap_detail(report_id: str, user: dict = Depends(_READ)) -> dict[str, Any
                              "diagnose_number", "diagnose_run_id", "created_at") if k in g}
     out["cause"], out["own_url"] = _cause(g), g.get("own_url") or ""
     out["reasons"] = {r: LABELS[r] for r in REASONS}  # 抽查判为不对时，从这里选正确的原因
+    if out["cause"]["reason"] == "external":  # 改页面没用，告诉人可以去哪些网站发内容
+        out["resident"] = resident(g)
     if g.get("snapshot_id") is not None:
         out["snapshot_id"] = str(g["snapshot_id"])
     out["question"] = {"question_id": q.get("question_id"), "text": q.get("text", ""),
