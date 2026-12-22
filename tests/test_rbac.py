@@ -33,19 +33,19 @@ def _h(token: str) -> dict[str, str]:
 
 
 def test_anonymous_401(client: TestClient) -> None:
-    assert client.get("/api/questions").status_code == 401
-    assert client.get("/api/reports").status_code == 401
-    assert client.post("/api/runs").status_code == 401
+    assert client.get("/api/questions?product_id=p-huawei-phone").status_code == 401
+    assert client.get("/api/reports?product_id=p-huawei-phone").status_code == 401
+    assert client.post("/api/runs?product_id=p-huawei-phone").status_code == 401
     assert client.get("/api/health").status_code == 200  # 健康检查仍公开
 
 
 def test_client_role_only_reports(client: TestClient) -> None:
     _mkuser("cli1", "pw", "client", ["p-huawei-phone"])
     t = _token(client, "cli1", "pw")
-    assert client.get("/api/reports", headers=_h(t)).status_code == 200
-    assert client.get("/api/comparisons", headers=_h(t)).status_code == 200
-    assert client.get("/api/questions", headers=_h(t)).status_code == 403
-    assert client.post("/api/runs", headers=_h(t)).status_code == 403
+    assert client.get("/api/reports?product_id=p-huawei-phone", headers=_h(t)).status_code == 200
+    assert client.get("/api/comparisons?product_id=p-huawei-phone", headers=_h(t)).status_code == 200
+    assert client.get("/api/questions?product_id=p-huawei-phone", headers=_h(t)).status_code == 403
+    assert client.post("/api/runs?product_id=p-huawei-phone", headers=_h(t)).status_code == 403
     assert client.get("/api/settings/llm", headers=_h(t)).status_code == 403
 
 
@@ -74,24 +74,25 @@ def test_role_matrix_smoke(client: TestClient) -> None:
     ted = _token(client, "ed1", "pw")
     # 问句读：operator/fact_reviewer/annotator ✓，editor 也 ✓（STAFF）
     for t in (top, trev, tanno, ted):
-        assert client.get("/api/questions", headers=_h(t)).status_code == 200
+        assert client.get("/api/questions?product_id=p-huawei-phone", headers=_h(t)).status_code == 200
+    col("products").insert_one({"product_id": "p-huawei-phone", "name": "华为手机"})
     # 问句写：仅 admin/operator
     assert client.post("/api/questions/batch", headers=_h(top),
-                       json={"items": ["x?"]}).status_code == 200
+                       json={"items": ["x?"], "product_id": "p-huawei-phone"}).status_code == 200
     assert client.post("/api/questions/batch", headers=_h(trev),
-                       json={"items": ["y?"]}).status_code == 403
+                       json={"items": ["y?"], "product_id": "p-huawei-phone"}).status_code == 403
     # 事实 confirm：fact_reviewer ✓（空转 ok），operator ✗
     assert client.post("/api/facts/f-x/confirm", headers=_h(trev)).status_code == 200
     assert client.post("/api/facts/f-x/confirm", headers=_h(top)).status_code == 403
     # 抽检回填：annotator/fact_reviewer ✓，operator ✗
     assert client.post("/api/inspection/snap-x", headers=_h(tanno),
                        json={"agree": True}).status_code == 200
-    assert client.get("/api/inspection", headers=_h(top)).status_code == 403
+    assert client.get("/api/inspection?product_id=p-huawei-phone", headers=_h(top)).status_code == 403
     # 内容草稿：editor ✓
-    assert client.get("/api/content/drafts", headers=_h(ted)).status_code == 200
-    assert client.get("/api/content/drafts", headers=_h(top)).status_code == 403
+    assert client.get("/api/content/drafts?product_id=p-huawei-phone", headers=_h(ted)).status_code == 200
+    assert client.get("/api/content/drafts?product_id=p-huawei-phone", headers=_h(top)).status_code == 403
     # 待补队列：annotator ✓
-    assert client.get("/api/content/pending", headers=_h(tanno)).status_code == 200
+    assert client.get("/api/content/pending?product_id=p-huawei-phone", headers=_h(tanno)).status_code == 200
     # 删除类：仅 admin
     assert client.delete("/api/reports/r-x", headers=_h(top)).status_code == 403
     assert client.delete("/api/questions/q-x", headers=_h(top)).status_code == 403

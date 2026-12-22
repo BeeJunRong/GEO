@@ -1,9 +1,10 @@
-"""r4 打分引擎（现行 r4.1；ADR-001/002、docs/04 §3）。
+"""r4 打分引擎（现行 r4.2；ADR-001/002、docs/04 §3）。
 
 维度：mention 0.35 / rank_pr 0.25（PR=1/log2(rank+1)）/ recommend 0.25（rubric rs1）/ acc 0.15。
 总分 = Σ(参与维度×权重)/Σ(参与维度权重)（ACC 跳过时分母 0.85）。
 受控 LLM 只产出中间量（品牌名单/事实点/推荐档位）；分值与数值判定恒为规则。
 r4.1：未提及目标品牌时推荐分记 0（r4 误记 neutral 0.2），且不再调用 LLM 分档。
+r4.2：剔除词对提及判定生效（此前只用于品牌名单）；品牌配置改动后重新判定。
 """
 from __future__ import annotations
 
@@ -15,9 +16,12 @@ from typing import Any
 
 from .lexicon import (ACC_CATEGORY_KEYWORDS, ACC_EXCLUSIVE, RUBRIC_VERSION,
                       RS_CATEGORY_SCORES, RS_NOT_MENTIONED, recommend_by_lexicon)
+from ..utils.product_match import find_mentions, match_key
 from .r1 import TraceabilityError, _check_traceability
 
-RULE_VERSION = "r4.1"
+RULE_VERSION = "r4.2"
+
+MAX_SPANS = 20  # 快照上最多留多少个命中片段
 
 WEIGHTS: dict[str, float] = {"mention": 0.35, "rank_pr": 0.25, "recommend": 0.25, "acc": 0.15}
 
@@ -137,11 +141,17 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
     aliases = [w for w in variants if w != brand_word]
     exclude_words = [str(w) for w in ((brand_match or {}).get("exclude") or []) if w]
 
-    # ---- mention（负面提及也计；别名族任一命中）----
-    hit = next((w for w in variants if w in answer), None)
-    mentioned = hit is not None
+    # ---- mention（负面提及也计；别名族任一命中；落在剔除词内部的不算）----
+    spans = find_mentions(answer, variants, exclude_words)
+    mentioned = bool(spans)
+    hit = spans[0]["text"] if spans else None
+    if spans:
+        at = spans[0]["start"]
+        where = f"，共 {len(spans)} 处，首处「…{_squeeze(answer[max(0, at - 10):at + len(hit) + 10])}…」"
+    else:
+        where = ""
     dims["mention"] = {"score": 1.0 if mentioned else 0.0, "weight": WEIGHTS["mention"],
-                       "evidence": f"答案{'含' if mentioned else '不含'}目标品牌「{hit or variants[0]}」"}
+                       "evidence": f"答案{'含' if mentioned else '不含'}目标品牌「{hit or variants[0]}」{where}"}
 
     # ---- 单次受控抽取：品牌名单 + 事实点 ----
     brands: list[str] = []
@@ -229,6 +239,7 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
         "platform": snapshot.get("platform"),
         "rule_version": RULE_VERSION,
         "brand_word": brand_word,
+        "match_key": match_key(variants, exclude_words),
         "llm_mode": "on" if llm_on else "off",
         "dimensions": dims,
         "acc_items": acc_items,
@@ -239,8 +250,8 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
     if acc_risk:
         doc["acc_risk"] = acc_risk
 
-    writeback: dict[str, Any] = {"recommend": category, "recommend_method": method}
-    if mentioned:
-        writeback["brand_rank"] = dims["rank_pr"]["rank"]
-        writeback["mentions_brand"] = True
+    # 没提到也要回写：品牌配置改动后，旧的「提到了」必须能改回来
+    writeback: dict[str, Any] = {"recommend": category, "recommend_method": method,
+                                 "mentions_brand": mentioned, "mention_spans": spans[:MAX_SPANS],
+                                 "brand_rank": dims["rank_pr"]["rank"] if mentioned else None}
     return doc, acc_pending, writeback

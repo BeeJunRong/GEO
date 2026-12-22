@@ -17,7 +17,8 @@ def main() -> None:
     ap.add_argument("--version", default="v1")
     ap.add_argument("--platform", default="doubao")
     ap.add_argument("--lang", default="zh", choices=["zh", "en"])
-    ap.add_argument("--brand", default="华为手机")
+    ap.add_argument("--product", required=True, help="产品编号 product_id")
+    ap.add_argument("--brand", default=None, help="报表抬头，不填取产品名")
     ap.add_argument("--round", type=int, default=None, help="采集轮次，不填取最新一轮")
     ap.add_argument("--include-sample", action="store_true", help="包含示例数据（演示用，带水印）")
     ap.add_argument("--pdf", action="store_true", help="尝试转 PDF（需 playwright chromium，未验证）")
@@ -31,6 +32,7 @@ def main() -> None:
         include_sample=args.include_sample,
         make_pdf=args.pdf,
         collect_round=args.round,
+        product_id=args.product,
     )
     print("报表生成结果:")
     for k, v in result.items():

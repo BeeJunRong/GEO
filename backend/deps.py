@@ -60,6 +60,16 @@ def require_role(*roles: str):
     return dep
 
 
+def check_doc(collection: str, query: dict, user: dict) -> dict | None:
+    """按编号操作时，用数据自己的 product_id 做隔离校验。查不到返回 None，由调用方处理。"""
+    from geo.db import col
+    from geo.utils.product_match import BASELINE_PRODUCT_ID
+    doc = col(collection).find_one(query)
+    if doc:
+        check_product(doc.get("product_id") or BASELINE_PRODUCT_ID, user)
+    return doc
+
+
 def check_product(product_id: str, user: dict) -> None:
     """产品隔离（docs/21 §2 P0）：非 admin 需在其授权 products 列表内。"""
     if user["role"] == ADMIN:

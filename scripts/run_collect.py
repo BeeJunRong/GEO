@@ -20,6 +20,7 @@ from geo.db import col  # noqa: E402
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--version", default="v1")
+    ap.add_argument("--product", default=None, help="产品编号 product_id（--inspect 时可不填）")
     ap.add_argument("--question", default=None, help="仅采集某 question_id")
     ap.add_argument("--round", type=int, default=None, help="不填：批量新开一轮，单题补进最新一轮")
     ap.add_argument("--repeats", type=int, default=DEFAULT_REPEATS, help="批量采集时每题问几次")
@@ -31,18 +32,21 @@ def main() -> None:
         from geo.collector.doubao import inspect_dom
         inspect_dom(headless=args.headless)
         return
+    if not args.product:
+        ap.error("采集需要 --product")
 
     if args.question:
-        q = col("questions").find_one({"question_set_version": args.version, "question_id": args.question})
+        q = col("questions").find_one({"question_set_version": args.version, "question_id": args.question,
+                                      "product_id": args.product, "deleted_at": None})
         if not q:
             print(f"未找到问句 {args.question}")
             sys.exit(1)
         snap = collect_one(q["text"], q["question_id"], args.version,
-                           collect_round=args.round, headless=args.headless)
+                           collect_round=args.round, headless=args.headless, product_id=args.product)
         print(f"采集完成 snapshot_id={snap['_id']} mentions={snap['mentions_brand']} rank={snap['brand_rank']}")
     else:
         results = collect_batch(args.version, collect_round=args.round, headless=args.headless,
-                                repeats=args.repeats)
+                                repeats=args.repeats, product_id=args.product)
         ok = sum(1 for r in results if r["ok"])
         print(f"\n采集完成：{ok}/{len(results)} 成功")
 

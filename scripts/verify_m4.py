@@ -11,12 +11,13 @@ from geo.db import col  # noqa: E402
 from geo.deploy.site import deploy_draft  # noqa: E402
 from geo.scheduler.retest import run_retest  # noqa: E402
 
+PID = "p-huawei-phone"  # 示例数据所属产品
 DRAFT = "d-d42ee142"  # M3 端到端产出的 approved 草稿
 
 
 def main() -> None:
     ok = True
-    c = compare_rounds("v1", "doubao", 1, 1, save=False)
+    c = compare_rounds("v1", "doubao", 1, 1, product_id=PID, save=False)
     print("[compare 1v1 delta_total=0]", c["delta_total"] == 0, c["delta_total"]); ok = ok and c["delta_total"] == 0
 
     r1 = deploy_draft(DRAFT)
@@ -24,7 +25,7 @@ def main() -> None:
     r2 = deploy_draft(DRAFT)
     print("[deploy 幂等]", r1["record_id"] == r2["record_id"]); ok = ok and r1["record_id"] == r2["record_id"]
 
-    rr = run_retest("v1", "doubao", baseline="previous", do_collect=False)
+    rr = run_retest("v1", "doubao", baseline="previous", do_collect=False, product_id=PID)
     print("[retest no-collect]", "base=", rr["base_round"], "cur=", rr["cur_round"], "delta=", rr["delta_total"])
     ok = ok and rr["cur_round"] >= 1
 

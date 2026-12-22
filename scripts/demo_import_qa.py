@@ -19,6 +19,9 @@ from geo.ingest.store import import_document  # noqa: E402
 from geo.rag.qa import answer_question  # noqa: E402
 
 
+PID = "p-huawei-phone"  # 示例数据所属产品
+
+
 def main() -> None:
     tmp = Path(tempfile.gettempdir())
     dp = tmp / "brand_manual.docx"
@@ -36,12 +39,12 @@ def main() -> None:
     ws.append(["Mate 60 Pro", "6999元", "5000mAh"])
     wb.save(xp)
 
-    print("[import manual]", import_document(dp, entity="华为手机"))
-    print("[import price]", import_document(xp, entity="华为手机"))
+    print("[import manual]", import_document(dp, entity="华为手机", product_id=PID))
+    print("[import price]", import_document(xp, entity="华为手机", product_id=PID))
 
     for q in ["Mate 60 电池容量和起售价是多少", "华为手机 2024 年营收情况",
               "科兰黎诞生于哪一年", "逸仙集团的工厂名称是什么", "量子力学是什么"]:
-        r = answer_question(q)
+        r = answer_question(q, product_id=PID)
         print("=" * 12, q)
         print("mode:", r.get("mode"))
         print("answer:", r["answer"][:220])

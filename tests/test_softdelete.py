@@ -33,17 +33,17 @@ def test_question_soft_delete_and_restore(client: TestClient) -> None:
     t = _admin_token(client)
     col("questions").insert_one({"question_id": "q-soft1", "text": "软删测试?",
                                  "question_set_version": "formal"})
-    ids = [q["question_id"] for q in client.get("/api/questions", headers=_h(t)).json()]
+    ids = [q["question_id"] for q in client.get("/api/questions?product_id=p-huawei-phone", headers=_h(t)).json()]
     assert "q-soft1" in ids
     r = client.delete("/api/questions/q-soft1", headers=_h(t))
     assert r.status_code == 200 and r.json() == {"ok": True}
-    ids = [q["question_id"] for q in client.get("/api/questions", headers=_h(t)).json()]
+    ids = [q["question_id"] for q in client.get("/api/questions?product_id=p-huawei-phone", headers=_h(t)).json()]
     assert "q-soft1" not in ids
     # 数据仍在库里（软删），恢复 deleted_at 后重新可见
     doc = col("questions").find_one({"question_id": "q-soft1"})
     assert doc and doc.get("deleted_at") is not None
     col("questions").update_one({"question_id": "q-soft1"}, {"$set": {"deleted_at": None}})
-    ids = [q["question_id"] for q in client.get("/api/questions", headers=_h(t)).json()]
+    ids = [q["question_id"] for q in client.get("/api/questions?product_id=p-huawei-phone", headers=_h(t)).json()]
     assert "q-soft1" in ids
 
 
@@ -51,9 +51,9 @@ def test_report_soft_delete(client: TestClient) -> None:
     t = _admin_token(client)
     col("report_runs").insert_one({"run_id": "r-soft1", "product_id": "p-huawei-phone",
                                    "created_at": datetime.now(timezone.utc)})
-    assert "r-soft1" in [x["run_id"] for x in client.get("/api/reports", headers=_h(t)).json()]
+    assert "r-soft1" in [x["run_id"] for x in client.get("/api/reports?product_id=p-huawei-phone", headers=_h(t)).json()]
     assert client.delete("/api/reports/r-soft1", headers=_h(t)).json() == {"ok": True}
-    assert "r-soft1" not in [x["run_id"] for x in client.get("/api/reports", headers=_h(t)).json()]
+    assert "r-soft1" not in [x["run_id"] for x in client.get("/api/reports?product_id=p-huawei-phone", headers=_h(t)).json()]
     assert col("report_runs").find_one({"run_id": "r-soft1"}).get("deleted_at") is not None
 
 

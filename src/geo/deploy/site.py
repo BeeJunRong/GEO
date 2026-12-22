@@ -9,6 +9,7 @@ from abc import ABC, abstractmethod
 from typing import Any
 
 from ..db import col
+from ..utils.soft_delete import live
 from ..publish.records import register_publish
 
 
@@ -29,12 +30,12 @@ class DryRunSiteAdapter(SiteAdapter):
 
 
 def deploy_draft(draft_id: str, adapter: SiteAdapter | None = None) -> dict[str, Any]:
-    draft = col("content_drafts").find_one({"draft_id": draft_id})
+    draft = col("content_drafts").find_one(live({"draft_id": draft_id}))
     if not draft:
         raise ValueError(f"draft not found: {draft_id}")
     if draft.get("status") != "approved":
         raise ValueError(f"draft not approved: {draft.get('status')}")
-    existing = col("publish_records").find_one({"draft_id": draft_id})
+    existing = col("publish_records").find_one(live({"draft_id": draft_id}))
     if existing:
         return existing  # 幂等：已部署跳过
     adapter = adapter or DryRunSiteAdapter()

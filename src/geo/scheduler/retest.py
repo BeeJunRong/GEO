@@ -9,7 +9,7 @@ from typing import Any
 from ..analysis.compare import compare_rounds
 from ..db import col
 from ..scoring.engine import RULE_VERSION, TraceabilityError
-from ..scoring.persist import load_scoring_inputs, score_and_store
+from ..scoring.persist import load_scoring_inputs, needs_scoring, score_and_store, scoring_key
 from ..utils.snapshots import round_filter, valid_snapshots
 
 
@@ -21,14 +21,15 @@ def _rounds(version: str, platform: str, product_id: str) -> list[int]:
 
 def _score_round(version: str, platform: str, round_no: int, product_id: str) -> int:
     brand_word, fact_entries, brand_match = load_scoring_inputs(product_id)
-    scored = {s["snapshot_id"] for s in
+    key = scoring_key(brand_word, brand_match)
+    scored = {s["snapshot_id"]: s for s in
               col("scores").find({"rule_version": RULE_VERSION, "product_id": product_id})}
     done = 0
     for s, _ in valid_snapshots({
         "question_set_version": version, "platform": platform, "collect_round": round_filter(round_no),
         "is_sample": {"$ne": True}, "product_id": product_id,
     }):
-        if s["_id"] in scored:
+        if not needs_scoring(s, scored.get(s["_id"]), key):
             continue
         try:
             score_and_store(s, brand_word, fact_entries, brand_match=brand_match)
@@ -41,7 +42,7 @@ def _score_round(version: str, platform: str, round_no: int, product_id: str) ->
 def run_retest(version: str = "formal", platform: str = "doubao",
                baseline: str = "previous", do_collect: bool = False,
                collect_round: int | None = None,
-               product_id: str = "p-huawei-phone") -> dict[str, Any]:
+               *, product_id: str) -> dict[str, Any]:
     rounds = _rounds(version, platform, product_id)
     if do_collect:
         from ..collector.doubao import collect_batch

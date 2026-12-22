@@ -6,22 +6,32 @@ from datetime import datetime, timezone
 from typing import Any
 
 from ..db import col
-from .r4 import score_snapshot
+from ..utils.product_match import match_key, product_name
+from ..utils.soft_delete import live
+from .r4 import _brand_variants, score_snapshot
 
 
 def load_scoring_inputs(product_id: str) -> tuple[str, list[dict[str, Any]], dict[str, Any]]:
     """brand_word=产品名；brand_match=产品 match 配置（B3 产品即品牌）；fact_entries=已确认事实。"""
-    prod = col("products").find_one({"product_id": product_id})
-    if not prod or not prod.get("name"):
-        raise ValueError(f"产品不存在或缺名称：{product_id}")
-    brand_word = str(prod["name"])
-    match = prod.get("match") or {}
+    brand_word = product_name(product_id)
+    match = col("products").find_one(live({"product_id": product_id})).get("match") or {}
     brand_match = {"names": match.get("names") or [brand_word],
                    "aliases": match.get("aliases") or [],
                    "exclude": match.get("exclude") or []}
-    from ..utils.soft_delete import live
     fact_entries = list(col("brand_facts").find(live({"product_id": product_id, "confirmed": True})))
     return brand_word, fact_entries, brand_match
+
+
+def needs_scoring(snapshot: dict[str, Any], prev: dict[str, Any] | None, key: str) -> bool:
+    """没打过分、回答比分数新，或品牌配置（名称/别名/剔除词）改过，都要重新判定。"""
+    if not prev or prev.get("match_key") != key:
+        return True
+    at, collected = prev.get("computed_at"), snapshot.get("collected_at")
+    return bool(at and collected and at < collected)
+
+
+def scoring_key(brand_word: str, brand_match: dict[str, Any] | None) -> str:
+    return match_key(_brand_variants(brand_word, brand_match), (brand_match or {}).get("exclude"))
 
 
 def score_and_store(snapshot: dict[str, Any], brand_word: str,

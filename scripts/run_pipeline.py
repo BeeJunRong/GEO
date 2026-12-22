@@ -26,14 +26,15 @@ def main() -> None:
     ap.add_argument("--headless", action="store_true")
     ap.add_argument("--pdf", action="store_true")
     ap.add_argument("--include-sample", action="store_true")
-    ap.add_argument("--brand", default="华为手机")
+    ap.add_argument("--product", required=True, help="产品编号 product_id")
+    ap.add_argument("--brand", default=None, help="报表抬头，不填取产品名")
     args = ap.parse_args()
 
     summary = run_pipeline(
         version=args.version, platform=args.platform,
         do_collect=not args.no_collect, do_score=not args.no_score, do_report=not args.no_report,
         headless=args.headless, make_pdf=args.pdf, include_sample=args.include_sample, brand=args.brand,
-        collect_round=args.round, repeats=args.repeats,
+        collect_round=args.round, repeats=args.repeats, product_id=args.product,
     )
     print(json.dumps(summary, ensure_ascii=False, indent=2, default=str))
 

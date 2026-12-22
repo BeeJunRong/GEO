@@ -6,16 +6,17 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, UploadFile
+from fastapi import APIRouter, Depends, File, Query, UploadFile
 from pydantic import BaseModel
 
 from geo.db import col
 from geo.facts.store import add_fact, list_facts, mark_conflict, resolve_conflict
 from geo.ingest.store import import_document
 from geo.rag.qa import answer_question
+from geo.utils.product_match import BASELINE_PRODUCT_ID
 from geo.utils.soft_delete import audit, live
 
-from ..deps import ADMIN, ANNOTATOR, FACT_REVIEWER, OPERATOR, STAFF, check_product, require_role
+from ..deps import ADMIN, ANNOTATOR, FACT_REVIEWER, OPERATOR, STAFF, check_doc, check_product, require_role
 
 router = APIRouter(prefix="/facts", tags=["facts"])
 
@@ -50,7 +51,7 @@ def _resolve_entity(entity: str, product_id: str, user: dict) -> tuple[str, str]
 
 
 @router.get("")
-def get_facts(entity: str | None = None, product_id: str = "p-huawei-phone",
+def get_facts(entity: str | None = None, product_id: str = Query(...),
               user: dict = Depends(_READ)) -> list[dict[str, Any]]:
     check_product(product_id, user)
     from geo.utils.product_match import match_product
@@ -58,14 +59,14 @@ def get_facts(entity: str | None = None, product_id: str = "p-huawei-phone",
         matched = match_product(entity)
         entity = matched["name"] if matched and matched.get("name") else entity
     fs = list_facts(entity)
-    fs = [f for f in fs if f.get("product_id", "p-huawei-phone") == product_id]
+    fs = [f for f in fs if (f.get("product_id") or BASELINE_PRODUCT_ID) == product_id]
     for f in fs:
         f["_id"] = str(f["_id"])
     return fs
 
 
 @router.post("")
-def post_fact(f: FactIn, product_id: str = "p-huawei-phone",
+def post_fact(f: FactIn, product_id: str = Query(...),
               user: dict = Depends(_WRITE)) -> dict[str, Any]:
     ent, pid = _resolve_entity(f.entity, product_id, user)
     d = add_fact(ent, f.fact, f.fact_type, f.source_url, input_mode=f.input_mode, product_id=pid)
@@ -75,7 +76,7 @@ def post_fact(f: FactIn, product_id: str = "p-huawei-phone",
 
 @router.post("/import")
 async def post_import(file: UploadFile = File(...), entity: str = "",
-                      product_id: str = "p-huawei-phone",
+                      product_id: str = Query(...),
                       user: dict = Depends(_WRITE)) -> dict[str, Any]:
     ent, pid = _resolve_entity(entity, product_id, user)
     suffix = Path(file.filename or "f").suffix or ".bin"
@@ -93,7 +94,7 @@ async def post_import(file: UploadFile = File(...), entity: str = "",
 
 
 @router.get("/documents")
-def get_documents(product_id: str = "p-huawei-phone",
+def get_documents(product_id: str = Query(...),
                   user: dict = Depends(_READ)) -> list[dict[str, Any]]:
     check_product(product_id, user)
     ds = list(col("documents").find(live({"product_id": product_id})))
@@ -103,8 +104,10 @@ def get_documents(product_id: str = "p-huawei-phone",
 
 
 @router.get("/chunks")
-def get_chunks(doc_id: str | None = None, user: dict = Depends(_READ)) -> list[dict[str, Any]]:
-    q = {"doc_id": doc_id} if doc_id else {}
+def get_chunks(doc_id: str | None = None, product_id: str = Query(...),
+               user: dict = Depends(_READ)) -> list[dict[str, Any]]:
+    check_product(product_id, user)
+    q = {"product_id": product_id, **({"doc_id": doc_id} if doc_id else {})}
     cs = list(col("doc_chunks").find(live(q)).limit(200))
     for c in cs:
         c["_id"] = str(c["_id"])
@@ -113,6 +116,7 @@ def get_chunks(doc_id: str | None = None, user: dict = Depends(_READ)) -> list[d
 
 @router.post("/conflict")
 def post_conflict(fact_id: str, user: dict = Depends(_REVIEW)) -> dict:
+    check_doc("brand_facts", {"fact_id": fact_id}, user)
     mark_conflict(fact_id)
     audit("fact_conflict_marked", actor=user, target=fact_id)
     return {"ok": True}
@@ -120,6 +124,8 @@ def post_conflict(fact_id: str, user: dict = Depends(_REVIEW)) -> dict:
 
 @router.post("/resolve")
 def post_resolve(fact_id: str, keep_id: str, user: dict = Depends(_REVIEW)) -> dict:
+    for fid in (fact_id, keep_id):
+        check_doc("brand_facts", {"fact_id": fid}, user)
     resolve_conflict(fact_id, keep_id)
     audit("fact_conflict_resolved", actor=user, target=fact_id, detail={"keep_id": keep_id})
     return {"ok": True}
@@ -127,15 +133,17 @@ def post_resolve(fact_id: str, keep_id: str, user: dict = Depends(_REVIEW)) -> d
 
 @router.post("/{fact_id}/confirm")
 def post_confirm(fact_id: str, user: dict = Depends(_REVIEW)) -> dict:
+    check_doc("brand_facts", {"fact_id": fact_id}, user)
     col("brand_facts").update_one({"fact_id": fact_id}, {"$set": {"confirmed": True}})
     audit("fact_confirmed", actor=user, target=fact_id)
     return {"ok": True}
 
 
 @router.post("/confirm_all")
-def post_confirm_all(product_id: str = "p-huawei-phone",
+def post_confirm_all(product_id: str = Query(...),
                      user: dict = Depends(_REVIEW)) -> dict:
     """批量确认当前产品全部待确认事实（导入一批后免逐条点）。"""
+    check_product(product_id, user)
     r = col("brand_facts").update_many(
         live({"product_id": product_id, "confirmed": {"$ne": True}}),
         {"$set": {"confirmed": True}})
@@ -147,7 +155,7 @@ def post_confirm_all(product_id: str = "p-huawei-phone",
 class AskIn(BaseModel):
     question: str
     entity: str | None = None
-    product_id: str = "p-huawei-phone"
+    product_id: str
 
 
 @router.post("/ask")
@@ -159,8 +167,10 @@ def post_ask(a: AskIn, user: dict = Depends(_READ)) -> dict[str, Any]:
 @router.delete("/documents/{doc_id}")
 def delete_document(doc_id: str, user: dict = Depends(_REVIEW)) -> dict:
     """软删文档 + 其块 + 由文档产生的事实（级联软删，可恢复）。"""
-    from geo.utils.soft_delete import soft_delete, soft_delete_many
-    counts = soft_delete_many(["documents", "doc_chunks", "brand_facts"],
+    from geo.utils.soft_delete import soft_delete_many
+    from geo.utils.trash import DOCUMENT_CASCADE
+    check_doc("documents", {"doc_id": doc_id}, user)
+    counts = soft_delete_many(["documents", *DOCUMENT_CASCADE],
                               {"doc_id": doc_id}, actor=user,
                               action="delete_document", target=doc_id)
     return {"ok": counts["documents"] > 0, "cascaded": counts}
@@ -169,6 +179,7 @@ def delete_document(doc_id: str, user: dict = Depends(_REVIEW)) -> dict:
 @router.delete("/{fact_id}")
 def delete_fact(fact_id: str, user: dict = Depends(_REVIEW)) -> dict:
     from geo.utils.soft_delete import soft_delete
+    check_doc("brand_facts", {"fact_id": fact_id}, user)
     marked = soft_delete("brand_facts", {"fact_id": fact_id}, actor=user,
                          action="delete_fact", target=fact_id)
     return {"ok": marked > 0}

@@ -9,24 +9,25 @@ from typing import Any
 
 from bson import ObjectId
 from bson.errors import InvalidId
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 
 from geo.db import col
 from geo.scoring.engine import RULE_VERSION
+from geo.utils.soft_delete import live
 
-from ..deps import ADMIN, ANNOTATOR, FACT_REVIEWER, check_product, require_role
+from ..deps import ADMIN, ANNOTATOR, FACT_REVIEWER, check_doc, check_product, require_role
 
 router = APIRouter(prefix="/inspection", tags=["inspection"])
 _REVIEW = require_role(ADMIN, FACT_REVIEWER, ANNOTATOR)
 
 
 def _score_query(product_id: str) -> dict[str, Any]:
-    return {"rule_version": RULE_VERSION, "product_id": product_id, "sample_flag": True}
+    return live({"rule_version": RULE_VERSION, "product_id": product_id, "sample_flag": True})
 
 
 @router.get("")
-def get_sampled(product_id: str = "p-huawei-phone",
+def get_sampled(product_id: str = Query(...),
                 user: dict = Depends(_REVIEW)) -> list[dict[str, Any]]:
     check_product(product_id, user)
     out = []
@@ -66,14 +67,15 @@ def post_review(snapshot_id: str, r: ReviewIn,
         key = ObjectId(snapshot_id)
     except InvalidId:
         pass
-    res = col("scores").update_one({"$or": [{"snapshot_id": key}, {"snapshot_id": snapshot_id}],
-                                    "rule_version": RULE_VERSION},
+    target = {"$or": [{"snapshot_id": key}, {"snapshot_id": snapshot_id}], "rule_version": RULE_VERSION}
+    check_doc("scores", target, user)
+    res = col("scores").update_one(target,
                                    {"$set": {"manual_review": review}})
     return {"ok": res.matched_count > 0}
 
 
 @router.get("/stats")
-def get_stats(product_id: str = "p-huawei-phone",
+def get_stats(product_id: str = Query(...),
               user: dict = Depends(_REVIEW)) -> dict[str, Any]:
     check_product(product_id, user)
     docs = list(col("scores").find(_score_query(product_id),

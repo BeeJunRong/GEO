@@ -12,11 +12,11 @@ from datetime import datetime, timezone
 from typing import Any
 
 from ..db import col
+from ..utils.product_match import product_name
 from ..utils.snapshots import latest_round, round_filter, valid_snapshots
 from ..utils.soft_delete import live
 
 RANK_THRESHOLD = 3
-DEFAULT_ENTITY = "华为手机"
 _NUM_CLAIM = re.compile(r"\d+(?:\.\d+)?(?:元|万|亿|mm|mAh|fps|Hz|W|GB|TB|英寸)?")
 _NUM_PLAIN = re.compile(r"\d+(?:\.\d+)?")
 
@@ -41,11 +41,12 @@ def _gap(qid: str, gap_type: str, severity: str, evidence: str,
 
 
 def diagnose(version: str = "formal", platform: str = "doubao",
-             entity: str = DEFAULT_ENTITY, product_id: str = "p-huawei-phone",
+             entity: str | None = None, *, product_id: str,
              diagnose_run_id: str | None = None,
              diagnose_number: int | None = None,
              collect_round: int | None = None) -> dict[str, Any]:
-    """只诊断一轮采集的回答；不指定时取最新一轮。"""
+    """只诊断一轮采集的回答；不指定时取最新一轮。entity 缺省取产品名。"""
+    entity = entity or product_name(product_id)
     collect_round = collect_round or latest_round(version, platform, product_id) or 1
     snaps = [s for s, _ in valid_snapshots({
         "question_set_version": version, "platform": platform,

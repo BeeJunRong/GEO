@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends
 
 from geo.deploy.site import deploy_draft
 
-from ..deps import ADMIN, EDITOR, require_role
+from ..deps import ADMIN, EDITOR, check_doc, require_role
 
 router = APIRouter(prefix="/deploy", tags=["deploy"])
 
@@ -15,4 +15,5 @@ router = APIRouter(prefix="/deploy", tags=["deploy"])
 @router.post("")
 def post_deploy(draft_id: str,
                 user: dict = Depends(require_role(ADMIN, EDITOR))) -> dict[str, Any]:
+    check_doc("content_drafts", {"draft_id": draft_id}, user)
     return deploy_draft(draft_id)

@@ -14,19 +14,22 @@ from geo.ingest.store import import_document  # noqa: E402
 from geo.rag.qa import answer_question  # noqa: E402
 
 
+PID = "p-huawei-phone"  # 示例数据所属产品
+
+
 def main() -> None:
     ok = True
     p = Path(tempfile.gettempdir()) / "m6_qa.docx"
     d = docx.Document()
     d.add_paragraph("华为手机 电池容量 5000mAh，起售价 5499 元")
     d.save(p)
-    import_document(p)
+    import_document(p, entity="华为手机", product_id=PID)
 
-    r = answer_question("华为手机电池容量是多少")
+    r = answer_question("华为手机电池容量是多少", product_id=PID)
     hit = ("5000mAh" in r["answer"]) and len(r["sources"]) > 0 and bool(r["sources"][0].get("locator"))
     print("[qa 命中+回溯]", bool(hit)); ok = ok and hit
 
-    r2 = answer_question("量子力学是什么")
+    r2 = answer_question("量子力学是什么", product_id=PID)
     nohit = "无相关内容" in r2["answer"]
     print("[qa 无相关内容]", nohit); ok = ok and nohit
 

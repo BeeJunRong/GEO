@@ -72,6 +72,7 @@ python -m playwright install chromium
 #    本机 MongoDB 已开启鉴权，MONGO_URI 形如 mongodb://user:pass@127.0.0.1:27017/geo?authSource=admin
 
 # 2. 问句集 v1 入库（幂等）
+python scripts/migrate_products.py     # 建默认公司和产品；没有产品时采集、打分、报表都会报错
 python scripts/seed_questions.py
 
 # 3. 本地验证（不依赖豆包登录）
@@ -79,18 +80,21 @@ python scripts/verify_m1.py          # 入库+打分+追溯守卫+A-04 守卫
 python tests/test_scoring.py         # 打分引擎单测
 
 # 4. 采集（⚠️ 未验证：需交互登录 + 选择器实测 R-01/R-02）
-python scripts/run_collect.py --version v1 --question q-0001
+python scripts/run_collect.py --product p-huawei-phone --version v1 --question q-0001
 
 # 5. 打分 + 报表
-python scripts/run_score.py --version v1
-python scripts/generate_report.py --version v1 --platform doubao --lang zh
+python scripts/run_score.py --product p-huawei-phone --version v1
+python scripts/generate_report.py --product p-huawei-phone --version v1 --platform doubao --lang zh
+
+# 5a. 独立复算提及率（不依赖系统代码；输入为回答 JSONL，每行含 questionId/questionText/engine/answerText）
+python -I tools/recompute_visibility.py tests/data/visibility_synthetic.jsonl 星澜 XINGLAN --exclude 星澜湾
 
 # 6. 一键编排（固定 DAG）
-python scripts/run_pipeline.py --version v1 --platform doubao
+python scripts/run_pipeline.py --product p-huawei-phone --version v1 --platform doubao
 
 # 示例演示（报表带水印，标注示例数据）
 python scripts/seed_sample_demo.py
-python scripts/generate_report.py --version v1 --platform doubao --lang zh --include-sample
+python scripts/generate_report.py --product p-huawei-phone --version v1 --platform doubao --lang zh --include-sample
 ```
 
 > 铁律：示例数据均标注「示例数据，非真实采集结果」；豆包采集在真实登录跑通并确认选择器前，状态为「未验证」。

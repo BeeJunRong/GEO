@@ -14,6 +14,7 @@ from typing import Any
 from ..utils.soft_delete import live
 
 from ..db import col
+from ..utils.product_match import product_name
 from .parsers import parse_file
 
 _NUM = re.compile(r"\d+(?:\.\d+)?(?:元|万|亿|mm|mAh|fps|Hz|W|GB|TB|英寸)?")
@@ -26,12 +27,13 @@ def _file_hash(path: Path) -> str:
     return h.hexdigest()[:16]
 
 
-def import_document(path: str | Path, entity: str = "华为手机",
-                    product_id: str = "p-huawei-phone") -> dict[str, Any]:
+def import_document(path: str | Path, entity: str | None = None,
+                    *, product_id: str) -> dict[str, Any]:
+    entity = entity or product_name(product_id)
     p = Path(path)
     fh = _file_hash(p)
     docs = col("documents")
-    existing = docs.find_one(live({"file_hash": fh}))
+    existing = docs.find_one(live({"file_hash": fh, "product_id": product_id}))
     if existing:
         return {"doc_id": existing["doc_id"], "reused": True, "chunks": 0, "candidate_facts": 0}
 
@@ -52,7 +54,7 @@ def import_document(path: str | Path, entity: str = "华为手机",
         if not _NUM.findall(text):
             continue  # 无数字的不作候选事实
         fact = text[:160]
-        if facts.find_one(live({"entity": entity, "fact": fact})):
+        if facts.find_one(live({"entity": entity, "fact": fact, "product_id": product_id})):
             continue
         facts.insert_one({
             "fact_id": f"f-{uuid.uuid4().hex[:8]}", "entity": entity, "fact": fact,

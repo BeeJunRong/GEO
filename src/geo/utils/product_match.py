@@ -1,12 +1,18 @@
-"""输入写法→库中真实产品自动匹配（问句集/知识库共用）：相等 > 包含 > 模糊。"""
+"""产品与品牌写法：输入写法匹配到库中产品（相等 > 包含 > 模糊），以及品牌提及判定。"""
 from __future__ import annotations
 
 import difflib
+import hashlib
+import json
+import re
 from typing import Any
 
 from ..db import col
+from .soft_delete import live
 
 MATCH_THRESHOLD = 0.6  # 模糊匹配阈值（相等/包含优先）
+# 试点题集 v1.yaml 所属的产品；早期没有 product_id 的数据也归它。只用于这两处，不当作缺省产品。
+BASELINE_PRODUCT_ID = "p-huawei-phone"
 
 
 def product_variants(prod: dict[str, Any] | None) -> list[str]:
@@ -20,6 +26,56 @@ def product_variants(prod: dict[str, Any] | None) -> list[str]:
         if w and w not in words:
             words.append(w)
     return words
+
+
+def excluded_words(prod: dict[str, Any] | None) -> list[str]:
+    """剔除词：出现了也不算品牌提及（品牌叫「甲」时的「甲云」）。"""
+    return [str(w).strip() for w in ((prod or {}).get("match") or {}).get("exclude") or [] if str(w).strip()]
+
+
+class ProductNotFound(ValueError):
+    """产品不存在、已删除或没有名称。接口层统一转 404。"""
+
+
+def _live_product(product_id: str) -> dict[str, Any]:
+    prod = col("products").find_one(live({"product_id": product_id}))
+    if not prod or not str(prod.get("name") or "").strip():
+        raise ProductNotFound(f"产品不存在、已删除或缺名称：{product_id}")
+    return prod
+
+
+def product_name(product_id: str) -> str:
+    """产品名就是品牌名；查不到就报错，不用别的品牌顶替。"""
+    return str(_live_product(product_id)["name"]).strip()
+
+
+def brand_config(product_id: str) -> tuple[list[str], list[str]]:
+    """(品牌写法, 剔除词)；产品不存在或缺名称时报错。"""
+    prod = _live_product(product_id)
+    return product_variants(prod), excluded_words(prod)
+
+
+def find_mentions(text: str | None, words: list[str], exclude: list[str] | None = None) -> list[dict[str, Any]]:
+    """品牌在文本里的命中片段 [{"text", "start"}]，按位置排序。落在剔除词内部的不算，重叠时取较长的写法。"""
+    text = text or ""
+
+    def spans(w: str) -> list[tuple[int, int]]:
+        return [(m.start(), m.start() + len(w)) for m in re.finditer(f"(?={re.escape(w)})", text)]
+
+    blocked = [s for w in exclude or [] if w for s in spans(w)]
+    taken: list[tuple[int, int]] = []
+    for w in sorted({w for w in words if w}, key=len, reverse=True):
+        for a, b in spans(w):
+            if any(x <= a and b <= y for x, y in blocked) or any(a < y and x < b for x, y in taken):
+                continue
+            taken.append((a, b))
+    return [{"text": text[a:b], "start": a} for a, b in sorted(taken)]
+
+
+def match_key(words: list[str], exclude: list[str] | None = None) -> str:
+    """品牌配置的指纹。配置改了指纹就变，据此找出要重新判定的回答。"""
+    raw = json.dumps([sorted(set(words)), sorted(set(exclude or []))], ensure_ascii=False)
+    return hashlib.sha1(raw.encode()).hexdigest()[:12]
 
 
 def match_product(query: str) -> dict[str, Any] | None:
