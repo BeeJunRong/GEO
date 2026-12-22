@@ -13,11 +13,12 @@ from .routers import (auth, collect, content, deploy, diagnose, facts, health,
 
 app = FastAPI(title="GEO Platform API", version="0.1.0")
 
-# CORS 收紧见 B6/docs/21 §5；鉴权见 /api/auth/*（B2 将逐 router 注入）
+# CORS：白名单来自 CORS_ORIGINS（逗号分隔，docs/21 §5）；鉴权走 Bearer 头，无需 credentials
+_origins = [o.strip() for o in get_settings().cors_origins.split(",") if o.strip()] or ["http://localhost:5173"]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=_origins,
+    allow_credentials="*" not in _origins,
     allow_methods=["*"],
     allow_headers=["*"],
 )
