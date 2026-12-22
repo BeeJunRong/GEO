@@ -6,11 +6,13 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, Query, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel
 
 from geo.db import col
-from geo.facts.store import add_fact, list_facts, mark_conflict, resolve_conflict
+from geo.facts.store import (DuplicateFact, add_fact, keep_fact, list_facts, mark_conflict,
+                             resolve_conflict, update_fact)
+from geo.facts.versions import create_version, get_version, list_versions
 from geo.ingest.store import import_document
 from geo.rag.qa import answer_question
 from geo.utils.product_match import BASELINE_PRODUCT_ID
@@ -72,6 +74,69 @@ def post_fact(f: FactIn, product_id: str = Query(...),
     d = add_fact(ent, f.fact, f.fact_type, f.source_url, input_mode=f.input_mode, product_id=pid)
     d["_id"] = str(d["_id"])
     return d
+
+
+class FactEdit(BaseModel):
+    fact: str | None = None
+    fact_type: str | None = None
+    source_url: str | None = None
+    products: list[str] | None = None
+    product_list_complete: bool | None = None
+
+
+def _found(doc: dict | None) -> dict:
+    if not doc:
+        raise HTTPException(status_code=404, detail="没有这条数据，可能已经删除")
+    return doc
+
+
+@router.put("/{fact_id}")
+def put_fact(fact_id: str, f: FactEdit, user: dict = Depends(_REVIEW)) -> dict[str, Any]:
+    """改内容，旧内容留在修改记录里。"""
+    _found(check_doc("brand_facts", live({"fact_id": fact_id}), user))
+    try:
+        doc = update_fact(fact_id, f.model_dump(exclude_unset=True), user)
+    except DuplicateFact as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {**doc, "_id": str(doc["_id"])}
+
+
+@router.post("/{fact_id}/review")
+def post_review(fact_id: str, user: dict = Depends(_REVIEW)) -> dict[str, Any]:
+    """已审，保留。"""
+    _found(check_doc("brand_facts", live({"fact_id": fact_id}), user))
+    doc = keep_fact(fact_id, user)
+    return {**doc, "_id": str(doc["_id"])}
+
+
+@router.get("/{fact_id}/history")
+def get_history(fact_id: str, user: dict = Depends(_READ)) -> list[dict[str, Any]]:
+    _found(check_doc("brand_facts", {"fact_id": fact_id}, user))
+    return list(col("fact_history").find(live({"fact_id": fact_id}), {"_id": 0}).sort([("at", -1), ("_id", -1)]))
+
+
+@router.post("/versions")
+def post_version(product_id: str = Query(...), user: dict = Depends(_REVIEW)) -> dict[str, Any]:
+    """把现在的事实存成一个固定版本。"""
+    check_product(product_id, user)
+    try:
+        return create_version(product_id, user)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/versions")
+def get_versions(product_id: str = Query(...), user: dict = Depends(_READ)) -> list[dict[str, Any]]:
+    check_product(product_id, user)
+    return list_versions(product_id)
+
+
+@router.get("/versions/{version_id}")
+def get_one_version(version_id: str, user: dict = Depends(_READ)) -> dict[str, Any]:
+    _found(check_doc("fact_versions", live({"version_id": version_id}), user))
+    return get_version(version_id)
 
 
 @router.post("/import")
