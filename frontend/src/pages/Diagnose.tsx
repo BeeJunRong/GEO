@@ -12,6 +12,7 @@ const GAP: Record<string, string> = { visibility: '品牌露出不够', fact_sup
 const SEVERITY: Record<string, [string, string]> = {
   high: ['高', 'badge-red'], med: ['中', 'badge-amber'], low: ['低', 'badge-gray'],
 };
+const questionText = (id: string, text?: string) => text || (id === '-' ? '（整套问题）' : '（问题已删除）');
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const causeBadge = (c: Cause) => (
   <span className={`badge ${c.stage === 'unknown' ? 'badge-gray' : c.stage === 'external' ? 'badge-amber' : 'badge-red'}`}
@@ -89,7 +90,7 @@ export default function Diagnose() {
           <thead><tr><th>问题</th><th>缺口</th><th>严重程度</th><th>没被引用的原因</th><th>依据</th><th /></tr></thead>
           <tbody>{gaps.map((g) => (
             <tr key={g.report_id}>
-              <td>{g.question_text || '（整套问题）'}</td>
+              <td>{questionText(g.question_id, g.question_text)}</td>
               <td style={{ whiteSpace: 'nowrap' }}>{GAP[g.gap_type] || g.gap_type}</td>
               <td><span className={`badge ${SEVERITY[g.severity]?.[1] || 'badge-gray'}`}>{SEVERITY[g.severity]?.[0] || g.severity}</span></td>
               <td>{causeBadge(g.cause)}</td>
@@ -103,7 +104,7 @@ export default function Diagnose() {
       {detail && cause && (
         <div className="modal-mask" onClick={() => setDetail(null)}>
           <div className="modal modal-wide" style={{ width: 860 }} onClick={(e) => e.stopPropagation()}>
-            <div className="modal-head">{detail.question?.text || '（问题已删除）'}</div>
+            <div className="modal-head">{questionText(detail.question_id, detail.question?.text)}</div>
             <div className="muted" style={{ fontSize: 13 }}>
               {GAP[detail.gap_type] || detail.gap_type}：{detail.evidence}
             </div>

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 
 import pytest
 from fastapi.testclient import TestClient
@@ -195,8 +196,19 @@ def api():
 
 def test_new_gap_starts_as_unknown(api):
     _seed()
-    for g in api("GET", f"/gaps?product_id={PID}").json():
+    gaps = api("GET", f"/gaps?product_id={PID}&round=1").json()
+    assert gaps
+    for g in gaps:
         assert g["cause"]["stage"] == "unknown" and "无法判断" in g["cause"]["label"] and "own_page" not in g
+
+
+def test_deleted_question_is_not_shown_or_written_about(api):
+    rid = _seed()
+    col("questions").update_one({"question_id": "q1"}, {"$set": {"deleted_at": datetime(2026, 12, 1)}})
+    [listed] = [g for g in api("GET", f"/gaps?product_id={PID}&round=1").json() if g["report_id"] == rid]
+    assert listed["question_text"] == api("GET", f"/gaps/{rid}/detail").json()["question"]["text"] == ""
+    r = api("POST", f"/content/generate?product_id={PID}&gap_id={rid}", user="editor").json()
+    assert r["status"] == "pending_fact" and "找不到这个缺口对应的问题" in r["message"]
 
 
 def test_check_cause_uses_cited_pages_of_this_round(api, monkeypatch):
@@ -251,8 +263,8 @@ def test_cause_permissions(api):
     assert api("POST", f"/gaps/{rid}/cause", user="other", **body).status_code == 403
     assert api("POST", f"/gaps/{rid}/cause", user="editor", **body).status_code == 403
     assert api("POST", "/gaps/nope/cause", **body).status_code == 404
-    assert api("GET", f"/gaps?product_id={PID}", user="editor").status_code == 200  # 编辑要从缺口生成内容
+    assert api("GET", f"/gaps?product_id={PID}&round=1", user="editor").status_code == 200  # 编辑要从缺口生成内容
     for path in ("/gaps", "/gaps/rounds"):
         assert api("GET", f"{path}?product_id={PID}", user="other").status_code == 403
     for user in ("annotator", "client"):
-        assert api("GET", f"/gaps?product_id={PID}", user=user).status_code == 403
+        assert api("GET", f"/gaps?product_id={PID}&round=1", user=user).status_code == 403

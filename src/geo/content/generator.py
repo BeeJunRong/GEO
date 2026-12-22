@@ -30,7 +30,7 @@ def _brand_name(product_id: str) -> str:
 
 def _question_text(gap: dict) -> str:
     """缺口对应的用户原问题；优先同一产品、同一问句集版本。"""
-    docs = [q for q in col("questions").find({"question_id": gap.get("question_id")})
+    docs = [q for q in col("questions").find(live({"question_id": gap.get("question_id")}))
             if q.get("product_id") in (gap.get("product_id"), None)]
     docs = [q for q in docs if q.get("question_set_version") == gap.get("question_set_version")] or docs
     return str(docs[0].get("text") or "").strip() if docs else ""

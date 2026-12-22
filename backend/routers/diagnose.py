@@ -67,7 +67,7 @@ def get_gaps(version: str = "formal", platform: str = "doubao", round: int | Non
     q["diagnose_number"] = round
     gs = list(col("gap_reports").find(live(q), {"own_page": 0}))  # 页面正文太长，列表不带
     qtexts = {d["question_id"]: d.get("text", "")
-              for d in col("questions").find({"question_id": {"$in": [g.get("question_id") for g in gs]}})}
+              for d in col("questions").find(live({"question_id": {"$in": [g.get("question_id") for g in gs]}}))}
     for g in gs:
         g["_id"] = str(g["_id"])
         if g.get("snapshot_id") is not None:
@@ -100,7 +100,7 @@ def get_gap_detail(report_id: str, user: dict = Depends(_READ)) -> dict[str, Any
     g = check_doc("gap_reports", live({"report_id": report_id}), user)
     if not g:
         raise HTTPException(status_code=404, detail="缺口不存在")
-    q = col("questions").find_one({"question_id": g.get("question_id")}) or {}
+    q = col("questions").find_one(live({"question_id": g.get("question_id")})) or {}
     snap = None
     if g.get("snapshot_id") is not None:
         from bson import ObjectId
