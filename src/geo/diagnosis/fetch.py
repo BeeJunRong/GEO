@@ -102,5 +102,5 @@ def fetch_page(url: str, transport: httpx.BaseTransport | None = None) -> Page:
         raise _Stop("页面跳转次数太多")
     except _Stop as exc:
         return Page(url, error=str(exc))
-    except (httpx.HTTPError, httpx.InvalidURL, OSError, ValueError) as exc:
-        return Page(url, error=f"没能连上这个网址（{type(exc).__name__}）")
+    except (httpx.HTTPError, httpx.InvalidURL, OSError, ValueError):
+        return Page(url, error="没能连上这个网址")
