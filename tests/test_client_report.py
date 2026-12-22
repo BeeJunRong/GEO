@@ -248,6 +248,17 @@ def test_client_sees_report_only_after_approval(api):
     _same_as_missing(api, cli, rid)
 
 
+def test_admin_can_always_find_what_client_sees(api):
+    """内部版每次运行都会多一份。客户还能看到的旧报表，管理员必须在列表里找得到，才能撤回。"""
+    admin, cli = api.login("adm", "admin"), api.login("cli", "client")
+    rid = _make(api, admin)
+    api.post(f"/api/reports/{rid}/review", headers=admin, json={"status": "approved"})
+    col("report_runs").insert_many([{"run_id": f"in-{i}", "product_id": PID, "audience": "internal",
+                                     "created_at": datetime(2027, 1, 1)} for i in range(60)])
+    assert [r["run_id"] for r in _list(api, cli)] == [rid]
+    assert rid in [r["run_id"] for r in _list(api, admin)]
+
+
 def test_client_list_hides_internal_fields(api):
     admin, cli = api.login("adm", "admin"), api.login("cli", "client")
     rid = _make(api, admin)

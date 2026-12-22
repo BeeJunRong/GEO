@@ -57,7 +57,7 @@ def start_run(version: str, platform: str = "doubao", brand: str | None = None,
 def list_reports(product_id: str) -> list[dict[str, Any]]:
     from geo.utils.soft_delete import live
     docs = list(col("report_runs").find(live({"product_id": product_id}), {"_id": 0})
-                .sort("created_at", -1).limit(50))
+                .sort("created_at", -1))
     for d in docs:
         d["_id"] = str(d.get("_id"))
         if d.get("created_at"):
