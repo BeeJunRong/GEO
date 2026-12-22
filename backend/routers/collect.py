@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[2]
 @router.post("")
 def post_collect(version: str = "formal", collect_round: int | None = None, scope: str = "standard",
                  repeats: int = Query(DEFAULT_REPEATS, ge=1, le=10),
-                 product_id: str = "p-huawei-phone",
+                 product_id: str = Query(...),
                  user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
     check_product(product_id, user)
     collect_round = collect_round or next_round(version, "doubao", product_id)
@@ -54,7 +54,7 @@ def post_assist(b: AssistIn, user: dict = Depends(require_role(ADMIN, OPERATOR))
 
 @router.get("/status")
 def get_status(version: str = "formal", collect_round: int | None = None,
-               product_id: str = "p-huawei-phone",
+               product_id: str = Query(...),
                user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
     check_product(product_id, user)
     from geo.utils.soft_delete import live

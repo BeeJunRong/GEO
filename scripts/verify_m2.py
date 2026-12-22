@@ -11,33 +11,34 @@ from geo.diagnosis.engine import diagnose  # noqa: E402
 from geo.facts.store import add_fact  # noqa: E402
 
 ENT = "华为手机"
+PID = "p-huawei-phone"  # 示例数据所属产品
 
 
 def main() -> None:
     ok = True
 
     # 1. 录入幂等
-    f1 = add_fact(ENT, "华为 Mate 70 起售价 5499 元", "price", "https://example.com/a")
-    f1b = add_fact(ENT, "华为 Mate 70 起售价 5499 元", "price", "https://example.com/a")
+    f1 = add_fact(ENT, "华为 Mate 70 起售价 5499 元", "price", "https://example.com/a", product_id=PID)
+    f1b = add_fact(ENT, "华为 Mate 70 起售价 5499 元", "price", "https://example.com/a", product_id=PID)
     print("[1] 幂等同 id:", f1["fact_id"] == f1b["fact_id"])
     ok = ok and f1["fact_id"] == f1b["fact_id"]
 
     # 2. 冲突标记（同 entity+fact_type 数字不相交；用无共享 incidental 数字的干净对）
-    add_fact(ENT, "华为手机电池容量 5000mAh", "spec", "https://example.com/c")
-    f2 = add_fact(ENT, "华为手机电池容量 6000mAh", "spec", "https://example.com/d")
+    add_fact(ENT, "华为手机电池容量 5000mAh", "spec", "https://example.com/c", product_id=PID)
+    f2 = add_fact(ENT, "华为手机电池容量 6000mAh", "spec", "https://example.com/d", product_id=PID)
     print("[2] 冲突标记:", f2["conflict_flag"])
     ok = ok and f2["conflict_flag"]
 
     # 3. source_url 必填
     try:
-        add_fact(ENT, "x", "spec", "")
+        add_fact(ENT, "x", "spec", "", product_id=PID)
         print("[3] FAIL url 未强制")
         ok = False
     except ValueError:
         print("[3] OK url 强制")
 
     # 4. 诊断产出 + 可追溯 + 幂等
-    r = diagnose("v1", "doubao", ENT)
+    r = diagnose("v1", "doubao", ENT, product_id=PID)
     print("[4] diagnose:", r)
     gaps = list(col("gap_reports").find({"question_set_version": "v1", "platform": "doubao"}))
     vis = [g for g in gaps if g["gap_type"] == "visibility"]
@@ -45,7 +46,7 @@ def main() -> None:
     print("[4] visibility gaps:", len(vis), "| 全部带 evidence:", traceable)
     ok = ok and len(vis) >= 1 and traceable
 
-    r2 = diagnose("v1", "doubao", ENT)
+    r2 = diagnose("v1", "doubao", ENT, product_id=PID)
     print("[4] 诊断幂等:", r2["gaps"] == r["gaps"])
     ok = ok and r2["gaps"] == r["gaps"]
 

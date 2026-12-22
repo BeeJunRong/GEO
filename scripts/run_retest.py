@@ -18,12 +18,13 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--version", default="v1")
     ap.add_argument("--platform", default="doubao")
+    ap.add_argument("--product", required=True, help="产品编号 product_id")
     ap.add_argument("--baseline", default="previous", choices=["previous", "first"])
     ap.add_argument("--collect", action="store_true", help="触发新 round 采集（需登录）")
     ap.add_argument("--round", type=int, default=None)
     args = ap.parse_args()
     result = run_retest(args.version, args.platform, baseline=args.baseline,
-                        do_collect=args.collect, collect_round=args.round)
+                        do_collect=args.collect, collect_round=args.round, product_id=args.product)
     print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
 
 

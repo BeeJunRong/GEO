@@ -4,10 +4,11 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from geo.db import col
 from geo.diagnosis.engine import diagnose
+from geo.utils.product_match import product_name
 from geo.runs.trace import finish_diagnose_run, format_exc, start_diagnose_run
 
 from ..deps import ADMIN, OPERATOR, check_product, require_role
@@ -17,12 +18,10 @@ router = APIRouter(tags=["diagnose"])
 
 @router.post("/diagnose")
 def post_diagnose(version: str = "formal", platform: str = "doubao", entity: str = "",
-                  product_id: str = "p-huawei-phone",
+                  product_id: str = Query(...),
                   user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
     check_product(product_id, user)
-    if not entity:  # B3：实体默认取产品名（产品即品牌）
-        prod = col("products").find_one({"product_id": product_id})
-        entity = (prod or {}).get("name") or "华为手机"
+    entity = entity or product_name(product_id)  # B3：实体默认取产品名（产品即品牌）
     run = start_diagnose_run(product_id, version, platform, entity)
     try:
         result = diagnose(version, platform, entity, product_id=product_id,
@@ -38,7 +37,7 @@ def post_diagnose(version: str = "formal", platform: str = "doubao", entity: str
 
 @router.get("/gaps/rounds")
 def get_gap_rounds(version: str = "formal", platform: str = "doubao",
-                   product_id: str = "p-huawei-phone",
+                   product_id: str = Query(...),
                    user: dict = Depends(require_role(ADMIN, OPERATOR))) -> list[dict[str, Any]]:
     """诊断轮次列表（第几轮/时间/缺口数），新→旧。"""
     from geo.utils.soft_delete import live
@@ -55,7 +54,7 @@ def get_gap_rounds(version: str = "formal", platform: str = "doubao",
 
 @router.get("/gaps")
 def get_gaps(version: str = "formal", platform: str = "doubao", round: int | None = None,
-             product_id: str = "p-huawei-phone",
+             product_id: str = Query(...),
              user: dict = Depends(require_role(ADMIN, OPERATOR))) -> list[dict[str, Any]]:
     """缺口列表；round=第几轮诊断（缺省=最新轮）。带问句原文便于展示。"""
     from geo.utils.soft_delete import live
@@ -82,7 +81,6 @@ def get_gaps(version: str = "formal", platform: str = "doubao", round: int | Non
 @router.get("/gaps/{report_id}/detail")
 def get_gap_detail(report_id: str, user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
     """诊断详情：完整问题 + 大模型回复全文 + 截图（有则给 URL）+ 证据上下文。"""
-    from fastapi import HTTPException
     g = col("gap_reports").find_one({"report_id": report_id})
     if not g:
         raise HTTPException(status_code=404, detail="缺口不存在")
@@ -117,7 +115,6 @@ def get_gap_detail(report_id: str, user: dict = Depends(require_role(ADMIN, OPER
 @router.get("/gaps/{report_id}/screenshot")
 def get_gap_screenshot(report_id: str, user: dict = Depends(require_role(ADMIN, OPERATOR))):
     """出图：仅限 artifacts/screenshots 下的文件（防穿越）。"""
-    from fastapi import HTTPException
     from fastapi.responses import FileResponse
     from geo.collector.doubao import SCREENSHOT_DIR
     g = col("gap_reports").find_one({"report_id": report_id})

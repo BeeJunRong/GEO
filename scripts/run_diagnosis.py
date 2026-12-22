@@ -15,9 +15,10 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--version", default="v1")
     ap.add_argument("--platform", default="doubao")
-    ap.add_argument("--entity", default="华为手机")
+    ap.add_argument("--product", required=True, help="产品编号 product_id")
+    ap.add_argument("--entity", default=None, help="不填取产品名")
     args = ap.parse_args()
-    result = diagnose(args.version, args.platform, args.entity)
+    result = diagnose(args.version, args.platform, args.entity, product_id=args.product)
     print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
 
 

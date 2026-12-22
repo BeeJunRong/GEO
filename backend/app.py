@@ -1,15 +1,17 @@
 """FastAPI 应用入口。Web 层=触发器+展示层；固定 DAG 不变；非 Agent。"""
 from __future__ import annotations
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from geo.auth.sessions import ensure_admin
 from geo.config import get_settings
+from geo.utils.product_match import ProductNotFound
 
 from .routers import (auth, collect, content, deploy, diagnose, facts, health,
                       inspection, products, publish, questions, reports, retest,
-                      runs, settings)
+                      runs, settings, trash)
 
 app = FastAPI(title="GEO Platform API", version="0.1.0")
 
@@ -22,6 +24,12 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.exception_handler(ProductNotFound)
+def product_not_found(_: Request, exc: ProductNotFound) -> JSONResponse:
+    return JSONResponse(status_code=404, content={"detail": str(exc)})
+
 
 @app.on_event("startup")
 def bootstrap_admin() -> None:
@@ -44,6 +52,7 @@ app.include_router(deploy.router, prefix="/api")
 app.include_router(settings.router, prefix="/api")
 app.include_router(products.router, prefix="/api")
 app.include_router(inspection.router, prefix="/api")
+app.include_router(trash.router, prefix="/api")
 
 
 @app.get("/")

@@ -20,7 +20,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--version", default=None)
     ap.add_argument("--platform", default="doubao")
-    ap.add_argument("--product", default="p-huawei-phone")
+    ap.add_argument("--product", required=True, help="产品编号 product_id")
     args = ap.parse_args()
 
     query: dict = {"collect_path": "c_web", "scoring_eligible": True, "platform": args.platform,

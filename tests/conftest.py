@@ -1,12 +1,16 @@
 """测试共享：sys.path 注入 + mongomock 替换真实 Mongo（绝不连远程库）。"""
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT))
+
+# 测试专用管理员：没有它登录类测试全部失败（CI 上没有 .env）。直接赋值，不用本机 .env 里的真账号，也不连真实模型。
+os.environ.update({"ADMIN_USERNAME": "admin", "ADMIN_PASSWORD": "test-admin-pw", "LLM_BASE_URL": "", "LLM_API_KEY": ""})
 
 import mongomock  # noqa: E402
 import pytest  # noqa: E402

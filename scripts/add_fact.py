@@ -14,13 +14,14 @@ from geo.facts.store import add_fact  # noqa: E402
 
 def main() -> None:
     ap = argparse.ArgumentParser()
+    ap.add_argument("--product", required=True, help="产品编号 product_id")
     ap.add_argument("--entity", required=True)
     ap.add_argument("--fact", required=True)
     ap.add_argument("--type", required=True, choices=["spec", "price", "feature", "claim"])
     ap.add_argument("--url", required=True)
     ap.add_argument("--mode", default="manual")
     args = ap.parse_args()
-    doc = add_fact(args.entity, args.fact, args.type, args.url, input_mode=args.mode)
+    doc = add_fact(args.entity, args.fact, args.type, args.url, input_mode=args.mode, product_id=args.product)
     print(f"fact_id={doc['fact_id']} conflict_flag={doc['conflict_flag']} entity={doc['entity']}")
 
 

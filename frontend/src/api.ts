@@ -30,7 +30,7 @@ async function req<T = any>(path: string, opts: RequestInit = {}): Promise<T> {
   return (await r.json()) as T;
 }
 
-let curProduct = 'p-huawei-phone';
+let curProduct = '';  // 登录后取产品列表的第一个
 export const setProduct = (id: string) => { curProduct = id; };
 export const getProduct = () => curProduct;
 function withP(path: string): string {
@@ -46,6 +46,7 @@ export interface ReportRun {
   run_id: string; question_set_version: string; platform: string; language: string;
   html_path: string; pdf_path: string | null; row_count: number; created_at: string;
 }
+export interface TrashItem { kind: string; id: string; title: string; deleted_at: string; deleted_by: string | null }
 export interface RunSummary { [k: string]: unknown }
 export interface RunCurrent {
   current: null | {
@@ -122,8 +123,8 @@ export const api = {
   publish: (b: { draft_id: string; channel: string; published_url: string; owner: string }) =>
     req('/publish', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }),
   retest: (version = 'formal', platform = 'doubao', baseline = 'previous') =>
-    req(`/retest?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}&baseline=${baseline}`, { method: 'POST' }),
-  comparisons: () => req('/comparisons'),
+    req(withP(`/retest?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}&baseline=${baseline}`), { method: 'POST' }),
+  comparisons: () => req(withP('/comparisons')),
   deploy: (draftId: string) => req(`/deploy?draft_id=${encodeURIComponent(draftId)}`, { method: 'POST' }),
   importFact: (file: File, entity = '') => {
     const fd = new FormData();
@@ -133,7 +134,7 @@ export const api = {
   confirmFact: (factId: string) => req(`/facts/${encodeURIComponent(factId)}/confirm`, { method: 'POST' }),
   confirmFactsAll: () => req<{ ok: boolean; confirmed: number }>(withP('/facts/confirm_all'), { method: 'POST' }),
   documents: () => req(withP('/facts/documents')),
-  chunks: (docId?: string) => req(`/facts/chunks${docId ? `?doc_id=${encodeURIComponent(docId)}` : ''}`),
+  chunks: (docId?: string) => req(withP(`/facts/chunks${docId ? `?doc_id=${encodeURIComponent(docId)}` : ''}`)),
   ask: (question: string, entity?: string) =>
     req('/facts/ask', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question, entity, product_id: curProduct }) }),
   // ---- 删除支持（docs/17） ----
@@ -148,6 +149,11 @@ export const api = {
   delPending: (pid: string) => req(withP(`/content/pending/${encodeURIComponent(pid)}`), { method: 'DELETE' }),
   delPublish: (rid: string) => req(withP(`/publish/${encodeURIComponent(rid)}`), { method: 'DELETE' }),
   delComparison: (cid: string) => req(`/retest/${encodeURIComponent(cid)}`, { method: 'DELETE' }),
+  // ---- 回收站（仅管理员） ----
+  trash: () => req<TrashItem[]>(withP('/trash')),
+  restore: (kind: string, id: string) =>
+    req<{ ok: boolean; restored: Record<string, number> }>('/trash/restore', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind, id, product_id: curProduct }) }),
   publishList: () => req(withP('/publish')),
   products: () => req('/products'),
   delProduct: (id: string) => req(`/products/${encodeURIComponent(id)}`, { method: 'DELETE' }),

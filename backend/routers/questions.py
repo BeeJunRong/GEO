@@ -6,6 +6,8 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
+from geo.utils.product_match import BASELINE_PRODUCT_ID
+
 from .. import services
 from ..deps import ADMIN, ANNOTATOR, FACT_REVIEWER, OPERATOR, STAFF, check_product, require_role
 
@@ -13,21 +15,18 @@ router = APIRouter(prefix="/questions", tags=["questions"])
 
 
 @router.get("")
-def get_questions(version: str = Query("formal"), product_id: str = "p-huawei-phone",
+def get_questions(version: str = Query("formal"), product_id: str = Query(...),
                   user: dict = Depends(require_role(*STAFF))) -> list[dict[str, Any]]:
     check_product(product_id, user)
     qs = services.list_questions(version)
-    return [q for q in qs if q.get("product_id", "p-huawei-phone") == product_id]
-
-
-BASELINE_PRODUCT = "p-huawei-phone"  # v1.yaml 基线题集（华为手机试点）归属的产品
+    return [q for q in qs if (q.get("product_id") or BASELINE_PRODUCT_ID) == product_id]
 
 
 @router.post("/seed")
 def post_seed(user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
     """导入 data/questions/v1.yaml 基线题集（幂等，直接入 formal/frozen）。仅属基线产品。"""
-    check_product(BASELINE_PRODUCT, user)
-    return {**services.seed_questions(product_id=BASELINE_PRODUCT), "product_id": BASELINE_PRODUCT}
+    check_product(BASELINE_PRODUCT_ID, user)
+    return {**services.seed_questions(), "product_id": BASELINE_PRODUCT_ID}
 
 
 class GenIn(BaseModel):
@@ -36,7 +35,7 @@ class GenIn(BaseModel):
     count: int = 10
     intent_layers: list[str] | None = None
     language: str = "zh"
-    product_id: str = "p-huawei-phone"
+    product_id: str
 
 
 @router.post("/generate")
@@ -66,7 +65,7 @@ def post_generate(g: GenIn, user: dict = Depends(require_role(ADMIN, OPERATOR)))
 class BatchIn(BaseModel):
     version: str = "candidate"
     items: list[str]
-    product_id: str = "p-huawei-phone"
+    product_id: str
 
 
 @router.post("/batch")
@@ -79,7 +78,7 @@ def post_batch(b: BatchIn, user: dict = Depends(require_role(ADMIN, OPERATOR))) 
 class ConfirmIn(BaseModel):
     ids: list[str] | None = None
     version: str = "candidate"
-    product_id: str = "p-huawei-phone"
+    product_id: str
 
 
 @router.post("/confirm")
@@ -91,7 +90,7 @@ def post_confirm(c: ConfirmIn, user: dict = Depends(require_role(ADMIN, OPERATOR
 
 class BatchDelIn(BaseModel):
     ids: list[str]
-    product_id: str = "p-huawei-phone"
+    product_id: str
 
 
 @router.post("/batch_delete")

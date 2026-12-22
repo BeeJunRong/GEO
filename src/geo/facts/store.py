@@ -21,7 +21,7 @@ def _numbers(text: str) -> set[str]:
 
 def add_fact(entity: str, fact: str, fact_type: str, source_url: str,
              input_mode: str = "manual", collected_at: Any = None,
-             product_id: str = "p-huawei-phone") -> dict[str, Any]:
+             *, product_id: str) -> dict[str, Any]:
     """录入事实卡。幂等：同 entity+fact 不重复。冲突：同 entity+fact_type 数字集不相交则标记。"""
     if fact_type not in FACT_TYPES:
         raise ValueError(f"fact_type 必须∈{sorted(FACT_TYPES)}，收到 {fact_type}")
@@ -30,12 +30,12 @@ def add_fact(entity: str, fact: str, fact_type: str, source_url: str,
     if not fact or not fact.strip():
         raise ValueError("fact 非空")
     coll = col("brand_facts")
-    existing = coll.find_one({"entity": entity, "fact": fact})
+    existing = coll.find_one(live({"entity": entity, "fact": fact, "product_id": product_id}))  # 删掉的可以重新录
     if existing:
         return existing  # 幂等
     conflict = False
     fn = _numbers(fact)
-    for other in coll.find({"entity": entity, "fact_type": fact_type}):
+    for other in coll.find(live({"entity": entity, "fact_type": fact_type, "product_id": product_id})):
         if other["fact"] == fact:
             continue
         on = _numbers(other["fact"])

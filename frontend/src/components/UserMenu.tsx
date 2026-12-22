@@ -1,15 +1,25 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, type AuthUser } from '../api';
+import { api, type AuthUser, type TrashItem } from '../api';
 import { ROLE_LABEL } from '../App';
 
-// 右上角统一用户入口：基本信息 / 账号 / API / 退出。
-export default function UserMenu({ user, company, onCompany, onLogout }: {
+type Tab = 'basic' | 'users' | 'api' | 'trash';
+// 库里存的是 UTC，接口返回时不带时区标记
+const localTime = (s: string) =>
+  new Date(/Z|[+-]\d\d:\d\d$/.test(s) ? s : `${s}Z`).toLocaleString('zh-CN', { dateStyle: 'short', timeStyle: 'short' });
+const KIND_LABEL: Record<string, string> = {
+  product: '产品', document: '文档', question: '问句', fact: '事实', report: '报表',
+  draft: '草稿', pending: '待补事实', publish: '投放记录', comparison: '复测对比',
+};
+
+// 右上角统一用户入口：基本信息 / 账号 / API / 回收站 / 退出。
+export default function UserMenu({ user, company, onCompany, onLogout, product, onRestored }: {
+  product: string; onRestored: () => void;
   user: AuthUser; company: any | null; onCompany: (c: any | null) => void; onLogout: () => void;
 }) {
   const isAdmin = user.role === 'admin';
   const isStaff = user.role !== 'client';
   const [open, setOpen] = useState(false);
-  const [tab, setTab] = useState<'basic' | 'users' | 'api'>('basic');
+  const [tab, setTab] = useState<Tab>('basic');
   const [msg, setMsg] = useState('');
   const root = useRef<HTMLDivElement>(null);
 
@@ -21,8 +31,20 @@ export default function UserMenu({ user, company, onCompany, onLogout }: {
   const [usr, setUsr] = useState<any[]>([]);
   const [nu, setNu] = useState({ username: '', password: '', role: 'operator' });
   const [lf, setLf] = useState({ base_url: '', model: '', api_key: '' });
-  const openTab = (t: 'basic' | 'users' | 'api') => {
+  const [trash, setTrash] = useState<TrashItem[]>([]);
+  const loadTrash = () => { api.trash().then(setTrash).catch((e) => setMsg(String(e))); };
+  useEffect(() => { if (open && tab === 'trash') loadTrash(); }, [product, open]);
+  const doRestore = async (it: TrashItem) => {
+    try {
+      const { restored } = await api.restore(it.kind, it.id);
+      const n = Object.values(restored).reduce((a, b) => a + b, 0);
+      setMsg(n > 1 ? `已恢复${KIND_LABEL[it.kind]}，连同一起删除的数据共 ${n} 条` : `已恢复${KIND_LABEL[it.kind]}`);
+      loadTrash(); onRestored();
+    } catch (e) { setMsg(String(e)); }
+  };
+  const openTab = (t: Tab) => {
     setTab(t); setMsg('');
+    if (t === 'trash') loadTrash();
     if (t === 'users') api.users().then(setUsr).catch(() => {});
     if (t === 'api') api.settingsLlm()
       .then((c) => setLf({ base_url: c.base_url || '', model: c.model || '', api_key: '' })).catch(() => {});
@@ -82,6 +104,7 @@ export default function UserMenu({ user, company, onCompany, onLogout }: {
             <div className={`um-tab${tab === 'basic' ? ' active' : ''}`} onClick={() => openTab('basic')}>基本信息</div>
             {isAdmin && <div className={`um-tab${tab === 'users' ? ' active' : ''}`} onClick={() => openTab('users')}>账号</div>}
             {isStaff && <div className={`um-tab${tab === 'api' ? ' active' : ''}`} onClick={() => openTab('api')}>API</div>}
+            {isAdmin && <div className={`um-tab${tab === 'trash' ? ' active' : ''}`} onClick={() => openTab('trash')}>回收站</div>}
             <div className="um-tab danger" onClick={onLogout}>退出</div>
           </div>
           <div className="um-body">
@@ -149,6 +172,30 @@ export default function UserMenu({ user, company, onCompany, onLogout }: {
                   {isAdmin && <button className="btn btn-primary" onClick={saveLlm}>保存</button>}
                 </div>
               </div>
+            )}
+            {tab === 'trash' && (
+              <>
+                <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}>
+                  已删产品，以及当前产品下已删的数据。恢复产品或文档时，和它一起删掉的数据也会恢复。
+                </div>
+                {trash.length === 0 ? <div className="muted">没有已删数据</div> : (
+                  <table style={{ fontSize: 12 }}>
+                    <thead><tr><th>类型</th><th>内容</th><th>删除时间</th><th></th></tr></thead>
+                    <tbody>
+                      {trash.map((it) => (
+                        <tr key={`${it.kind}:${it.id}`}>
+                          <td style={{ whiteSpace: 'nowrap' }}>{KIND_LABEL[it.kind] || it.kind}</td>
+                          <td style={{ wordBreak: 'break-word' }}>{it.title}</td>
+                          <td className="muted" style={{ whiteSpace: 'nowrap' }}>
+                            {localTime(it.deleted_at)}{it.deleted_by ? ` · ${it.deleted_by}` : ''}
+                          </td>
+                          <td><button className="btn" onClick={() => doRestore(it)}>恢复</button></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </>
             )}
             {msg && <div className="muted" style={{ marginTop: 10 }}>{msg}</div>}
           </div>

@@ -5,11 +5,11 @@ import UserMenu from './UserMenu';
 
 // Apple 双层导航壳：44px 近黑毛玻璃主栏（页面+用户+主题） + 52px parchment 毛玻璃子栏（产品即品类）
 export default function Nav({ page, onNavigate, product, onProduct, role, company,
-                              user, onCompany, onLogout, theme, onTheme }: {
+                              user, onCompany, onLogout, theme, onTheme, rev, onRestored }: {
   page: PageKey; onNavigate: (p: PageKey) => void; product: string; onProduct: (id: string) => void;
   role: string; company: any | null; user: AuthUser;
   onCompany: (c: any | null) => void; onLogout: () => void;
-  theme: string; onTheme: () => void;
+  theme: string; onTheme: () => void; rev: number; onRestored: () => void;
 }) {
   const isAdmin = role === 'admin';
   const [prods, setProds] = useState<any[]>([]);
@@ -20,7 +20,7 @@ export default function Nav({ page, onNavigate, product, onProduct, role, compan
   const [eForm, setEForm] = useState({ name: '', category: '', names: '', aliases: '', exclude: '' });
 
   const loadProds = () => { api.products().then(setProds).catch(() => {}); };
-  useEffect(loadProds, []);
+  useEffect(loadProds, [rev]);
 
   const openEdit = (p: any) => {
     const m = p.match || {};
@@ -48,7 +48,7 @@ export default function Nav({ page, onNavigate, product, onProduct, role, compan
       loadProds();
       if (product === id) {
         const rest = prods.filter((p) => p.product_id !== id);
-        if (rest.length) onProduct(rest[0].product_id);
+        onProduct(rest[0]?.product_id ?? '');
       }
     } catch { /* noop */ }
   };
@@ -89,7 +89,8 @@ export default function Nav({ page, onNavigate, product, onProduct, role, compan
           <button className="gnav-icon" title={theme === 'dark' ? '切到浅色' : '切到深色'} onClick={onTheme}>
             {theme === 'dark' ? '☀' : '☾'}
           </button>
-          <UserMenu user={user} company={company} onCompany={onCompany} onLogout={onLogout} />
+          <UserMenu user={user} company={company} onCompany={onCompany} onLogout={onLogout}
+                    product={product} onRestored={onRestored} />
         </div>
         {/* 悬停展开面板（apple.com 式）：鼠标在组名/面板上时显示组内页面，离开即收起 */}
         {drop && (

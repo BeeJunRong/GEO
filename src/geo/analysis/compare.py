@@ -49,7 +49,7 @@ def _group_stats(snaps: list[dict[str, Any]], sc: dict[Any, dict[str, Any]]) -> 
 
 
 def compare_rounds(version: str, platform: str, cur_round: int, base_round: int,
-                   save: bool = True, product_id: str = "p-huawei-phone") -> dict[str, Any]:
+                   *, product_id: str, save: bool = True) -> dict[str, Any]:
     cur_pairs = _round_pairs(version, platform, cur_round, product_id)
     base_pairs = _round_pairs(version, platform, base_round, product_id)
     common = {s["question_id"] for s, _ in cur_pairs} & {s["question_id"] for s, _ in base_pairs}

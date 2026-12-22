@@ -18,7 +18,7 @@ def main() -> None:
     ap.add_argument("--round", type=int, default=None, help="不填则新开一轮")
     ap.add_argument("--repeats", type=int, default=DEFAULT_REPEATS, help="每题问几次")
     ap.add_argument("--scope", default="standard")
-    ap.add_argument("--product", default="p-huawei-phone")
+    ap.add_argument("--product", required=True, help="产品编号 product_id")
     args = ap.parse_args()
     collect_batch(args.version, collect_round=args.round, no_tty=True, scope=args.scope,
                   product_id=args.product, repeats=args.repeats)

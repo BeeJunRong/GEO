@@ -1,10 +1,11 @@
 """软删除 + 审计（docs/21 §4）。
 
-软删：deleted_at 标记；读路径统一 live() 过滤（{"deleted_at": None} 同时匹配字段缺失的旧文档）。
+软删：deleted_at 标记，delete_batch 标记同一次操作（级联删除的整批能一起恢复，见 trash.py）；读路径统一 live() 过滤（{"deleted_at": None} 同时匹配字段缺失的旧文档）。
 审计：audit_logs 只增不删。
 """
 from __future__ import annotations
 
+import uuid
 from datetime import datetime, timezone
 from typing import Any
 
@@ -35,9 +36,11 @@ def audit(action: str, actor: dict[str, Any] | None = None, target: str | None =
 
 def soft_delete(collection: str, query: dict[str, Any], actor: dict[str, Any] | None = None,
                 action: str | None = None, target: str | None = None,
-                detail: dict[str, Any] | None = None) -> int:
+                detail: dict[str, Any] | None = None, batch: str | None = None) -> int:
     """标记删除（幂等：只动未删文档）。返回标记数。"""
-    res = col(collection).update_many(live(query), {"$set": {"deleted_at": now()}})
+    res = col(collection).update_many(live(query), {"$set": {
+        "deleted_at": now(), "delete_batch": batch or uuid.uuid4().hex,
+        "deleted_by": (actor or {}).get("username")}})
     audit(action or f"soft_delete:{collection}", actor=actor, target=target,
           detail={**(detail or {}), "marked": res.modified_count})
     return res.modified_count
@@ -47,7 +50,8 @@ def soft_delete_many(collections: list[str], query: dict[str, Any],
                      actor: dict[str, Any] | None = None, action: str = "cascade_soft_delete",
                      target: str | None = None) -> dict[str, int]:
     """级联软删（产品删除）。"""
-    return {name: soft_delete(name, query, actor=actor, action=f"{action}:{name}", target=target)
+    batch = uuid.uuid4().hex
+    return {name: soft_delete(name, query, actor=actor, action=f"{action}:{name}", target=target, batch=batch)
             for name in collections}
 
 

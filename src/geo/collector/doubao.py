@@ -20,7 +20,9 @@ from pathlib import Path
 from typing import Any
 
 from ..db import col
-from ..scoring.r1 import BRAND_BASELINE_WORD, dim_rank, dim_sentiment  # 采集期临时提示（r4 打分回写覆盖）
+from ..scoring.r1 import dim_sentiment  # 采集期临时提示（r4 打分回写覆盖）
+from ..scoring.r4 import MAX_SPANS
+from ..utils.product_match import brand_config, find_mentions
 from ..utils.snapshots import latest_round, next_repeat_idx, next_round
 from ..utils.soft_delete import live
 
@@ -276,27 +278,14 @@ def _extract_cited(page: Any) -> list[str]:
     return seen
 
 
-def _brand_words(product_id: str) -> list[str]:
-    """目标品牌写法集合（B3 产品即品牌）：产品名+match.names/aliases；无产品退 BRAND_BASELINE_WORD。"""
-    prod = col("products").find_one({"product_id": product_id})
-    if not prod or not prod.get("name"):
-        return [BRAND_BASELINE_WORD]
-    match = prod.get("match") or {}
-    words = [str(prod["name"])] + [str(w) for w in (match.get("names") or []) + (match.get("aliases") or []) if w]
-    seen: list[str] = []
-    for w in words:
-        if w and w not in seen:
-            seen.append(w)
-    return seen or [BRAND_BASELINE_WORD]
-
-
 def collect_one(question_text: str, question_id: str, question_set_version: str,
                 collect_round: int | None = None, headless: bool = False,
                 interactive_login: bool = True,
-                product_id: str = "p-huawei-phone") -> dict[str, Any]:
+                *, product_id: str) -> dict[str, Any]:
     """采集单条问句，新增一条快照（不覆盖旧回答）。不指定轮次时补进最新一轮。"""
     from playwright.sync_api import sync_playwright
 
+    brand_config(product_id)  # 产品不存在就别打开浏览器
     collect_round = collect_round or latest_round(question_set_version, PLATFORM, product_id) or 1
     SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as p:
@@ -328,14 +317,6 @@ def collect_one(question_text: str, question_id: str, question_set_version: str,
 
     return _build_and_save({"question_id": question_id, "question_set_version": question_set_version,
                             "product_id": product_id}, raw_answer, cited_urls, collect_round, shot_path)
-
-
-def _parse_rank(evidence: str) -> int | None:
-    # 从 dim_rank 的 evidence 文本解析位次（简单稳健）
-    try:
-        return int(evidence.split("位次=")[1])
-    except (IndexError, ValueError):
-        return None
 
 
 def _parse_sentiment(evidence: str) -> str:
@@ -432,9 +413,8 @@ def _build_and_save(q: dict[str, Any], raw: str, cited: list[str], collect_round
     """由问句+原始答案+引用构造快照并新增一行，返回带 _id 的快照。空回答拒绝落库，旧回答不覆盖。"""
     if not (raw or "").strip():
         raise CollectError("empty_answer")
-    product_id = q.get("product_id", "p-huawei-phone")
-    mentions = any(w in raw for w in _brand_words(product_id))
-    _, rank_ev = dim_rank(raw)
+    product_id = q["product_id"]
+    spans = find_mentions(raw, *brand_config(product_id))
     _, senti_ev = dim_sentiment(raw)
     snap = {
         "collect_path": "c_web",
@@ -446,8 +426,9 @@ def _build_and_save(q: dict[str, Any], raw: str, cited: list[str], collect_round
         "raw_answer_full": raw,
         "collected_at": datetime.now(timezone.utc),
         "collect_method": "playwright_c_web",
-        "mentions_brand": mentions,
-        "brand_rank": _parse_rank(rank_ev),
+        "mentions_brand": bool(spans),
+        "mention_spans": spans[:MAX_SPANS],
+        "brand_rank": None,  # 位次由打分回写
         "sentiment": _parse_sentiment(senti_ev),
         "cited_urls": cited,
         "screenshot_path": str(shot_path) if shot_path else None,
@@ -465,7 +446,7 @@ def collect_batch(question_set_version: str = "formal", collect_round: int | Non
                   headless: bool = False, only_question_id: str | None = None,
                   captcha_grace_s: int = 120, no_tty: bool | None = None,
                   scope: str = "standard", quick_k: int = 2,
-                  product_id: str = "p-huawei-phone",
+                  *, product_id: str,
                   repeats: int = DEFAULT_REPEATS) -> list[dict[str, Any]]:
     """批量采集：单一持久会话内逐题发送+提取+落库（登录/校验一次）。仅采集 frozen=true 版本。
 
@@ -474,6 +455,7 @@ def collect_batch(question_set_version: str = "formal", collect_round: int | Non
     """
     from playwright.sync_api import sync_playwright
 
+    brand_config(product_id)  # 产品不存在就别打开浏览器
     if no_tty is None:
         # Web 触发（uvicorn 无 TTY）自动走登录等待+远程输入泵；CLI 有 TTY 才用回车交互
         try:

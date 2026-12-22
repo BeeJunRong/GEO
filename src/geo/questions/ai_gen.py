@@ -14,12 +14,12 @@ from typing import Any
 from ..db import col
 from ..llm.client import LLMError, complete_json
 
-BRAND = "华为手机"
 FORMAL_VERSION = "formal"
 CANDIDATE_VERSION = "candidate"
 DUP_THRESHOLD = 0.8  # 相似度阈值：与已有问句 ratio>=0.8 视为重复
 
-from ..utils.product_match import match_product, product_variants  # noqa: F401  （共用 matcher）
+from ..utils.product_match import brand_config, find_mentions, match_product, product_name  # noqa: F401  （共用 matcher）
+from ..utils.soft_delete import live
 
 
 def _is_dup(text: str, existing: list[str], threshold: float = DUP_THRESHOLD) -> bool:
@@ -37,10 +37,9 @@ SYS = ("你是评测问句设计师。为品牌生成基准问句，输出 JSON�
 
 def generate(brand: str | None = None, competitor: str | None = None, count: int = 10,
              intent_layers: list[str] | None = None, language: str = "zh",
-             product_id: str = "p-huawei-phone") -> dict[str, Any]:
-    prod = col("products").find_one({"product_id": product_id}) or {}
-    variants = product_variants(prod) or ([brand] if brand else [BRAND])
-    brand_word = brand if brand in variants else (prod.get("name") or brand or BRAND)
+             *, product_id: str) -> dict[str, Any]:
+    variants, exclude = brand_config(product_id)
+    brand_word = brand if brand in variants else product_name(product_id)
     others = [v for v in variants if v != brand_word]
     layers = intent_layers or ["A", "B", "C", "D", "E", "F", "G"]
     user = (f"品牌={brand_word}" + (f"（写法还包括：{'、'.join(others)}）" if others else "")
@@ -48,7 +47,7 @@ def generate(brand: str | None = None, competitor: str | None = None, count: int
             + f" 数量={count} 意图层={','.join(layers)} 语言={language}")
     out = complete_json(SYS, user)
     qs = out.get("questions") or []
-    existing = [q["text"] for q in col("questions").find({"product_id": product_id})]
+    existing = [q["text"] for q in col("questions").find(live({"product_id": product_id}))]
     added = skipped = brand_n = 0
     for q in qs[:count]:
         text = (q.get("text") or "").strip()
@@ -56,7 +55,7 @@ def generate(brand: str | None = None, competitor: str | None = None, count: int
             skipped += 1
             continue
         existing.append(text)
-        cb = any(v in text for v in variants)
+        cb = bool(find_mentions(text, variants, exclude))
         col("questions").insert_one({
             "question_id": f"q-{uuid.uuid4().hex[:8]}", "question_set_version": CANDIDATE_VERSION,
             "text": text, "intent_layer": q.get("intent_layer") or "A",
@@ -79,10 +78,10 @@ def generate(brand: str | None = None, competitor: str | None = None, count: int
 
 
 def batch_add(version: str = CANDIDATE_VERSION, items: list[str] | None = None,
-              product_id: str = "p-huawei-phone") -> dict[str, Any]:
+              *, product_id: str) -> dict[str, Any]:
     items = items or []
-    variants = product_variants(col("products").find_one({"product_id": product_id})) or [BRAND]
-    existing = [q["text"] for q in col("questions").find({"product_id": product_id})]
+    variants, exclude = brand_config(product_id)
+    existing = [q["text"] for q in col("questions").find(live({"product_id": product_id}))]
     added = skipped = 0
     for text in items:
         text = (text or "").strip()
@@ -92,7 +91,7 @@ def batch_add(version: str = CANDIDATE_VERSION, items: list[str] | None = None,
         existing.append(text)
         col("questions").insert_one({
             "question_id": f"q-{uuid.uuid4().hex[:8]}", "question_set_version": version,
-            "text": text, "intent_layer": "A", "contains_brand_word": any(v in text for v in variants),
+            "text": text, "intent_layer": "A", "contains_brand_word": bool(find_mentions(text, variants, exclude)),
             "is_time_sensitive": False, "status": "draft", "source": "manual",
             "frozen": False, "product_id": product_id,
             "created_at": datetime.now(timezone.utc),
@@ -110,5 +109,5 @@ def confirm(ids: list[str] | None = None, version: str = CANDIDATE_VERSION,
     if product_id:
         q["product_id"] = product_id
     return col("questions").update_many(
-        q, {"$set": {"question_set_version": FORMAL_VERSION, "status": "frozen", "frozen": True}}
+        live(q), {"$set": {"question_set_version": FORMAL_VERSION, "status": "frozen", "frozen": True}}
     ).modified_count

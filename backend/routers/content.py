@@ -3,12 +3,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from geo.content.generator import generate_for_gap
 from geo.db import col
+from geo.utils.soft_delete import live
 
-from ..deps import ADMIN, ANNOTATOR, EDITOR, FACT_REVIEWER, OPERATOR, check_product, require_role
+from ..deps import ADMIN, ANNOTATOR, EDITOR, FACT_REVIEWER, OPERATOR, check_doc, check_product, require_role
 
 router = APIRouter(prefix="/content", tags=["content"])
 
@@ -17,9 +18,10 @@ _PENDING = require_role(ADMIN, OPERATOR, FACT_REVIEWER, ANNOTATOR)  # 待补队�
 
 
 @router.post("/generate")
-def post_generate(gap_id: str, entity: str = "", product_id: str = "p-huawei-phone",
+def post_generate(gap_id: str, entity: str = "", product_id: str = Query(...),
                   user: dict = Depends(_DRAFT)) -> dict[str, Any]:
     check_product(product_id, user)
+    check_doc("gap_reports", {"report_id": gap_id}, user)
     try:  # 实体缺省取产品名（产品即品牌）
         return generate_for_gap(gap_id, entity=entity or None, product_id=product_id)
     except ValueError as exc:
@@ -27,28 +29,28 @@ def post_generate(gap_id: str, entity: str = "", product_id: str = "p-huawei-pho
 
 
 @router.get("/drafts")
-def get_drafts(product_id: str = "p-huawei-phone",
+def get_drafts(product_id: str = Query(...),
                user: dict = Depends(_DRAFT)) -> list[dict[str, Any]]:
     check_product(product_id, user)
-    ds = list(col("content_drafts").find({"product_id": {"$in": [product_id, None]}}))
+    ds = list(col("content_drafts").find(live({"product_id": {"$in": [product_id, None]}})))
     for d in ds:
         d["_id"] = str(d["_id"])
     return ds
 
 
 @router.get("/pending")
-def get_pending(product_id: str = "p-huawei-phone",
+def get_pending(product_id: str = Query(...),
                 user: dict = Depends(_PENDING)) -> list[dict[str, Any]]:
     check_product(product_id, user)
-    ps = list(col("pending_facts").find({"status": "pending",
-                                         "product_id": {"$in": [product_id, None]}}))
+    ps = list(col("pending_facts").find(live({"status": "pending",
+                                              "product_id": {"$in": [product_id, None]}})))
     for p in ps:
         p["_id"] = str(p["_id"])
     return ps
 
 
 @router.delete("/{draft_id}")
-def delete_draft(draft_id: str, product_id: str = "p-huawei-phone",
+def delete_draft(draft_id: str, product_id: str = Query(...),
                  user: dict = Depends(_DRAFT)) -> dict:
     check_product(product_id, user)
     from geo.utils.soft_delete import soft_delete
@@ -59,7 +61,7 @@ def delete_draft(draft_id: str, product_id: str = "p-huawei-phone",
 
 
 @router.delete("/pending/{pending_id}")
-def delete_pending(pending_id: str, product_id: str = "p-huawei-phone",
+def delete_pending(pending_id: str, product_id: str = Query(...),
                    user: dict = Depends(_PENDING)) -> dict:
     check_product(product_id, user)
     from geo.utils.soft_delete import soft_delete

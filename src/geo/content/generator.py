@@ -41,7 +41,7 @@ def _add_pending(gap: dict, entity: str, desc: str, product_id: str) -> None:
 
 def generate_for_gap(gap_id: str, entity: str | None = None,
                      max_attempts: int = MAX_ATTEMPTS,
-                     product_id: str = "p-huawei-phone") -> dict[str, Any]:
+                     *, product_id: str) -> dict[str, Any]:
     gap = col("gap_reports").find_one({"report_id": gap_id}) or col("gap_reports").find_one({"_id": gap_id})
     if not gap:
         raise ValueError(f"gap not found: {gap_id}")

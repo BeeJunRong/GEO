@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { api, getProduct, getToken, getUser, setProduct as setApiProduct, type AuthUser } from './api';
 import Nav from './components/Nav';
 import Login from './pages/Login';
@@ -60,6 +60,8 @@ export default function App() {
   const [page, setPage] = useState<PageKey>('dashboard');
   const [product, setProductState] = useState(getProduct());
   const setProduct = (id: string) => { setProductState(id); setApiProduct(id); };
+  const [rev, setRev] = useState(0);  // 恢复数据后加一，让页面和产品列表重新取数
+  const [noProduct, setNoProduct] = useState(false);
   const [company, setCompany] = useState<any | null>(null);
   const [theme, setTheme] = useState(localStorage.getItem('geo-theme') || 'light');
 
@@ -79,10 +81,11 @@ export default function App() {
   useEffect(() => {
     if (!user) return;
     api.products().then((ps) => {
+      setNoProduct(!ps.length);
       if (ps.length && !ps.some((p: any) => p.product_id === getProduct())) setProduct(ps[0].product_id);
     }).catch(() => {});
     api.company().then(setCompany).catch(() => {});
-  }, [user]);
+  }, [user, rev, product]);
 
   // 角色无权访问当前页时回仪表盘
   useEffect(() => {
@@ -95,10 +98,12 @@ export default function App() {
 
   return (
     <div className="app">
-      <Nav page={page} onNavigate={setPage} product={product} onProduct={setProduct}
+      <Nav page={page} onNavigate={setPage} product={product} onProduct={setProduct} rev={rev} onRestored={() => setRev((n) => n + 1)}
            role={user.role} company={company} user={user} onCompany={setCompany}
            onLogout={logout} theme={theme} onTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')} />
       <div className={page === 'facts' ? 'content content-fit' : 'content'}>
+        {!product && noProduct && <div className="empty">还没有可用的产品。管理员可以新建产品，或从右上角用户菜单的「回收站」恢复。</div>}
+        {product && <Fragment key={`${product}:${rev}`}>
         {page === 'dashboard' && <Dashboard key={product} onNavigate={setPage} />}
           {page === 'questions' && <Questions key={product} role={user.role} product={product} />}
           {page === 'runs' && <Runs key={product} />}
@@ -110,6 +115,7 @@ export default function App() {
           {page === 'retest' && <Retest key={product} />}
           {page === 'deploy' && <Deploy key={product} />}
         {page === 'inspection' && <Inspection key={product} />}
+        </Fragment>}
       </div>
     </div>
   );

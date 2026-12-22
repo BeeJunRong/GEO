@@ -21,7 +21,7 @@ def main() -> None:
     ap.add_argument("--version", default="v1")
     ap.add_argument("--platform", default="doubao")
     ap.add_argument("--entity", default=None, help="品牌名，不填取产品名")
-    ap.add_argument("--product", default="p-huawei-phone")
+    ap.add_argument("--product", required=True, help="产品编号 product_id")
     args = ap.parse_args()
 
     if args.gap_id:

@@ -36,7 +36,7 @@ def _active_run(product_id: str) -> dict[str, Any] | None:
 def post_run(version: str = "formal", platform: str = "doubao", brand: str | None = None,
              scope: str = "standard", collect_round: int | None = None, headless: bool = False,
              repeats: int = Query(DEFAULT_REPEATS, ge=1, le=10),
-             product_id: str = "p-huawei-phone",
+             product_id: str = Query(...),
              user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
     check_product(product_id, user)
     running = _active_run(product_id)
@@ -106,14 +106,14 @@ def _current_payload(product_id: str) -> dict[str, Any]:
 
 
 @router.get("/current")
-def get_run_current(product_id: str = "p-huawei-phone",
+def get_run_current(product_id: str = Query(...),
                     user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
     check_product(product_id, user)
     return _current_payload(product_id)
 
 
 @router.get("/stream")
-def run_stream(product_id: str = "p-huawei-phone",
+def run_stream(product_id: str = Query(...),
                user: dict = Depends(require_role(ADMIN, OPERATOR))) -> StreamingResponse:
     """SSE：只在进度变化时推送；空闲时发心跳注释保持连接。前端 EventSource 增量渲染。"""
     check_product(product_id, user)
@@ -141,7 +141,7 @@ def run_stream(product_id: str = "p-huawei-phone",
 
 
 @router.get("")
-def get_runs(product_id: str = "p-huawei-phone",
+def get_runs(product_id: str = Query(...),
              user: dict = Depends(require_role(ADMIN, OPERATOR))) -> list[dict[str, Any]]:
     check_product(product_id, user)
     rs = list(col("eval_runs").find({"product_id": product_id}).sort("started_at", -1).limit(50))

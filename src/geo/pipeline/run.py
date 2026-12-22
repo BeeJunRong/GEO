@@ -15,24 +15,25 @@ from ..runs.trace import (finish_diagnose_run, finish_eval_run, format_exc,
                           stage_eval_run, start_diagnose_run, start_eval_run)
 from ..db import col
 from ..scoring.engine import RULE_VERSION, TraceabilityError
-from ..scoring.persist import load_scoring_inputs, score_and_store
+from ..scoring.persist import load_scoring_inputs, needs_scoring, score_and_store, scoring_key
+from ..utils.product_match import BASELINE_PRODUCT_ID, product_name
 from ..utils.snapshots import latest_round, next_round, valid_snapshots
 
 
 def _score_step(version: str | None, platform: str,
-                product_id: str = "p-huawei-phone") -> dict[str, int]:
+                product_id: str) -> dict[str, int]:
     query: dict[str, Any] = {"collect_path": "c_web", "scoring_eligible": True,
                              "platform": platform, "is_sample": {"$ne": True},
                              "product_id": product_id}
     if version:
         query["question_set_version"] = version
     brand_word, fact_entries, brand_match = load_scoring_inputs(product_id)
-    scored_at = {s["snapshot_id"]: s.get("computed_at") for s in
-                 col("scores").find({"rule_version": RULE_VERSION, "product_id": product_id})}
+    key = scoring_key(brand_word, brand_match)
+    scored = {s["snapshot_id"]: s for s in
+              col("scores").find({"rule_version": RULE_VERSION, "product_id": product_id})}
     done = trace_bad = path_bad = 0
     for snap, _ in valid_snapshots(query):
-        prev = scored_at.get(snap["_id"])
-        if prev is not None and prev >= snap.get("collected_at"):
+        if not needs_scoring(snap, scored.get(snap["_id"]), key):
             continue
         try:
             score_and_store(snap, brand_word, fact_entries, brand_match=brand_match)
@@ -47,13 +48,15 @@ def _score_step(version: str | None, platform: str,
 def run_pipeline(version: str = "formal", platform: str = "doubao",
                  do_collect: bool = True, do_score: bool = True, do_diagnose: bool = True,
                  do_report: bool = True, headless: bool = False, make_pdf: bool = False,
-                 include_sample: bool = False, brand: str = "华为手机",
-                 product_id: str = "p-huawei-phone", collect_round: int | None = None,
+                 include_sample: bool = False, brand: str | None = None,
+                 *, product_id: str, collect_round: int | None = None,
                  scope: str = "standard", repeats: int = DEFAULT_REPEATS) -> dict[str, Any]:
     """固定 DAG 一次运行；eval_runs 记录 chain/状态/采集失败（每运行一文档）。
 
     不指定轮次时：要采集就新开一轮，不采集就处理最新一轮。诊断和报表只看这一轮。
+    brand 缺省取产品名；产品不存在时直接报错。
     """
+    brand = brand or product_name(product_id)
     if collect_round is None:
         collect_round = (next_round(version, platform, product_id) if do_collect
                          else latest_round(version, platform, product_id, include_sample) or 1)
@@ -66,7 +69,7 @@ def run_pipeline(version: str = "formal", platform: str = "doubao",
     collect_failures: list[dict[str, Any]] = []
     try:
         # 1. 基线题集入库（幂等；仅基线产品，其它产品用 AI 生成/导入→标准库）
-        if product_id == "p-huawei-phone":
+        if product_id == BASELINE_PRODUCT_ID:
             summary["seed"] = seed_question_set(product_id=product_id)
 
         # 2. 采集（⚠️ 未验证：需登录 + 选择器实测）

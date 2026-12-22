@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 from ..config import get_settings
 from ..db import col
 from ..scoring.engine import RULE_VERSION
+from ..utils.product_match import product_name
 from ..utils.snapshots import is_brand_question, latest_round, round_filter, valid_snapshots
 from ..utils.soft_delete import live
 
@@ -136,7 +137,7 @@ LABELS: dict[str, dict[str, str]] = {
 
 
 def collect_run_data(question_set_version: str, platform: str, include_sample: bool = False,
-                     product_id: str = "p-huawei-phone",
+                     *, product_id: str,
                      collect_round: int | None = None) -> list[dict[str, Any]]:
     """联查一轮的 questions + eval_snapshots + scores。默认排除示例数据、空回答和已删除问句。"""
     collect_round = (collect_round
@@ -410,13 +411,15 @@ def generate_report(
     question_set_version: str,
     platform: str,
     language: str | None = None,
-    brand_name: str = "华为手机",
+    brand_name: str | None = None,
     include_sample: bool = False,
     make_pdf: bool = False,
-    product_id: str = "p-huawei-phone",
+    *,
+    product_id: str,
     collect_round: int | None = None,
 ) -> dict[str, Any]:
     """生成一轮采集的报表：HTML 必出；PDF 可选（未验证则标注）。写 report_runs。"""
+    brand_name = brand_name or product_name(product_id)
     lang = language or get_settings().report_language
     collect_round = (collect_round
                      or latest_round(question_set_version, platform, product_id, include_sample) or 1)
