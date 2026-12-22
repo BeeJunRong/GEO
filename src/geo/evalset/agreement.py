@@ -24,6 +24,22 @@ def same_answer(a: dict[str, Any], b: dict[str, Any]) -> bool:
     return len(pairs) == len(a["facts"]) == len(b["facts"]) and all(x["verdict"] == y["verdict"] for x, y in pairs)
 
 
+def agreed(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any] | None:
+    """两个 AI 都这么标的部分，作为 AI 答案；有没有提到品牌都说不拢时没有答案。
+
+    说不拢的不猜：推荐、位次写进 skip，说法标 disputed，考试时都不计分。
+    """
+    if a["mentioned"] != b["mentioned"]:
+        return None
+    pairs = pair_claims(a["facts"], b["facts"])
+    both = {id(f) for pair in pairs for f in pair}
+    facts = [{**x, "disputed": x["verdict"] != y["verdict"], "time_sensitive": x["time_sensitive"] or y["time_sensitive"],
+              "error_type": x["error_type"] if x["error_type"] == y["error_type"] else None} for x, y in pairs]
+    facts += [{**f, "disputed": True} for f in a["facts"] + b["facts"] if id(f) not in both]
+    return {**a, "facts": sorted(facts, key=lambda f: f["start"]),
+            "skip": [k for k in ("recommend", "rank") if a[k] != b[k]]}
+
+
 def _point(pairs: list[tuple[Any, Any]]) -> dict[str, Any]:
     n, agree = len(pairs), sum(x == y for x, y in pairs)
     if not n:

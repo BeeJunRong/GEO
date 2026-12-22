@@ -1,5 +1,6 @@
 """AI 标注：两个模型各标一遍再合成；用假模型测合成规则，不连真模型。"""
 from geo.evalset import ai_labeler as al
+from geo.evalset.store import check_answer
 
 ANSWER = "**星云坊**的精华含 5% 烟酰胺，30ml 售价 199 元。\n禾木里也可以考虑。"
 ITEM = {"item_id": "t1", "brand": "星云坊", "brand_match": {"names": ["星云坊"], "aliases": ["NEBULA"], "exclude": ["星云坊路"]},
@@ -37,45 +38,50 @@ def test_locate_ignores_markdown_and_spaces():
 
 def test_rank_follows_answer_order_not_model_order():
     out = run(fake(brands=("禾木里", "星云坊", "编出来的牌子")), fake())
-    assert out["merged"]["rank"] == 1 and out["disputed"] == []
+    assert out["a"]["rank"] == out["b"]["rank"] == 1
 
 
 def test_single_brand_has_no_rank():
-    assert run(fake(brands=("星云坊",)), fake(brands=("星云坊",)))["merged"]["rank"] is None
+    assert run(fake(brands=("星云坊",)), fake())["a"]["rank"] is None
 
 
-def test_agreement_is_kept():
-    out = run(fake(claims=["含 5% 烟酰胺"]), fake(claims=["精华含 5% 烟酰胺"]))
-    (f,) = out["merged"]["facts"]
-    assert (f["verdict"], f["fact_id"]) == ("supported", "f1") and ANSWER[f["start"]:f["end"]] == f["span"]
+def test_both_judge_the_same_list_of_claims():
+    """两边找到的说法合在一起，各自逐条判断。"""
+    out = run(fake(claims=["含 5% 烟酰胺"]), fake(claims=["精华含 5% 烟酰胺", "售价 199 元"]))
+    assert [f["span"] for f in out["a"]["facts"]] == [f["span"] for f in out["b"]["facts"]] == ["含 5% 烟酰胺", "售价 199 元"]
+    assert all(ANSWER[f["start"]:f["end"]] == f["span"] for f in out["a"]["facts"])
 
 
-def test_verdict_disagreement_becomes_unverified_and_is_flagged():
-    out = run(fake(claims=["含 5% 烟酰胺"]), fake(claims=["含 5% 烟酰胺"], verdict="contradicted", error_type="factual"))
-    (f,) = out["merged"]["facts"]
-    assert f["verdict"] == "unverified" and f["fact_id"] is None and f["error_type"] is None
-    assert [d.split(":")[0] for d in out["disputed"]] == ["verdict"]
-
-
-def test_claim_rejected_by_one_model_is_dropped_and_flagged():
-    out = run(fake(claims=["售价 199 元"]), fake(keep=False))
-    assert out["merged"]["facts"] == [] and out["disputed"][0].startswith("claim:")
+def test_each_model_keeps_its_own_verdict():
+    one = ["含 5% 烟酰胺"]
+    out = run(fake(claims=one), fake(claims=one, verdict="contradicted", error_type="outdated"))
+    assert [out[k]["facts"][0]["verdict"] for k in "ab"] == ["supported", "contradicted"]
+    assert out["b"]["facts"][0]["error_type"] == "outdated"
+    assert run(fake(claims=one), fake(keep=False))["b"]["facts"] == []
 
 
 def test_verdict_without_a_real_fact_is_not_trusted():
-    out = run(fake(claims=["售价 199 元"], fact_id="f9", verdict="contradicted"),
-              fake(claims=["售价 199 元"], fact_id="", verdict="contradicted"))
-    assert out["merged"]["facts"][0]["verdict"] == "unverified"
+    for fid in ("f9", ""):
+        out = run(fake(claims=["售价 199 元"], fact_id=fid, verdict="contradicted"), fake())
+        assert (out["a"]["facts"][0]["verdict"], out["a"]["facts"][0]["fact_id"]) == ("unverified", None)
 
 
-def test_missing_reply_counts_as_unverified():
-    out = run(fake(claims=["含 5% 烟酰胺", "售价 199 元"], skip=(2,)), fake(claims=["含 5% 烟酰胺", "售价 199 元"]))
-    assert len(out["merged"]["facts"]) == 1  # 第 2 条漏答，不能当成同意
+def test_fact_id_copied_with_brackets_still_counts():
+    out = run(fake(claims=["含 5% 烟酰胺"], fact_id="[f1]"), fake())
+    assert (out["a"]["facts"][0]["verdict"], out["a"]["facts"][0]["fact_id"]) == ("supported", "f1")
 
 
-def test_disagreement_on_mention_is_flagged_not_guessed():
-    out = run(fake(), fake(hit=False))
-    assert "mentioned" in out["disputed"]
+def test_missing_reply_is_not_a_yes():
+    both = ["含 5% 烟酰胺", "售价 199 元"]
+    out = run(fake(claims=both, skip=(2,)), fake(claims=both))
+    assert (len(out["a"]["facts"]), len(out["b"]["facts"])) == (1, 2)
+
+
+def test_answers_can_be_saved_as_labels():
+    """标出来的能通过人工标注同样的检查，矛盾没写清类型时也不会存不进去。"""
+    out = run(fake(claims=["售价 199 元"], verdict="contradicted", error_type="不知道"), fake(hit=False))
+    assert check_answer(out["a"], ANSWER, {"f1"})["facts"][0]["error_type"] == "factual"
+    assert check_answer(out["b"], ANSWER, {"f1"}) == {"mentioned": False, "recommend": None, "rank": None, "facts": []}
 
 
 def test_reply_format_is_checked():

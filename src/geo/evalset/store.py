@@ -17,7 +17,7 @@ from pymongo.errors import DuplicateKeyError
 from ..db import col
 from ..facts.versions import content
 from ..utils.soft_delete import audit, live, now
-from .agreement import POINTS, agreement, same_answer
+from .agreement import POINTS, agreed, agreement, same_answer
 
 GUIDELINE = "g0.1"  # 标注规则的版本。规则一改就升，已标的题会回到待标
 REPEAT_N, REPEAT_AFTER = 20, timedelta(days=7)
@@ -45,6 +45,12 @@ def save_items(items: list[dict[str, Any]]) -> int:
     if new:
         col("gold_items").insert_many(new)
     return len(new)
+
+
+def to_label(product_id: str) -> tuple[list[dict[str, Any]], dict[str, list[dict[str, Any]]]]:
+    """AI 标注要用的题目和事实。看过答案的记录不带出去。"""
+    items = [{k: v for k, v in i.items() if k != "opened_by"} for i in _items(product_id)]
+    return items, {v: list(facts.values()) for v, facts in _versions(product_id).items()}
 
 
 def use_version(product_id: str, version_id: str) -> int:
@@ -134,6 +140,25 @@ def add_label(item: dict[str, Any], labeler: dict[str, str], answer: dict[str, A
     return doc
 
 
+def save_ai_labels(product_id: str, rows: list[dict[str, Any]]) -> int:
+    """存 AI 标注，一题两个模型各一条。rows: [{"item_id", "facts_version", "answers": {模型名: K2}}]。
+
+    先全部检查再存；标的时候用的事实库和题目现在用的不是同一版，也不能存。
+    """
+    items, versions = {i["item_id"]: i for i in _items(product_id)}, _versions(product_id)
+    for r in rows:
+        item = items.get(r["item_id"])
+        if not item or r["facts_version"] != item.get("facts_version"):
+            raise LabelError(f"{r['item_id']}：没有这道题，或者标完以后换了事实库版本，请重新导出再标")
+        ids = set(versions[item["facts_version"]]) if item.get("facts_version") else None
+        for answer in r["answers"].values():
+            check_answer(answer, item["answer"], ids)
+    for r in rows:
+        for model, answer in r["answers"].items():
+            add_label(items[r["item_id"]], {"type": "ai", "name": model}, answer)
+    return len(rows)
+
+
 def _labels(product_id: str) -> dict[str, list[dict[str, Any]]]:
     """{题号: [标注记录，旧的在前]}"""
     out: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -171,11 +196,15 @@ def needs_human(labels: list[dict[str, Any]]) -> bool:
 
 
 def pick(labels: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """这题以哪条标注为准：人工优先，同类取最新；AI 之间不一致时没有答案。"""
-    if needs_human(labels):
+    """这题以哪条标注为准：人工优先，取最新；没有人工时，用两个 AI 一致的部分。"""
+    if done := _complete(labels, "human"):
+        return done[-1]
+    done = _latest(labels, "ai")[-2:]
+    # 有一个还没标说法，或两个对着不同版本的事实标，都没法合
+    if not done or any(x["answer"]["facts"] is None or x["facts_version"] != done[-1]["facts_version"] for x in done):
         return None
-    done = _complete(labels, "human") or _complete(labels, "ai")
-    return done[-1] if done else None
+    answer = agreed(done[0]["answer"], done[-1]["answer"])
+    return {**done[-1], "answer": answer} if answer else None
 
 
 def resolve(labels: list[dict[str, Any]]) -> dict[str, Any] | None:

@@ -1,7 +1,7 @@
-"""AI 标注：两个本地模型各自标一遍，再合成一份答案。
+"""AI 标注和 AI 审事实：两个本地模型各自做一遍，互相看不到对方的结论。
 
 - 提示词和打分用的完全分开写；标注模型也不能和打分模型是同一个，否则等于自己给自己判卷。
-- 每个考点只在两个模型一致时才算数。事实判定不一致时按标注规则记「查不到」，并标记要人看。
+- 两份分开存，考试只用两边一致的部分（agreement.agreed），不一致的留给人看。
 - 结果只能叫「AI 标注」。人核对之前，测出来的是「和 AI 标注的一致率」，不是准确率。
 """
 from __future__ import annotations
@@ -60,6 +60,7 @@ _VERDICT_SYS = _ROLE + """
 - 产品不同、属性不同、单位不同，都不能算矛盾，选 unverified。
 - 说了事实库里没有的产品，选 unverified；只有事实库写明产品清单「完整」时才能判 contradicted。
 - 事实库里关于其他品牌的内容，不能拿来判断目标品牌。
+- 事实库写明是以前的值（以前、上市时、某年某月之前），片段却当成现在的来说，选 contradicted，error_type 写 outdated；片段自己说清楚是以前的，才算 supported。
 每条先写 reason（一句话，指出用了哪条事实、比的是什么），再写 fact_id（没有就写空字符串）、verdict。
 contradicted 时写 error_type：factual 数值或属性不对；outdated 旧信息；confusion 把别家或别的产品的信息安过来；overclaim 夸大功效；bad_comparison 比较不成立；fabricated 产品或数据不存在。其他情况写空字符串。
 time_sensitive：说的是价格、促销、库存，写 true，否则 false。"""
@@ -103,8 +104,7 @@ def label_basics(chat: Chat, item: dict[str, Any]) -> dict[str, Any]:
     name = out["target_name"].strip()
     rank = brands.index(name) + 1 if name in brands and len(brands) > 1 else None
     rec = chat(_REC_SYS, _read(item), _obj(evidence=_STR, category={"type": "string", "enum": list(CATEGORIES)}))
-    return {"mentioned": True, "recommend": rec["category"], "rank": rank,
-            "only_brand": brands == [name]}
+    return {"mentioned": True, "recommend": rec["category"], "rank": rank}
 
 
 def find_claims(chat: Chat, item: dict[str, Any]) -> list[tuple[int, int]]:
@@ -152,11 +152,13 @@ def judge_claims(chat: Chat, item: dict[str, Any], spans: list[tuple[int, int]],
     for r in _in_chunks(chat, _VERDICT_SYS, head, item, spans,
                         {"reason": _STR, "fact_id": _STR, "verdict": {"type": "string", "enum": list(VERDICTS)},
                          "error_type": _STR, "time_sensitive": _BOOL}):
-        ok = bool(r and r["fact_id"] in ids)
+        fid = r["fact_id"].strip("[] ") if r else ""  # 模型常把列表里的方括号一起抄回来
+        ok = fid in ids
         verdict = r["verdict"] if r and (ok or r["verdict"] == "unverified") else "unverified"  # 说不出依据的不算
-        out.append({"verdict": verdict, "fact_id": r["fact_id"] if ok and verdict != "unverified" else None,
-                    "error_type": (r["error_type"] if verdict == "contradicted" and r["error_type"] in ERROR_TYPES
-                                   else None),
+        out.append({"verdict": verdict, "fact_id": fid if ok and verdict != "unverified" else None,
+                    # 判了矛盾又没说清是哪一种，归到最普通的「数值或属性不对」
+                    "error_type": ((r["error_type"] if r["error_type"] in ERROR_TYPES else "factual")
+                                   if verdict == "contradicted" else None),
                     "time_sensitive": bool(r and r["time_sensitive"])})
     return out
 
@@ -172,34 +174,37 @@ def merge_spans(a: list[tuple[int, int]], b: list[tuple[int, int]]) -> list[tupl
     return sorted(out)
 
 
-def label_item(item: dict[str, Any], facts: list[dict[str, Any]], chats: dict[str, Chat]) -> dict[str, Any]:
-    """返回 {"each": {模型名: K2}, "merged": K2, "disputed": [说不拢的考点]}。chats 必须正好两个模型。"""
-    (na, ca), (nb, cb) = chats.items()
-    base = {na: label_basics(ca, item), nb: label_basics(cb, item)}
-    disputed = [k for k in ("mentioned", "recommend", "rank") if base[na][k] != base[nb][k]]
-    merged: dict[str, Any] = {k: base[na][k] if k not in disputed else None for k in ("mentioned", "recommend", "rank")}
-    each: dict[str, dict[str, Any]] = {n: {k: v for k, v in b.items() if k != "only_brand"} | {"facts": []}
-                                       for n, b in base.items()}
-    merged["facts"] = []
-    if any(b["mentioned"] for b in base.values()):
-        spans = merge_spans(find_claims(ca, item), find_claims(cb, item))
-        keep = {n: keep_claims(c, item, spans) for n, c in chats.items()} if spans else {}
-        verdicts = {n: judge_claims(c, item, spans, facts) for n, c in chats.items()} if spans else {}
-        for i, (s, e) in enumerate(spans):
-            where = {"span": item["answer"][s:e], "start": s, "end": e}
-            votes = [n for n in chats if keep[n][i]]
-            for n in votes:
-                each[n]["facts"].append({**where, **verdicts[n][i]})
-            if len(votes) < 2:
-                if votes:
-                    disputed.append(f"claim:{s}-{e}")
-                continue
-            va, vb = verdicts[na][i], verdicts[nb][i]
-            same = va["verdict"] == vb["verdict"]
-            if not same:
-                disputed.append(f"verdict:{s}-{e}")
-            merged["facts"].append({**where, "verdict": va["verdict"] if same else "unverified",
-                                    "error_type": va["error_type"] if same and va["error_type"] == vb["error_type"] else None,
-                                    "fact_id": va["fact_id"] if same else None,
-                                    "time_sensitive": va["time_sensitive"] or vb["time_sensitive"]})
-    return {"each": each, "merged": merged, "disputed": disputed}
+def label_item(item: dict[str, Any], facts: list[dict[str, Any]], chats: dict[str, Chat]) -> dict[str, dict[str, Any]]:
+    """返回 {模型名: K2}。两个模型找到的说法合在一起，各自逐条判断，这样两份答案能逐条比。"""
+    out = {n: {**label_basics(c, item), "facts": []} for n, c in chats.items()}
+    if not any(x["mentioned"] for x in out.values()):
+        return out
+    spans: list[tuple[int, int]] = []
+    for c in chats.values():
+        spans = merge_spans(spans, find_claims(c, item))
+    for n, c in chats.items():
+        if not spans or not out[n]["mentioned"]:
+            continue
+        keep, verdicts = keep_claims(c, item, spans), judge_claims(c, item, spans, facts)
+        out[n]["facts"] = [{"span": item["answer"][s:e], "start": s, "end": e, **v}
+                           for (s, e), ok, v in zip(spans, keep, verdicts) if ok]
+    return out
+
+
+# ---------- 审事实 ----------
+# 事实是从资料里自动摘出来的，可能摘错、摘成口号，或者离开上下文就不知道在说谁。错的事实会把对的回答判成错。
+
+CHECKS = ("grounded", "specific", "clear_subject")
+_FACT_SYS = _ROLE + """
+任务：有一条从品牌资料里摘出来的「事实」，要用它核对别人说的话对不对。逐项回答：
+- grounded：原文里有依据，数字、名称、单位、适用条件都和原文一致，没有漏掉会改变意思的限定（例如「部分产品」「2025 年以前」）。
+- specific：说的是能核对的具体内容，例如成分、规格、价格、时间、地点、资质、功能。口号、愿景、形容、写作要求、目标客户描述都不算。
+- clear_subject：不看原文，只看品牌名和这条事实，也知道说的是哪个品牌或哪个产品。
+先写 reason（一句话），再逐项写 true 或 false。拿不准写 false。"""
+
+
+def review_fact(fact: dict[str, Any], chats: dict[str, Chat]) -> dict[str, Any]:
+    """fact 带 source（原文）。返回 {"keep": 两个都通过, "each": {模型名: 各项结论}}。"""
+    ask = f"品牌：{fact['entity']}\n\n事实：{fact['fact']}\n\n资料原文：\n{fact['source']}"
+    each = {name: chat(_FACT_SYS, ask, _obj(reason=_STR, **dict.fromkeys(CHECKS, _BOOL))) for name, chat in chats.items()}
+    return {"keep": all(r[k] for r in each.values() for k in CHECKS), "each": each}

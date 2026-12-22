@@ -1,9 +1,10 @@
-"""用两个本地模型给题目做 AI 标注，结果写成 JSONL，可以中断后接着跑。
+"""用两个本地模型给题目做 AI 标注，或者审事实，结果写成 JSONL，可以中断后接着跑。
 
   python tools/ai_label.py --items items.jsonl --facts facts.json --out labels.jsonl --models 模型A 模型B
+  python tools/ai_label.py --review to_review.jsonl --out reviews.jsonl --models 模型A 模型B
 
-facts.json：{"事实版本号": [事实, …]}，按题目的 facts_version 取。
-只连本机的 Ollama（--url），题目内容不会发到外面。两个模型轮流加载，所以先用 A 跑完全部题目再用 B。
+输入文件用 tools/gold_ai.py export 导出，结果用它的 import 存回去。
+只连本机的 Ollama（--url），内容不会发到外面。两个模型轮流加载，所以先用 A 跑完全部再用 B。
 """
 from __future__ import annotations
 
@@ -18,7 +19,7 @@ from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from geo.evalset.ai_labeler import GUIDELINE, label_item  # noqa: E402
+from geo.evalset.ai_labeler import GUIDELINE, label_item, review_fact  # noqa: E402
 
 
 class NotCached(Exception):
@@ -90,48 +91,63 @@ def fits(value: object, schema: dict) -> bool:
     return isinstance(value, str) and value in schema.get("enum", [value])
 
 
+def run(rows: list[dict], key: str, work, chats: dict[str, Cached]) -> tuple[dict[str, dict], dict[str, str]]:
+    """每一步都可能要看另一个模型的结果，所以轮流跑几趟，每趟只加载一个模型。"""
+    done: dict[str, dict] = {}
+    errors: dict[str, str] = {}
+    models = list(chats)
+    for turn in range(12):
+        for m, c in chats.items():
+            c.live = m == models[turn % 2]
+        for n, row in enumerate(rows, 1):
+            if row[key] in done:
+                continue
+            try:
+                done[row[key]] = work(row)
+                errors.pop(row[key], None)
+            except NotCached:
+                pass
+            except Exception as exc:  # noqa: BLE001  # 一条出错不影响其他的
+                errors[row[key]] = type(exc).__name__
+            if n % 20 == 0:
+                print(f"第 {turn + 1} 趟 {models[turn % 2]}：{n}/{len(rows)}，已完成 {len(done)}", flush=True)
+        if len(done) + len(errors) == len(rows):
+            break
+    return done, errors
+
+
+def read(path: Path) -> list[dict]:
+    return [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
+
+
 def main() -> None:
-    ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--items", type=Path, required=True)
-    ap.add_argument("--facts", type=Path, required=True)
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    what = ap.add_mutually_exclusive_group(required=True)
+    what.add_argument("--items", type=Path, help="要标的题")
+    what.add_argument("--review", type=Path, help="要审的事实")
+    ap.add_argument("--facts", type=Path, help='标题目时用的事实库：{"版本号": [事实, …]}')
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--models", nargs=2, required=True)
     ap.add_argument("--url", default="http://127.0.0.1:11434")
     ap.add_argument("--ctx", type=int, default=16384)
     a = ap.parse_args()
+    if a.items and not a.facts:
+        ap.error("标题目时要给 --facts")
     if urlsplit(a.url).hostname not in ("127.0.0.1", "localhost"):
         sys.exit("只允许连本机的模型服务")
 
-    items = [json.loads(x) for x in a.items.read_text(encoding="utf-8").splitlines() if x.strip()]
-    facts = json.loads(a.facts.read_text(encoding="utf-8"))
     chats = {m: Cached(a.url, m, a.out.with_suffix(f".{i}.cache.jsonl"), a.ctx) for i, m in enumerate(a.models)}
-    done: dict[str, dict] = {}
-    errors: dict[str, str] = {}
-    # 每一步都要看另一个模型的结果，所以轮流跑几趟，每趟只加载一个模型
-    for turn in range(12):
-        model = a.models[turn % 2]
-        for m, c in chats.items():
-            c.live = m == model
-        for n, item in enumerate(items, 1):
-            if item["item_id"] in done:
-                continue
-            try:
-                done[item["item_id"]] = label_item(item, facts.get(item.get("facts_version") or "", []), chats)
-                errors.pop(item["item_id"], None)
-            except NotCached:
-                pass
-            except Exception as exc:  # noqa: BLE001  # 一题出错不影响其他题
-                errors[item["item_id"]] = type(exc).__name__
-            if n % 20 == 0:
-                print(f"第 {turn + 1} 趟 {model}：{n}/{len(items)}，已完成 {len(done)}", flush=True)
-        if len(done) + len(errors) == len(items):
-            break
-    with a.out.open("w", encoding="utf-8") as f:
-        for item in items:
-            if item["item_id"] in done:
-                f.write(json.dumps({"item_id": item["item_id"], "models": a.models, "guideline": GUIDELINE,
-                                    **done[item["item_id"]]}, ensure_ascii=False) + "\n")
-    print(f"完成 {len(done)}/{len(items)}，出错 {len(errors)}：{errors}")
+    if a.items:
+        facts = json.loads(a.facts.read_text(encoding="utf-8"))
+        rows, key = read(a.items), "item_id"
+        done, errors = run(rows, key, lambda x: {"guideline": GUIDELINE, "facts_version": x.get("facts_version"), "answers": label_item(
+            x, facts.get(x.get("facts_version") or "", []), chats)}, chats)
+    else:
+        rows, key = read(a.review), "fact_id"
+        done, errors = run(rows, key, lambda x: {"fact": x["fact"], **review_fact(x, chats)}, chats)
+    a.out.write_text("".join(json.dumps({key: x[key], "models": a.models, **done[x[key]]}, ensure_ascii=False) + "\n"
+                             for x in rows if x[key] in done), encoding="utf-8")
+    print(f"完成 {len(done)}/{len(rows)}，出错 {len(errors)}：{errors}")
 
 
 if __name__ == "__main__":

@@ -129,37 +129,47 @@ def test_two_saves_at_the_same_moment_leave_one_label(monkeypatch):
 
 def _label(kind: str, name: str, answer: dict | None, day: int = 0, skipped: bool = False) -> dict:
     return {"item_id": "i1", "labeler": {"type": kind, "name": name}, "answer": answer, "skipped": skipped,
-            "at": T0 + timedelta(days=day), "seq": 1}
+            "at": T0 + timedelta(days=day), "seq": 1, "facts_version": None}
 
 
 def test_resolve_prefers_human_then_newest():
     ai, h1, h2 = _answer(), _answer(rank=2), _answer(rank=3)
     assert resolve([]) is None
-    assert resolve([_label("ai", "模型甲", ai, 5)]) == ai
+    assert resolve([_label("ai", "模型甲", ai, 5)]) == {**ai, "skip": []}
     assert resolve([_label("ai", "模型甲", ai, 5), _label("human", "甲", h1, 1)]) == h1  # 人工早也优先
     labels = [_label("human", "乙", h2, 3), _label("human", "甲", h1, 1), _label("ai", "模型甲", ai, 9)]
     assert resolve(labels) == resolve(labels[::-1]) == h2  # 和传入顺序无关
-    assert resolve([_label("human", "甲", None, 9, skipped=True), _label("ai", "模型甲", ai)]) == ai  # 跳过不算
+    assert resolve([_label("human", "甲", None, 9, skipped=True), _label("ai", "模型甲", ai)]) == {**ai, "skip": []}  # 跳过不算
 
 
-def test_two_ai_disagree_needs_human():
-    one, two = _label("ai", "模型甲", _answer(), 1), _label("ai", "模型乙", _answer(rank=2), 2)
-    assert needs_human([one, two]) and resolve([one, two]) is None
-    assert not needs_human([one]) and not needs_human([one, _label("ai", "模型乙", _answer(), 2)])
+def test_two_ais_count_only_where_they_agree():
+    a = _answer([_claim("容量 30ml"), _claim("售价 299 元", time_sensitive=True)])
+    b = _answer([_claim("容量 30ml", "contradicted", "f1", error_type="factual"), _claim("售价 299 元"),
+                 _claim("容量 30ml", nth=2)], rank=2)
+    one, two = _label("ai", "模型甲", a, 1), _label("ai", "模型乙", b, 2)
+    got = resolve([one, two])
+    assert needs_human([one, two]) and got["skip"] == ["rank"] and got["recommend"] == "recommend"
+    assert [(f["disputed"], f["time_sensitive"]) for f in got["facts"]] == [(True, False), (False, True), (True, False)]
     # 同一个模型重跑一遍，只看最近一次
-    fixed = [one, two, _label("ai", "模型乙", _answer(), 3)]
-    assert not needs_human(fixed) and resolve(fixed) == _answer()
-    half = _label("human", "甲", _answer(facts=None), 9)
-    assert needs_human([one, two, half]) and resolve([one, two, half]) is None  # 人只标了一半，还不算定了
+    fixed = [one, two, _label("ai", "模型乙", a, 3)]
+    assert not needs_human(fixed) and resolve(fixed)["skip"] == []
+    # 人标完以后只看人的
     human = [one, two, _label("human", "甲", _answer(rank=4), 0)]
-    assert not needs_human(human) and resolve(human)["rank"] == 4
+    assert not needs_human(human) and resolve(human) == _answer(rank=4)
+
+
+def test_two_ais_without_common_ground_give_no_answer():
+    one = _label("ai", "模型甲", _answer(), 1)
+    assert resolve([one, _label("ai", "模型乙", NOT_MENTIONED, 2)]) is None  # 有没有提到都说不拢
+    assert resolve([one, _label("ai", "模型乙", _answer(facts=None), 2)]) is None  # 另一个还没标说法
+    assert resolve([one, {**_label("ai", "模型乙", _answer(), 2), "facts_version": "fv-2"}]) is None  # 对着不同版本的事实
 
 
 def test_unfinished_label_is_not_an_answer():
     """说法还没标的只算标了一半，不能拿去考试。"""
     half = _label("human", "甲", _answer(facts=None), 3)
     assert resolve([half]) is None
-    assert resolve([half, _label("ai", "模型甲", _answer(), 1)]) == _answer()
+    assert resolve([half, _label("ai", "模型甲", _answer(), 1)]) == {**_answer(), "skip": []}
 
 
 # ---- 事实改了要重看 ----

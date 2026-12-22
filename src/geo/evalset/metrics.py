@@ -83,7 +83,7 @@ def score_exam(items: list[dict[str, Any]], golds: dict[str, K2], outputs: dict[
     """items 要有 item_id 和 group；golds、outputs 按 item_id 取。
 
     返回 points（五个考点）、time_sensitive（会过期的说法，单独算）、status（每题每考点：
-    right / wrong / unavailable，不考这一项时为 None；claims 是每条说法判得对不对，1 对 0 不对）。
+    right / wrong / unavailable，不考这一项时为 None；claims 是每条说法判得对不对，1 对 0 不对 - 不计分）。
     """
     rows: dict[str, list[tuple[str, int, int]]] = defaultdict(list)
     status: dict[str, dict[str, str | None]] = {}
@@ -108,25 +108,31 @@ def score_exam(items: list[dict[str, Any]], golds: dict[str, K2], outputs: dict[
         false_negative += out["mentioned"] is False and gold["mentioned"]
 
         # 推荐、位次：标准答案是「没提到」时没有可比的，不计入，免得白送分
+        skip = gold.get("skip", ())  # 两个 AI 说不拢的，没有标准答案
         if gold["mentioned"]:
             for point in ("recommend", "rank"):
+                if point in skip:
+                    continue
                 ok = out[point] == gold[point] and out["mentioned"] is True  # 没认出品牌时位次也是空，不能算答对
                 mark(point, ok, out[point] != UNAVAILABLE)
                 add(point, ok, 1)
-        both = out["recommend"] == gold["recommend"] == "recommend"
-        add("recommend.precision", both, out["recommend"] == "recommend")
-        add("recommend.recall", both, gold["recommend"] == "recommend")
+        if "recommend" not in skip:
+            both = out["recommend"] == gold["recommend"] == "recommend"
+            add("recommend.precision", both, out["recommend"] == "recommend")
+            add("recommend.recall", both, gold["recommend"] == "recommend")
 
         # 事实抽取
         measured = out["facts"] != UNAVAILABLE
         sys_facts = out["facts"] if measured else []
         gold_facts = gold["facts"]
         pairs = pair_spans(gold_facts, sys_facts)
-        timed = {i for i, f in enumerate(gold_facts) if f["time_sensitive"]}
-        main = [i for i in range(len(gold_facts)) if i not in timed]
+        disputed = {i for i, f in enumerate(gold_facts) if f.get("disputed")}
+        timed = {i for i, f in enumerate(gold_facts) if f["time_sensitive"]} - disputed
+        main = [i for i in range(len(gold_facts)) if i not in timed | disputed]
+        aside = {pairs[i] for i in (timed | disputed) & pairs.keys()}  # 系统答案里不进主分数的
         extracted = measured and not out.get("facts_given")
         found = sum(i in pairs for i in main) if extracted else 0
-        n_sys = len(sys_facts) - len(timed & pairs.keys()) if extracted else 0
+        n_sys = len(sys_facts) - len(aside) if extracted else 0
         add("fact_extract", 2 * found, len(main) + n_sys)
         add("fact_extract.precision", found, n_sys)
         add("fact_extract.recall", found, len(main))
@@ -135,7 +141,7 @@ def score_exam(items: list[dict[str, Any]], golds: dict[str, K2], outputs: dict[
 
         # 事实判定：没抽到的说法也就没有结论，按答错算，免得少抽反而分高
         judged = [i in pairs and sys_facts[pairs[i]]["verdict"] == f["verdict"] for i, f in enumerate(gold_facts)]
-        st["claims"] = "".join("01"[ok] for ok in judged) or None
+        st["claims"] = "".join("-" if i in disputed else "01"[ok] for i, ok in enumerate(judged)) or None
         for point, idx in (("fact_verdict", main), ("time_sensitive", sorted(timed))):
             if not idx:
                 continue
@@ -146,11 +152,11 @@ def score_exam(items: list[dict[str, Any]], golds: dict[str, K2], outputs: dict[
 
         gold_con = [i for i in main if gold_facts[i]["verdict"] == "contradicted"]
         hit = [i for i in gold_con if i in pairs and sys_facts[pairs[i]]["verdict"] == "contradicted"]
-        time_js = {pairs[i] for i in timed & pairs.keys()}
-        sys_con = sum(f["verdict"] == "contradicted" for j, f in enumerate(sys_facts) if j not in time_js)
+        sys_con = sum(f["verdict"] == "contradicted" for j, f in enumerate(sys_facts) if j not in aside)
         add("contradicted.precision", len(hit), sys_con)
         add("contradicted.recall", len(hit), len(gold_con))
-        add("error_type", sum(sys_facts[pairs[i]]["error_type"] == gold_facts[i]["error_type"] for i in hit), len(hit))
+        typed = [i for i in hit if gold_facts[i]["error_type"]]  # 两个 AI 都说矛盾、但类型说不拢的，不比类型
+        add("error_type", sum(sys_facts[pairs[i]]["error_type"] == gold_facts[i]["error_type"] for i in typed), len(typed))
 
     def point(name: str) -> dict[str, Any]:
         seen = [s[name] for s in status.values()]

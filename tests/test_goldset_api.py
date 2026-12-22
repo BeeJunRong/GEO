@@ -205,7 +205,7 @@ def test_order_does_not_tell_where_the_ais_disagree(client):
         add_label(items[k], {"type": "ai", "name": "模型乙"}, NO if k == 0 else _yes())
     h, admin = _h(client), _h(client, "boss", "admin")
     p = _progress(client, admin)
-    assert (p["needs_human"], p["by_ai"], p["todo"]) == (1, 1, 4)  # 不一致的不算有答案
+    assert (p["needs_human"], p["by_ai"], p["todo"]) == (1, 1, 4)  # 有没有提到都说不拢的，不算有答案
     # 剩下的题全都有分歧时，看个数就能猜出眼前这题，所以只给管理员
     p = _progress(client, h)
     assert p["needs_human"] is None and p["by_ai"] is None  # 总数减去人工和 AI 也能算出来，所以两个都不给

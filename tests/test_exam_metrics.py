@@ -152,3 +152,21 @@ def test_no_items_gives_null_not_zero():
     r = _exam([])
     assert r["n_items"] == 0
     assert all(p["value"] is None and p["n"] == 0 and p["ci"] is None for p in r["points"].values())
+
+
+def test_points_the_two_ais_dispute_are_not_scored():
+    """两个 AI 说不拢的没有标准答案：推荐、位次不计；那条说法系统判成什么都不加分也不扣分。"""
+    gold = {**_k2(rank=1, facts=[_fact(0, 10, "supported"), _fact(20, 30, "contradicted", disputed=True)]),
+            "skip": ["recommend", "rank"]}
+    for verdict in ("supported", "contradicted"):
+        out = _exam([("q", gold, _k2(recommend="recommend", rank=3, facts=[_fact(0, 10, "supported"), _fact(20, 30, verdict)]))])
+        p, st = out["points"], out["status"]["i0"]
+        assert p["recommend"]["n"] == p["rank"]["n"] == 0 and st["recommend"] is None
+        assert (p["fact_verdict"]["k"], p["fact_verdict"]["n"], p["fact_extract"]["value"], st["claims"]) == (1, 1, 1.0, "1-")
+        assert p["fact_verdict"]["contradicted"]["precision"]["n"] == 0
+
+
+def test_error_type_is_not_compared_when_the_ais_dispute_it():
+    gold = _k2(facts=[_fact(0, 10, "contradicted", disputed=False)])
+    out = _exam([("q", gold, _k2(facts=[_fact(0, 10, "contradicted", error_type="outdated")]))])
+    assert out["points"]["fact_verdict"]["error_type"]["n"] == 0
