@@ -1,0 +1,138 @@
+"""用两个本地模型给题目做 AI 标注，结果写成 JSONL，可以中断后接着跑。
+
+  python tools/ai_label.py --items items.jsonl --facts facts.json --out labels.jsonl --models 模型A 模型B
+
+facts.json：{"事实版本号": [事实, …]}，按题目的 facts_version 取。
+只连本机的 Ollama（--url），题目内容不会发到外面。两个模型轮流加载，所以先用 A 跑完全部题目再用 B。
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import sys
+import time
+import urllib.request
+from pathlib import Path
+from urllib.parse import urlsplit
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from geo.evalset.ai_labeler import GUIDELINE, label_item  # noqa: E402
+
+
+class NotCached(Exception):
+    """这一步要等另一个模型先跑完。"""
+
+
+class Cached:
+    """每次问答都存盘：中断后不用重问，换模型时也不用来回加载。"""
+
+    def __init__(self, url: str, model: str, path: Path, ctx: int) -> None:
+        self.url, self.model, self.path, self.ctx, self.live = url, model, path, ctx, False
+        self.seen: dict[str, dict] = {}
+        if path.exists():
+            for line in path.read_text(encoding="utf-8").splitlines():
+                r = json.loads(line)
+                self.seen[r["key"]] = r["out"]
+
+    def __call__(self, system: str, user: str, schema: dict) -> dict:
+        key = hashlib.sha256("\0".join((self.model, system, user, json.dumps(schema, sort_keys=True))).encode()).hexdigest()
+        if key not in self.seen:
+            if not self.live:
+                raise NotCached
+            self.seen[key] = self._ask(system, user, schema)
+            with self.path.open("a", encoding="utf-8") as f:
+                f.write(json.dumps({"key": key, "out": self.seen[key]}, ensure_ascii=False) + "\n")
+        return self.seen[key]
+
+    def _ask(self, system: str, user: str, schema: dict) -> dict:
+        # 有的模型不理会 format 参数，所以把格式也写进提示，拿到后再逐项检查
+        user = f"{user}\n\n只输出一个 JSON 对象，不要写别的。格式：\n{json.dumps(sample(schema), ensure_ascii=False)}"
+        for attempt in range(4):
+            body = {"model": self.model, "stream": False, "think": False, "format": schema, "keep_alive": "10m",
+                    "options": {"temperature": 0.3 * bool(attempt), "seed": attempt, "num_ctx": self.ctx,
+                                "num_predict": 4096},
+                    "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
+            req = urllib.request.Request(self.url + "/api/chat", data=json.dumps(body).encode(),
+                                         headers={"Content-Type": "application/json"})
+            try:
+                with urllib.request.urlopen(req, timeout=900) as r:
+                    text = json.load(r)["message"]["content"]
+                out = json.loads(text[text.index("{"):text.rindex("}") + 1])
+                if fits(out, schema):
+                    return out
+            except (OSError, ValueError, KeyError):
+                time.sleep(2)
+        raise RuntimeError("模型四次都没有按格式回答")
+
+
+def sample(schema: dict) -> object:
+    """把 JSON Schema 变成一个示例，写进提示。"""
+    kind = schema["type"]
+    if kind == "object":
+        return {k: sample(v) for k, v in schema["properties"].items()}
+    if kind == "array":
+        return [sample(schema["items"])]
+    return {"string": "|".join(schema.get("enum", [])) or "文字", "boolean": True, "integer": 1}[kind]
+
+
+def fits(value: object, schema: dict) -> bool:
+    kind = schema["type"]
+    if kind == "object":
+        return isinstance(value, dict) and all(k in value and fits(value[k], v) for k, v in schema["properties"].items())
+    if kind == "array":
+        return isinstance(value, list) and all(fits(v, schema["items"]) for v in value)
+    if kind == "integer":
+        return isinstance(value, int) and not isinstance(value, bool)
+    if kind == "boolean":
+        return isinstance(value, bool)
+    return isinstance(value, str) and value in schema.get("enum", [value])
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--items", type=Path, required=True)
+    ap.add_argument("--facts", type=Path, required=True)
+    ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--models", nargs=2, required=True)
+    ap.add_argument("--url", default="http://127.0.0.1:11434")
+    ap.add_argument("--ctx", type=int, default=16384)
+    a = ap.parse_args()
+    if urlsplit(a.url).hostname not in ("127.0.0.1", "localhost"):
+        sys.exit("只允许连本机的模型服务")
+
+    items = [json.loads(x) for x in a.items.read_text(encoding="utf-8").splitlines() if x.strip()]
+    facts = json.loads(a.facts.read_text(encoding="utf-8"))
+    chats = {m: Cached(a.url, m, a.out.with_suffix(f".{i}.cache.jsonl"), a.ctx) for i, m in enumerate(a.models)}
+    done: dict[str, dict] = {}
+    errors: dict[str, str] = {}
+    # 每一步都要看另一个模型的结果，所以轮流跑几趟，每趟只加载一个模型
+    for turn in range(12):
+        model = a.models[turn % 2]
+        for m, c in chats.items():
+            c.live = m == model
+        for n, item in enumerate(items, 1):
+            if item["item_id"] in done:
+                continue
+            try:
+                done[item["item_id"]] = label_item(item, facts.get(item.get("facts_version") or "", []), chats)
+                errors.pop(item["item_id"], None)
+            except NotCached:
+                pass
+            except Exception as exc:  # noqa: BLE001  # 一题出错不影响其他题
+                errors[item["item_id"]] = type(exc).__name__
+            if n % 20 == 0:
+                print(f"第 {turn + 1} 趟 {model}：{n}/{len(items)}，已完成 {len(done)}", flush=True)
+        if len(done) + len(errors) == len(items):
+            break
+    with a.out.open("w", encoding="utf-8") as f:
+        for item in items:
+            if item["item_id"] in done:
+                f.write(json.dumps({"item_id": item["item_id"], "models": a.models, "guideline": GUIDELINE,
+                                    **done[item["item_id"]]}, ensure_ascii=False) + "\n")
+    print(f"完成 {len(done)}/{len(items)}，出错 {len(errors)}：{errors}")
+
+
+if __name__ == "__main__":
+    main()
