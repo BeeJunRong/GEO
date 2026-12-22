@@ -134,7 +134,7 @@ html[data-theme="dark"] .gnav-logo { background: #f5f5f7; }
 /* ===== 内容区 ===== */
 .content { flex: 1; overflow: auto; padding: 30px 34px 56px; background: var(--bg); }
 /* 页面内容自适应画布并居中：宽屏留白居中，窄屏随窗口收缩 */
-.content > div { width: 100%; max-width: 1280px; margin: 0 auto; }
+.content > div { width: 100%; max-width: 1120px; margin: 0 auto; }
 .content.content-fit { overflow: auto; padding: 22px 30px 18px; }
 
 h1.page-title { font-size: 32px; font-weight: 600; letter-spacing: -0.026em; margin: 0 0 6px; line-height: 1.12; }
