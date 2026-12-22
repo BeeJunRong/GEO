@@ -354,3 +354,6 @@ html[data-theme="dark"] .kb-msg.user { color: #000; }
 .run-bar { height: 6px; border-radius: 999px; background: var(--hover); margin: 12px 0 8px; overflow: hidden; }
 .run-bar > div { height: 100%; background: var(--accent); }
 .run-note { margin: 8px 0; }
+/* ===== 交付页面 ===== */
+.table-scroll { overflow-x: auto; }
+.row-acts { display: flex; flex-wrap: wrap; gap: 6px; }

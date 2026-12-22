@@ -1,11 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, type ReportRun } from '../api';
+import { api, getUser, fmtTime, percent, type ReportRun } from '../api';
 
-// 报表页只展示评测运行产出的报表；生成走「评测运行」全流程按钮。
+const STATUS = {
+  draft: ['badge-purple', '待审核'], approved: ['badge-green', '已通过，客户可见'], withdrawn: ['badge-gray', '已撤回'],
+} as const;
+
+// 内部版由评测运行自动产出；客户版从内部版生成，管理员审核通过后客户才看得到。
 export default function Reports() {
-  const [list, setList] = useState<ReportRun[]>([]);
+  const role = getUser()?.role ?? '';
+  const isClient = role === 'client';
+  const canMake = role === 'admin' || role === 'operator';
+  const [list, setList] = useState<ReportRun[] | null>(null);
   const [err, setErr] = useState('');
-  const [view, setView] = useState<{ runId: string; ver: string; url: string } | null>(null);
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [view, setView] = useState<ReportRun | null>(null);
 
   const last = useRef('');
   const load = () => {
@@ -17,62 +26,101 @@ export default function Reports() {
   // 评测运行异步产出报表：每 5s 自动刷新，新报表实时出现
   useEffect(() => { load(); const t = setInterval(load, 5000); return () => clearInterval(t); }, []);
 
-  const del = async (runId: string) => {
-    setErr('');
-    try { await api.delReport(runId); load(); } catch (e) { setErr(String(e)); }
+  const act = async (fn: () => Promise<unknown>, done = '') => {
+    setErr(''); setMsg(''); setBusy(true);
+    try { await fn(); setMsg(done); load(); } catch (e) { setErr(String(e)); } finally { setBusy(false); }
   };
+  const approve = (r: ReportRun) => {
+    if (window.confirm('通过后，客户马上就能看到这份报表。数字、日期和说明都核对过了吗？'))
+      act(() => api.reviewReport(r.run_id, 'approved'), '已通过，客户现在能看到这份报表');
+  };
+  const withdraw = (r: ReportRun) => {
+    const note = window.prompt('撤回后客户马上看不到。撤回原因（可不填）：');
+    if (note !== null) act(() => api.reviewReport(r.run_id, 'withdrawn', note), '已撤回，客户看不到了');
+  };
+  const version = (r: ReportRun) => r.question_set_version || 'formal';
 
-  const download = async (runId: string) => {
-    setErr('');
-    try { await api.downloadReport(runId); } catch (e) { setErr(String(e)); }
-  };
+  const open = (r: ReportRun) => <button className="btn" onClick={() => setView(r)}>查看</button>;
+  const save = (r: ReportRun) => <button className="btn" onClick={() => act(() => api.downloadReport(r.run_id))}>下载</button>;
 
   return (
     <div>
       <h1 className="page-title">报表</h1>
-      <div className="page-sub">评测运行全流程自动产出 · 可查看 / 下载 / 删除</div>
+      <div className="page-sub">
+        {isClient ? '每个 AI 平台单独一份，数字不能相加'
+          : '内部版由评测运行自动产出，只有内部能看 · 客户版要管理员审核通过，客户才看得到'}
+      </div>
       {err && <div className="error">{err}</div>}
-      {list.length === 0 ? (
-        <div className="empty">暂无报表，请到「评测运行」点「运行（采集→打分→诊断→报表）」</div>
-      ) : (
-        <table>
-          <thead>
-            <tr><th>run_id</th><th>版本</th><th>平台</th><th>语言</th><th>行数</th><th>时间</th><th>操作</th></tr>
-          </thead>
+      {msg && <div className="ok">{msg}</div>}
+      {list === null ? null : list.length === 0 ? (
+        <div className="empty">{isClient ? '还没有可以查看的报告' : '还没有报表，请到「评测运行」跑一次'}</div>
+      ) : isClient ? (
+        <div className="table-scroll"><table>
+          <thead><tr><th>AI 平台</th><th>提及率</th><th>出具时间</th><th>操作</th></tr></thead>
           <tbody>
             {list.map((r) => (
               <tr key={r.run_id}>
-                <td><code>{r.run_id}</code></td>
-                <td>{r.question_set_version}</td>
-                <td>{r.platform}</td>
-                <td>{r.language}</td>
-                <td>{r.row_count}</td>
-                <td className="muted">{(r.created_at || '').replace('T', ' ').slice(0, 16)}</td>
-                <td>
-                  <button className="btn" onClick={() => setView({
-                    runId: r.run_id, ver: `${r.question_set_version} · ${r.platform} · ${r.language}`,
-                    url: api.reportViewUrl(r.run_id) })}>查看</button>{' '}
-                  <button className="btn" onClick={() => download(r.run_id)}>下载 HTML</button>{' '}
-                  <button className="btn" onClick={() => del(r.run_id)}>删除</button>
-                </td>
+                <td>{r.platform_label}</td>
+                <td>{rateText(r)}</td>
+                <td className="muted">{fmtTime(r.created_at)}</td>
+                <td>{open(r)} {save(r)}</td>
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
+      ) : (
+        <div className="table-scroll"><table>
+          <thead><tr><th>类型</th><th>AI 平台</th><th>轮次</th><th>时间</th><th>状态</th><th>操作</th></tr></thead>
+          <tbody>
+            {list.map((r) => {
+              const status = r.review?.status ?? 'draft';
+              const forClient = r.audience === 'client';
+              return (
+                <tr key={r.run_id} title={r.run_id}>
+                  <td>{forClient ? '客户版' : '内部版'}</td>
+                  <td>{r.platform_label}{version(r) !== 'formal' && <span className="muted">（{version(r) === 'candidate' ? '备选库' : version(r)}）</span>}</td>
+                  <td>{r.collect_round ? `第 ${r.collect_round} 轮` : '—'}</td>
+                  <td className="muted">{fmtTime(r.created_at)}</td>
+                  <td>{forClient
+                    ? <span className={`badge ${STATUS[status][0]}`} title={r.review?.note}>{STATUS[status][1]}</span>
+                    : <span className="muted">仅内部</span>}</td>
+                  <td>
+                    <div className="row-acts">
+                      {open(r)}{save(r)}
+                      {!forClient && canMake && <button className="btn" disabled={busy}
+                        onClick={() => act(() => api.makeClientReport(version(r), r.platform, r.collect_round), '客户版已生成，等管理员审核')}>生成客户版</button>}
+                      {!forClient && canMake && <button className="btn" title="这一轮的全部原始回答，可以用来独立复算"
+                        onClick={() => act(() => api.exportRaw(version(r), r.platform, r.collect_round))}>导出原始回答</button>}
+                      {forClient && role === 'admin' && (status === 'approved'
+                        ? <button className="btn" disabled={busy} onClick={() => withdraw(r)}>撤回</button>
+                        : <button className="btn btn-primary" disabled={busy} onClick={() => approve(r)}>审核通过</button>)}
+                      {role === 'admin' && <button className="btn" onClick={() => act(() => api.delReport(r.run_id))}>删除</button>}
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table></div>
       )}
       {view && (
         <div className="modal-mask" onClick={() => setView(null)}>
           <div className="modal" style={{ width: '92vw', maxWidth: 1200, height: '88vh', display: 'flex', flexDirection: 'column' }}
                onClick={(e) => e.stopPropagation()}>
             <div className="modal-head">
-              报表查看 · <code>{view.runId}</code>（{view.ver}）
+              {view.platform_label}{view.collect_round ? ` · 第 ${view.collect_round} 轮` : ''}
               <button className="btn" style={{ float: 'right' }} onClick={() => setView(null)}>关闭</button>
             </div>
-            <iframe title="报表" src={view.url}
+            <iframe title="报表" src={api.reportViewUrl(view.run_id)}
                     style={{ flex: 1, width: '100%', border: '1px solid #ddd', borderRadius: 8, background: '#fff' }} />
           </div>
         </div>
       )}
     </div>
   );
+}
+
+function rateText(r: ReportRun): string {
+  if (!r.summary?.n) return '没有数据';
+  return `${percent(r.summary)}（${r.summary.n} 个回答里 ${r.summary.k} 个提到）`;
 }

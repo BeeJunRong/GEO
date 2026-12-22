@@ -30,9 +30,19 @@ async function req<T = any>(path: string, opts: RequestInit = {}): Promise<T> {
   return (await r.json()) as T;
 }
 
-/** 后端存的是世界标准时间，但有的没带时区标记，补上再换成本地时间。 */
-export const fmtTime = (s: string) =>
-  new Date(/(Z|[+-]\d\d:\d\d)$/.test(s) ? s : `${s}Z`).toLocaleString('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
+async function saveFile(path: string, name: string) {
+  const r = await fetch(BASE + path, { headers: authHeaders() });
+  if (!r.ok) {
+    const body = await r.json().catch(() => null);
+    throw new Error(body?.detail || `${r.status} 下载失败`);
+  }
+  const url = URL.createObjectURL(await r.blob());
+  const a = document.createElement('a');
+  a.href = url; a.download = name; a.click();
+  URL.revokeObjectURL(url);
+}
+const jsonBody = (method: string, b: unknown): RequestInit =>
+  ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
 
 let curProduct = '';  // 登录后取产品列表的第一个
 export const setProduct = (id: string) => { curProduct = id; };
@@ -44,12 +54,32 @@ function withP(path: string): string {
 
 export interface Question {
   question_id: string; text: string; intent_layer: string;
-  contains_brand_word: boolean; is_time_sensitive: boolean; frozen: boolean;
+  contains_brand_word: boolean; is_time_sensitive: boolean; frozen: boolean; is_control?: boolean;
 }
+export type ReviewStatus = 'draft' | 'approved' | 'withdrawn';
 export interface ReportRun {
-  run_id: string; question_set_version: string; platform: string; language: string;
-  html_path: string; pdf_path: string | null; row_count: number; created_at: string;
+  run_id: string; platform: string; platform_label: string; collect_round?: number; created_at: string;
+  summary?: { k: number; n: number };
+  // 以下只有内部账号能拿到；旧报表没有 audience 和 review，按内部版处理
+  question_set_version?: string; audience?: 'internal' | 'client'; review?: { status: ReviewStatus; note?: string };
 }
+export interface Rate { k: number; n: number; ci: [number, number] | null }
+export interface Comparison {
+  comparison_id?: string; platform_label: string; base_round: number; cur_round: number; created_at: string;
+  base: Rate; cur: Rate; control?: null | { base: Rate; cur: Rate }; conclusion?: { status: string; text: string };
+  delta_total?: number | null; review?: { status: ReviewStatus };
+}
+// 取整后变成 0% 或 100% 而实际不是的，留一位小数。算法和后端 utils/stats.py 的 percent 一样，两边要一起改
+export const percent = ({ k, n }: { k: number; n: number }) => {
+  const whole = Math.floor((200 * k + n) / (2 * n));
+  if ((whole === 0 || whole === 100) && k > 0 && k < n) return `${(Math.floor((2000 * k + n) / (2 * n)) / 10).toFixed(1)}%`;
+  return `${whole}%`;
+};
+// 库里存的是 UTC，接口返回时不带时区标记
+export const fmtTime = (s: string) => {
+  const t = s.replace(' ', 'T');
+  return new Date(/Z|[+-]\d\d:\d\d$/.test(t) ? t : `${t}Z`).toLocaleString('zh-CN', { dateStyle: 'short', timeStyle: 'short' });
+};
 export interface TrashItem { kind: string; id: string; title: string; deleted_at: string; deleted_by: string | null }
 // 评测集：答案格式和后端 K2 一致
 export interface GoldClaim {
@@ -128,14 +158,14 @@ export const api = {
   // 报表在线查看：iframe 不能带 Authorization 头，走 ?token=
   reportViewUrl: (runId: string) =>
     `${BASE}/reports/${encodeURIComponent(runId)}/view?token=${encodeURIComponent(token || '')}`,
-  downloadReport: async (runId: string) => {
-    const r = await fetch(`${BASE}/reports/${encodeURIComponent(runId)}/download`, { headers: authHeaders() });
-    if (!r.ok) throw new Error(`${r.status} 下载失败`);
-    const url = URL.createObjectURL(await r.blob());
-    const a = document.createElement('a');
-    a.href = url; a.download = `${runId}.html`; a.click();
-    URL.revokeObjectURL(url);
-  },
+  downloadReport: (runId: string) => saveFile(`/reports/${encodeURIComponent(runId)}/download`, `${runId}.html`),
+  makeClientReport: (version: string, platform: string, round?: number) =>
+    req<{ run_id: string }>(withP(`/reports/client?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}${round ? `&collect_round=${round}` : ''}`), { method: 'POST' }),
+  reviewReport: (runId: string, status: ReviewStatus, note = '') =>
+    req(`/reports/${encodeURIComponent(runId)}/review`, jsonBody('POST', { status, note })),
+  exportRaw: (version: string, platform: string, round?: number) =>
+    saveFile(withP(`/export/raw?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}${round ? `&collect_round=${round}` : ''}`),
+      `原始回答-${platform}${round ? `-第${round}轮` : ''}.jsonl`),
   // ---- 全功能（docs/14） ----
   facts: (entity?: string) => req(withP(`/facts${entity ? `?entity=${encodeURIComponent(entity)}` : ''}`)),
   addFact: (b: { entity: string; fact: string; fact_type: string; source_url: string }) =>
@@ -169,8 +199,12 @@ export const api = {
   publish: (b: { draft_id: string; channel: string; published_url: string; owner: string }) =>
     req('/publish', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }),
   retest: (version = 'formal', platform = 'doubao', baseline = 'previous') =>
-    req(withP(`/retest?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}&baseline=${baseline}`), { method: 'POST' }),
-  comparisons: () => req(withP('/comparisons')),
+    req<Comparison>(withP(`/retest?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}&baseline=${baseline}`), { method: 'POST' }),
+  comparisons: () => req<Comparison[]>(withP('/comparisons')),
+  reviewComparison: (id: string, status: ReviewStatus, note = '') =>
+    req(`/comparisons/${encodeURIComponent(id)}/review`, jsonBody('POST', { status, note })),
+  setControls: (ids: string[]) =>
+    req<{ controls: number }>('/retest/controls', jsonBody('PUT', { product_id: curProduct, question_ids: ids })),
   deploy: (draftId: string) => req(`/deploy?draft_id=${encodeURIComponent(draftId)}`, { method: 'POST' }),
   importFact: (file: File, entity = '') => {
     const fd = new FormData();

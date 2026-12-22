@@ -2,6 +2,7 @@
 
 主指标只算不含品牌名的问句；含品牌名的问句单列在 base/cur 的 branded 里。
 只比两轮都采到的问句：某一轮只抽了部分题时，题目不同不能直接比。
+对照题是没有做过任何优化的问句，单独算：它跟着一起变，说明是平台自己变了，不能算成优化的效果。
 """
 from __future__ import annotations
 
@@ -12,7 +13,9 @@ from typing import Any
 from ..collector.platforms import channel_of
 from ..db import col
 from ..scoring.engine import RULE_VERSION
+from ..utils.product_match import brand_config, find_mentions
 from ..utils.snapshots import is_brand_question, round_filter, valid_snapshots
+from ..utils.stats import percent, wilson
 
 
 def _round_pairs(version: str, platform: str, round_no: int, product_id: str) -> list[tuple]:
@@ -26,27 +29,64 @@ def _round_pairs(version: str, platform: str, round_no: int, product_id: str) ->
 def _round_stats(pairs: list[tuple], round_no: int, product_id: str) -> dict[str, Any]:
     sc = {s["snapshot_id"]: s for s in
           col("scores").find({"rule_version": RULE_VERSION, "product_id": product_id})}
-    natural = [s for s, q in pairs if not is_brand_question(q)]
+    words, exclude = brand_config(product_id)
+
+    def stats(snaps: list[dict[str, Any]]) -> dict[str, Any]:
+        # 两轮都按品牌现在的写法重新找，不用采集时存的结果：中途加过别名会被当成变化
+        return _group_stats(snaps, sc, [bool(find_mentions(s["raw_answer_full"], words, exclude)) for s in snaps])
+    target = [s for s, q in pairs if not is_brand_question(q) and not is_control(q)]
     branded = [s for s, q in pairs if is_brand_question(q)]
-    return {"round": round_no, **_group_stats(natural, sc), "branded": _group_stats(branded, sc)}
+    control = [s for s, q in pairs if is_control(q)]
+    return {"round": round_no, **stats(target), "branded": stats(branded), "control": stats(control)}
 
 
-def _group_stats(snaps: list[dict[str, Any]], sc: dict[Any, dict[str, Any]]) -> dict[str, Any]:
-    totals, mentions, ranks = [], [], []
+def is_control(question: dict[str, Any] | None) -> bool:
+    """对照题。含品牌名的问句几乎总会提到品牌，看不出变化，标了也不算。"""
+    return bool((question or {}).get("is_control")) and not is_brand_question(question)
+
+
+def _group_stats(snaps: list[dict[str, Any]], sc: dict[Any, dict[str, Any]], mentions: list[bool]) -> dict[str, Any]:
+    totals, ranks = [], []
     for s in snaps:
         score = sc.get(s["_id"])
         if score:
             totals.append(score["total_score"])
-        mentions.append(bool(s.get("mentions_brand")))
         if s.get("brand_rank") is not None:
             ranks.append(s["brand_rank"])
-    n = len(snaps) or 1
     return {
-        "n": len(snaps),
+        "n": len(snaps), "k": sum(mentions), "ci": wilson(sum(mentions), len(snaps)),
         "avg_total": round(sum(totals) / len(totals), 4) if totals else None,
-        "mention_rate": round(sum(1 for m in mentions if m) / n, 4) if mentions else None,
+        "mention_rate": round(sum(mentions) / len(snaps), 4) if snaps else None,
         "avg_rank": round(sum(ranks) / len(ranks), 3) if ranks else None,
     }
+
+
+def _moved(base: dict[str, Any], cur: dict[str, Any]) -> bool:
+    """两轮的 95% 区间不重叠。"""
+    return cur["ci"][0] > base["ci"][1] or cur["ci"][1] < base["ci"][0]
+
+
+def _delta(base: dict[str, Any], cur: dict[str, Any]) -> float:
+    return cur["k"] / cur["n"] - base["k"] / base["n"]
+
+
+def conclude(base: dict[str, Any], cur: dict[str, Any], control: dict[str, Any] | None) -> dict[str, str]:
+    """复测结论，纯计算。base/cur 要有 round、k、n、ci；control 是对照题的 {base, cur}。"""
+    if base["round"] == cur["round"]:
+        return {"status": "no_base", "text": "只有一轮数据，还没有可以对比的上一轮"}
+    if not base["n"] or not cur["n"]:
+        return {"status": "no_data", "text": "没有数据：除了对照题，没有两轮都采到回答的问题"}
+    if not control:
+        return {"status": "no_control", "text": "缺少对照题，不能下结论"}
+    if not _moved(base, cur):
+        return {"status": "unchanged", "text": "没有测出变化：两轮的可能范围有重叠"}
+    d, dc = _delta(base, cur), _delta(control["base"], control["cur"])
+    way = "上升" if d > 0 else "下降"
+    # 对照题通常很少，区间宽，光看不重叠会漏掉平台自己的变化，所以幅度到一半也算同向变化
+    if d * dc > 0 and (_moved(control["base"], control["cur"]) or abs(dc) >= abs(d) / 2):
+        return {"status": "unchanged", "text": f"没有测出变化：对照题也在{way}，可能是 AI 平台自己变了"}
+    return {"status": "changed", "text": (f"有变化：提到品牌的回答从 {percent(base['k'], base['n'])} {way}到 "
+                                          f"{percent(cur['k'], cur['n'])}，对照题没有明显跟着{way}")}
 
 
 def compare_rounds(version: str, platform: str, cur_round: int, base_round: int,
@@ -56,6 +96,10 @@ def compare_rounds(version: str, platform: str, cur_round: int, base_round: int,
     common = {s["question_id"] for s, _ in cur_pairs} & {s["question_id"] for s, _ in base_pairs}
     cur = _round_stats([p for p in cur_pairs if p[0]["question_id"] in common], cur_round, product_id)
     base = _round_stats([p for p in base_pairs if p[0]["question_id"] in common], base_round, product_id)
+
+    ids = sorted({s["question_id"] for s, q in cur_pairs if s["question_id"] in common and is_control(q)})
+    ctl = {"base": base.pop("control"), "cur": cur.pop("control")}
+    control = {**ctl, "questions": len(ids), "question_ids": ids} if ids else None
 
     def d(key: str):
         a, b = cur[key], base[key]
@@ -67,9 +111,11 @@ def compare_rounds(version: str, platform: str, cur_round: int, base_round: int,
         "rule_version": RULE_VERSION, "metric_scope": "non_brand_questions",
         "delta_total": d("avg_total"), "delta_mention": d("mention_rate"), "delta_rank": d("avg_rank"),
         "common_questions": len(common),
-        "base": base, "cur": cur, "created_at": datetime.now(timezone.utc),
+        "base": base, "cur": cur, "control": control, "conclusion": conclude(base, cur, control),
+        "review": {"status": "draft", "by": None, "at": None, "note": ""},
+        "created_at": datetime.now(timezone.utc),
     }
     if save:
         comp["comparison_id"] = f"cmp-{uuid.uuid4().hex[:8]}"
-        col("retest_comparisons").insert_one(comp)
+        col("retest_comparisons").insert_one(dict(comp))  # 传副本：写库会往里加 _id，接口返回时不认
     return comp

@@ -1,11 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, type AuthUser, type TrashItem } from '../api';
+import { api, fmtTime, type AuthUser, type TrashItem } from '../api';
 import { ROLE_LABEL } from '../App';
 
 type Tab = 'basic' | 'users' | 'api' | 'trash';
-// 库里存的是 UTC，接口返回时不带时区标记
-const localTime = (s: string) =>
-  new Date(/Z|[+-]\d\d:\d\d$/.test(s) ? s : `${s}Z`).toLocaleString('zh-CN', { dateStyle: 'short', timeStyle: 'short' });
 const KIND_LABEL: Record<string, string> = {
   product: '产品', document: '文档', question: '问句', fact: '事实', report: '报表',
   draft: '草稿', pending: '待补事实', publish: '投放记录', comparison: '复测对比',
@@ -187,7 +184,7 @@ export default function UserMenu({ user, company, onCompany, onLogout, product, 
                           <td style={{ whiteSpace: 'nowrap' }}>{KIND_LABEL[it.kind] || it.kind}</td>
                           <td style={{ wordBreak: 'break-word' }}>{it.title}</td>
                           <td className="muted" style={{ whiteSpace: 'nowrap' }}>
-                            {localTime(it.deleted_at)}{it.deleted_by ? ` · ${it.deleted_by}` : ''}
+                            {fmtTime(it.deleted_at)}{it.deleted_by ? ` · ${it.deleted_by}` : ''}
                           </td>
                           <td><button className="btn" onClick={() => doRestore(it)}>恢复</button></td>
                         </tr>

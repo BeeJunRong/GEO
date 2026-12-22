@@ -50,7 +50,7 @@ def run_retest(version: str = "formal", platform: str = "doubao",
         collect_batch(version, collect_round=nr, headless=False, product_id=product_id)  # 需登录
         rounds = _rounds(version, platform, product_id)
     if not rounds:
-        raise ValueError("no collect rounds")
+        raise ValueError("还没有采集数据，不能复测对比")
     cur = collect_round or rounds[-1]
     base = rounds[0] if baseline == "first" else (rounds[-2] if len(rounds) >= 2 else rounds[-1])
     for r in {base, cur}:  # 基线轮也补打：规则升版后旧分数不消费，否则对比缺基线

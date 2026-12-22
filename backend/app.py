@@ -11,7 +11,7 @@ from geo.jobs.cost import ConfigError
 from geo.jobs.store import JobError
 from geo.utils.product_match import ProductNotFound
 
-from .routers import (auth, collect, content, deploy, diagnose, facts, goldset, health,
+from .routers import (auth, collect, content, deploy, diagnose, export, facts, goldset, health,
                       inspection, products, publish, questions, reports, retest,
                       runs, settings, trash)
 
@@ -62,6 +62,7 @@ app.include_router(products.router, prefix="/api")
 app.include_router(inspection.router, prefix="/api")
 app.include_router(trash.router, prefix="/api")
 app.include_router(goldset.router, prefix="/api")
+app.include_router(export.router, prefix="/api")
 
 
 @app.get("/")
