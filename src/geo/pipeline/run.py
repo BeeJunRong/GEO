@@ -7,9 +7,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..collector.doubao import DEFAULT_REPEATS, collect_batch
+from ..collector.doubao import DEFAULT_REPEATS
 from ..collector.platforms import channel_of
 from ..diagnosis.engine import diagnose
+from ..jobs.worker import collect_now
 from ..questions.seed import seed_question_set
 from ..report.generator import generate_report
 from ..runs.trace import (finish_diagnose_run, finish_eval_run, format_exc,
@@ -51,33 +52,35 @@ def run_pipeline(version: str = "formal", platform: str = "doubao",
                  do_report: bool = True, headless: bool = False, make_pdf: bool = False,
                  include_sample: bool = False, brand: str | None = None,
                  *, product_id: str, collect_round: int | None = None,
-                 scope: str = "standard", repeats: int = DEFAULT_REPEATS) -> dict[str, Any]:
+                 scope: str = "standard", repeats: int = DEFAULT_REPEATS,
+                 eval_run_id: str | None = None,
+                 collect_failures: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """固定 DAG 一次运行；eval_runs 记录 chain/状态/采集失败（每运行一文档）。
 
     不指定轮次时：要采集就新开一轮，不采集就处理最新一轮。诊断和报表只看这一轮。
     brand 缺省取产品名；产品不存在时直接报错。
+    网页发起的运行由执行进程先采完，再带着 eval_run_id 和采集失败清单来做后面几步。
     """
     brand = brand or product_name(product_id)
     if collect_round is None:
         collect_round = (next_round(version, platform, product_id) if do_collect
                          else latest_round(version, platform, product_id, include_sample) or 1)
-    run = start_eval_run(product_id, version, platform, scope=scope, collect_round=collect_round,
-                         repeats=repeats)
-    eval_run_id = run["eval_run_id"]
+    eval_run_id = eval_run_id or start_eval_run(product_id, version, platform, scope=scope,
+                                                collect_round=collect_round, repeats=repeats)["eval_run_id"]
     summary: dict[str, Any] = {"eval_run_id": eval_run_id, "version": version,
                                "platform": platform, "product_id": product_id,
                                "collect_round": collect_round}
-    collect_failures: list[dict[str, Any]] = []
+    collect_failures = collect_failures or []
     try:
         # 1. 基线题集入库（幂等；仅基线产品，其它产品用 AI 生成/导入→标准库）
         if product_id == BASELINE_PRODUCT_ID:
             summary["seed"] = seed_question_set(product_id=product_id)
 
-        # 2. 采集（⚠️ 未验证：需登录 + 选择器实测）
+        # 2. 采集（⚠️ 网页通道未验证：需登录 + 选择器实测）
         if do_collect:
             stage_eval_run(eval_run_id, "collect")
-            results = collect_batch(version, collect_round=collect_round, headless=headless,
-                                    scope=scope, product_id=product_id, repeats=repeats)
+            results = collect_now(version, platform, collect_round=collect_round, headless=headless,
+                                  scope=scope, product_id=product_id, repeats=repeats)
             collect_failures = [{"question_id": r["question_id"], "repeat": r.get("repeat"), "error": r.get("error", "")}
                                 for r in results if not r["ok"]]
             summary["collect"] = {"ok": sum(1 for r in results if r["ok"]), "total": len(results)}

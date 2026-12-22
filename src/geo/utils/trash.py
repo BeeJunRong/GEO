@@ -14,7 +14,8 @@ from .soft_delete import audit, live
 PRODUCT_CASCADE = ["questions", "brand_facts", "doc_chunks", "documents", "eval_snapshots",
                    "scores", "gap_reports", "content_drafts", "pending_facts", "publish_records",
                    "retest_comparisons", "report_runs",
-                   "fact_history", "fact_versions", "gold_items", "gold_labels", "gold_runs"]
+                   "fact_history", "fact_versions", "gold_items", "gold_labels", "gold_runs",
+                   "collect_jobs", "collect_tasks", "collect_raw"]
 DOCUMENT_CASCADE = ["doc_chunks", "brand_facts"]
 LEGACY_WINDOW = timedelta(seconds=60)
 

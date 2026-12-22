@@ -79,8 +79,19 @@ export interface GoldRun {
 }
 export const FACT_TYPE: Record<string, string> = { spec: '规格', price: '价格', feature: '特点', claim: '说法' };
 export interface FactVersion { version_id: string; created_at: string; created_by: string; count: number }
-export interface RunSummary { [k: string]: unknown }
+export interface RunEstimate {
+  job_id: string; version: string; scope: string; platform_label: string; questions: number; repeats: number; total: number;
+  duration_s: number; duration_basis: 'measured' | 'guess'; cost: number | null;
+  remaining: { day: number; month: number }; problems: string[]; notes: string[];
+}
+export interface RunJob {
+  job_id: string; eval_run_id: string | null; status: string; stage: string | null; platform: string; platform_label: string;
+  collect_round: number; total: number; done: number; failed: number; asked: number; failed_asks: number;
+  elapsed_s: number; input_tokens: number; output_tokens: number; search_count: number; cost: number | null;
+  pause_reason: string | null; error: string | null; confirmed_at: string | null; confirmed_by: string | null;
+}
 export interface RunCurrent {
+  jobs: RunJob[]; worker_alive: boolean;
   current: null | {
     eval_run_id: string; eval_number?: number; status: string; stage?: string;
     chain?: string[]; version: string; platform: string; scope?: string; collect_round: number; repeats?: number;
@@ -105,8 +116,11 @@ export const api = {
   me: () => req<AuthUser & { products?: string[] }>('/auth/me'),
   questions: (version = 'formal') => req<Question[]>(withP(`/questions?version=${encodeURIComponent(version)}`)),
   reports: () => req<ReportRun[]>(withP('/reports')),
-  triggerRun: (version = 'formal', platform = 'doubao', scope = 'standard', repeats = 5) =>
-    req<RunSummary>(withP(`/runs?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}&scope=${encodeURIComponent(scope)}&repeats=${repeats}`), { method: 'POST' }),
+  runEstimate: (version: string, platform: string, scope: string, repeats: number) =>
+    req<RunEstimate>(withP(`/runs/estimate?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}&scope=${encodeURIComponent(scope)}&repeats=${repeats}`), { method: 'POST' }),
+  runStart: (jobId: string) => req<RunJob>(withP(`/runs?job_id=${encodeURIComponent(jobId)}&confirm=true`), { method: 'POST' }),
+  runJobAction: (jobId: string, action: 'pause' | 'resume' | 'cancel') =>
+    req<RunJob>(`/runs/jobs/${encodeURIComponent(jobId)}/${action}`, { method: 'POST' }),
   runCurrent: () => req<RunCurrent>(withP('/runs/current')),
   // SSE 无法带 Authorization 头，用 ?token=（后端仅对无头的请求读 query）
   runStreamUrl: () => `${BASE}${withP(`/runs/stream?token=${encodeURIComponent(token || '')}`)}`,

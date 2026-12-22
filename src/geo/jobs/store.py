@@ -1,0 +1,345 @@
+"""采集任务表。一次运行是一个 collect_jobs，每次提问是一个 collect_tasks。
+
+任务状态：pending 待确认 → queued 排队 → running 执行 → done 完成 / paused 暂停 / failed 失败 / cancelled 取消。
+提问状态：queued → running → done / failed / cancelled。
+
+多个执行进程靠两条保证不重不漏：
+- 领取是一次原子更新，条件里带着状态，同一条不会被两个进程领到；
+- 领取带租约，进程活着时不断续期。进程没了，租约过期，别的进程可以重新领。
+"""
+from __future__ import annotations
+
+import random
+import uuid
+from collections import defaultdict
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from pymongo import ReturnDocument
+from pymongo.errors import DuplicateKeyError
+
+from ..alerts import send_alert
+from ..collector.platforms import platform_label
+from ..db import col
+from ..runs.trace import finish_eval_run, start_eval_run
+from ..utils.snapshots import next_repeat_idx, next_round
+from ..utils.soft_delete import audit, live
+from . import quota
+
+ACTIVE = ("queued", "running")  # 执行进程会去做的
+OPEN = (*ACTIVE, "paused")      # 还没结束的，同一品牌同一平台只能有一个
+LEASE = timedelta(minutes=2)
+DRAFT_TTL = timedelta(hours=1)  # 看了预估没确认的，过期作废
+QUICK_K = 2                     # 快速范围：每个意图层随机抽几题
+
+PAUSE_REASONS = {
+    "manual": "已手动暂停",
+    "quota_day": "今天的提问次数用完了，明天（北京时间）可以继续",
+    "quota_month": "这个月的提问次数用完了，下个月可以继续",
+    "cost_round": "这一轮的费用到了上限",
+    "cost_month": "这个月的费用到了上限",
+    "failures": "连续失败次数太多",
+    "captcha": "验证码没有人处理",
+    "rate_limited": "平台提示请求太频繁",
+    "auth": "接口密钥没有配置、不正确，或者账户余额不足",
+    "login": "浏览器打不开，或者没有登录",
+}
+
+
+class JobError(ValueError):
+    """现在不能这么做，说明写给操作的人看。接口层统一转 409。"""
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def ensure_indexes() -> None:
+    col("collect_tasks").create_index([("job_id", 1), ("question_id", 1), ("repeat_idx", 1)], unique=True)
+    col("collect_tasks").create_index("lease_owner", sparse=True)
+    col("collect_tasks").create_index("finished_at")
+    col("collect_jobs").create_index("open_key", unique=True, sparse=True)
+    col("collect_jobs").create_index("expires_at", expireAfterSeconds=0)
+    col("eval_snapshots").create_index("task_id", unique=True, sparse=True)
+
+
+# ---- 建任务、确认 ----
+def _pick_questions(version: str, product_id: str, scope: str, only: str | None) -> list[dict[str, Any]]:
+    qs = list(col("questions").find(live({"question_set_version": version, "frozen": True,
+                                          "product_id": product_id})))
+    if scope == "quick":
+        by_layer: dict[str, list] = defaultdict(list)
+        for q in qs:
+            by_layer[q.get("intent_layer") or "A"].append(q)
+        qs = [q for layer in sorted(by_layer)
+              for q in random.sample(by_layer[layer], min(QUICK_K, len(by_layer[layer])))]
+    return [{"question_id": q["question_id"], "text": q["text"]} for q in qs
+            if only in (None, q["question_id"])]
+
+
+def create_draft(version: str, platform: str, *, product_id: str, scope: str = "standard", repeats: int = 5,
+                 collect_round: int | None = None, only_question_id: str | None = None) -> dict[str, Any]:
+    """待确认的任务。问句在这时就选定，确认的和看到的是同一批。"""
+    ensure_indexes()
+    questions = _pick_questions(version, product_id, scope, only_question_id)
+    job = {
+        "job_id": f"cj-{uuid.uuid4().hex[:10]}", "status": "pending", "product_id": product_id,
+        "question_set_version": version, "platform": platform, "scope": scope, "repeats": repeats,
+        "collect_round": collect_round, "questions": questions, "total": len(questions) * repeats,
+        "asked": 0, "failed_asks": 0, "consecutive_failures": 0,
+        "created_at": _now(), "expires_at": _now() + DRAFT_TTL,
+    }
+    col("collect_jobs").insert_one(job)
+    return job
+
+
+def get_job(job_id: str) -> dict[str, Any]:
+    job = col("collect_jobs").find_one({"job_id": job_id})
+    if not job:
+        raise JobError("任务不存在，或者预估已经过期，请重新看一次预估")
+    return job
+
+
+def open_job(product_id: str, platform: str) -> dict[str, Any] | None:
+    return col("collect_jobs").find_one({"open_key": f"{product_id}:{platform}"})
+
+
+def _new_round(job: dict[str, Any]) -> int:
+    """新一轮的编号。没采到回答的任务也算占用，免得它晚到的回答混进下一轮。"""
+    q = {k: job[k] for k in ("question_set_version", "platform", "product_id")}
+    used = [j["collect_round"] or 0 for j in col("collect_jobs").find(q, {"collect_round": 1})]
+    return max([next_round(job["question_set_version"], job["platform"], job["product_id"])]
+               + [n + 1 for n in used])
+
+
+def confirm(job_id: str, actor: dict[str, Any] | None, pipeline: bool = True,
+            headless: bool = False) -> dict[str, Any]:
+    """待确认 → 排队。先占名额，再写好全部提问，最后改状态：执行进程不会看到写了一半的任务。"""
+    job = get_job(job_id)
+    version, platform, product_id = job["question_set_version"], job["platform"], job["product_id"]
+    rnd = job["collect_round"] or _new_round(job)
+    try:
+        first = col("collect_jobs").update_one(
+            {"job_id": job_id, "status": "pending", "open_key": None},
+            {"$set": {"open_key": f"{product_id}:{platform}", "collect_round": rnd,
+                      "expires_at": _now() + timedelta(minutes=5)}}).modified_count  # 万一这时进程没了，名额会自动空出来
+    except DuplicateKeyError:
+        raise JobError(f"{platform_label(platform)}已经有一个采集任务没结束，请先等它完成，或者取消它") from None
+    if not first:
+        raise JobError("这次预估已经确认过了")
+    n, repeats = len(job["questions"]), job["repeats"]
+    rows = []
+    for i, q in enumerate(job["questions"]):
+        start = next_repeat_idx(q["question_id"], version, platform, rnd, product_id)
+        # seq：先把所有题问一遍，再从头问第二遍，同一题的两次提问隔开时间
+        rows += [{**q, "task_id": f"{job_id}:{q['question_id']}:{start + k}", "job_id": job_id,
+                  "platform": platform, "product_id": product_id, "question_set_version": version,
+                  "collect_round": rnd, "repeat_idx": start + k, "seq": k * n + i, "status": "queued"}
+                 for k in range(repeats)]
+    col("collect_tasks").insert_many(rows)
+    run_id = start_eval_run(product_id, version, platform, scope=job["scope"], collect_round=rnd,
+                            repeats=repeats)["eval_run_id"] if pipeline else None
+    col("collect_jobs").update_one({"job_id": job_id}, {
+        "$set": {"status": "queued", "pipeline": pipeline, "headless": headless, "eval_run_id": run_id,
+                 "confirmed_at": _now(), "confirmed_by": (actor or {}).get("username")},
+        "$unset": {"expires_at": ""}})
+    audit("collect_start", actor=actor, target=job_id, detail={"platform": platform, "total": job["total"]})
+    return get_job(job_id)
+
+
+# ---- 执行进程用 ----
+def _claimable() -> dict[str, Any]:
+    return {"$or": [{"status": "queued"}, {"status": "running", "lease_until": {"$lt": _now()}}]}
+
+
+def has_claimable(job_id: str) -> bool:
+    return col("collect_tasks").find_one({"job_id": job_id, **_claimable()}) is not None
+
+
+def claim_task(job_id: str, worker: str) -> dict[str, Any] | None:
+    return col("collect_tasks").find_one_and_update(
+        {"job_id": job_id, **_claimable()},
+        {"$set": {"status": "running", "lease_owner": worker, "lease_until": _now() + LEASE}},
+        sort=[("seq", 1)], return_document=ReturnDocument.AFTER)
+
+
+def _mine(task: dict[str, Any], worker: str) -> dict[str, Any]:
+    return {"task_id": task["task_id"], "status": "running", "lease_owner": worker}
+
+
+def release_task(task: dict[str, Any], worker: str) -> None:
+    """领了但没有问，放回去。"""
+    col("collect_tasks").update_one(_mine(task, worker), {"$set": {"status": "queued"},
+                                                          "$unset": {"lease_owner": "", "lease_until": ""}})
+
+
+def begin_ask(job_id: str, limit: int) -> bool:
+    """记一次提问。任务已被暂停、取消，或者单轮次数用完时返回 False。"""
+    return col("collect_jobs").update_one(
+        {"job_id": job_id, "status": {"$in": ACTIVE}, "asked": {"$lt": limit}},
+        {"$inc": {"asked": 1}, "$set": {"status": "running"}, "$min": {"started_at": _now()}}).modified_count == 1
+
+
+def _count(job_id: str, change: dict[str, Any]) -> int:
+    """更新任务上的计数，返回连续失败了几次。"""
+    job = col("collect_jobs").find_one_and_update({"job_id": job_id}, change, return_document=ReturnDocument.AFTER)
+    if job["status"] not in ACTIVE:  # 正在问的时候被暂停或取消，这条的结果补进日志
+        col("collect_jobs").update_one({"job_id": job_id}, {"$set": {"log": summary(job)}})
+    return job["consecutive_failures"]
+
+
+def _spend(usage: dict[str, Any], cost: float | None, elapsed_s: float) -> dict[str, float]:
+    """这次提问花掉的。只累加不覆盖：同一条可能失败过又重新问，每次都要算。"""
+    inc = {f"usage.{k}": v for k, v in usage.items() if v}
+    return {**inc, "elapsed_s": elapsed_s, **({} if cost is None else {"cost": cost})}
+
+
+def complete_task(task: dict[str, Any], snap: dict[str, Any], cost: float | None) -> None:
+    """记完成。不看租约是谁的：回答已经存下了，这一条就是完成了。"""
+    col("collect_tasks").update_one(
+        {"task_id": task["task_id"], "status": {"$ne": "done"}},
+        {"$set": {"status": "done", "snapshot_id": snap["_id"], "finished_at": _now(),
+                  **({"cost": None} if cost is None else {})},
+         "$inc": _spend(snap.get("usage") or {}, cost, snap.get("latency_s") or 0),
+         "$unset": {"lease_owner": "", "lease_until": "", "error": ""}})
+    _count(task["job_id"], {"$set": {"consecutive_failures": 0}})
+
+
+def fail_task(task: dict[str, Any], worker: str, error: str, elapsed_s: float,
+              usage: dict[str, Any] | None = None, cost: float | None = None) -> int:
+    """记失败，返回连续失败了几次。租约已经被别人接手时，以别人的结果为准。"""
+    col("collect_tasks").update_one(_mine(task, worker), {
+        "$set": {"status": "failed", "error": error, "finished_at": _now()},
+        "$inc": _spend(usage or {}, cost, elapsed_s),
+        "$unset": {"lease_owner": "", "lease_until": ""}})
+    return _count(task["job_id"], {"$inc": {"failed_asks": 1, "consecutive_failures": 1}})
+
+
+def fail_rest(job_id: str, error: str) -> None:
+    """剩下的不问了，按失败记，让这一轮能收尾。"""
+    col("collect_tasks").update_many({"job_id": job_id, "status": "queued"},
+                                     {"$set": {"status": "failed", "error": error}})
+
+
+def renew(worker: str) -> None:
+    """续租，并报告执行进程还在。"""
+    until = {"$set": {"lease_until": _now() + LEASE}}
+    for name in ("collect_tasks", "collect_jobs", "collect_limits"):
+        col(name).update_many({"lease_owner": worker}, until)
+    col("collect_limits").update_one({"_id": "worker"}, {"$set": {"at": _now()}}, upsert=True)
+
+
+def worker_alive() -> bool:
+    seen = col("collect_limits").find_one({"_id": "worker"})
+    return bool(seen) and _now() - seen["at"].replace(tzinfo=timezone.utc) < LEASE
+
+
+def hold_browser(platform: str, worker: str) -> bool:
+    """一个网页账号同时只能有一个浏览器在用。"""
+    key = {"_id": f"browser:{platform}"}
+    col("collect_limits").update_one(key, {"$setOnInsert": {"lease_until": None}}, upsert=True)
+    return col("collect_limits").update_one(
+        {**key, "$or": [{"lease_until": None}, {"lease_until": {"$lt": _now()}}, {"lease_owner": worker}]},
+        {"$set": {"lease_owner": worker, "lease_until": _now() + LEASE}}).matched_count == 1
+
+
+def release_browser(platform: str, worker: str) -> None:
+    col("collect_limits").update_one({"_id": f"browser:{platform}", "lease_owner": worker},
+                                     {"$set": {"lease_until": None}, "$unset": {"lease_owner": ""}})
+
+
+def claim_finish(job_id: str, worker: str) -> dict[str, Any] | None:
+    """全部问完后，只让一个进程去收尾（打分、出报表）。"""
+    if col("collect_tasks").find_one({"job_id": job_id, "status": {"$in": ACTIVE}}):
+        return None
+    return col("collect_jobs").find_one_and_update(
+        {"job_id": job_id, "status": {"$in": ACTIVE},
+         "$or": [{"lease_until": None}, {"lease_until": {"$lt": _now()}}]},
+        {"$set": {"status": "running", "stage": "report", "lease_owner": worker, "lease_until": _now() + LEASE}},
+        return_document=ReturnDocument.AFTER)
+
+
+# ---- 状态变化 ----
+def summary(job: dict[str, Any]) -> dict[str, Any]:
+    """进度和采集日志：实际次数、失败数、耗时、用量、费用。"""
+    count: dict[str, int] = defaultdict(int)
+    out: dict[str, Any] = {"asked": job["asked"], "failed_asks": job["failed_asks"], "elapsed_s": 0.0,
+                           "input_tokens": 0, "output_tokens": 0, "search_count": 0}
+    costs = []
+    for t in col("collect_tasks").find({"job_id": job["job_id"]},
+                                       {"status": 1, "usage": 1, "cost": 1, "elapsed_s": 1}):
+        count[t["status"]] += 1
+        out["elapsed_s"] += t.get("elapsed_s") or 0
+        for k in ("input_tokens", "output_tokens", "search_count"):
+            out[k] += (t.get("usage") or {}).get(k) or 0
+        if t["status"] == "done" or t.get("cost") is not None:
+            costs.append(t.get("cost"))
+    out["elapsed_s"] = round(out["elapsed_s"], 1)
+    out["cost"] = round(sum(costs), 4) if costs and None not in costs else None  # 有一条不知道，合计就不知道
+    return {**out, **{s: count[s] for s in ("done", "failed", "queued", "running")}}
+
+
+def _close(job_id: str, allowed: tuple[str, ...], status: str, **fields: Any) -> dict[str, Any] | None:
+    """改状态并写采集日志。状态已经被别人改掉时返回 None。"""
+    upd: dict[str, Any] = {"$set": {"status": status, **fields}, "$unset": {"lease_owner": "", "lease_until": ""}}
+    if status not in OPEN:
+        upd["$set"]["ended_at"] = _now()
+        upd["$unset"]["open_key"] = ""
+    job = col("collect_jobs").find_one_and_update({"job_id": job_id, "status": {"$in": allowed}}, upd,
+                                                  return_document=ReturnDocument.AFTER)
+    if job:
+        col("collect_jobs").update_one({"job_id": job_id}, {"$set": {"log": summary(job)}})
+    return job
+
+
+def _brief(job: dict[str, Any]) -> str:
+    s = summary(job)
+    return f"{platform_label(job['platform'])} 任务 {job['job_id']}：已采到 {s['done']}/{job['total']}，失败 {s['failed']}"
+
+
+def pause(job_id: str, kind: str, actor: dict[str, Any] | None = None, detail: str = "") -> bool:
+    """暂停。自动暂停（没有 actor）时发告警。"""
+    job = get_job(job_id)
+    if job.get("stage") == "report":
+        raise JobError("采集已经结束，正在打分和出报表，不能暂停")
+    job = _close(job_id, ACTIVE, "paused", pause_kind=kind, pause_detail=detail, paused_at=_now())
+    if not job:
+        return False
+    audit("collect_pause", actor=actor, target=job_id, detail={"kind": kind, "detail": detail})
+    if not actor:
+        send_alert("collect_failed", f"采集已暂停：{PAUSE_REASONS[kind]}", _brief(job))
+    return True
+
+
+def resume(job_id: str, actor: dict[str, Any] | None) -> None:
+    """继续。之前失败的也重新问。"""
+    job = get_job(job_id)
+    if job["status"] != "paused":
+        raise JobError("这个任务没有暂停，不用继续")
+    if blocked := quota.blocked(job):
+        raise JobError(PAUSE_REASONS[blocked])
+    # 先放回失败的，再改状态：反过来的话，执行进程可能以为已经全部问完
+    col("collect_tasks").update_many({"job_id": job_id, "status": "failed"}, {"$set": {"status": "queued"}})
+    col("collect_jobs").update_one({"job_id": job_id, "status": "paused"},
+                                   {"$set": {"status": "queued", "consecutive_failures": 0},
+                                    "$unset": {"pause_kind": "", "pause_detail": "", "paused_at": ""}})
+    audit("collect_resume", actor=actor, target=job_id)
+
+
+def cancel(job_id: str, actor: dict[str, Any] | None) -> None:
+    """取消。已经采到的回答留着。"""
+    job = get_job(job_id)
+    if job.get("stage") == "report" and job["status"] in ACTIVE:
+        raise JobError("采集已经结束，正在打分和出报表，不能取消")
+    if not _close(job_id, OPEN, "cancelled"):
+        raise JobError("这个任务已经结束了")
+    col("collect_tasks").update_many({"job_id": job_id, "status": "queued"}, {"$set": {"status": "cancelled"}})
+    if job.get("eval_run_id"):
+        finish_eval_run(job["eval_run_id"], "cancelled")
+    audit("collect_cancel", actor=actor, target=job_id)
+
+
+def finish(job_id: str, error: str | None = None) -> None:
+    job = _close(job_id, ACTIVE, "failed" if error else "done", error=error)
+    if job and error:
+        send_alert("collect_failed", f"采集任务失败：{error}", _brief(job))

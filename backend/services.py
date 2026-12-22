@@ -3,9 +3,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from geo.collector.doubao import DEFAULT_REPEATS
+from geo.collector.platforms import platform_label
 from geo.db import col
-from geo.pipeline.run import run_pipeline
+from geo.jobs import store
+from geo.jobs.estimate import estimate
 from geo.questions.seed import seed_question_set
 from geo.report.generator import generate_report
 from geo.utils.product_match import BASELINE_PRODUCT_ID, product_name
@@ -23,35 +24,39 @@ def seed_questions(product_id: str = BASELINE_PRODUCT_ID) -> dict[str, Any]:
     return seed_question_set(product_id=product_id)
 
 
-def trigger_run(version: str, platform: str = "doubao", brand: str | None = None,
-                *, product_id: str, scope: str = "standard",
-                collect_round: int | None = None, headless: bool = False,
-              repeats: int = DEFAULT_REPEATS) -> dict[str, Any]:
-    """触发全流程固定 DAG：采集→打分→诊断→报表（Web 唯一入口）。brand 缺省取产品名。"""
-    return run_pipeline(version=version, platform=platform, do_collect=True, do_score=True,
-                        do_diagnose=True, do_report=True, brand=brand, product_id=product_id,
-                        scope=scope, collect_round=collect_round, headless=headless,
-                        repeats=repeats)
+def estimate_run(version: str, platform: str, *, product_id: str, scope: str, repeats: int) -> dict[str, Any]:
+    """建一个待确认的任务，返回预估。"""
+    product_name(product_id)  # 产品不存在时当场报错
+    return estimate(store.create_draft(version, platform, product_id=product_id, scope=scope, repeats=repeats))
 
 
-def start_run(version: str, platform: str = "doubao", brand: str | None = None,
-              *, product_id: str, scope: str = "standard",
-              collect_round: int | None = None, headless: bool = False,
-              repeats: int = DEFAULT_REPEATS) -> dict[str, Any]:
-    """后台线程跑 trigger_run（eval_runs 追踪 stage/状态，前端轮询 /runs/current）。"""
-    import threading
-    product_name(product_id)  # 产品不存在时当场报错，不要等到后台线程里才失败
+def start_run(job_id: str, user: dict[str, Any]) -> dict[str, Any]:
+    """确认后排队，由执行进程（tools/run_worker.py）去采集、打分、诊断、出报表。"""
+    if problems := estimate(store.get_job(job_id))["problems"]:  # 看完预估之后，次数可能已经被别人用掉
+        raise store.JobError("；".join(problems))
+    return job_view(store.confirm(job_id, user))
 
-    def _job():
-        try:
-            trigger_run(version, platform=platform, brand=brand, product_id=product_id,
-                        scope=scope, collect_round=collect_round, headless=headless,
-                        repeats=repeats)
-        except Exception as exc:  # noqa: BLE001  # 详情已写 eval_runs.error
-            print(f"[run] 评测运行失败: {exc}")
 
-    threading.Thread(target=_job, daemon=True, name=f"eval-run-{product_id}").start()
-    return {"started": True, "product_id": product_id}
+def job_view(job: dict[str, Any]) -> dict[str, Any]:
+    """页面上一行任务：状态、进度和采集日志。"""
+    log = job["log"] if job["status"] not in store.OPEN and "log" in job else store.summary(job)
+    keys = ("job_id", "status", "stage", "platform", "scope", "repeats", "collect_round", "total", "error",
+            "confirmed_by", "eval_run_id")
+    times = ("confirmed_at", "started_at", "ended_at")
+    return {**log, **{k: job.get(k) for k in keys}, "version": job["question_set_version"],
+            "platform_label": platform_label(job["platform"]),
+            "pause_reason": store.PAUSE_REASONS.get(job.get("pause_kind") or ""),
+            **{k: str(job[k]) if job.get(k) else None for k in times}}
+
+
+def list_jobs(product_id: str, limit: int = 8) -> list[dict[str, Any]]:
+    """确认过的任务，新的在前。没结束的一定在里面。"""
+    confirmed = {"product_id": product_id, "confirmed_at": {"$ne": None}}
+    jobs = list(col("collect_jobs").find(confirmed).sort("confirmed_at", -1).limit(limit))
+    seen = {j["job_id"] for j in jobs}
+    jobs += [j for j in col("collect_jobs").find({**confirmed, "status": {"$in": store.OPEN}})
+             if j["job_id"] not in seen]
+    return [job_view(j) for j in jobs]
 
 
 def list_reports(product_id: str) -> list[dict[str, Any]]:
