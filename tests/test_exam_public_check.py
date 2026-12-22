@@ -41,6 +41,15 @@ def test_sample_is_balanced_and_repeatable(tmp_path):
     assert sum(r["label"] == "正确" for r in a) == 10 and len({r["id"] for r in a}) == 20
 
 
+def test_unknown_label_wording_is_refused(tmp_path):
+    """标签写法和预期不同时，全部题会被当成「不一致」，混淆表看着正常其实是错的。"""
+    path = tmp_path / "d.csv"
+    _write(path, [_row(n, label="true" if n % 2 else "false") for n in range(10)])
+    with pytest.raises(SystemExit) as e:
+        tool.sample(path, 4)
+    assert "标签" in str(e.value)
+
+
 def test_table_only_has_two_answers_and_keeps_not_measured_apart(monkeypatch):
     monkeypatch.setattr(tool, "judge", _judge)
     rows = [_row(1), _row(2, "桥长 50 米。", "不正确"), _row(3, "桥是红色的。", "不正确", "幻觉"),

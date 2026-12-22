@@ -65,6 +65,8 @@ def sample(path: Path, n: int) -> list[dict[str, str]]:
     rng = random.Random(SEED)
     good = [r for r in rows if r["label"] == "正确"]
     bad = [r for r in rows if r["label"] != "正确"]
+    if not good or not bad:
+        sys.exit(f"标签的写法和预期的不一样：{sorted({r['label'] for r in rows})[:5]}")
     return [r for part in (good, bad) for r in rng.sample(part, min(n // 2, len(part)))]
 
 
