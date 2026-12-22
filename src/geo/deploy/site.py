@@ -35,7 +35,7 @@ def deploy_draft(draft_id: str, adapter: SiteAdapter | None = None) -> dict[str,
     if not draft:
         raise ValueError(f"draft not found: {draft_id}")
     check_publishable(draft)  # 推送之前就要拦，不能等到登记
-    existing = col("publish_records").find_one(version_of(draft_id, draft.get("rev") or 1))
+    existing = col("publish_records").find_one(version_of(draft_id, draft.get("rev") or 1), {"_id": 0})
     if existing:
         return existing  # 幂等：已部署跳过
     adapter = adapter or DryRunSiteAdapter()

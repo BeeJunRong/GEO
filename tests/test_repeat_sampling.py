@@ -227,6 +227,8 @@ def test_content_without_question_or_product(monkeypatch):
     col("gap_reports").delete_many({})
     _question("q1")
     _gap()
+    for name in ("gap_reports", "questions"):  # 品牌没有了
+        col(name).update_many({}, {"$set": {"product_id": "p-none"}})
     assert content.generate_for_gap("g1", product_id="p-none")["reasons"] == ["no brand"]
 
 

@@ -161,7 +161,9 @@ def test_unreviewed_draft_cannot_be_deployed(api):
     assert api("POST", "/deploy?draft_id=d1", "ed").status_code == 409
     _review(api, "ed", "editor")
     _review(api, "fr", "fact")
-    assert deploy_draft("d1")["channel"] == "dryrun"
+    records = [api("POST", "/deploy?draft_id=d1", "ed") for _ in range(2)]  # 点第二次返回同一条，不报错
+    assert [r.status_code for r in records] == [200, 200] and records[0].json()["record_id"] == records[1].json()["record_id"]
+    assert api("POST", "/deploy?draft_id=nope", "ed").status_code == 404
 
 
 def test_new_version_is_deployed_again(api):

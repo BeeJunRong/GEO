@@ -117,7 +117,8 @@ export default function Reports() {
               {view.platform_label}{view.collect_round ? ` · 第 ${view.collect_round} 轮` : ''}
               <button className="btn" style={{ float: 'right' }} onClick={() => setView(null)}>关闭</button>
             </div>
-            <iframe title="报表" src={api.reportViewUrl(view.run_id)}
+            {/* 报表里没有脚本；万一混进来也不让它执行 */}
+            <iframe title="报表" sandbox="" src={api.reportViewUrl(view.run_id)}
                     style={{ flex: 1, width: '100%', border: '1px solid #ddd', borderRadius: 8, background: '#fff' }} />
           </div>
         </div>

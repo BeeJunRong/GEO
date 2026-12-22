@@ -328,7 +328,7 @@ export const api = {
     req<{ company_id: string; name: string }>('/settings/company', {
       method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) }),
   users: () => req<any[]>('/settings/users'),
-  userAdd: (b: { username: string; password: string; role: string }) =>
+  userAdd: (b: { username: string; password: string; role: string; products: string[] }) =>
     req('/settings/users', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }),
   userUpd: (id: string, b: { password?: string; role?: string; products?: string[] }) =>
     req(`/settings/users/${encodeURIComponent(id)}`, {

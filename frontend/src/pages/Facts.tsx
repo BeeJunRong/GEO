@@ -117,7 +117,7 @@ export default function Facts({ product = '' }: { product?: string }) {
         <div className="kb-left">
           <h2>导入资料</h2>
           <div className="toolbar">
-            <input ref={fileRef} type="file" accept=".pdf,.docx,.doc,.xlsx,.xls"
+            <input ref={fileRef} type="file" accept=".pdf,.docx,.xlsx"
                    onChange={(e) => { const f = e.target.files?.[0]; if (f) onImport(f); e.target.value = ''; }} />
           </div>
           <h2>已导入文档</h2>

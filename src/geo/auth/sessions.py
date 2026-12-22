@@ -50,10 +50,10 @@ def delete_session(token: str) -> None:
 
 
 def ensure_admin(username: str, password: str) -> bool:
-    """按 .env ADMIN_* 首启引导 admin；已存在则跳过。返回是否新建。"""
+    """按 .env ADMIN_* 首启引导 admin；已经有管理员就不建，免得删掉的初始账号重启后又回来。返回是否新建。"""
     if not username or not password:
         return False
-    if col("users").find_one({"username": username}):
+    if col("users").find_one({"$or": [{"role": "admin"}, {"username": username}]}):
         return False
     from .passwords import hash_password
     col("users").insert_one({

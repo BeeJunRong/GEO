@@ -66,7 +66,7 @@ def _hidden_docx(path: Path) -> list[tuple[str, str]]:
             fonts = [run.font, run.style.font, p.style.font]  # 自己没设的，看字符样式和段落样式
             hidden = next((f.hidden for f in fonts if f.hidden is not None), False)
             size = next((f.size for f in fonts if f.size is not None), None)
-            rgb = run.font.color.rgb
+            rgb = next((f.color.rgb for f in fonts if f.color.type is not None), None)
             white = rgb is not None and _near_white(str(rgb)) and not shaded
             if run.text.strip() and (hidden or white or (size is not None and size <= Pt(2))):
                 found.append((where, run.text.strip()))
@@ -96,13 +96,19 @@ def hidden_text(path: str | Path) -> list[tuple[str, str]]:
     return find(p) if find else []
 
 
-PARSERS = {"pdf": parse_pdf, "docx": parse_docx, "doc": parse_docx,
-           "xlsx": parse_xlsx, "xls": parse_xlsx}
+PARSERS = {"pdf": parse_pdf, "docx": parse_docx, "xlsx": parse_xlsx}
+
+
+class UnreadableFile(ValueError):
+    """格式不支持，或者文件坏了。接口层统一转 422。"""
 
 
 def parse_file(path: str | Path) -> list[tuple[str, str]]:
     p = Path(path)
-    ext = p.suffix.lower().lstrip(".")
-    if ext not in PARSERS:
-        raise ValueError(f"unsupported filetype: {ext}")
-    return PARSERS[ext](p)
+    parse = PARSERS.get(p.suffix.lower().lstrip("."))
+    if not parse:
+        raise UnreadableFile("资料没有导入：只支持 pdf、docx、xlsx。老格式的 doc、xls 请先另存为 docx、xlsx")
+    try:
+        return parse(p)
+    except Exception as exc:  # noqa: BLE001  # 三个解析库各报各的错
+        raise UnreadableFile("资料没有导入：文件打不开，可能已经损坏或加了密码。请重新另存为 pdf、docx 或 xlsx 再导入") from exc

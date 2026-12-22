@@ -10,7 +10,7 @@ from geo.collector.platforms import platform_label
 from geo.db import col
 from geo.report.review import APPROVED
 from geo.scheduler.retest import run_retest
-from geo.utils.product_match import ProductNotFound
+from geo.utils.product_match import ProductNotFound, own
 from geo.utils.soft_delete import audit, live
 
 from ..deps import ADMIN, CLIENT, OPERATOR, check_product, require_role
@@ -72,8 +72,7 @@ def get_comparisons(product_id: str = Query(...),
     if user["role"] == CLIENT:
         return [_for_client(c) for c in col("retest_comparisons").find(
             live({"product_id": product_id, **APPROVED})).sort("created_at", -1)]
-    cs = list(col("retest_comparisons").find(live(
-        {"product_id": {"$in": [product_id, None]}})).sort("created_at", -1))
+    cs = list(col("retest_comparisons").find(live({"product_id": own(product_id)})).sort("created_at", -1))
     for c in cs:
         c["_id"] = str(c["_id"])
         c["platform_label"] = platform_label(c.get("platform") or "")

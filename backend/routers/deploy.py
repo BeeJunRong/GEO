@@ -3,9 +3,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 
 from geo.deploy.site import deploy_draft
+from geo.utils.soft_delete import live
 
 from ..deps import ADMIN, EDITOR, check_doc, require_role
 
@@ -15,5 +16,6 @@ router = APIRouter(prefix="/deploy", tags=["deploy"])
 @router.post("")
 def post_deploy(draft_id: str,
                 user: dict = Depends(require_role(ADMIN, EDITOR))) -> dict[str, Any]:
-    check_doc("content_drafts", {"draft_id": draft_id}, user)
+    if not check_doc("content_drafts", live({"draft_id": draft_id}), user):
+        raise HTTPException(status_code=404, detail="草稿不存在或已删除")
     return deploy_draft(draft_id)

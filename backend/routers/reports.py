@@ -34,7 +34,7 @@ def get_reports(product_id: str = Query(...),
 
 
 @router.post("")
-def post_report(version: str = "formal", platform: str = "doubao", language: str = "zh",
+def post_report(version: str = "formal", platform: str = "doubao", language: Literal["zh", "en"] = "zh",
                 brand: str | None = None, include_sample: bool = False,
                 product_id: str = Query(...),
                 user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:

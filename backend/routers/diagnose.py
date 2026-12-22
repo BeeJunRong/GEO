@@ -110,10 +110,9 @@ def post_gap_cause(report_id: str, c: CauseIn,
 @router.get("/gaps/{report_id}/detail")
 def get_gap_detail(report_id: str, user: dict = Depends(_READ)) -> dict[str, Any]:
     """诊断详情：完整问题 + 大模型回复全文 + 截图（有则给 URL）+ 证据上下文。"""
-    g = col("gap_reports").find_one({"report_id": report_id})
+    g = check_doc("gap_reports", live({"report_id": report_id}), user)
     if not g:
         raise HTTPException(status_code=404, detail="缺口不存在")
-    check_product(g.get("product_id", ""), user)
     q = col("questions").find_one({"question_id": g.get("question_id")}) or {}
     snap = None
     if g.get("snapshot_id") is not None:
@@ -147,10 +146,9 @@ def get_gap_screenshot(report_id: str, user: dict = Depends(_READ)):
     """出图：仅限 artifacts/screenshots 下的文件（防穿越）。"""
     from fastapi.responses import FileResponse
     from geo.collector.doubao import SCREENSHOT_DIR
-    g = col("gap_reports").find_one({"report_id": report_id})
+    g = check_doc("gap_reports", live({"report_id": report_id}), user)
     if not g or g.get("snapshot_id") is None:
         raise HTTPException(status_code=404, detail="缺口或快照不存在")
-    check_product(g.get("product_id", ""), user)
     from bson import ObjectId
     snap = col("eval_snapshots").find_one({"_id": ObjectId(str(g["snapshot_id"]))})
     sp = (snap or {}).get("screenshot_path")

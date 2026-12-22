@@ -172,10 +172,10 @@ async def post_import(file: UploadFile = File(...), entity: str = "",
         tmp.write(await file.read())
         tmp_path = tmp.name
     try:
-        res = import_document(tmp_path, entity=ent, product_id=pid)
+        res = import_document(tmp_path, entity=ent, product_id=pid, filename=file.filename)
         audit("document_imported", actor=user, target=file.filename,
               detail={"entity": ent, "product_id": pid,
-                      "facts": res.get("facts"), "chunks": res.get("chunks")})
+                      "candidate_facts": res["candidate_facts"], "chunks": res["chunks"]})
         return res
     finally:
         os.unlink(tmp_path)

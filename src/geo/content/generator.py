@@ -8,6 +8,8 @@ from typing import Any
 from ..db import col
 from ..rag.index import retrieve
 from ..llm.client import complete_json
+from ..utils.product_match import own
+from ..utils.soft_delete import live
 from .prompt_v1 import PROMPT_VERSION, SYSTEM, build_user
 from .redlines import tips
 from .review import UNREVIEWED
@@ -44,7 +46,7 @@ def _add_pending(gap: dict, entity: str, desc: str, product_id: str) -> None:
 def generate_for_gap(gap_id: str, entity: str | None = None,
                      max_attempts: int = MAX_ATTEMPTS,
                      *, product_id: str) -> dict[str, Any]:
-    gap = col("gap_reports").find_one({"report_id": gap_id}) or col("gap_reports").find_one({"_id": gap_id})
+    gap = col("gap_reports").find_one(live({"report_id": gap_id, "product_id": own(product_id)}))
     if not gap:
         raise ValueError(f"gap not found: {gap_id}")
     entity = entity or _brand_name(product_id)

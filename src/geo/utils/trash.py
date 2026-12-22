@@ -6,16 +6,18 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 
 from ..db import col
-from .soft_delete import audit, live
+from .product_match import own
+from .soft_delete import audit, live, purge
 
 PRODUCT_CASCADE = ["questions", "brand_facts", "doc_chunks", "documents", "eval_snapshots",
                    "scores", "gap_reports", "content_drafts", "pending_facts", "publish_records",
                    "retest_comparisons", "report_runs",
                    "fact_history", "fact_versions", "review_queue", "gold_items", "gold_labels", "gold_runs",
-                   "collect_jobs", "collect_tasks", "collect_raw"]
+                   "collect_jobs", "collect_tasks", "collect_raw", "eval_runs", "diagnose_runs"]
 DOCUMENT_CASCADE = ["doc_chunks", "brand_facts"]
 LEGACY_WINDOW = timedelta(seconds=60)
 
@@ -31,6 +33,19 @@ KINDS: dict[str, tuple[str, str, str]] = {
     "publish": ("publish_records", "record_id", "published_url"),
     "comparison": ("retest_comparisons", "comparison_id", "comparison_id"),
 }
+
+
+def purge_product(product_id: str) -> dict[str, int]:
+    """彻底删除一个产品：先删截图和报表文件，再删记录。只删这两个目录里的文件。"""
+    from ..collector.doubao import SCREENSHOT_DIR
+    from ..report.generator import REPORT_DIR
+    mine = {"product_id": product_id}
+    paths = [d.get(k) for name, keys in (("report_runs", ("html_path", "pdf_path")), ("eval_snapshots", ("screenshot_path",)))
+             for d in col(name).find(mine, dict.fromkeys(keys, 1)) for k in keys]
+    for p in (Path(x).resolve() for x in paths if x):
+        if p.is_relative_to(REPORT_DIR.resolve()) or p.is_relative_to(SCREENSHOT_DIR.resolve()):
+            p.unlink(missing_ok=True)
+    return {name: purge(name, mine) for name in [*PRODUCT_CASCADE, "products"]}
 
 
 class RestoreConflict(ValueError):
@@ -66,7 +81,7 @@ def list_trash(product_id: str) -> list[dict[str, Any]]:
         skip = _with_document(product_id)
         for kind, (name, _, _) in KINDS.items():
             if kind != "product":
-                out += [_item(kind, d) for d in col(name).find({**gone, "product_id": {"$in": [product_id, None]}})
+                out += [_item(kind, d) for d in col(name).find({**gone, "product_id": own(product_id)})
                         if d["_id"] not in skip]
     return sorted(out, key=lambda x: x["deleted_at"], reverse=True)
 
@@ -90,7 +105,7 @@ def restore(kind: str, item_id: str, product_id: str, actor: dict[str, Any] | No
     name, key, _ = KINDS[kind]
     query: dict[str, Any] = {key: item_id, "deleted_at": {"$ne": None}}
     if kind != "product":
-        query["product_id"] = {"$in": [product_id, None]}
+        query["product_id"] = own(product_id)
     doc = col(name).find_one(query, sort=[("deleted_at", -1)])
     if not doc:
         raise KeyError(item_id)

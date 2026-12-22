@@ -8,6 +8,19 @@ const KIND_LABEL: Record<string, string> = {
   draft: '草稿', pending: '待补事实', publish: '投放记录', comparison: '复测对比',
 };
 
+/** 勾选一个账号能看哪些品牌。 */
+function Brands({ prods, value, onChange }: { prods: any[]; value: string[]; onChange: (ids: string[]) => void }) {
+  return (
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 14px', margin: '6px 0', fontSize: 13 }}>
+      <span className="muted">能看的品牌：</span>
+      {prods.map(({ product_id: id, name }) => (
+        <label key={id}><input type="checkbox" checked={value.includes(id)}
+          onChange={() => onChange(value.includes(id) ? value.filter((x) => x !== id) : [...value, id])} /> {name}</label>
+      ))}
+    </div>
+  );
+}
+
 // 右上角统一用户入口：基本信息 / 账号 / API / 回收站 / 退出。
 export default function UserMenu({ user, company, onCompany, onLogout, product, onRestored }: {
   product: string; onRestored: () => void;
@@ -26,7 +39,9 @@ export default function UserMenu({ user, company, onCompany, onLogout, product, 
   useEffect(() => { api.me().then(setMe).catch(() => {}); }, []);
 
   const [usr, setUsr] = useState<any[]>([]);
-  const [nu, setNu] = useState({ username: '', password: '', role: 'operator' });
+  const [prods, setProds] = useState<any[]>([]);
+  const [nu, setNu] = useState({ username: '', password: '', role: 'operator', products: [] as string[] });
+  const [edit, setEdit] = useState<{ user_id: string; username: string; products: string[] } | null>(null);
   const [lf, setLf] = useState({ base_url: '', model: '', api_key: '' });
   const [trash, setTrash] = useState<TrashItem[]>([]);
   const loadTrash = () => { api.trash().then(setTrash).catch((e) => setMsg(String(e))); };
@@ -39,10 +54,11 @@ export default function UserMenu({ user, company, onCompany, onLogout, product, 
       loadTrash(); onRestored();
     } catch (e) { setMsg(String(e)); }
   };
+  const loadUsers = () => { api.users().then(setUsr).catch(() => {}); };
   const openTab = (t: Tab) => {
     setTab(t); setMsg('');
     if (t === 'trash') loadTrash();
-    if (t === 'users') api.users().then(setUsr).catch(() => {});
+    if (t === 'users') { loadUsers(); api.products().then(setProds).catch(() => {}); }
     if (t === 'api') api.settingsLlm()
       .then((c) => setLf({ base_url: c.base_url || '', model: c.model || '', api_key: '' })).catch(() => {});
   };
@@ -54,10 +70,14 @@ export default function UserMenu({ user, company, onCompany, onLogout, product, 
   const addUser = async () => {
     if (!nu.username.trim() || !nu.password) { setMsg('用户名与口令必填'); return; }
     try {
-      await api.userAdd({ username: nu.username.trim(), password: nu.password, role: nu.role });
-      setNu({ username: '', password: '', role: 'operator' }); setMsg('账号已创建');
-      api.users().then(setUsr).catch(() => {});
+      await api.userAdd({ ...nu, username: nu.username.trim(), products: nu.role === 'admin' ? [] : nu.products });
+      setNu({ username: '', password: '', role: 'operator', products: [] }); setMsg('账号已创建');
+      loadUsers();
     } catch (e) { setMsg(String(e)); }
+  };
+  const saveBrands = async () => {
+    try { await api.userUpd(edit!.user_id, { products: edit!.products }); setEdit(null); setMsg('能看的品牌已保存，马上生效'); loadUsers(); }
+    catch (e) { setMsg(String(e)); }
   };
   const resetPw = async (id: string, name: string) => {
     const p = window.prompt(`为「${name}」设置新口令（该账号会被强制重新登录）`);
@@ -66,7 +86,7 @@ export default function UserMenu({ user, company, onCompany, onLogout, product, 
   };
   const delUsr = async (id: string, name: string) => {
     if (!window.confirm(`删除账号「${name}」？`)) return;
-    try { await api.userDel(id); setMsg('账号已删除'); api.users().then(setUsr).catch(() => {}); }
+    try { await api.userDel(id); setMsg('账号已删除'); loadUsers(); }
     catch (e) { setMsg(String(e)); }
   };
   const saveLlm = async () => {
@@ -127,14 +147,16 @@ export default function UserMenu({ user, company, onCompany, onLogout, product, 
             {tab === 'users' && (
               <>
                 <table style={{ fontSize: 12 }}>
-                  <thead><tr><th>用户名</th><th>角色</th><th>授权产品</th><th></th></tr></thead>
+                  <thead><tr><th>用户名</th><th>角色</th><th>能看的品牌</th><th></th></tr></thead>
                   <tbody>
                     {usr.map((u) => (
                       <tr key={u.user_id}>
                         <td>{u.username}</td>
                         <td>{ROLE_LABEL[u.role] || u.role}</td>
-                        <td className="muted">{(u.products || []).length || '全部'}</td>
+                        <td className="muted">{u.role === 'admin' ? '全部'
+                          : (u.products || []).map((id: string) => prods.find((p) => p.product_id === id)?.name || '已删除的品牌').join('、') || '未授权'}</td>
                         <td style={{ whiteSpace: 'nowrap' }}>
+                          {u.role !== 'admin' && <button className="btn" onClick={() => setEdit({ ...u, products: u.products || [] })}>选品牌</button>}{' '}
                           <button className="btn" onClick={() => resetPw(u.user_id, u.username)}>重置口令</button>{' '}
                           <button className="btn" onClick={() => delUsr(u.user_id, u.username)}>删除</button>
                         </td>
@@ -142,6 +164,14 @@ export default function UserMenu({ user, company, onCompany, onLogout, product, 
                     ))}
                   </tbody>
                 </table>
+                {edit && (
+                  <div className="note-box">
+                    <b>{edit.username}</b>
+                    <Brands prods={prods} value={edit.products} onChange={(products) => setEdit({ ...edit, products })} />
+                    <button className="btn btn-primary" onClick={saveBrands}>保存</button>{' '}
+                    <button className="btn" onClick={() => setEdit(null)}>取消</button>
+                  </div>
+                )}
                 <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
                   <input placeholder="新用户" value={nu.username} style={{ flex: 1 }}
                          onChange={(e) => setNu({ ...nu, username: e.target.value })} />
@@ -152,6 +182,10 @@ export default function UserMenu({ user, company, onCompany, onLogout, product, 
                   </select>
                   <button className="btn" style={{ whiteSpace: 'nowrap' }} onClick={addUser}>新增</button>
                 </div>
+                {nu.role !== 'admin' && <>
+                  <Brands prods={prods} value={nu.products} onChange={(products) => setNu({ ...nu, products })} />
+                  <div className="muted" style={{ fontSize: 12 }}>一个品牌都没选的账号，登录后什么都看不到。</div>
+                </>}
               </>
             )}
             {tab === 'api' && (

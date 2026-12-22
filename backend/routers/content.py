@@ -11,6 +11,7 @@ from geo.content.generator import generate_for_gap
 from geo.content.patch import patch_for_gap
 from geo.content.review import edit_draft, publish_block, review_draft
 from geo.db import col
+from geo.utils.product_match import own
 from geo.utils.soft_delete import audit, live
 
 from ..deps import ADMIN, ANNOTATOR, EDITOR, FACT_REVIEWER, OPERATOR, check_doc, check_product, require_role
@@ -27,7 +28,6 @@ _PENDING = require_role(ADMIN, OPERATOR, FACT_REVIEWER, ANNOTATOR)  # 待补队�
 def post_generate(gap_id: str, entity: str = "", product_id: str = Query(...),
                   user: dict = Depends(_DRAFT)) -> dict[str, Any]:
     check_product(product_id, user)
-    check_doc("gap_reports", {"report_id": gap_id}, user)
     try:  # 实体缺省取产品名（产品即品牌）
         return generate_for_gap(gap_id, entity=entity or None, product_id=product_id)
     except ValueError as exc:
@@ -56,7 +56,7 @@ def _state(d: dict[str, Any]) -> dict[str, Any]:
 def get_drafts(product_id: str = Query(...),
                user: dict = Depends(_VIEW)) -> list[dict[str, Any]]:
     check_product(product_id, user)
-    ds = list(col("content_drafts").find(live({"product_id": {"$in": [product_id, None]}}), {"before": 0}).sort("created_at", -1))
+    ds = list(col("content_drafts").find(live({"product_id": own(product_id)}), {"before": 0}).sort("created_at", -1))
     for d in ds:
         d["_id"] = str(d["_id"])
         d.update(_state(d))
@@ -111,8 +111,7 @@ def post_review(draft_id: str, r: ReviewIn, user: dict = Depends(_VIEW)) -> dict
 def get_pending(product_id: str = Query(...),
                 user: dict = Depends(_PENDING)) -> list[dict[str, Any]]:
     check_product(product_id, user)
-    ps = list(col("pending_facts").find(live({"status": "pending",
-                                              "product_id": {"$in": [product_id, None]}})))
+    ps = list(col("pending_facts").find(live({"status": "pending", "product_id": own(product_id)})))
     for p in ps:
         p["_id"] = str(p["_id"])
     return ps
@@ -123,8 +122,7 @@ def delete_draft(draft_id: str, product_id: str = Query(...),
                  user: dict = Depends(_DRAFT)) -> dict:
     check_product(product_id, user)
     from geo.utils.soft_delete import soft_delete
-    marked = soft_delete("content_drafts", {"draft_id": draft_id,
-                                            "product_id": {"$in": [product_id, None]}},
+    marked = soft_delete("content_drafts", {"draft_id": draft_id, "product_id": own(product_id)},
                          actor=user, action="delete_draft", target=draft_id)
     return {"ok": marked > 0}
 
@@ -134,7 +132,6 @@ def delete_pending(pending_id: str, product_id: str = Query(...),
                    user: dict = Depends(_PENDING)) -> dict:
     check_product(product_id, user)
     from geo.utils.soft_delete import soft_delete
-    marked = soft_delete("pending_facts", {"pending_id": pending_id,
-                                           "product_id": {"$in": [product_id, None]}},
+    marked = soft_delete("pending_facts", {"pending_id": pending_id, "product_id": own(product_id)},
                          actor=user, action="delete_pending_fact", target=pending_id)
     return {"ok": marked > 0}

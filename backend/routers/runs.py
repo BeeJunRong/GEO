@@ -5,7 +5,7 @@ import json
 import time
 from typing import Any, Iterator, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
 from geo.collector.doubao import DEFAULT_REPEATS
@@ -125,15 +125,23 @@ def get_run_current(product_id: str = Query(...),
 
 
 @router.get("/stream")
-def run_stream(product_id: str = Query(...),
+def run_stream(request: Request, product_id: str = Query(...),
                user: dict = Depends(require_role(ADMIN, OPERATOR))) -> StreamingResponse:
     """SSE：只在进度变化时推送；空闲时发心跳注释保持连接。前端 EventSource 增量渲染。"""
     check_product(product_id, user)
 
+    def allowed() -> bool:
+        """连着的时候账号可能被删、登出或取消授权，每次都重新查。"""
+        try:
+            check_product(product_id, require_role(ADMIN, OPERATOR)(request))
+            return True
+        except HTTPException:
+            return False
+
     def gen() -> Iterator[str]:
         last_key: str | None = None
         idle = 0
-        while True:
+        while allowed():
             payload = _current_payload(product_id)
             key = json.dumps(payload, ensure_ascii=False, default=str)
             running = any(j["status"] in store.ACTIVE for j in payload["jobs"])

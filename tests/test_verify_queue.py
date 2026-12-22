@@ -312,7 +312,7 @@ def test_restoring_the_product_brings_the_results_back(client, said, facts):
     queue.decide(queue.entries({"product_id": PID})[0]["review_id"], "said_wrong", ME)
     admin = _h(client, "admin")
     client.delete(f"/api/products/{PID}", headers=admin)
-    assert client.get("/api/verify", headers=admin, params=P).json()["items"] == []
+    assert client.get("/api/verify", headers=admin, params=P).status_code == 404
     r = client.post("/api/trash/restore", headers=admin, json={"kind": "product", "id": PID, "product_id": PID})
     assert r.status_code == 200, r.text
     assert sorted(e["status"] for e in queue.entries({"product_id": PID})) == ["done", "pending"]

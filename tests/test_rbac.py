@@ -12,6 +12,7 @@ from geo.db import col
 @pytest.fixture()
 def client():
     # function 级：与 conftest 的 per-test fake_db 对齐（startup 会按 .env 引导 admin 进 mongomock）
+    col("products").insert_one({"product_id": "p-huawei-phone", "name": "早期品牌"})
     with TestClient(app) as c:
         yield c
 
@@ -75,7 +76,6 @@ def test_role_matrix_smoke(client: TestClient) -> None:
     # 问句读：operator/fact_reviewer/annotator ✓，editor 也 ✓（STAFF）
     for t in (top, trev, tanno, ted):
         assert client.get("/api/questions?product_id=p-huawei-phone", headers=_h(t)).status_code == 200
-    col("products").insert_one({"product_id": "p-huawei-phone", "name": "华为手机"})
     # 问句写：仅 admin/operator
     assert client.post("/api/questions/batch", headers=_h(top),
                        json={"items": ["x?"], "product_id": "p-huawei-phone"}).status_code == 200
@@ -119,20 +119,21 @@ def test_question_batch_delete_scoped(client: TestClient) -> None:
 
 def test_admin_user_management(client: TestClient) -> None:
     admin_tok = _token(client, "admin", _admin_pw())
-    r = client.post("/api/auth/users", headers=_h(admin_tok),
+    r = client.post("/api/settings/users", headers=_h(admin_tok),
                     json={"username": "op9", "password": "pw9", "role": "operator",
                           "products": ["p-huawei-phone"]})
     assert r.status_code == 200 and r.json()["role"] == "operator"
     assert "password_hash" not in r.json()
-    assert client.post("/api/auth/users", headers=_h(admin_tok),
+    assert client.post("/api/settings/users", headers=_h(admin_tok),
                        json={"username": "op9", "password": "x", "role": "operator"}
                        ).status_code == 409
-    bad = client.post("/api/auth/users", headers=_h(admin_tok),
-                      json={"username": "x1", "password": "y", "role": "wizard"})
-    assert bad.status_code == 422
+    for body in ({"username": "x1", "password": "y", "role": "wizard"}, {"username": "x1", "password": "", "role": "admin"}):
+        assert client.post("/api/settings/users", headers=_h(admin_tok), json=body).status_code == 422
+    # 建账号只有上面这一个接口：另一个不查空口令，也不记操作
+    assert client.post("/api/auth/users", headers=_h(admin_tok), json={"username": "x2", "password": ""}).status_code == 404
     # 非 admin 不能管理用户
     t = _token(client, "op9", "pw9")
-    assert client.get("/api/auth/users", headers=_h(t)).status_code == 403
+    assert client.get("/api/settings/users", headers=_h(t)).status_code == 403
 
 
 def _admin_pw() -> str:
