@@ -321,13 +321,14 @@ def test_complete_list_is_not_crowded_out():
     many = F(*(f"甲舒缓乳小知识第{n}条" for n in "一二三四五六七八九"))
     _, seen = _asked("甲推出了舒缓乳", many + _products(["K1", "K2"], True))
     assert seen[0].count("\n") == 7 and "K1、K2" in seen[0]
-    _, seen = _asked("甲推出了舒缓乳液和舒缓乳", _products(["舒缓面霜乳液"], True))
-    assert seen[0].count("产品清单：") == 1
+    _, seen = _asked("甲推出了舒缓乳液", [{**_products(["舒缓面霜乳液"], True)[0], "fact": "甲有舒缓面霜乳液"}])
+    assert seen == ["1. 甲有舒缓面霜乳液（完整产品清单：舒缓面霜乳液）"]
 
 
-@pytest.mark.parametrize("claim,complete", [("甲推出了舒缓乳", False), ("甲推出了舒缓乳", None), ("乙推出了舒缓乳", True), ("甲舒缓乳很好用", True)])
+@pytest.mark.parametrize("claim,complete", [("甲推出了舒缓乳", False), ("甲推出了舒缓乳", None), ("乙推出了舒缓乳", True), ("甲舒缓乳很好用", True),
+                                            ("甲没有推出舒缓乳", True)])
 def test_other_claims_do_not_bring_the_list(claim, complete):
-    """清单没标完整、说的是别家、说的不是有没有这个产品，都不多问。"""
+    """清单没标完整、说的是别家、说的不是有没有这个产品，都不多问。说没有推出的，清单里没有正好对得上，不能拿去问成矛盾。"""
     v, seen = _asked(claim, _products(["K1", "K2"], complete))
     assert v.verdict == UNK and seen == []
 

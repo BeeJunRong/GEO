@@ -234,6 +234,20 @@ def test_model_is_not_asked_about_a_product_sold_before_or_later(period):
     assert judge("甲推出了云朵面霜", LINE, known, JULY, lambda s, u: asked.append(u))[0] == UNK and not asked
 
 
+@pytest.mark.parametrize("other", [
+    fact("f-1", "甲云朵面霜售价 99 元", T("99", subject="甲云朵面霜", valid_to="2026-05-31")),
+    fact("f-1", "甲云朵面霜售价 99 元", T("99", subject="甲云朵面霜", valid_from="2026-08-01")),
+    fact("f-1", "甲的老产品清单", T("老产品清单", "", "甲", "描述", valid_to="2026-05-31"), products=["甲 云朵面霜"], product_list_complete=True),
+    fact("f-1", "甲推出了云朵面霜", T("云朵面霜", "", "甲", "产品"), triples_stale=True)])
+def test_a_product_named_in_an_unusable_fact_is_not_made_up(other):
+    """过期、没生效、等人重看的资料不给模型看，但里面提到过的产品是有的，不能只拿现在的清单去问。"""
+    asked = []
+    known = [other, fact("f-2", "甲的产品清单", products=["K1", "K2"], product_list_complete=True)]
+    assert judge("甲推出了云朵面霜", LINE, known, JULY, lambda s, u: asked.append(u))[0] == UNK and not asked
+    judge("甲推出了流星口红", LINE, known, JULY, lambda s, u: asked.append(u) or {"verdict": UNK})
+    assert len(asked) == 1 and "云朵" not in asked[0]
+
+
 def test_old_and_new_size_named_together():
     """「有 30ml 和 50ml 两种」：50ml 对得上，30ml 可能还有存货，不判矛盾。"""
     size = [fact("f-1", "甲精华 30ml", T("30", "ml", attribute="容量", valid_to="2026-05-31")),

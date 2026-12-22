@@ -658,8 +658,9 @@ def judge_claim(claim: str, category: str, facts: list[dict[str, Any]], brand_wo
     dated = [(f, t, _when(t, today)) for f in facts for t in _fact_triples(f, brand)]
     known, past, coming = ([(f, t) for f, t, at in dated if at == when] for when in ("now", "past", "future"))
     # 有一项不在有效期内，或者要点等人重看，整条原文和产品清单都不能当依据
-    off = {id(f) for f, _ in (*past, *coming)}
-    facts = [f for f in facts if id(f) not in off and not f.get("triples_stale")]
+    off = {id(f) for f, _ in (*past, *coming)} | {id(f) for f in facts if f.get("triples_stale")}
+    set_aside = _plain(" ".join(f"{f.get('fact')} {f.get('products') or ''}" for f in facts if id(f) in off))
+    facts = [f for f in facts if id(f) not in off]
     lists = [(f, [_strip_brand(p, brand) for p in f["products"]]) for f in facts
              if isinstance(f.get("products"), list) and _key(normalize(str(f.get("entity") or "")) or brand[0], brand) == ""]
 
@@ -685,7 +686,8 @@ def judge_claim(claim: str, category: str, facts: list[dict[str, Any]], brand_wo
         soon = any(r == "same" for *_, r in later)
         if rel == "different" and soon:  # 说的是还没生效的新值，不算说错
             rel = "unsure"
-        if c.attribute == "产品" and not was and not soon:  # 以前卖过、快要卖的，现在的清单里没有很正常
+        # 以前卖过、快要卖的，现在的清单里没有很正常；说「没有推出」的，清单里没有也不是说错
+        if c.attribute == "产品" and c.polarity == "+" and not was and not soon and _plain(_strip_brand(c.value, brand)) not in set_aside:
             unsettled += [f for f, r in seen if r == "unsure" and f.get("product_list_complete") is True and f not in unsettled]
         results.append((c, rel, f, error))
 
