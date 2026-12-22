@@ -43,6 +43,24 @@ SCREENSHOT_DIR = Path(__file__).resolve().parents[3] / "artifacts" / "screenshot
 BROWSER_PROFILE_DIR = Path(__file__).resolve().parents[3] / "artifacts" / ".browser_profile"
 
 
+def _chromium_exe() -> str | None:
+    """优先用 ms-playwright 缓存中最新的 chromium（chrome-linux*/chrome）。
+
+    本机实测：playwright 1.55 自带的 chromium-1187(Chrome140) 文本输入坏死
+    （page.fill/type 有 keydown 但不产生文本）；chromium-1260 正常。GEO_CHROME 可显式覆盖。
+    """
+    import glob
+    import re
+    env = os.environ.get("GEO_CHROME")
+    if env:
+        return env
+    base = Path.home() / ".cache" / "ms-playwright"
+    cands = glob.glob(str(base / "chromium-*" / "chrome-linux*" / "chrome"))
+    if not cands:
+        return None
+    return max(cands, key=lambda p: int(re.search(r"chromium-(\d+)", p).group(1)))
+
+
 def _open_page(p: Any, headless: bool):
     """持久化 profile + 降低自动化特征。
 
@@ -54,9 +72,11 @@ def _open_page(p: Any, headless: bool):
         from .assist import ensure_assist
         if not ensure_assist():
             headless = True  # 无虚拟屏可用则回退无头，避免 500
+    exe = _chromium_exe()
     ctx = p.chromium.launch_persistent_context(
         user_data_dir=str(BROWSER_PROFILE_DIR),
         headless=headless,
+        executable_path=exe,
         args=["--disable-blink-features=AutomationControlled"],
         ignore_default_args=["--enable-automation"],
     )
@@ -120,12 +140,19 @@ def ensure_login(page: Any, interactive: bool = True, timeout_s: int = 180) -> b
 
 
 def ensure_login_web(page: Any, timeout_s: int = 480) -> bool:
-    """无 TTY 登录模式（Web 触发采集用）：等待输入框出现=登录+校验完成，不依赖按回车。"""
-    try:
-        page.wait_for_selector(SELECTORS["input_box"], timeout=timeout_s * 1000)
-        return True
-    except Exception:  # noqa: BLE001
-        return False
+    """无 TTY 登录模式（Web 触发采集用）：等待输入框出现=登录+校验完成，不依赖按回车。
+
+    等待期间 pump 远程输入队列（noVNC 键盘不可用，用户在 Web「远程输入」框打字）。
+    """
+    from .assist import pump
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        try:
+            page.wait_for_selector(SELECTORS["input_box"], timeout=3000)
+            return True
+        except Exception:  # noqa: BLE001
+            pump(page)
+    return False
 
 
 def _send_question(page: Any, text: str) -> None:
@@ -455,6 +482,7 @@ def collect_batch(question_set_version: str = "formal", collect_round: int = 1,
     if only_question_id:
         qs = [q for q in qs if q["question_id"] == only_question_id]
     results: list[dict[str, Any]] = []
+    from .assist import pump
     with sync_playwright() as p:
         ctx, page = _open_page(p, headless)
         page.goto(ENTRY_URL, wait_until="domcontentloaded")
@@ -481,6 +509,7 @@ def collect_batch(question_set_version: str = "formal", collect_round: int = 1,
                     print(f"[captcha] {qid}: 出现拖拽验证码，等待人工处理（60s）…")
                     deadline = time.time() + 60
                     while time.time() < deadline and _captcha_present(page):
+                        pump(page)  # 文字型验证码可用远程输入；拖滑块用 noVNC 鼠标
                         time.sleep(2)
                     if _captcha_present(page):
                         results.append({"question_id": qid, "ok": False, "error": "captcha_unresolved_skipped"})

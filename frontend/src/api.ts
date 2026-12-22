@@ -83,6 +83,11 @@ export const api = {
     req<{ confirmed: number }>('/questions/confirm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids, version, product_id: curProduct }) }),
   collectStatus: (version = 'formal', round = 1) =>
     req(withP(`/collect/status?version=${encodeURIComponent(version)}&collect_round=${round}`)),
+  assistSend: (text: string, keys: string[] = []) =>
+    req<{ queued: number }>('/collect/assist', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, keys }),
+    }),
   gaps: (version = 'formal', platform = 'doubao') =>
     req(withP(`/gaps?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}`)),
   genContent: (gapId: string, entity = '华为手机') =>

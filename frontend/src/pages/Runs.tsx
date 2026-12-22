@@ -28,6 +28,18 @@ export default function Runs() {
     finally { setBusy(false); }
   };
 
+  const [ri, setRi] = useState('');
+  const [riMsg, setRiMsg] = useState('');
+  const sendRi = async (keys: string[] = []) => {
+    const text = keys.length ? '' : ri;
+    if (!text && !keys.length) return;
+    try {
+      const r = await api.assistSend(text, keys);
+      setRiMsg(`已送入 ${r.queued} 项（到 noVNC 窗口查看效果）`);
+      if (!keys.length) setRi('');
+    } catch (e) { setRiMsg(String(e)); }
+  };
+
   return (
     <div>
       <h1 className="page-title">评测运行</h1>
@@ -54,6 +66,18 @@ export default function Runs() {
           <div className="muted">{Math.round(status.progress * 100)}%（采集异步，弹窗口登录后自动续采）</div>
         </div>
       )}
+      <div className="card" style={{ maxWidth: 480, marginBottom: 12 }}>
+        <div className="k">远程输入（登录/验证码时用）</div>
+        <div className="muted" style={{ margin: '4px 0 8px' }}>noVNC 里先用鼠标点中目标输入框（鼠标可用、键盘不可用），再在这里输入文字发送。</div>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <input value={ri} style={{ flex: 1 }} placeholder="要输入的文本（手机号/验证码…）"
+            onChange={(e) => setRi(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') sendRi(); }} />
+          <button className="btn" onClick={() => sendRi()}>发送文本</button>
+          <button className="btn" onClick={() => sendRi(['Enter'])}>回车</button>
+          <button className="btn" onClick={() => sendRi(['Backspace'])}>退格</button>
+        </div>
+        {riMsg && <div className="muted" style={{ marginTop: 6 }}>{riMsg}</div>}
+      </div>
       {summary && (
         <div className="card" style={{ maxWidth: 720 }}>
           <div className="k">运行结果</div>
