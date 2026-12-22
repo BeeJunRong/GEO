@@ -72,13 +72,15 @@ def post_label(b: LabelIn, user: dict = Depends(_LABEL)) -> dict[str, Any]:
 @router.get("/progress")
 def get_progress(product_id: str = Query(...), user: dict = Depends(_LABEL)) -> dict[str, Any]:
     check_product(product_id, user)
-    return store.progress(product_id, user["username"])
+    p = store.progress(product_id, user["username"])
+    # AI 不一致的题排在最前面。标注员看到或算出剩几题，就能猜出眼前这题 AI 有分歧
+    return p if user["role"] == ADMIN else {**p, "needs_human": None, "by_ai": None}
 
 
 @router.get("/items")
 def get_items(product_id: str = Query(...), user: dict = Depends(_LABEL)) -> list[dict[str, Any]]:
     check_product(product_id, user)
-    return store.item_list(product_id, user["username"])
+    return store.item_list(product_id, user["username"], user["role"] == ADMIN)
 
 
 @router.post("/items/{item_id}/open")
@@ -99,8 +101,10 @@ def post_open(item_id: str, confirm: bool = False, user: dict = Depends(_LABEL))
 
 @router.get("/agreement")
 def get_agreement(product_id: str = Query(...), user: dict = Depends(_LABEL)) -> list[dict[str, Any]]:
+    """管理员看全部；标注员只看和自己有关的，免得从中猜出没标的题。"""
     check_product(product_id, user)
-    return store.consistency(product_id)
+    me = {"type": "human", "name": user["username"]}
+    return [r for r in store.consistency(product_id) if user["role"] == ADMIN or me in (r["a"], r["b"])]
 
 
 @router.get("/runs")

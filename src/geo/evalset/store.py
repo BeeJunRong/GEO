@@ -296,16 +296,17 @@ def item_labels(item: dict[str, Any]) -> list[dict[str, Any]]:
     return _labels(item["product_id"])[item["item_id"]]
 
 
-def item_list(product_id: str, name: str) -> list[dict[str, Any]]:
-    """题目清单。别人标得怎样，只在自己标完之后才看得到。"""
+def item_list(product_id: str, name: str, admin: bool) -> list[dict[str, Any]]:
+    """题目清单。别人标得怎样，标注员只在自己标完之后才看得到。"""
     b, outdated = _board(product_id, name), set(outdated_items(product_id))
     out = []
     for i in _items(product_id):
-        mine = b["mine"].get(i["item_id"])
-        row = {"item_id": i["item_id"], "question": i["question"], "labelled": bool(mine), "differs": None, "outdated": None}
-        if mine:
-            others = [x for x in _latest(b["labels"][i["item_id"]], "human") if x["labeler"]["name"] != name]
-            row["differs"] = any(not same_answer(x["answer"], mine["answer"]) for x in others)
+        labels, labelled = b["labels"][i["item_id"]], i["item_id"] in b["mine"]
+        row = {"item_id": i["item_id"], "question": i["question"], "labelled": labelled, "differs": None, "outdated": None}
+        if admin:
+            row["needs_human"] = needs_human(labels)
+        if labelled or admin:
+            row["differs"] = any(not same_answer(x["answer"], y["answer"]) for x, y in combinations(_latest(labels, "human"), 2))
             row["outdated"] = i["item_id"] in outdated
         out.append(row)
     return out

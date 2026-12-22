@@ -111,7 +111,8 @@ def test_next_returns_only_what_the_labeler_may_see(client):
         assert not [w for w in leaks if w in text], text
     # 进度只有总数和日期，没有任何题号
     p = _progress(client, h)
-    assert datetime.fromisoformat(p.pop("repeat_from")) and all(type(v) is int for v in p.values())
+    assert datetime.fromisoformat(p.pop("repeat_from")) and p.pop("needs_human") is None and p.pop("by_ai") is None
+    assert all(type(v) is int for v in p.values())
 
 
 def test_items_hides_other_people_until_i_have_labelled(client):
@@ -124,6 +125,25 @@ def test_items_hides_other_people_until_i_have_labelled(client):
     _save(client, h, "i00", _yes(rank=1))
     rows = client.get("/api/goldset/items", headers=h, params=P).json()
     assert [(r["labelled"], r["differs"]) for r in rows] == [(True, True), (False, None)]
+
+
+def test_admin_items_show_which_ones_need_attention(client):
+    """进度上只有个数，管理员要能从清单里找到是哪几题。"""
+    items = _items(3)
+    fid = _fix_facts(client)
+    at = ANSWER.index(CLAIM)
+    cite = _yes([{"span": CLAIM, "start": at, "end": at + len(CLAIM), "verdict": "supported", "fact_id": fid}])
+    _save(client, _h(client, "anno2"), "i00", NO)
+    _save(client, _h(client), "i00", cite)
+    add_label(items[2], {"type": "ai", "name": "模型甲"}, NO)
+    add_label(items[2], {"type": "ai", "name": "模型乙"}, _yes([]))
+    client.put(f"/api/facts/{fid}", headers=_h(client, "rev", "fact_reviewer"), json={"fact": "精华含 10% 烟酰胺"})
+
+    get = lambda who: client.get("/api/goldset/items", headers=who, params=P).json()  # noqa: E731
+    rows = get(_h(client, "boss", "admin"))
+    assert [(r["labelled"], r["differs"], r["outdated"], r["needs_human"]) for r in rows] == [
+        (False, True, True, False), (False, False, False, False), (False, False, False, True)]
+    assert all("needs_human" not in r for r in get(_h(client)))
 
 
 def test_save_checks_offsets_with_emoji_newlines_and_repeats(client):
@@ -173,21 +193,24 @@ def test_skipped_items_come_last(client):
     order = _label_all(client, h)
     assert len(order) == 3 and order[-1] == first
     p = _progress(client, h)
-    assert (p["todo"], p["done"], p["by_human"], p["by_ai"]) == (0, 3, 3, 0)
+    assert (p["todo"], p["done"], p["by_human"]) == (0, 3, 3)
     assert _next(client, h) == {"item": None, "why": None}
 
 
-def test_ai_disagreement_goes_first_and_is_counted(client):
+def test_ai_disagreement_goes_first_but_only_admin_sees_the_count(client):
     items = _items(4)
     for k in (0, 3):
         add_label(items[k], {"type": "ai", "name": "模型甲"}, NO)
         add_label(items[k], {"type": "ai", "name": "模型乙"}, NO if k == 0 else _yes())
-    h = _h(client)
-    p = _progress(client, h)
+    h, admin = _h(client), _h(client, "boss", "admin")
+    p = _progress(client, admin)
     assert (p["needs_human"], p["by_ai"], p["todo"]) == (1, 1, 4)  # 不一致的不算有答案
+    # 不一致的排在最前，标注员要是还看得到剩几题，就能猜出眼前这题 AI 有分歧
+    p = _progress(client, h)
+    assert p["needs_human"] is None and p["by_ai"] is None  # 总数减去人工和 AI 也能算出来，所以两个都不给
     assert _next(client, h)["item"]["item_id"] == "i03"
     _save(client, h, "i03")
-    assert _progress(client, h)["needs_human"] == 0
+    assert _progress(client, admin)["needs_human"] == 0
 
 
 # ---- 隔 7 天重标 ----
@@ -233,6 +256,19 @@ def test_agreement_between_people_ignores_answers_set_after_discussion(client):
     assert len(rows) == 1 and rows[0]["kind"] == "between"
     assert {rows[0]["a"]["name"], rows[0]["b"]["name"]} == {"anno1", "anno2"}
     assert rows[0]["mention"]["agree"] == 0  # 看过对方答案再改的，不能算成一致
+
+
+def test_annotator_sees_only_own_agreement(client):
+    items = _items(1)
+    add_label(items[0], {"type": "ai", "name": "模型甲"}, NO)
+    add_label(items[0], {"type": "ai", "name": "模型乙"}, _yes())
+    _label_all(client, _h(client, "anno2"))
+    h = _h(client)
+    get = lambda who: client.get("/api/goldset/agreement", headers=who, params=P).json()  # noqa: E731
+    assert get(h) == []  # 自己还没标，看不到别人和 AI 之间差多少
+    _label_all(client, h)
+    assert len(get(h)) == 3 and all("anno1" in (r["a"]["name"], r["b"]["name"]) for r in get(h))
+    assert len(get(_h(client, "boss", "admin"))) == 6
 
 
 # ---- 看详情 ----
