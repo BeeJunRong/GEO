@@ -18,6 +18,7 @@ from ..db import col
 from ..utils.product_match import product_name
 from .parsers import hidden_text, parse_file
 
+_SENTENCE = re.compile(r"(?<=[。！？；])|\n")
 _NUM = re.compile(r"\d+(?:\.\d+)?(?:元|万|亿|mm|mAh|fps|Hz|W|GB|TB|英寸)?")
 
 
@@ -61,10 +62,10 @@ def import_document(path: str | Path, entity: str | None = None,
 
     facts = col("brand_facts")
     candidates = 0
-    for locator, text in chunks:
-        if not _NUM.findall(text):
+    # 按整句取，不截断：半句话当事实，会把对的回答判成错
+    for locator, fact in ((where, s.strip()) for where, text in chunks for s in _SENTENCE.split(text)):
+        if not _NUM.search(fact) or len(fact) < 6:
             continue  # 无数字的不作候选事实
-        fact = text[:160]
         if facts.find_one(live({"entity": entity, "fact": fact, "product_id": product_id})):
             continue
         facts.insert_one({

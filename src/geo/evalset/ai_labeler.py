@@ -1,4 +1,4 @@
-"""AI 标注和 AI 审事实：两个本地模型各自做一遍，互相看不到对方的结论。
+"""AI 标注，AI 摘事实、审事实：两个本地模型各自做一遍，互相看不到对方的结论。
 
 - 提示词和打分用的完全分开写；标注模型也不能和打分模型是同一个，否则等于自己给自己判卷。
 - 两份分开存，考试只用两边一致的部分（agreement.agreed），不一致的留给人看。
@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import re
+from difflib import SequenceMatcher
 from typing import Any, Callable
 
 GUIDELINE = "g0.1"  # 和评测集页面的标注规则版本一致
@@ -191,20 +192,64 @@ def label_item(item: dict[str, Any], facts: list[dict[str, Any]], chats: dict[st
     return out
 
 
-# ---------- 审事实 ----------
-# 事实是从资料里自动摘出来的，可能摘错、摘成口号，或者离开上下文就不知道在说谁。错的事实会把对的回答判成错。
+# ---------- 摘事实、审事实 ----------
+# 错的、残缺的事实会把对的回答判成错，所以摘出来的都要两个模型对着原文审一遍。
 
 CHECKS = ("grounded", "specific", "clear_subject")
+FACT_TYPES = ("spec", "price", "feature", "claim")
+_NUMBER = re.compile(r"\d+(?:\.\d+)?")
+
+_EXTRACT_SYS = _ROLE + """
+任务：从一段品牌资料里摘出事实，以后用来核对别人说的话对不对。
+- 只摘目标品牌自己的情况：成分、规格、容量、价格、功能、适用人群、产品名称、成立时间、公司、产地、资质、销售渠道。别家品牌的不摘。
+- 每条只说一件事，写成完整的一句话，写明是哪个品牌或哪个产品，不用「它」「该产品」「本品」。
+- 数字、单位、名称、限定条件照原文写，不概括，不推算，不补充。
+- 口号、愿景、形容词、营销目标、预算、内部计划、写作要求都不摘。
+- quote：照抄原文里能支持这一条的那句话，一个字都不要改。
+- fact_type：spec 成分规格；price 价格促销；feature 功能特点；claim 其他。
+没有可摘的，facts 返回空列表。"""
+
 _FACT_SYS = _ROLE + """
-任务：有一条从品牌资料里摘出来的「事实」，要用它核对别人说的话对不对。逐项回答：
+任务：下面每一条「事实」都是从品牌资料里摘出来的，要用它核对别人说的话对不对。逐条回答：
 - grounded：原文里有依据，数字、名称、单位、适用条件都和原文一致，没有漏掉会改变意思的限定（例如「部分产品」「2025 年以前」）。
-- specific：说的是能核对的具体内容，例如成分、规格、价格、时间、地点、资质、功能。口号、愿景、形容、写作要求、目标客户描述都不算。
-- clear_subject：不看原文，只看品牌名和这条事实，也知道说的是哪个品牌或哪个产品。
-先写 reason（一句话），再逐项写 true 或 false。拿不准写 false。"""
+- specific：说的是能核对的具体内容，例如成分、规格、价格、时间、地点、资质、功能，而且句子是完整的。口号、愿景、形容、写作要求、目标客户描述、内部计划都不算。
+- clear_subject：不看原文，只看品牌名和这条事实，也知道说的是哪个品牌或哪个产品，而且说的是这个品牌自己，不是别家。
+每条先写 reason（一句话），再逐项写 true 或 false。拿不准写 false。"""
 
 
-def review_fact(fact: dict[str, Any], chats: dict[str, Chat]) -> dict[str, Any]:
-    """fact 带 source（原文）。返回 {"keep": 两个都通过, "each": {模型名: 各项结论}}。"""
-    ask = f"品牌：{fact['entity']}\n\n事实：{fact['fact']}\n\n资料原文：\n{fact['source']}"
-    each = {name: chat(_FACT_SYS, ask, _obj(reason=_STR, **dict.fromkeys(CHECKS, _BOOL))) for name, chat in chats.items()}
-    return {"keep": all(r[k] for r in each.values() for k in CHECKS), "each": each}
+def review_facts(entity: str, facts: list[str], source: str, chats: dict[str, Chat]) -> list[dict[str, Any]]:
+    """每条返回 {"keep": 两个模型三项都通过, "each": {模型名: 各项结论}}。漏答的算没通过。"""
+    out: list[dict[str, Any]] = [{"keep": False, "each": {}} for _ in facts]
+    schema = _obj(results={"type": "array", "items": _obj(no=_INT, reason=_STR, **dict.fromkeys(CHECKS, _BOOL))})
+    for at in range(0, len(facts), CHUNK):
+        part = facts[at:at + CHUNK]
+        rows = "\n".join(f"{i}. {f}" for i, f in enumerate(part, at + 1))
+        ask = f"品牌：{entity}\n\n资料原文：\n{source}\n\n要审的事实：\n{rows}"
+        for name, chat in chats.items():
+            for r in chat(_FACT_SYS, ask, schema)["results"]:
+                if at < r["no"] <= at + len(part):
+                    out[r["no"] - 1]["each"][name] = {k: r[k] for k in ("reason", *CHECKS)}
+    for r in out:
+        r["keep"] = len(r["each"]) == len(chats) and all(e[k] for e in r["each"].values() for k in CHECKS)
+    return out
+
+
+def _same_fact(a: str, b: str) -> bool:
+    return (set(_NUMBER.findall(a)) == set(_NUMBER.findall(b))
+            and SequenceMatcher(None, a, b, autojunk=False).ratio() >= 0.7)
+
+
+def extract_facts(chunk: dict[str, Any], chats: dict[str, Chat]) -> list[dict[str, Any]]:
+    """chunk 带 entity、text。两个模型各摘一遍合在一起，再互相审。返回 [{fact, fact_type, quote, keep, each}]。"""
+    found: list[dict[str, Any]] = []
+    item = _obj(fact=_STR, quote=_STR, fact_type={"type": "string", "enum": list(FACT_TYPES)})
+    ask = f"目标品牌：{chunk['entity']}\n\n资料原文：\n{chunk['text']}"
+    for chat in chats.values():
+        for f in chat(_EXTRACT_SYS, ask, _obj(facts={"type": "array", "items": item}))["facts"]:
+            fact, at = f["fact"].strip(), locate(chunk["text"], f["quote"])
+            # 引文和数字都要真的在原文里，防止模型编
+            if not fact or not at or not set(_NUMBER.findall(fact)) <= set(_NUMBER.findall(chunk["text"])):
+                continue
+            if not any(_same_fact(fact, x["fact"]) for x in found):
+                found.append({"fact": fact, "fact_type": f["fact_type"], "quote": chunk["text"][at[0]:at[1]]})
+    return [{**f, **r} for f, r in zip(found, review_facts(chunk["entity"], [f["fact"] for f in found], chunk["text"], chats))]

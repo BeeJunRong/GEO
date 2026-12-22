@@ -1,6 +1,7 @@
-"""用两个本地模型给题目做 AI 标注，或者审事实，结果写成 JSONL，可以中断后接着跑。
+"""用两个本地模型给题目做 AI 标注，或者从资料里摘事实、审事实，结果写成 JSONL，可以中断后接着跑。
 
   python tools/ai_label.py --items items.jsonl --facts facts.json --out labels.jsonl --models 模型A 模型B
+  python tools/ai_label.py --extract chunks.jsonl --out extracted.jsonl --models 模型A 模型B
   python tools/ai_label.py --review to_review.jsonl --out reviews.jsonl --models 模型A 模型B
 
 输入文件用 tools/gold_ai.py export 导出，结果用它的 import 存回去。
@@ -21,7 +22,7 @@ from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from geo.evalset.ai_labeler import GUIDELINE, label_item, review_fact  # noqa: E402
+from geo.evalset.ai_labeler import GUIDELINE, extract_facts, label_item, review_facts  # noqa: E402
 
 
 class NotCached(Exception):
@@ -131,6 +132,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     what = ap.add_mutually_exclusive_group(required=True)
     what.add_argument("--items", type=Path, help="要标的题")
+    what.add_argument("--extract", type=Path, help="要摘事实的资料")
     what.add_argument("--review", type=Path, help="要审的事实")
     ap.add_argument("--facts", type=Path, help='标题目时用的事实库：{"版本号": [事实, …]}')
     ap.add_argument("--out", type=Path, required=True)
@@ -150,9 +152,13 @@ def main() -> None:
         rows, key = read(a.items), "item_id"
         done, errors = run(rows, key, lambda x: {"guideline": GUIDELINE, "facts_version": x.get("facts_version"), "answers": label_item(
             x, facts.get(x.get("facts_version") or "", []), chats)}, chats, a.parallel)
+    elif a.extract:
+        rows, key = read(a.extract), "chunk_id"
+        done, errors = run(rows, key, lambda x: {"facts": extract_facts(x, chats)}, chats, a.parallel)
     else:
         rows, key = read(a.review), "fact_id"
-        done, errors = run(rows, key, lambda x: {"fact": x["fact"], **review_fact(x, chats)}, chats, a.parallel)
+        done, errors = run(rows, key, lambda x: {"fact": x["fact"], **review_facts(
+            x["entity"], [x["fact"]], x["source"], chats)[0]}, chats, a.parallel)
     a.out.write_text("".join(json.dumps({key: x[key], "models": a.models, **done[x[key]]}, ensure_ascii=False) + "\n"
                              for x in rows if x[key] in done), encoding="utf-8")
     print(f"完成 {len(done)}/{len(rows)}，出错 {len(errors)}：{errors}")
