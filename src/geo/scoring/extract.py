@@ -58,8 +58,11 @@ def _as_list(value: Any) -> list[Any]:
     return value if isinstance(value, list) else []
 
 
-def _digits(text: str) -> set[str]:
-    return set(re.findall(r"\d+(?:\.\d+)?", normalize(text)))
+def same_numbers(text: str, answer: str) -> bool:
+    """改写出来的话里，数字都要在回答里出现过。"""
+    def digits(s: str) -> set[str]:
+        return set(re.findall(r"\d+(?:\.\d+)?", normalize(s)))
+    return digits(text) <= digits(answer)
 
 
 def valid_facts(items: Any, answer: str) -> list[dict[str, str]]:
@@ -71,7 +74,7 @@ def valid_facts(items: Any, answer: str) -> list[dict[str, str]]:
         cat, claim, span = (str(f.get(k) or "").strip() for k in ("category", "claim", "span"))
         if cat not in ACC_CATEGORIES or not span or span not in answer:
             continue
-        if not claim or not _digits(claim) <= _digits(answer):
+        if not claim or not same_numbers(claim, answer):
             claim = span
         fact = {"category": cat, "claim": claim, "span": span}
         if fact not in facts:

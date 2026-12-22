@@ -19,6 +19,7 @@ from typing import Any
 
 from . import extract
 from .claims import judge_claim
+from .extract_steps import claim_mode, extract_claims
 from .lexicon import (ACC_CATEGORY_KEYWORDS, ACC_EXCLUSIVE, RUBRIC_VERSION,
                       RS_CATEGORY_SCORES, RS_NOT_MENTIONED, recommend_by_lexicon)
 from ..collector.platforms import CHANNELS
@@ -110,6 +111,7 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
 
     from ..config import get_settings
     llm_on = bool(llm_enabled and get_settings().llm_base_url)
+    mode = claim_mode()  # 在读过 .env 之后取
     answer: str = snapshot["raw_answer_full"]
     fact_entries = fact_entries or []
     dims: dict[str, Any] = {}
@@ -129,7 +131,7 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
     dims["mention"] = {"score": 1.0 if mentioned else 0.0, "weight": WEIGHTS["mention"],
                        "evidence": f"答案{'含' if mentioned else '不含'}目标品牌「{hit or variants[0]}」{where}"}
 
-    # ---- 单次受控抽取：品牌名单 + 事实点 ----
+    # ---- 受控抽取：品牌名单 + 事实点（事实点可换成三步抽取）----
     brands: list[str] = []
     facts: list[dict[str, str]] = []
     facts_ok = not mentioned  # 没提到品牌就没有要抽的事实，不算没测到
@@ -137,10 +139,17 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
         try:
             out = extract.extract_from_answer(answer, brand_word, aliases=aliases,
                                               exclude_words=exclude_words)
-            brands, facts = out["brands"], out["facts"]
-            facts_ok = True
+            brands = out["brands"]
+            if mode == "single":
+                facts, facts_ok = out["facts"], True
         except LLMError:
             pass
+        if mode != "single":
+            products = sorted({str(p) for e in fact_entries for p in e.get("products") or []})
+            try:
+                facts, facts_ok = extract_claims(answer, variants, products, mode=mode), True
+            except LLMError:
+                pass
 
     # ---- rank_pr：没测到就不放这一维，不能补一个位次 ----
     rank = _brand_in_order(variants, brands)
@@ -209,6 +218,7 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
         "brand_word": brand_word,
         "match_key": match_key(variants, exclude_words),
         "llm_mode": "on" if llm_on else "off",
+        "claim_mode": mode,
         "dimensions": dims,
         # 两个状态每次都写：重新打分是覆盖更新，只在失败时写会留下旧标记
         "rank_status": "ok" if "rank_pr" in dims else "unavailable",
