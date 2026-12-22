@@ -219,7 +219,7 @@ def test_old_review_does_not_count_after_rescoring(api):
         snap(f"s{i}")
         at = LATER + timedelta(days=1 if i else -1)  # 第 0 条是看过之后又重新打过分
         score(f"s{i}", sample=True, manual_review={"agree": True, "reviewed_at": at})
-    s = api("/inspection/stats")
+    s = api("/inspection/stats")[0]
     assert (s["sampled"], s["reviewed"], s["agree"], s["stale"]) == (3, 2, 2, 1)
     assert {r["snapshot_id"]: r["stale"] for r in api("/inspection")} == {"s0": True, "s1": False, "s2": False}
     assert "抽检还没做完（2/3）" in report()
