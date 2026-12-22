@@ -18,6 +18,7 @@ def register_publish(draft_id: str, channel: str, published_url: str, owner: str
     rec = {
         "record_id": f"pub-{uuid.uuid4().hex[:8]}",
         "draft_id": draft_id,
+        "rev": draft.get("rev") or 1,  # 发出去的是第几版
         "product_id": draft.get("product_id"),  # B4 隔离：随草稿继承
         "channel": channel,
         "published_url": published_url,

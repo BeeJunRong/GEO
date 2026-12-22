@@ -46,8 +46,8 @@ def check_publishable(draft: dict[str, Any]) -> None:
         raise ReviewError(f"还不能投放：{why}")
 
 
-def _version(draft_id: str, rev: int) -> dict[str, Any]:
-    """早期草稿没有 rev，按第 1 版处理。"""
+def version_of(draft_id: str, rev: int) -> dict[str, Any]:
+    """按草稿编号和版本查。早期数据没有 rev，按第 1 版处理。"""
     return live({"draft_id": draft_id, "rev": {"$in": [1, None]} if rev == 1 else rev})
 
 
@@ -55,7 +55,7 @@ def _store(draft_id: str, rev: int, kind: str, record: dict[str, Any]) -> dict[s
     """写一条审核。版本变了，或另一项是同一个人审的，就写不进去。"""
     other = next(k for k in KINDS if k != kind)
     return col("content_drafts").find_one_and_update(
-        {**_version(draft_id, rev), "status": "approved", f"reviews.{other}.by": {"$ne": record["by"]}},
+        {**version_of(draft_id, rev), "status": "approved", f"reviews.{other}.by": {"$ne": record["by"]}},
         {"$set": {f"reviews.{kind}": record}}, return_document=ReturnDocument.AFTER)
 
 
@@ -71,7 +71,7 @@ def review_draft(draft: dict[str, Any], kind: str, ok: bool, note: str, rev: int
         raise ReviewError("同一个人不能审两项，请换一位同事审")
     publishable = not publish_block(saved)
     # 只在审核记录没有再变时写，避免用旧结果盖掉别人刚写的
-    col("content_drafts").update_one({**_version(draft_id, rev), "reviews": saved["reviews"]},
+    col("content_drafts").update_one({**version_of(draft_id, rev), "reviews": saved["reviews"]},
                                      {"$set": {"publishable": publishable}})
     audit("draft_reviewed", actor=user, target=draft_id, detail={"kind": kind, "ok": ok, "rev": rev, "note": note.strip()})
     return {"draft_id": draft_id, "rev": rev, "reviews": saved["reviews"], "publishable": publishable}
@@ -84,18 +84,18 @@ def edit_draft(draft: dict[str, Any], new: dict[str, Any], rev: int, user: dict[
     changed = [k for k in FIELDS if (draft.get(k) or "") != (new[k] or "")]
     if not changed:
         return {"draft_id": draft["draft_id"], "rev": draft.get("rev") or 1}
+    if not new["body_paragraphs"]:
+        raise EditRejected("没有保存：正文不能为空")
     ids = draft.get("used_fact_ids") or []
     facts = list(col("brand_facts").find(live({"fact_id": {"$in": ids}})))
-    checked: dict[str, Any] = {**new, "used_fact_ids": [f["fact_id"] for f in facts]}
-    if before := draft.get("before"):  # 原页面里的数字和说法不是我们写的，只查改动的部分
-        page = {"fact_id": "page", "fact": " ".join([before["title"], before["summary"], *before["body_paragraphs"]])}
-        checked = {"body_paragraphs": [changed_text(before, new)], "used_fact_ids": [*checked["used_fact_ids"], "page"]}
-        facts = [*facts, page]
-    ok, reasons = verify_draft(checked, facts)
+    allowed, before = facts, draft.get("before") or {}
+    text = changed_text(before, new)  # 改页面时只查改动的部分，新写的内容就是全文
+    if before:  # 原页面里已有的数字可以留着
+        allowed = [*facts, {"fact_id": "page", "fact": " ".join([before["title"], before["summary"], *before["body_paragraphs"]])}]
+    ok, reasons = verify_draft({"body_paragraphs": [text], "used_fact_ids": [f["fact_id"] for f in allowed]}, allowed)
     if not ok:
         raise EditRejected("没有保存：" + "；".join(reasons))
-    text = changed_text(before or {}, new)
-    done = col("content_drafts").update_one(_version(draft["draft_id"], rev), {"$set": {
+    done = col("content_drafts").update_one(version_of(draft["draft_id"], rev), {"$set": {
         **new, **UNREVIEWED, "rev": rev + 1, "tips": tips(text, facts), "edited_by": user["username"],
         "edited_at": datetime.now(timezone.utc)}})
     if not done.matched_count:
