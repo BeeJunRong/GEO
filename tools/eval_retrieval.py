@@ -1,4 +1,5 @@
-"""比较几种检索做法：30 个虚构问题，正确答案排进前 1、前 3、前 5 的各有几个。
+"""比较几种检索做法：30 个虚构问题，正确答案排进前 1、前 3、前 5 的各有几个；
+另有 18 个资料里没有答案的问题，看会不会硬凑资料出来。
 
 用法（在装了 sentence-transformers 的机器上，第一次会下载模型）：
     python -X utf8 tools/eval_retrieval.py
@@ -49,17 +50,23 @@ def main() -> int:
         first = "，".join(f"{k} {sum(r == 1 for r, q in zip(ranks, questions) if q['kind'] == k)}"
                          f"/{sum(q['kind'] == k for q in questions)}" for k in kinds)
         print(f"{name}：" + "，".join(f"前 {k} 命中 {h}/{len(ranks)}" for k, h in zip(TOPS, hits))
-              + f"；排第一的按类型：{first}；每次 {(time.perf_counter() - start) / len(ranks) * 1000:.0f} 毫秒")
+              + f"；排第一的按类型：{first}；每次 {(time.perf_counter() - start) / len(ranks) * 1000:.0f} 毫秒"
+              + f"；没有答案却给了资料 {sum(bool(search(q, texts, 1)) for q in data['no_answer'])}/{len(data['no_answer'])}")
         return hits
 
     words = run("只用关键词（写内容时现在的做法）", by_words)
-    try:  # 先确认两个模型真的能用，否则后面会悄悄退回关键词，量出来的不是向量
+    try:  # 先确认模型真的能用，否则后面会悄悄退回关键词，量出来的不是向量
         embed.encode(["试一下"])
-        embed.rerank("试一下", ["试一下"])
     except Exception as e:  # noqa: BLE001
-        print(f"向量优先、混合检索：没有测到，模型用不了（{type(e).__name__}: {e}）\n结论：没有测过，不能设为默认。")
+        print(f"向量优先、混合检索：没有测到，向量模型用不了（{type(e).__name__}: {e}）\n结论：没有测过，不能设为默认。")
         return 1
     vector = run("先向量后关键词（问答现在的做法）", qa.rank_current)
+    try:
+        embed.rerank("试一下", ["试一下"])
+    except Exception as e:  # noqa: BLE001
+        run("混合检索，不带重排", lambda q, t, k: hybrid.search(q, t, k, rerank=lambda _, picked: [-i for i in range(len(picked))]))
+        print(f"混合检索加重排：没有测到，重排模型用不了（{type(e).__name__}: {e}）\n结论：没有测过，不能设为默认。")
+        return 1
     both = run("混合检索加重排", hybrid.search)
     if improved([words, vector], both):
         print("结论：比现在两种做法都好，可以设 GEO_RETRIEVAL=hybrid。只有 30 个问题，差一两个可能是碰巧，先看一眼具体问题。")

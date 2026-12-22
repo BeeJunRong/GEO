@@ -21,7 +21,7 @@ NOW = datetime(2026, 12, 22, tzinfo=timezone.utc)
 
 # ---- 1. 未提及品牌 ----
 def test_not_mentioned_scores_zero_without_llm(monkeypatch):
-    monkeypatch.setattr("geo.config.get_settings", lambda: SimpleNamespace(llm_base_url="http://stub/v1"))
+    monkeypatch.setattr("geo.config.get_settings", lambda: SimpleNamespace(llm_base_url="http://127.0.0.1/v1"))
 
     def boom(*a, **k):
         raise AssertionError("未提及品牌时不应调用 LLM")

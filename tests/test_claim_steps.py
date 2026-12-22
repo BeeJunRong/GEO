@@ -187,7 +187,7 @@ def test_unknown_mode():
 @pytest.fixture()
 def scored(monkeypatch):
     """打一次分。模型按提示词回话；broken 里的步骤会超时。"""
-    monkeypatch.setattr("geo.config.get_settings", lambda: SimpleNamespace(llm_base_url="http://stub/v1"))
+    monkeypatch.setattr("geo.config.get_settings", lambda: SimpleNamespace(llm_base_url="http://127.0.0.1/v1"))
 
     def go(mode=None, broken=()):
         if mode is None:

@@ -43,3 +43,9 @@ frontend/tsconfig.node.tsbuildinfo
 
 # ===== 数据备份（含库内容，绝不进库） =====
 artifacts/backup-*/
+
+# ===== 部署产物（ops/，docs/28） =====
+/runtime/
+/backups/
+/backup.pass
+/ops/VERSION

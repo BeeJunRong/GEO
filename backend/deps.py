@@ -31,7 +31,7 @@ def settings():
 
 
 def health() -> dict:
-    return {"mongo": ping()}
+    return {"mongo": ping(), "version": get_settings().version}
 
 
 def user_from_request(request: Request) -> dict | None:

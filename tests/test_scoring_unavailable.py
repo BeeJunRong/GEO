@@ -31,8 +31,8 @@ def _snap(answer: str = ANSWER, sid: str = "s1", **kw) -> dict:
 @pytest.fixture()
 def reply(monkeypatch):
     """换掉网络层，走真实的解析代码。值是模型返回的原文；给异常就抛出。"""
-    monkeypatch.setattr("geo.config.get_settings", lambda: SimpleNamespace(llm_base_url="http://stub/v1"))
-    monkeypatch.setattr(llm_client, "llm_conf", lambda: ("http://stub/v1", "m", ""))
+    monkeypatch.setattr("geo.config.get_settings", lambda: SimpleNamespace(llm_base_url="http://127.0.0.1/v1"))
+    monkeypatch.setattr(llm_client, "llm_conf", lambda: ("http://127.0.0.1/v1", "m", ""))
     box = {"extract": "{}", "rubric": json.dumps(RUBRIC)}
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -44,7 +44,7 @@ def reply(monkeypatch):
 
     real = httpx.Client
     monkeypatch.setattr(llm_client.httpx, "Client",
-                        lambda **kw: real(transport=httpx.MockTransport(handler), base_url="http://stub/v1"))
+                        lambda **kw: real(transport=httpx.MockTransport(handler), base_url="http://127.0.0.1/v1"))
     return box
 
 
