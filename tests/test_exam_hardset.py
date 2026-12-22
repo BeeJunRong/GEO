@@ -1,0 +1,226 @@
+"""难题文件本身有没有写错，以及拿它考现行规则、和基线比、故意改坏规则能不能拦下来。"""
+from __future__ import annotations
+
+import hashlib
+import json
+from collections import Counter
+from datetime import datetime, timezone
+
+import pytest
+
+from geo.db import COLLECTIONS, col
+from geo.evalset import system
+from geo.evalset.gate import check_release
+from geo.scoring import r4
+from geo.scoring.lexicon import ACC_CATEGORIES
+from tools import run_exam as tool
+
+CASE_TYPES = {"同名词", "别名", "否定句", "只在比较里提到", "把别家的特点安到本品牌", "旧价格",
+              "数字相同但说的不是一回事", "名单很长"}
+ERROR_TYPES = {"factual", "outdated", "confusion", "overclaim", "bad_comparison", "fabricated"}
+
+ITEMS, GOLDS, FACTS = tool.load_hard()
+BY_ID = {i["item_id"]: i for i in ITEMS}
+VERSIONS = json.loads(tool.HARD_FACTS.read_text(encoding="utf-8"))
+CLAIMS = [(BY_ID[k], f) for k, g in GOLDS.items() for f in g["facts"]]
+
+
+def test_enough_items_of_every_kind():
+    assert len(ITEMS) == len(BY_ID) >= 60
+    kinds = Counter(i["case_type"] for i in ITEMS)
+    assert set(kinds) == CASE_TYPES and min(kinds.values()) >= 5
+    assert {(i["case_type"], i["split"]) for i in ITEMS} == {(c, s) for c in CASE_TYPES for s in ("practice", "sealed")}
+    assert abs(Counter(i["split"] for i in ITEMS)["practice"] - len(ITEMS) / 2) <= 5
+    assert len({i["brand"] for i in ITEMS}) >= 4
+    assert all(i["checks"] and i["source"] == "hard" and i["channel"] == "synthetic" for i in ITEMS)
+
+
+def test_enough_contradictions_in_the_main_score():
+    con = [i["item_id"] for i, f in CLAIMS if f["verdict"] == "contradicted" and not f["time_sensitive"]]
+    assert len(set(con)) >= 25
+    assert {f["verdict"] for _, f in CLAIMS} == {"supported", "contradicted", "unverified"}
+    assert {f["error_type"] for _, f in CLAIMS} == ERROR_TYPES | {None}
+
+
+def test_same_question_stays_in_one_split():
+    groups = {}
+    for i in ITEMS:
+        groups.setdefault(i["question"], set()).add((i["group"], i["split"]))
+    assert all(len(v) == 1 for v in groups.values())
+    assert len({g for v in groups.values() for g, _ in v}) == len(groups)
+
+
+def test_claims_point_to_real_text_and_real_facts():
+    for item, f in CLAIMS:
+        assert item["answer"][f["start"]:f["end"]] == f["span"], (item["item_id"], f["span"])
+        ids = {x["fact_id"] for x in FACTS[item["facts_version"]]}
+        assert (f["fact_id"] in ids) if f["verdict"] != "unverified" else f["fact_id"] is None, (item["item_id"], f["span"])
+        assert (f["error_type"] is None) == (f["verdict"] != "contradicted")
+        assert f["category"] in ACC_CATEGORIES and f["claim"]
+
+
+def test_claims_in_one_answer_do_not_overlap():
+    for g in GOLDS.values():
+        spans = sorted((f["start"], f["end"]) for f in g["facts"])
+        assert all(a[1] <= b[0] for a, b in zip(spans, spans[1:]))
+
+
+def test_prices_are_marked_time_sensitive():
+    assert all(f["time_sensitive"] == (f["category"] == "价格区间") for _, f in CLAIMS)
+
+
+def test_rank_agrees_with_the_listed_brands():
+    for item in ITEMS:
+        gold, brands = GOLDS[item["item_id"]], item["brands_in_order"]
+        assert gold["mentioned"] == (item["brand"] in brands), item["item_id"]
+        assert gold["rank"] == (brands.index(item["brand"]) + 1 if gold["mentioned"] and len(brands) > 1 else None)
+        others = [item["answer"].index(b) for b in brands if b != item["brand"]]
+        assert others == sorted(others)
+        if not gold["mentioned"]:
+            assert gold["recommend"] is None and gold["facts"] == []
+
+
+def test_fact_versions_are_unchanged():
+    """事实改了就要换版本号，不然以前的成绩对不上当时的事实。"""
+    for v in VERSIONS:
+        raw = json.dumps(v["facts"], ensure_ascii=False, sort_keys=True)
+        assert v["count"] == len(v["facts"]) and v["sha256"] == hashlib.sha256(raw.encode()).hexdigest()
+        lists = [f for f in v["facts"] if "products" in f]
+        assert lists and all(p in f["fact"] for f in lists for p in f["products"])
+    assert {f["product_list_complete"] for v in VERSIONS for f in v["facts"] if "products" in f} == {True, False}
+
+
+# ---- 不用模型的考试 ----
+
+@pytest.fixture(scope="module")
+def baseline():
+    return json.loads(tool.HARD_BASELINE.read_text(encoding="utf-8"))
+
+
+def _exam():
+    return tool.exam("hard", ITEMS, GOLDS, FACTS, llm=False, label_source={"ai": len(ITEMS), "human": 0})
+
+
+def test_baseline_covers_every_item_and_is_honest(baseline):
+    run = _exam()
+    assert baseline["items_sha256"] == run["items_sha256"], "题目或答案改过，要用 --write-baseline 重新存基线"
+    assert set(baseline["status"]) == set(BY_ID)
+    counts = {p: Counter(s.get(p) for s in baseline["status"].values()) for p in baseline["summary"]}
+    for p, want in baseline["summary"].items():
+        assert {k: counts[p][k] for k in ("right", "wrong", "unavailable")} == want
+    # 没用模型时，位次和抽取测不了，基线里不能写成答对
+    assert baseline["summary"]["rank"]["right"] == baseline["summary"]["fact_extract"]["right"] == 0
+    assert "不是" in baseline["note"]
+
+
+def test_current_rules_are_no_worse_than_baseline(baseline):
+    assert check_release(_exam(), baseline).reasons == []
+
+
+def _always(verdict):
+    return lambda claim, facts, words: system._fact(claim["span"], claim["start"], {"verdict": verdict})
+
+
+def test_a_broken_fact_rule_is_caught(baseline, monkeypatch):
+    """故意让事实比对永远说「支持」：上线检查要拦下来，并指出是哪几题。"""
+    monkeypatch.setattr(system, "_judge", _always("supported"))
+    r = check_release(_exam(), baseline)
+    assert not r.ok and any("事实判定" in x for x in r.reasons)
+
+
+def test_a_broken_mention_rule_is_caught(baseline, monkeypatch):
+    """故意改坏打分程序里的提及判定：不看剔除词。"""
+    real = r4.find_mentions
+    monkeypatch.setattr(r4, "find_mentions", lambda text, words, exclude=None: real(text, words))
+    r = check_release(_exam(), baseline)
+    assert not r.ok and any("提及" in x for x in r.reasons)
+
+
+# ---- 命令 ----
+
+def _cli(*args):
+    return tool.main([str(a) for a in args])
+
+
+def test_cli_passes_against_repo_baseline_without_a_database(monkeypatch, capsys):
+    monkeypatch.setattr("geo.db.get_db", lambda: pytest.fail("CI 上没有数据库"))
+    assert _cli("--set", "hard", "--llm", "off", "--baseline", tool.HARD_BASELINE) == 0
+    out = capsys.readouterr().out
+    assert "提及" in out and "没有测到" in out and "上线检查：通过" in out
+    assert "没有人核对" in out
+
+
+def test_cli_exits_1_when_worse_and_0_with_reason(tmp_path, monkeypatch, capsys):
+    base = tmp_path / "base.json"
+    assert _cli("--set", "hard", "--llm", "off", "--write-baseline", base) == 0
+    monkeypatch.setattr(system, "_judge", _always("unverified"))
+    assert _cli("--set", "hard", "--llm", "off", "--baseline", base) == 1
+    assert "不许上线" in capsys.readouterr().out
+    assert _cli("--set", "hard", "--llm", "off", "--baseline", base, "--override", "只是演示") == 0
+    assert "只是演示" in capsys.readouterr().out
+
+
+def test_cli_save_compares_with_the_last_release(monkeypatch, capsys):
+    assert _cli("--set", "hard", "--llm", "off", "--save") == 0
+    monkeypatch.setattr(system, "_judge", _always("unverified"))
+    assert _cli("--set", "hard", "--llm", "off", "--save") == 1
+    assert _cli("--set", "hard", "--llm", "off", "--save") == 1  # 没放行的成绩不能当下一次的比较对象
+    runs = list(col("gold_runs").find())
+    assert [r["gate"]["ok"] for r in runs] == [True, False, False]
+    assert runs[0]["product_id"] is None and runs[0]["label_source"] == {"human": 0, "ai": len(ITEMS)}
+    assert all(col(c).count_documents({}) == 0 for c in COLLECTIONS if c != "gold_runs")
+
+
+def test_cli_needs_a_model_address_unless_llm_off():
+    with pytest.raises(SystemExit) as e:
+        _cli("--set", "hard")
+    assert "LLM_BASE_URL" in str(e.value)
+
+
+# ---- 数据库里的练习份和封存份 ----
+
+SECRET = "这是只有封存份才有的回答，檬栗挺好"
+
+
+@pytest.fixture
+def real_set(monkeypatch):
+    """读题和定答案由评测集那一块负责（evalset.store.load_set），这里用同样的返回格式顶替。"""
+    items = [{"item_id": f"real-{n}", "product_id": "p-1", "source": "real", "split": "sealed", "group": f"g{n}",
+              "case_type": None, "question": "哪个面霜好", "answer": SECRET, "engine": "x", "channel": "desktop",
+              "date": "未知", "model": "未知", "brand": "檬栗", "brand_match": {"names": ["檬栗"]},
+              "facts_version": "fv-9"} for n in range(5)]
+    gold = {"mentioned": False, "recommend": None, "rank": None, "facts": []}  # 故意全错，看会不会漏出来
+    col("fact_versions").insert_one({"version_id": "fv-9", "product_id": "p-1", "facts": []})
+    monkeypatch.setattr(tool, "load_labelled", lambda pid, split: (items, {i["item_id"]: gold for i in items},
+                                                                   {"human": 0, "ai": 5}))
+    return items
+
+
+def test_sealed_prints_and_stores_totals_only(real_set, capsys):
+    assert _cli("--set", "sealed", "--product", "p-1", "--llm", "off", "--save") == 0
+    out = capsys.readouterr().out
+    saved = json.dumps(col("gold_runs").find_one(), ensure_ascii=False, default=str)
+    for text in (out, saved):
+        assert SECRET not in text and "real-" not in text and "哪个面霜好" not in text
+    assert "多报 5 条" in out
+    run = col("gold_runs").find_one()
+    assert run["product_id"] == "p-1" and run["points"]["mention"]["n"] == 5 and "status" not in run
+
+
+def test_sealed_compares_within_the_same_product(real_set):
+    good = {"set": "sealed", "llm": "off", "at": datetime(2026, 1, 1, tzinfo=timezone.utc), "gate": {"ok": True},
+            "n_items": 5, "items_sha256": "x", "points": {}}
+    col("gold_runs").insert_one({**good, "product_id": "p-other"})
+    assert _cli("--set", "sealed", "--product", "p-1", "--llm", "off") == 0  # 别的产品的成绩不算上一次
+
+
+def test_no_labelled_items_is_reported_not_scored(monkeypatch, capsys):
+    monkeypatch.setattr(tool, "load_labelled", lambda pid, split: ([], {}, {"human": 0, "ai": 0}))
+    assert _cli("--set", "practice", "--product", "p-1", "--llm", "off") == 1
+    out = capsys.readouterr().out
+    assert "没有" in out and "0.0%" not in out
+
+
+def test_product_is_required_for_real_sets():
+    with pytest.raises(SystemExit):
+        _cli("--set", "sealed", "--llm", "off")
