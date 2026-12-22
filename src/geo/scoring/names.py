@@ -14,15 +14,17 @@ from typing import Any
 
 from . import sentences
 from .quantities import normalize, quantities, years
-from .sentences import Words
+from .sentences import FORM, Words
 
 _TIER = "pro|max|plus|lite|ultra|mini|air|se"
-# 名字后面跟着这些，说的是另一款：「S3 Pro」「S3+」「冻干双拼二代」「S3 旅行版」
-_ANOTHER = re.compile(r"[ ·(]*(?:[a-z+/*~-]|[新老旧]款)|[的 ·]*(?:第?[一二三四五六七八九十\d]+代|"
+# 名字后面跟着这些，说的是另一款：「S3 Pro」「S3+」「冻干双拼二代」「S3（升级版）」「S3 旅行版」
+_ANOTHER = re.compile(rf"{FORM}|" r"[ ·(]*(?:[a-z+/*~-]|[新老旧]款)|·[^\W\d_]|[的 ·(]*(?:第?[一二三四五六七八九十\d]+代|[上下前后初]一?代|仿品|山寨|以外|之外|除外|"
+                      r"[大中小]号|样[品机]|展示[品机]|二手|翻新|试用装|"
                       r"(?:[商家车通]用|[有无][线绳糖香]|不锈钢)?[^\W\da-z_有是为在用不没无和与及可能会支含]{0,6}?(?:版(?!面|本(?!身))|(?<!付)款|型(?!号)|装(?![有了在载备配上])|系列|套装|套盒|礼盒|组合|小样|联名|限定|"
                       r"平替|替代|竞品|对手|兄弟|姐妹|配件|周边))")
 # 名字前面跟着这些，也是另一款
-_ANOTHER_BEFORE = re.compile(r"(?:[新老旧]|上一|下一|升级|迷你|早期|初代|[一二三四五六七八九十\d]代)[\u4e00-\u9fff]?款?的?$|(?:和|与|跟)[^,;。@]{0,8}(?:同款|类似)的?$")
+_ANOTHER_BEFORE = re.compile(r"(?:[新老旧]|上一|下一|升级|迷你|早期|初代|[一二三四五六七八九十\d]代)[\u4e00-\u9fff]?款?的?$|(?:和|与|跟)[^,;。@]{0,8}(?:同款|类似)的?$|"
+                             r"(?:停产|定制|二手|翻新|山寨|仿|样[品机]|除了?)的?$|(?<![这该此本一两几])[版款型]的?$")
 _PARTICLE = re.compile(r"(?:[^\u4e00-\u9fffa-z\d]|[的和与及或是有做卖用给为买选在对把让款涂吃喝含比如])$")
 # 描述用的词，单独拿出来看不出是产品：「保湿面霜」不能简称「保湿」
 _PLAIN = re.compile("(?:" + "|".join(
@@ -36,6 +38,7 @@ _LEAD_IN = r"(?:的|家的?|旗下的?|这款|该款?|此款|正品)*"
 # 名字前面除了介绍品牌的话，只能是「谁用」：「有湿疹的人坚持使用甲面霜」
 _USERS = r"(?:[^,;。@]{0,12}(?:的人|人群|用户|朋友|宝宝|孩子|小猫|猫咪|肌肤?))?(?:坚持|长期|每天|天天|平时|可以|能|适合|放心|直接|先)*(?:使用|用|涂|擦|吃|喝|喂|穿|戴|坐|买|选)"
 _HOW = re.compile(r"长期|坚持|每天|每日|天天|经常|日常|平时|连续|单次|直接|一直|全程|本身|整体|其实|主要|[也都还就很更]|非常|比较|特别")
+_NEXT = re.compile(r"[的和与跟或\W\d]")
 _SERVICE = re.compile(r"整机|享[受有]|免费|质保|保修|包修|发货|出货|起[售订]|退货|退换|(?:付款|下单|拍下)后")  # 直接跟在名字后面，说的还是这个产品：「K1 质保 2 年」
 # 从「品牌 + 名字」里认型号时，这些不是型号
 _NOT_CODE = re.compile(r"spf|pa|ipx?|iso|usb|hdmi|wifi|type|app|cad|pdf|mp|cat|ph|pm|bt|h\d{3}|v\d")
@@ -94,6 +97,19 @@ class Names:
         text = self._mask(claim)
         return any(_another(text[end:]) or _ANOTHER_BEFORE.search(text[:start]) for start, end, _ in self.find(claim))
 
+    def stranger(self, claim: str) -> bool:
+        """说的是资料里没有的东西：名字后面接着没见过的字（「松烟面霜沐浴油」），或者只有开头像（「松烟夜霜」「K3」「旗舰版」）。"""
+        text = self.full(claim)
+        found, masked = self.find(text), self._mask(text)
+        if any(name and not self._fits(masked[end:], name) for _, end, name in found):
+            return True
+        titles = {w for w, _ in self.titles}
+        alike = _any(w[:2] for w in titles if re.match("[\u4e00-\u9fff]{2}", w) and not _PLAIN.fullmatch(w[:2]))
+        alike += "".join(rf"|{x}" for x, has in ((r"[a-z]+ ?\d", r"[a-z]+\d"), (rf"{_WORD}{{1,3}}版(?![本面])", ".*版$")) if any(re.match(has, w) for w in titles))
+        starts = {start for start, *_ in found}
+        return any(m.end() not in starts and re.match(alike, masked[m.end():]) and not _NOT_CODE.match(masked[m.end():])
+                   for m in re.finditer(rf"(?:^|[@,;。]){_LEAD_IN}(?!@)", masked))
+
     def about(self, claim: str) -> str | None:
         """整条说法说的是哪个产品。提到两个、拿来比较、名字前后有没见过的东西，都返回 None。"""
         text = self.full(claim)
@@ -149,7 +165,7 @@ class Names:
     def _fits(self, after: str, name: str) -> bool:
         """名字后面接得上：标点、动词、数字，或者这个产品的资料里写过的部位（「机身」）。"""
         after = after.lstrip()
-        return (not after or bool(re.match(r"[的\W\d]", after) or _HOW.match(after) or _SERVICE.match(after) or sentences.is_predicate(after))
+        return (not after or any(rx.match(after) for rx in (_NEXT, _HOW, _SERVICE, VERSUS)) or sentences.is_predicate(after)
                 or after[:2] in self.said.get(name, ""))
 
 
@@ -176,7 +192,7 @@ def _headings(text: str, kind: str) -> set[str]:
     """资料开头写的名字：「品牌 + 名字」。text 里的品牌名已换成 @。动词开头的、带「是、的」的不是名字。"""
     out = {m[1] for m in re.finditer(rf"(?:^|@|[,;。!?])([a-z]{{1,6}}\d{{1,4}}[a-z]{{0,2}}(?: (?:{_TIER})\b)*)(?![a-z\d])", text) if not _NOT_CODE.match(m[1])}
     out |= {m[1] for m in re.finditer(rf"@({_WORD}{{1,6}}\d{{1,3}})(?={_WORD}{{0,2}}(?:{kind})|:|的|售价|定价|价格|现在|现价)", text)}  # 「云脊 2 售价」
-    out |= {m[1] for m in re.finditer(rf"@({_WORD}{{2,8}}?(?:{kind}))", text)}
+    out |= {m[1] for m in re.finditer(rf"@({_WORD}{{2,8}}?(?:{kind}){FORM}?)", text)}
     out |= {m[1] for m in re.finditer(rf"(?:^|@|[,;。!?])({_WORD}{{2,3}}版)(?![本面])", text)}
     return {x for x in out if not _NOT_NAME.match(x) and not sentences.is_predicate(x)}
 
@@ -206,8 +222,9 @@ def learn(facts: list[dict[str, Any]], brand: list[str], nouns: set[str]) -> Nam
 
 
 def _shorts(titles: set[str], library: str, nouns: set[str]) -> tuple[tuple[str, str], ...]:
-    """去掉末尾品类词的简称。品类词要有依据（词表里有、资料里单独用过、几个产品都这么结尾），简称在全库里不能有别的意思。"""
+    """去掉末尾品类词的简称。品类词要有依据（词表里有、资料里单独用过、几个产品都这么结尾），简称在全库里不能有别的意思，也不能同时对上「清月精华」「清月精华水」。"""
     def is_kind(tail: str) -> bool:
         return tail in nouns or bool(re.search(rf"(?:^|[@,;。的]){tail}", library)) or sum(t.endswith(tail[-2:]) for t in titles) > 1
     out = [(t[:-k], t) for t in titles for k in (2, 3) if len(t) - k >= 2 and re.fullmatch("[\u4e00-\u9fff]+", t) and is_kind(t[-k:])]
-    return tuple(sorted((s, t) for s, t in out if library.count(s) == library.count(t) and not _PLAIN.fullmatch(s) and s not in nouns))
+    return tuple(sorted((s, t) for s, t in out if library.count(s) == library.count(t) and not _PLAIN.fullmatch(s) and s not in nouns
+                        and not any(re.search(f"{t}[\u4e00-\u9fff]", w) for w in titles)))

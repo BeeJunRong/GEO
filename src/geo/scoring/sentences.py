@@ -50,6 +50,9 @@ _LOOSE = re.compile(r"单次|连续")  # 资料说得更细：数字一样算对
 _MEASURE = re.compile(r"[量度力率期数距速压幅值音]$|时长|时间|质保|保修|续航|噪声|寿命|起[售订购批]")
 _GRADE_WORDS = {**dict.fromkeys(("spf", "pa"), "防晒(?:系数|值|倍数|能力|力|等级)?$"), **dict.fromkeys(("ipx", "ip"), "(?:防[水尘护汗]|等级|级别|级|能力|性能)+$")}  # 单位已经说明了
 _TITLE_NOTE = re.compile(r"(?:价格|规格|参数|配置)+表?$|(?:分为?|有)[两三四五六\d][个种档级挡]$|如下$|分别$")
+# 品类词后面再跟这些字，是另一种东西：「精华露」不是「精华」。「水润」「乳木果油」「膏体」不是
+FORM = (r"(?:露(?![出营])|乳(?![化糖胶白木液])|膏(?!体)|液(?![体晶态压位])|霜(?!体)|皂(?!基)|泥(?!沙)|水(?![压箱泵管路垢杯壶槽质分润温量位光嫩感亮解洗杨乳油果])|"
+        r"油(?![脂性皮耗烟污润橄箱路门])|粉(?![色尘质红刺碎]))")
 _CODE = r"[a-z]*\d+[a-z]*(?: [a-z]+\d*)*"  # 「s3」「s3 pro」
 _MODEL = r"[\u4e00-\u9fff]{0,6}?" + _CODE    # 「云顶 2」
 _CALLED = r"({model})\s*((?:(?![版款装套代型的配底座件间等是])[\u4e00-\u9fff]){{0,6}}(?:{kind}))"
@@ -191,7 +194,7 @@ class _Reader:
         listed = "|".join(map(re.escape, self.words.names)) or "$^"
         # 「团队版海外版」「K1 第二代」是另一款
         clause = clause[:end] if re.match(r"\d+(?:spf|ipx?)", clause[end:]) else clause  # 「防晒乳 50spf」：型号的写法也像这样
-        found = re.match(rf"(?:{listed}|{_MODEL}|\D*?(?:{self.words.kind})+)(?:[\u4e00-\u9fff ]{{0,6}}?[版款型代])?", clause)
+        found = re.match(rf"(?:(?:{listed}){FORM}?|{_MODEL}|\D*?(?:{self.words.kind})+{FORM}?)(?:[\u4e00-\u9fff ]{{0,6}}?[版款型代])?", clause)
         return found[0] if found and found.end() <= end else None
 
     def _clause(self, clause: str, starts: bool) -> list[Point]:

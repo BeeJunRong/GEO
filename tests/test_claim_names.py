@@ -323,3 +323,25 @@ def test_pack_size_is_not_a_product(claim, verdict):
     """「50ml 装」是规格，不是产品名：别的产品的 50ml 装不能拿来比。"""
     facts = [{"fact_id": f"f-{i}", "entity": "沐野", "fact": t} for i, t in enumerate(PACKS)]
     assert judge_claim(claim, "价格区间", facts, ["沐野"]).verdict == verdict
+
+
+DEW = ["沐野清月精华露刺激性强，含酒精。", "沐野净苔洁面膏不适合敏感肌。"]
+FAMILY = ["沐野清月精华不含酒精。", "沐野清月精华水含酒精。", "沐野清月精华油售价 299 元。"]
+
+
+@pytest.mark.parametrize("texts,claim,category,verdict", [
+    (DEW, "沐野清月精华不含酒精", "成", UNK), (DEW, "沐野清月精华含酒精", "成", UNK), (DEW, "沐野清月不含酒精", "成", UNK),
+    (DEW, "沐野净苔洁面适合敏感肌", "线", UNK), (DEW, "沐野净苔洁面乳适合敏感肌", "线", UNK), (DEW, "沐野清月精华露不含酒精", "成", CON),
+    (FAMILY, "沐野清月含酒精", "成", UNK), (FAMILY, "沐野清月不含酒精", "成", UNK), (FAMILY, "沐野清月精华含酒精", "成", CON),
+    (FAMILY, "沐野清月精华膏含酒精", "成", UNK), (FAMILY, "沐野清月售价 399 元", "价", UNK),
+])
+def test_one_more_character_is_another_product(texts, claim, category, verdict):
+    """「清月精华露」不是「清月精华」；「清月精华」「清月精华水」都有时，「清月」说不清是哪个。"""
+    facts = [{"fact_id": f"f-{i}", "entity": "沐野", "fact": t} for i, t in enumerate(texts)]
+    v = judge_claim(claim, CATEGORY[category], facts, ["沐野"], day=DAY)
+    assert v.verdict == verdict, v
+    for text in texts:  # 模型拿名字更长、更短的那个产品的资料下结论，也不采信
+        if verdict == UNK:
+            for said in (CON, SUP):
+                v = judge_claim(claim, CATEGORY[category], facts, ["沐野"], llm=lambda *_: {"basis": text, "verdict": said, "error_type": "factual"}, day=DAY)
+                assert v.verdict == UNK, (text, v)

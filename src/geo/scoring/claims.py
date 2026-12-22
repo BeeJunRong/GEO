@@ -19,7 +19,7 @@ from . import names as naming
 from . import sentences
 from .names import Names
 from .quantities import BASE_UNITS, Quantity, compare, normalize, quantities, same_numbers_text, years
-from .sentences import CAN, CHARGING, LIMIT, NEEDS, NOT_ONLY, PAST, PROMOTED, SPLIT, UNSURE, WHEN, is_past
+from .sentences import CAN, CHARGING, FORM, LIMIT, NEEDS, NOT_ONLY, PAST, PROMOTED, SPLIT, UNSURE, WHEN, is_past
 
 SUPPORTED, CONTRADICTED, UNVERIFIED = "supported", "contradicted", "unverified"
 ERROR_TYPES = {"factual", "outdated", "confusion", "overclaim", "bad_comparison", "fabricated"}
@@ -474,7 +474,7 @@ _WEAK = re.compile(rf"不|未|没|无|零|0(?=[^\d.])|有|为|{CAN}|适合|适�
 
 def _split_head(clause: str, ctx: _Context, nouns_only: bool = False) -> tuple[str, str]:
     """分出主体和后面的话。先认产品名，再认动词；都认不出来就都算主体。"""
-    noun, strong = re.search(f"{_NOUN}+", clause), _STRONG.search(clause)
+    noun, strong = re.search(f"{_NOUN}+{FORM}?", clause), _STRONG.search(clause)
     if noun and not (strong and strong.start() < noun.start()):
         return clause[:noun.end()], clause[noun.end():]
     if nouns_only:
@@ -945,10 +945,10 @@ def _same_product(claim: str, opposite: bool, fact: dict[str, Any], about: set[s
             return False
         return said in about if about else any(t in ("*", said) or names.covers(t, said) for t in theirs)
     mentioned = names.mentions(claim)
-    if names.another(claim) or None in mentioned and not listing:  # 「K1 Pro」：拆句子时可能只认出「K1」
+    if names.another(claim) or not listing and (None in mentioned or names.stranger(claim)):  # 「K1 Pro」：拆句子时可能只认出「K1」
         return False
-    if naming.VERSUS.search(claim) and (listing or not mentioned <= about):  # 比较的话，依据里得两边都有
-        return False
+    if naming.VERSUS.search(claim) and (listing or not mentioned <= about or len(mentioned) < 2 and not naming.VERSUS.search(normalize(fact["fact"]))):
+        return False  # 比较的话，依据里得两边都有
     if not listing and mentioned and about and (not mentioned & (about - {None}) or len(mentioned - {None}) > 1 and not mentioned <= about):
         return False
     if subjects & theirs or "*" in theirs or "" in subjects and listing:
