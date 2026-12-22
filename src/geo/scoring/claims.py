@@ -536,7 +536,7 @@ def _category(t: Triple) -> str | None:
 
 
 def _key(subject: str, brand: list[str]) -> str | None:
-    """主体统一成「品牌下的哪个产品」：空串是品牌本身，「*」是全线产品，None 是不知道在说谁。"""
+    """主体统一成「品牌下的哪个产品」：空串是品牌本身，「*」是全线产品，「*面霜」是全部面霜，None 是不知道在说谁。"""
     if not subject:
         return None
     names = "|".join(map(re.escape, brand))
@@ -547,8 +547,8 @@ def _key(subject: str, brand: list[str]) -> str | None:
             return None
     s = re.sub(r"[\s:()·、/-]", "", s)
     s = re.sub(r"^(?:的|牌|家的|品牌|公司|旗下|自有品牌|这款|该款|此款|它|其)+", "", s)
-    if re.match(r"全线|全系|所有|全部", s):
-        return "*"
+    if m := re.match(r"(?:全线|全系列?|所有|全部)的?(?:在售)?(?:产品线?|商品|单品|系列|型号|[机车]型|款式|设备|机器)?", s):
+        return "*" + s[m.end():]
     s = re.sub(r"^(?:产品|彩妆品牌|国货品牌)$", "", s)
     return _SAME.get(s, s)
 
@@ -612,7 +612,7 @@ def _relate(c: Triple, f: Triple) -> str | None:
     """说法和事实的关系：same、different、unsure；说的不是一回事返回 None。c、f 的主体都已换成 _key。"""
     if c.subject is None or f.subject is None:
         return None
-    if c.subject != f.subject and not (f.subject == "*" and not c.quantity):
+    if c.subject != f.subject and not (f.subject.startswith("*") and c.subject.endswith(f.subject[1:]) and not c.quantity):
         return None
     if c.quantity or f.quantity:
         if (not c.quantity or not f.quantity or c.attribute != f.attribute or c.quantity.unit != f.quantity.unit
@@ -684,7 +684,7 @@ def judge_claim(claim: str, category: str, facts: list[dict[str, Any]], brand_wo
     results = []
     unsettled: list[dict[str, Any]] = []  # 规则说不准有没有这个产品的完整清单，要给模型看
     for c, covered in focus:
-        now, was, later = ([(f, t, _relate(c, t)) for f, t in rows if covered or t.subject != "*"] for rows in (known, past, coming))
+        now, was, later = ([(f, t, _relate(c, t)) for f, t in rows if covered or not (t.subject or "").startswith("*")] for rows in (known, past, coming))
         seen = [(f, rel) for f, _, rel in now]
         if c.attribute == "产品" and c.subject == "":
             named = replace(c, value=_strip_brand(c.value, brand))
@@ -953,7 +953,7 @@ def _ask(asked: str, claim: str, category: str, facts: list[dict[str, Any]], lis
 
 def _same_product(claim: str, opposite: bool, fact: dict[str, Any], about: set[str | None], brand: list[str], names: Names, subjects: set[str]) -> bool:
     """说法和依据说的是同一个产品。about 是依据那一段提到的产品；opposite 是要判矛盾，得更有把握。"""
-    theirs = {t.subject for t in _fact_triples(fact, brand, names)} - {None}
+    theirs = {t.subject if t.subject == "*" else t.subject.removeprefix("*") for t in _fact_triples(fact, brand, names) if t.subject is not None}
     listing = isinstance(fact.get("products"), list)
     if said := names.about(claim):
         if listing:  # 清单只说明有哪些产品，说不了某个产品怎么样
