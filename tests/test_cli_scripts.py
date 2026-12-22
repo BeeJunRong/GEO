@@ -55,6 +55,11 @@ def test_collect_only_questions_without_the_brand(run):
     assert 0 < n < 30 and f"{n} 题" in run(*args)[1]
 
 
+def test_inspect_needs_confirmation(run):
+    code, out = run("run_collect.py", "--inspect")
+    assert code == 1 and "没有确认" in out
+
+
 def test_run_score_scores_again_after_the_brand_changes(run):
     """和流水线用同一套判断：改了别名就要重新打。"""
     col("eval_snapshots").insert_one({

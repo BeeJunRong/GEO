@@ -46,6 +46,7 @@ ASSISTANT_ROLE_SELS = [
     "[data-message-role='bot']",
 ]
 
+INSPECT_DIR = Path(__file__).resolve().parents[3] / "artifacts" / "inspect"
 SCREENSHOT_DIR = Path(__file__).resolve().parents[3] / "artifacts" / "screenshots"
 BROWSER_PROFILE_DIR = Path(__file__).resolve().parents[3] / "artifacts" / ".browser_profile"
 
@@ -288,14 +289,19 @@ def _extract_cited(page: Any) -> list[str]:
 
 
 def inspect_dom(headless: bool = False, test_question: str = "拍照效果好的手机有哪些推荐") -> Path:
-    """登录后 dump 真实 DOM（首页 + 发送后），供校正 SELECTORS（R-02）。
+    """登录后 dump 真实 DOM（首页 + 发送后），供校正 SELECTORS（R-02）。会真的发一条，所以要确认，也算限额。
 
     用法：python scripts/run_collect.py --inspect
     产物：artifacts/inspect/doubao_after_login.html、doubao_after_send.html、doubao_candidates.txt
     """
     from playwright.sync_api import sync_playwright
 
-    out = Path(__file__).resolve().parents[3] / "artifacts" / "inspect"
+    from ..jobs.store import PAUSE_REASONS, JobError
+    from ..jobs.worker import typed_yes
+
+    if not typed_yes("会向豆包真实发送 1 条，算进今天的次数。输入 y 继续："):
+        raise JobError("没有确认，不发送")
+    out = INSPECT_DIR
     out.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as p:
         ctx, page = _open_page(p, headless)
@@ -311,6 +317,11 @@ def inspect_dom(headless: bool = False, test_question: str = "拍照效果好的
                or page.query_selector("[contenteditable='true']")
                or page.query_selector("input[type='text']"))
         if inp is not None:
+            time.sleep(quota.web_gap(PLATFORM))
+            if stop := quota.take(PLATFORM):
+                print(f"[inspect] 没有发送：{PAUSE_REASONS[stop]}")
+                inp = None
+        if inp is not None:
             try:
                 tag = inp.get_attribute("contenteditable")
                 if tag is not None:
@@ -320,8 +331,11 @@ def inspect_dom(headless: bool = False, test_question: str = "拍照效果好的
                     inp.fill(test_question)
                 page.keyboard.press("Enter")
                 sent = True
+                quota.mark_sent(PLATFORM)
                 time.sleep(10)  # 等待流式输出
             except Exception as exc:  # noqa: BLE001
+                if not sent:
+                    quota.give_back(PLATFORM)
                 print(f"[inspect] 启发式发送失败: {exc}")
         after = out / "doubao_after_send.html"
         if sent:
@@ -402,9 +416,8 @@ def _ask(page: Any, task: dict[str, Any]) -> Answer:
         raise CollectError("rate_limited", pause="rate_limited")
     cited = _extract_cited(page)
     if os.environ.get("GEO_DUMP_DEBUG"):
-        dbg = Path(__file__).resolve().parents[3] / "artifacts" / "inspect"
-        dbg.mkdir(parents=True, exist_ok=True)
-        (dbg / f"batch_{task['question_id']}.html").write_text(page.content(), encoding="utf-8")
+        INSPECT_DIR.mkdir(parents=True, exist_ok=True)
+        (INSPECT_DIR / f"batch_{task['question_id']}.html").write_text(page.content(), encoding="utf-8")
     return Answer(raw, MODEL, cited, latency_s=round(time.monotonic() - t0, 2),
                   screenshot_path=_screenshot(page, task["question_id"], task["collect_round"]))
 

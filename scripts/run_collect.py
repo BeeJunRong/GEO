@@ -33,17 +33,17 @@ def main() -> None:
     ap.add_argument("--round", type=int, default=None, help="不填：批量新开一轮，单题补进最新一轮")
     ap.add_argument("--repeats", type=int, default=DEFAULT_REPEATS, help="批量采集时每题问几次（单题只问一次）")
     ap.add_argument("--headless", action="store_true")
-    ap.add_argument("--inspect", action="store_true", help="登录后 dump 真实 DOM 供校正选择器（R-02）")
+    ap.add_argument("--inspect", action="store_true", help="登录后 dump 真实 DOM 供校正选择器（R-02），会向豆包真实发送 1 条")
     args = ap.parse_args()
 
-    if args.inspect:
-        from geo.collector.doubao import inspect_dom
-        inspect_dom(headless=args.headless)
-        return
-    if not args.product:
+    if not args.inspect and not args.product:
         ap.error("采集需要 --product")
 
     try:
+        if args.inspect:
+            from geo.collector.doubao import inspect_dom
+            inspect_dom(headless=args.headless)
+            return
         results = collect_now(args.version, args.platform, scope=args.scope, collect_round=args.round,
                               headless=args.headless, repeats=1 if args.question else args.repeats,
                               only_question_id=args.question, product_id=args.product)

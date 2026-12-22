@@ -737,6 +737,60 @@ def test_one_browser_at_a_time(env, browser):
     assert browser.opened == 1 and _status(web) == "done"
 
 
+# ---- --inspect：往真实页面发一条，也要确认、也算限额 ----
+@pytest.fixture()
+def inspect(env, browser, monkeypatch, tmp_path):
+    """假的页面：记下发送时间和事先等了多久。返回 run()，yes 是人在终端上输入了什么。"""
+    st = SimpleNamespace(sent=[], waited=[], prompts=[], broken=False)
+
+    def click():
+        if st.broken:
+            raise RuntimeError("页面变了")
+    box = SimpleNamespace(get_attribute=lambda n: "true", click=click)
+    page = SimpleNamespace(
+        goto=lambda *a, **k: None, content=lambda: "<html>", query_selector_all=lambda s: [],
+        query_selector=lambda s: box if s == "[contenteditable='true']" else None,
+        keyboard=SimpleNamespace(type=lambda t: None, press=lambda k: st.sent.append(env.now)))
+    monkeypatch.setattr(doubao, "_open_page", lambda p, h: (SimpleNamespace(close=lambda: None), page))
+    monkeypatch.setattr(doubao, "ensure_login", lambda *a, **k: True)
+    monkeypatch.setattr(doubao, "INSPECT_DIR", tmp_path)
+    monkeypatch.setattr(doubao, "time", SimpleNamespace(sleep=st.waited.append))
+
+    def run(typed="y"):
+        monkeypatch.setattr("sys.stdin", SimpleNamespace(isatty=lambda: True))
+        monkeypatch.setattr("builtins.input", lambda text: st.prompts.append(text) or typed)
+        doubao.inspect_dom()
+    st.run = run
+    return st
+
+
+def test_inspect_asks_before_sending(inspect):
+    with pytest.raises(JobError, match="没有确认"):
+        inspect.run(typed="")
+    assert "会向豆包真实发送 1 条" in inspect.prompts[0] and not inspect.sent
+
+
+def test_inspect_counts_and_keeps_the_gap(env, inspect):
+    quota.mark_sent("doubao")
+    env.now += timedelta(seconds=5)
+    inspect.run()
+    assert len(inspect.sent) == 1 and 15 in inspect.waited
+    assert quota.remaining("doubao")["day"] == 99
+    assert quota.web_gap("doubao") == 20  # 紧接着的正式采集也要等满 20 秒
+
+
+def test_inspect_does_not_send_over_the_limit(inspect, monkeypatch, capsys):
+    monkeypatch.setattr(quota, "WEB_PER_DAY", 0)
+    inspect.run()
+    assert not inspect.sent and "今天的提问次数用完了" in capsys.readouterr().out
+
+
+def test_inspect_that_failed_to_send_is_not_counted(inspect):
+    inspect.broken = True
+    inspect.run()
+    assert not inspect.sent and quota.remaining("doubao") == {"day": 100, "month": 2500}
+
+
 # ---- 远程输入：网页服务和执行进程是两个进程 ----
 def test_remote_input_goes_through_the_database():
     typed = []
