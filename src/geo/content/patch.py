@@ -11,7 +11,7 @@ import uuid
 from typing import Any, Callable
 
 from ..db import col
-from ..diagnosis.cause import ask, find_quote
+from ..diagnosis.cause import _norm, ask, find_quote
 from ..llm.client import complete_json
 from ..rag.index import retrieve
 from ..utils.soft_delete import live
@@ -39,6 +39,7 @@ ADVICE = {
     "already_cited": "页面已经被引用了，请看回答原文里为什么没有提到品牌。",
     "model_failed": "请再查一次；还是不行，就人工对比两个页面。",
 }
+NO_RESULT = "模型这次没有给出能用的改法，请再点一次；还是不行，就人工改。"
 TEXT_REASONS = ("missing_info", "outdated", "buried", "scattered")  # 只有这几种要改文字
 
 SYSTEM = (
@@ -47,6 +48,10 @@ SYSTEM = (
 )
 _VALUE = re.compile(r"(\d+(?:\.\d+)?)\s*(%|[a-z]+|[\u4e00-\u9fff])?")
 _NUM = re.compile(r"\d+(?:\.\d+)?")
+
+
+class _NoResult(Exception):
+    """模型超时或返回的格式不对。这不等于事实库里缺资料。"""
 
 
 def _values(text: str) -> set[str]:
@@ -80,7 +85,9 @@ def _supported(new_values: set[str], used: list[dict[str, Any]]) -> bool:
 def _edits(out: dict[str, Any], count: int) -> list[tuple[int, dict[str, Any]]]:
     """模型给的改动 [(第几条需求, 改动)]，编号不对的丢掉。"""
     raw = out.get("edits")
-    return [(e["need"] - 1, e) for e in (raw if isinstance(raw, list) else [])
+    if not isinstance(raw, list):
+        raise _NoResult
+    return [(e["need"] - 1, e) for e in raw
             if isinstance(e, dict) and type(e.get("need")) is int and 1 <= e["need"] <= count]
 
 
@@ -107,17 +114,26 @@ def _replace(lines, evidence, question, facts, llm):
         "下面这些话里的数字或日期可能过时：\n" + "\n".join(f"{i}. {e['own_quote']}" for i, e in enumerate(evidence, 1))
         + f"\n\n事实：\n{_facts_text(facts)}\n\n请对照事实，给出要换掉的一小段原文和换成什么。只能改数字，其他字和空格照抄。事实里没有新数字的不要写。\n"
           '输出 {"edits": [{"need": 序号, "old": "原文里带数字的一小段", "new": "只换了数字的同一小段", "fact_ids": ["用到的事实编号"]}]}'))
-    for n, e in _edits(out, len(evidence)):
-        used, old, new = _cited_facts(e, facts), e.get("old"), e.get("new")
-        i = find_quote(evidence[n]["own_quote"], lines)
-        if (not used or i is None or not isinstance(old, str) or not isinstance(new, str) or old == new
-                or lines[i].count(old) != 1 or find_quote(old, [evidence[n]["own_quote"]]) is None
-                or _NUM.sub("#", old) != _NUM.sub("#", new)):
+    edits, at = _edits(out, len(evidence)), [find_quote(e["own_quote"], lines) for e in evidence]
+    for n, i in enumerate(at):
+        mine = [e for k, e in edits if k == n]
+        if i is None or not mine:
             continue
-        fixed = lines[i].replace(old, new)
-        if _supported(_values(fixed) - _values(lines[i]), used):
-            lines[i] = fixed
-            yield n, f"{_place(i)}「{old}」改成「{new}」", used
+        line, done = lines[i], []
+        for e in mine:
+            used, old, new = _cited_facts(e, facts), e.get("old"), e.get("new")
+            if (not used or not isinstance(old, str) or not isinstance(new, str) or old == new
+                    or line.count(old) != 1 or _norm(old) not in _norm(evidence[n]["own_quote"])
+                    or _NUM.sub("#", old) != _NUM.sub("#", new)):
+                break
+            fixed = line.replace(old, new)
+            if not _supported(_values(fixed) - _values(line), used):
+                break
+            line = fixed
+            done.append((n, f"{_place(i)}「{old}」改成「{new}」", used))
+        else:  # 一句话里的几处要么都改、要么都不改，只换一半会拼出新的错话
+            lines[i] = line
+            yield from done
 
 
 def _move_first(lines, evidence, question, llm) -> list[dict[str, Any]]:
@@ -153,16 +169,19 @@ def build_patch(cause: dict[str, Any], page: dict[str, Any], question: str,
     if reason in ("buried", "scattered"):
         changes = _move_first(lines, evidence, question, llm)
     elif reason in ("missing_info", "outdated"):
-        # 有冲突还没裁决的事实，不知道哪条对，不拿来改页面
-        facts = {f["fact_id"]: f for e in evidence for f in find_facts(f"{e['need']} {e['quote']}") if not f.get("conflict_flag")}
+        # 有冲突还没裁决的事实不知道哪条对，裁决后判为不对的更不能用
+        facts = {f["fact_id"]: f for e in evidence for f in find_facts(f"{e['need']} {e['quote']}")
+                 if not f.get("conflict_flag") and not f.get("resolved_by")}
+        make = _insert if reason == "missing_info" else _replace
         done: set[int] = set()
-        if facts:
-            make = _insert if reason == "missing_info" else _replace
-            for n, what, by in make(lines, evidence, question, list(facts.values()), llm):
+        try:
+            for n, what, by in make(lines, evidence, question, list(facts.values()), llm) if facts else ():
                 done.add(n)
                 used.update({f["fact_id"]: f for f in by})
                 changes.append({"what": what, "fact_ids": [f["fact_id"] for f in by]})
-        missing = [e["need"] for i, e in enumerate(evidence) if i not in done]
+            missing = [e["need"] for i, e in enumerate(evidence) if i not in done]
+        except _NoResult:
+            pass
     return {"before": before, "after": _doc(lines), "changes": changes, "missing": missing,
             "used_fact_ids": list(used), "source_urls": sorted({f["source_url"] for f in used.values() if f.get("source_url")})}
 
@@ -182,7 +201,7 @@ def patch_for_gap(gap_id: str, *, product_id: str) -> dict[str, Any]:
     if reasons:
         _add_pending(gap, entity, reasons[0], product_id)
     if not p["changes"]:
-        return {"status": "pending_fact" if reasons else "advice", "reasons": reasons or [ADVICE["model_failed"]]}
+        return {"status": "pending_fact" if reasons else "advice", "reasons": reasons or [NO_RESULT]}
     facts = list(col("brand_facts").find(live({"fact_id": {"$in": p["used_fact_ids"]}})))
     draft = {"draft_id": f"d-{uuid.uuid4().hex[:8]}", "kind": "patch", "gap_id": gap_id, "entity": entity,
              "question_id": gap.get("question_id"), "question_text": question, "product_id": product_id,

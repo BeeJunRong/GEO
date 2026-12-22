@@ -76,9 +76,15 @@ def test_no_fact_means_no_model_call():
 
 
 @pytest.mark.parametrize("out", [{}, {"edits": None}, TimeoutError()])
-def test_model_failure_changes_nothing(out):
-    p = _build("missing_info", [NEED], out)
-    assert p["after"] == p["before"] and p["missing"] == ["价格"]
+@pytest.mark.parametrize("reason,need", [("missing_info", NEED), ("outdated", OLD)])
+def test_model_failure_is_not_a_missing_fact(reason, need, out):
+    """事实库里有资料，只是模型没有给结果，不能说成事实库里缺。"""
+    p = _build(reason, [need], out)
+    assert p["after"] == p["before"] and p["changes"] == [] and p["missing"] == []
+
+
+def test_model_finds_nothing_usable_in_the_facts():
+    assert _build("missing_info", [NEED], {"edits": []})["missing"] == ["价格"]
 
 
 def _outdated(old, new, facts=(YEAR,), ids=("f-year",)):
@@ -103,9 +109,32 @@ def test_outdated_rejects_other_edits(old, new, facts):
     assert p["after"] == p["before"] and p["missing"] == ["包装年份"]
 
 
-def test_conflicting_facts_are_not_used_for_numbers():
-    p = _build("outdated", [OLD], facts=({**YEAR, "conflict_flag": True},))
+@pytest.mark.parametrize("mark", [{"conflict_flag": True}, {"conflict_flag": False, "resolved_by": "f-other"}])
+def test_conflicting_facts_are_not_used_for_numbers(mark):
+    """还没裁决的不知道哪条对；裁决后判为不对的那条也不能用。"""
+    p = _build("outdated", [OLD], facts=({**YEAR, **mark},))
     assert p["missing"] == ["包装年份"]
+
+
+def test_short_number_can_be_replaced():
+    page = {**PAGE, "paragraphs": ["甲精华售价 99 元。"]}
+    old = {"text": "x", "need": "价格", "own_quote": "甲精华售价 99 元", "quote": "甲精华售价 89 元"}
+    p = _build("outdated", [old], {"edits": [{"need": 1, "old": "99 元", "new": "89 元", "fact_ids": ["f1"]}]},
+               ({"fact_id": "f1", "fact": "甲精华售价 89 元"},), page)
+    assert p["after"]["body_paragraphs"] == ["甲精华售价 89 元。"]
+
+
+def test_two_old_numbers_in_one_sentence_are_both_replaced():
+    """只换一半会拼出一句新的错话，例如「2026 款售价 259 元」。"""
+    page = {**PAGE, "paragraphs": ["甲精华 2023 款售价 259 元。"]}
+    fact = {"fact_id": "f1", "fact": "甲精华 2026 款售价 299 元"}
+    old = {"text": "x", "need": "款式和价格", "own_quote": "2023 款售价 259 元", "quote": "2026 款售价 299 元"}
+    year = {"need": 1, "old": "2023 款", "new": "2026 款", "fact_ids": ["f1"]}
+    price = {"need": 1, "old": "259 元", "new": "299 元", "fact_ids": ["f1"]}
+    p = _build("outdated", [old], {"edits": [year, price]}, (fact,), page)
+    assert p["after"]["body_paragraphs"] == ["甲精华 2026 款售价 299 元。"] and len(p["changes"]) == 2
+    p = _build("outdated", [old], {"edits": [year, {**price, "new": "199 元"}]}, (fact,), page)  # 有一处不合格，这句都不改
+    assert p["after"] == p["before"] and p["missing"] == ["款式和价格"]
 
 
 BURIED = {"text": "答案在正文第 2 段", "quote": "价格 259 元", "url": PAGE["url"]}
@@ -187,6 +216,18 @@ def test_patch_without_facts_goes_to_pending(api, monkeypatch):
     assert r["status"] == "pending_fact" and "价格" in r["reasons"][0]
     assert "价格" in col("pending_facts").find_one({"gap_id": "g1"})["missing_desc"]
     assert col("content_drafts").count_documents({}) == 0
+
+
+def test_model_timeout_asks_to_try_again(api, monkeypatch):
+    _gap("missing_info", [NEED])
+    col("brand_facts").insert_one({**PRICE, "entity": "甲", "fact_type": "price", **P})
+
+    def timeout(system, user):
+        raise TimeoutError
+    monkeypatch.setattr(mod, "complete_json", timeout)
+    r = api("POST", f"/content/patch?gap_id=g1&product_id={PID}").json()
+    assert r["status"] == "advice" and "再点一次" in r["reasons"][0]
+    assert not col("pending_facts").count_documents({}) and not col("content_drafts").count_documents({})
 
 
 def test_advice_only_reasons_make_no_draft(api, monkeypatch):
