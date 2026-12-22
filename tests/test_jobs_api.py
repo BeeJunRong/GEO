@@ -1,6 +1,8 @@
 """采集任务的接口：先预估再确认、暂停继续取消、权限和品牌隔离。"""
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -162,6 +164,15 @@ def test_web_cannot_collect_without_a_job(client):
     assert client.post("/api/collect", params={"product_id": "p-a"}, headers=h).status_code in (404, 405)
     r = client.post("/api/retest", params={"product_id": "p-a", "do_collect": "true"}, headers=h)
     assert r.status_code == 409 and not col("eval_snapshots").count_documents({})
+
+
+def test_web_request_never_waits_for_the_keyboard(client, monkeypatch):
+    """网页服务是在终端里启动的时候，也不能停下来等人在那个终端上输入 y。"""
+    asked = []
+    monkeypatch.setattr("sys.stdin", SimpleNamespace(isatty=lambda: True))
+    monkeypatch.setattr("builtins.input", lambda _: asked.append(1) or "y")
+    r = client.post("/api/retest", params={"product_id": "p-a", "do_collect": "true"}, headers=_login(client))
+    assert r.status_code == 409 and not asked
 
 
 def test_remote_input_endpoint_reaches_the_worker(client):

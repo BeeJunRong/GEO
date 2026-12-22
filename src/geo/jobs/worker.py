@@ -14,8 +14,10 @@ import uuid
 from contextlib import contextmanager, nullcontext
 from typing import Any, ContextManager, Iterator
 
+from pymongo.errors import PyMongoError
+
 from ..collector import api_engines, doubao
-from ..collector.answers import CollectError, save_answer
+from ..collector.answers import save_answer
 from ..collector.platforms import PLATFORMS, WEB, channel_of
 from ..db import col
 from ..runs.trace import finish_eval_run
@@ -93,6 +95,9 @@ def _do_task(job: dict[str, Any], task: dict[str, Any], ask: Any, worker: str) -
     t0 = time.monotonic()
     try:
         ans = ask(task)
+        snap = save_answer(task, ans, platform, task["collect_round"], task["repeat_idx"], task["task_id"])
+    except (ProductNotFound, PyMongoError):
+        raise  # 不是这道题的问题：品牌删了就整个停下；数据库断了就等租约过期，重新问
     except Exception as exc:  # noqa: BLE001
         print(f"[FAIL] {task['task_id']}: {exc}")
         fails = store.fail_task(task, worker, str(exc)[:200], round(time.monotonic() - t0, 2))
@@ -100,7 +105,6 @@ def _do_task(job: dict[str, Any], task: dict[str, Any], ask: Any, worker: str) -
         if kind:
             store.pause(job_id, kind, detail=str(exc)[:200])
         return kind is None
-    snap = save_answer(task, ans, platform, task["collect_round"], task["repeat_idx"], task["task_id"])
     if ans.raw and snap["raw_answer_full"] == ans.text:  # 别的进程先存了回答时，原始返回也以它的为准
         col("collect_raw").update_one({"_id": task["task_id"]}, {"$set": {
             "product_id": job["product_id"], "raw": json.dumps(ans.raw, ensure_ascii=False)}}, upsert=True)
@@ -120,8 +124,8 @@ def _collect(job: dict[str, Any], worker: str, no_tty: bool) -> None:
     except ProductNotFound:
         _fail(job, "品牌已经被删除")
     except Exception as exc:  # noqa: BLE001
-        if opened:
-            raise  # 多半是数据库断了：领到的那条等租约过期后重新领
+        if opened or isinstance(exc, PyMongoError):
+            raise
         store.pause(job["job_id"], getattr(exc, "pause", None) or "login", detail=str(exc)[:200])
 
 
@@ -182,16 +186,23 @@ def run_forever() -> None:
         cost.price(platform)  # 价格填错了，启动时就报出来
     cost.round_cap(), cost.month_cap()
     store.ensure_indexes()
-    with heartbeat() as worker:
-        print(f"[worker] 已启动 {worker}")
-        while True:
-            try:
-                idle = not work_once(worker)
-            except Exception as exc:  # noqa: BLE001  # 一次出错不能让整个进程退出
-                print(f"[worker] 出错，稍后重试: {type(exc).__name__}: {str(exc)[:200]}")
-                idle = True
-            if idle:
-                time.sleep(IDLE_S)
+    while True:
+        try:
+            with heartbeat() as worker:
+                print(f"[worker] 已启动 {worker}")
+                while True:
+                    if not work_once(worker):
+                        time.sleep(IDLE_S)
+        except Exception as exc:  # noqa: BLE001  # 一次出错不能让整个进程退出
+            # 换个名字重来：刚才领到一半的没人再续租，过期后会重新领
+            print(f"[worker] 出错，稍后重试: {type(exc).__name__}: {str(exc)[:200]}")
+            time.sleep(IDLE_S)
+
+
+def _typed_yes() -> bool:
+    """网页请求不在主线程里：不能停下来等人在服务器的终端上输入。"""
+    return (threading.current_thread() is threading.main_thread() and sys.stdin.isatty()
+            and input("输入 y 开始采集：").strip().lower() == "y")
 
 
 def _print_estimate(est: dict[str, Any]) -> None:
@@ -220,7 +231,7 @@ def collect_now(version: str, platform: str, *, product_id: str, collect_round: 
     if est["problems"]:
         raise JobError("；".join(est["problems"]))
     _print_estimate(est)
-    if not confirmed and not (sys.stdin.isatty() and input("输入 y 开始采集：").strip().lower() == "y"):
+    if not confirmed and not _typed_yes():
         raise JobError("没有确认，不采集")
     job_id = store.confirm(job["job_id"], {"username": "命令行"}, pipeline=False, headless=headless)["job_id"]
     interactive = sys.stdin.isatty() if no_tty is None else not no_tty

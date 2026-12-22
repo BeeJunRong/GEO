@@ -4,10 +4,12 @@ from __future__ import annotations
 import threading
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from itertools import count
 from types import SimpleNamespace
 
 import mongomock.collection
 import pytest
+from pymongo.errors import AutoReconnect
 
 from geo.collector import api_engines, assist, doubao
 from geo.collector.answers import Answer, CollectError
@@ -323,20 +325,50 @@ def test_product_deleted_before_start(env):
     assert _status(jid) == "failed" and not env.asked
 
 
-def test_database_error_does_not_mark_failure(env, monkeypatch):
-    """存回答时数据库断了：不算这道题失败，恢复后重新问。"""
-    jid = _job(repeats=1)
-    real = worker.save_answer
+@pytest.mark.parametrize("exc", [Killed, AutoReconnect])
+@pytest.mark.parametrize("n", range(1, 90))
+def test_broken_at_any_database_call(env, monkeypatch, n, exc):
+    """第 n 次访问数据库时，进程被杀，或者数据库断了一下（进程还活着，照常续租）。都要能接着做完，不重不漏。"""
+    jid = _job(repeats=2)
+    calls, names, live = count(1), count(1), []
+    for name in ("find_one_and_update", "update_one", "update_many", "insert_one", "find_one"):
+        def broken(self, *a, _real=getattr(mongomock.collection.Collection, name), **k):
+            if next(calls) == n:
+                raise exc("x")
+            return _real(self, *a, **k)
+        monkeypatch.setattr(mongomock.collection.Collection, name, broken)
 
+    @contextmanager
+    def heartbeat():
+        live.append(f"w{next(names)}")
+        try:
+            yield live[-1]
+        finally:
+            live.clear()
+
+    def sleep(_):
+        env.now += timedelta(seconds=60)
+        [store.renew(w) for w in live]
+        if _status(jid) == "done" or next(naps) > 20:
+            raise KeyboardInterrupt
+    naps = count()
+    monkeypatch.setattr(worker, "heartbeat", heartbeat)
+    monkeypatch.setattr(worker, "time", SimpleNamespace(sleep=sleep, monotonic=lambda: 0))
+    for _ in range(2):  # 被杀之后重新启动一次
+        with pytest.raises((Killed, KeyboardInterrupt)):
+            worker.run_forever()
+    assert _status(jid) == "done" and _answers() == [("q1", 1), ("q1", 2), ("q2", 1), ("q2", 2)]
+    assert _summary(jid)["failed"] == 0 and len(env.asked) <= 5 and env.pipeline and not env.alerts
+
+
+def test_answer_that_cannot_be_saved_counts_as_failure(env, monkeypatch):
+    """不是数据库断了，而是这条怎么都存不进去：要算失败，不能一直花钱重新问。"""
     def broken(*a, **k):
-        monkeypatch.setattr(worker, "save_answer", real)
-        raise ConnectionError("db down")
+        raise ValueError("bad text")
     monkeypatch.setattr(worker, "save_answer", broken)
-    with pytest.raises(ConnectionError):
-        _run()
-    env.now += store.LEASE + timedelta(seconds=1)
-    _run("w2")
-    assert _status(jid) == "done" and _summary(jid)["failed"] == 0
+    jid = _job()
+    _run()
+    assert (store.get_job(jid)["pause_kind"], len(env.asked)) == ("failures", 5)
 
 
 # ---- 限额 ----
