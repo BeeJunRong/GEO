@@ -293,6 +293,12 @@ def test_import_refuses_tiny_pdf_text(upload, content, form):
     assert not col("documents").count_documents({})
 
 
+@pytest.mark.parametrize("shrink", ["0.1 0 0 0.1 200 600 Tm (HIDDEN) Tj", "0.1 0 0 0.1 200 600 Tm [(HID) (DEN)] TJ"])
+def test_import_refuses_tiny_text_after_normal_text_on_the_same_line(upload, shrink):
+    r = upload("a.pdf", _pdf(f"BT /F1 12 Tf 72 600 Td (Normal) Tj {shrink} ET"))
+    assert r.status_code == 422 and "HIDDEN" in r.json()["detail"]
+
+
 @pytest.mark.parametrize("content, form", [
     ("BT /F1 2 Tf 72 600 Td (small) Tj ET", ""),
     ("BT /F1 1 Tf 12 0 0 12 72 600 Tm (normal) Tj ET", ""),  # 字号写 1、再放大 12 倍，是常见的写法

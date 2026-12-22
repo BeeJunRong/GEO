@@ -96,19 +96,25 @@ def _hidden_pdf(path: Path) -> list[tuple[str, str]]:
     found: list[tuple[str, str]] = []
     for i, page in enumerate(PdfReader(str(path)).pages, 1):
         outer = [float(page.user_unit)]  # 嵌在图形里的字，还要乘上图形本身的缩放
+        drawn: list[float] = []  # 每次画字时的缩放：同一行里可能只有后半段缩小了
+
+        def scale(cm, tm) -> float:
+            return outer[-1] * math.hypot(tm[2] * cm[0] + tm[3] * cm[2], tm[2] * cm[1] + tm[3] * cm[3])
 
         def enter(op, _args, cm, _tm) -> None:
             if op == b"Do":
                 outer.append(outer[-1] * math.hypot(cm[2], cm[3]))
 
-        def leave(op, _args, _cm, _tm) -> None:
+        def leave(op, _args, cm, tm) -> None:
             if op == b"Do":
                 outer.pop()
+            elif op in (b"Tj", b"TJ", b"'", b'"'):
+                drawn.append(scale(cm, tm))
 
         def show(text, cm, tm, _font, size) -> None:
-            tall = math.hypot(tm[2] * cm[0] + tm[3] * cm[2], tm[2] * cm[1] + tm[3] * cm[3])
-            if text.strip() and abs(size) * tall * outer[-1] < 2:
+            if text.strip() and abs(size) * min([*drawn, scale(cm, tm)]) < 2:
                 found.append((f"page{i}", text.strip()))
+            drawn.clear()
         page.extract_text(visitor_operand_before=enter, visitor_operand_after=leave, visitor_text=show)
     return found
 
