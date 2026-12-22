@@ -1,12 +1,11 @@
-"""RAG 召回：BM25 over 已确认 facts（纯 python，无模型，保底方案 R3）；开启后改用混合检索。"""
+"""RAG 召回：BM25 over 能用的 facts（纯 python，无模型，保底方案 R3）；开启后改用混合检索。"""
 from __future__ import annotations
 
 import math
 import re
 from typing import Any
 
-from ..db import col
-from ..utils.soft_delete import live
+from ..facts.store import usable_facts
 
 
 def _tokens(text: str) -> list[str]:
@@ -58,11 +57,8 @@ def _bm25(query_tokens: list[str], docs_tokens: list[list[str]],
 
 def retrieve(query: str, top_k: int = 5, entity: str | None = None,
              min_score: float = 1.0, *, product_id: str) -> list[dict[str, Any]]:
-    """召回已确认(confirmed!=False) facts，BM25 top-k；得分低于阈值视为无召回。"""
-    q: dict[str, Any] = {"confirmed": {"$ne": False}, "product_id": product_id}
-    if entity:
-        q["entity"] = entity
-    facts = list(col("brand_facts").find(live(q)))
+    """召回能用的 facts，BM25 top-k；得分低于阈值视为无召回。"""
+    facts = usable_facts(product_id, **({"entity": entity} if entity else {}))
     if not facts:
         return []
     texts = [f.get("entity", "") + " " + f.get("fact", "") for f in facts]

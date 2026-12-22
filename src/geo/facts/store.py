@@ -6,11 +6,12 @@ from __future__ import annotations
 
 import re
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any
 
 from ..db import col
 from ..utils.soft_delete import audit, now
+from .triples import check, fill, in_force, split
 
 FACT_TYPES = {"spec", "price", "feature", "claim"}
 _NUM = re.compile(r"\d+(?:\.\d+)?")
@@ -34,10 +35,10 @@ def _check(fact: str, fact_type: str, source_url: str) -> None:
 
 
 def _conflicts(entity: str, fact: str, fact_type: str, product_id: str, skip_id: str | None = None) -> bool:
-    """同实体、同类型的事实里，有没有数字完全对不上的。"""
+    """同实体、同类型、现在还能用的事实里，有没有数字完全对不上的。"""
     fn = _numbers(fact)
     for other in col("brand_facts").find(live({"entity": entity, "fact_type": fact_type, "product_id": product_id})):
-        if other["fact"] == fact or other.get("fact_id") == skip_id:
+        if other["fact"] == fact or other.get("fact_id") == skip_id or not (usable(other) and in_force(other)):
             continue
         on = _numbers(other["fact"])
         if on and fn and not (on & fn):
@@ -65,8 +66,23 @@ def add_fact(entity: str, fact: str, fact_type: str, source_url: str,
         "input_mode": input_mode, "product_id": product_id,
         "created_at": datetime.now(timezone.utc),
     }
+    doc["triples"] = split(doc)
     coll.insert_one(doc)
     return doc
+
+
+def usable(fact: dict[str, Any]) -> bool:
+    """人工确认过、冲突裁决后没被判为不对。早期录入的没有 confirmed 字段，页面上算已确认。"""
+    return fact.get("confirmed") is not False and not fact.get("resolved_by")
+
+
+def usable_facts(product_id: str, *, day: date | None = None, expired: bool = False, **only: Any) -> list[dict[str, Any]]:
+    """能用的事实只从这里取：打分、固定版本、写内容、改一段、问答。
+
+    默认不含过期的；打分和固定版本传 expired=True，留着才看得出「说的是旧情况」，由 judge_claim 逐项看日期。
+    """
+    facts = col("brand_facts").find(live({"product_id": product_id, **only}))
+    return [f for f in facts if usable(f) and (expired or in_force(f, day))]
 
 
 def update_fact(fact_id: str, changes: dict[str, Any], actor: dict[str, Any]) -> dict[str, Any]:
@@ -88,25 +104,56 @@ def update_fact(fact_id: str, changes: dict[str, Any], actor: dict[str, Any]) ->
     scope = {"entity": old.get("entity"), "product_id": old.get("product_id")}
     if coll.find_one(live({**scope, "fact": new["fact"], "fact_id": {"$ne": fact_id}})):
         raise DuplicateFact("已经有一条内容相同的事实")
-    before = {k: v for k, v in old.items() if k != "_id"}
-    col("fact_history").insert_one({
-        "history_id": f"fh-{uuid.uuid4().hex[:8]}", "fact_id": fact_id, "product_id": old.get("product_id"),
-        "at": now(), "by": actor["username"], "fact": before})
+    fields = sorted(changes)
+    if not old.get("triples_edited"):
+        changes["triples"] = split(new)
+    elif "fact" in changes:  # 人改过的不能悄悄沿用
+        changes["triples_stale"] = True
+    if "fact" in changes:  # 裁决时判的「不对」针对旧原文
+        changes["resolved_by"] = None
+    _remember(old, actor)
     coll.update_one({"fact_id": fact_id}, {"$set": {
         **changes, "confirmed": True, "reviewed": _reviewed(actor, "edited"),
         "conflict_flag": _conflicts(fact=new["fact"], fact_type=new["fact_type"], skip_id=fact_id, **scope)}})
-    audit("fact_edited", actor=actor, target=fact_id, detail={"fields": sorted(changes)})
+    audit("fact_edited", actor=actor, target=fact_id, detail={"fields": fields})
     return coll.find_one({"fact_id": fact_id})
 
 
+def update_triples(fact_id: str, rows: list[dict[str, Any]] | None, actor: dict[str, Any]) -> dict[str, Any]:
+    """人工改三元组，旧内容先存进 fact_history。rows 为 None 是不要人工改的，按原文重新拆。"""
+    coll = col("brand_facts")
+    old = coll.find_one(live({"fact_id": fact_id}))
+    if not old:
+        raise KeyError(fact_id)
+    if old.get("confirmed") is False:
+        raise ValueError("这条事实还没确认，先确认再改")
+    new = split(old) if rows is None else check(rows)
+    if new == old.get("triples", split(old)) and not old.get("triples_stale") and (rows is not None or not old.get("triples_edited")):
+        return old
+    _remember(old, actor)
+    coll.update_one({"fact_id": fact_id}, {"$set": {
+        "triples": new, "triples_stale": False,
+        "triples_edited": None if rows is None else {"by": actor["username"], "at": now()}}})
+    audit("fact_triples_edited", actor=actor, target=fact_id, detail={"count": len(new), "from_text": rows is None})
+    return coll.find_one({"fact_id": fact_id})
+
+
+def _remember(old: dict[str, Any], actor: dict[str, Any]) -> None:
+    col("fact_history").insert_one({
+        "history_id": f"fh-{uuid.uuid4().hex[:8]}", "fact_id": old["fact_id"], "product_id": old.get("product_id"),
+        "at": now(), "by": actor["username"], "fact": {k: v for k, v in old.items() if k != "_id"}})
+
+
 def keep_fact(fact_id: str, actor: dict[str, Any]) -> dict[str, Any]:
-    """人看过、确定留下。看过就不用再确认一遍，也不再标冲突。"""
+    """人看过、确定留下。看过就不用再确认一遍，也不再标冲突；以前裁决不用的，重新能用。"""
     coll = col("brand_facts")
     res = coll.update_one(live({"fact_id": fact_id}), {"$set": {
-        "confirmed": True, "conflict_flag": False, "reviewed": _reviewed(actor, "keep")}})
+        "confirmed": True, "conflict_flag": False, "resolved_by": None, "reviewed": _reviewed(actor, "keep")}})
     if not res.matched_count:
         raise KeyError(fact_id)
     audit("fact_reviewed", actor=actor, target=fact_id)
+    doc = coll.find_one({"fact_id": fact_id})
+    fill(doc.get("product_id"))
     return coll.find_one({"fact_id": fact_id})
 
 
@@ -129,7 +176,7 @@ def mark_conflict(fact_id: str) -> None:
 
 
 def resolve_conflict(fact_id: str, keep_id: str) -> None:
-    """裁决冲突：keep_id 为权威，fact_id 标记已解决。"""
+    """裁决冲突：keep_id 为权威，fact_id 标记已解决、以后不再用。"""
     coll = col("brand_facts")
-    coll.update_one({"fact_id": keep_id}, {"$set": {"conflict_flag": False}})
+    coll.update_one({"fact_id": keep_id}, {"$set": {"conflict_flag": False, "resolved_by": None}})
     coll.update_one({"fact_id": fact_id}, {"$set": {"conflict_flag": False, "resolved_by": keep_id}})

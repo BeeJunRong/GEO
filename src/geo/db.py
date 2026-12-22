@@ -61,10 +61,9 @@ COLLECTIONS = {
     "gold_items": "gold_items",
     "gold_labels": "gold_labels",
     "gold_runs": "gold_runs",
-    # 事实库：修改历史、固定版本、三元组
+    # 事实库：修改历史、固定版本
     "fact_history": "fact_history",
     "fact_versions": "fact_versions",
-    "fact_triples": "fact_triples",
     # 采集任务
     "collect_jobs": "collect_jobs",
     "collect_tasks": "collect_tasks",

@@ -6,6 +6,8 @@ from datetime import datetime, timezone
 from typing import Any
 
 from ..db import col
+from ..facts import triples
+from ..facts.store import usable_facts
 from ..utils.product_match import match_key, product_name
 from ..utils.soft_delete import live
 from .r4 import _brand_variants, score_snapshot
@@ -14,14 +16,14 @@ MAX_TRIES = 3  # 没测到的最多打几次：多半是模型一时超时，但
 
 
 def load_scoring_inputs(product_id: str) -> tuple[str, list[dict[str, Any]], dict[str, Any]]:
-    """brand_word=产品名；brand_match=产品 match 配置（B3 产品即品牌）；fact_entries=已确认事实。"""
+    """brand_word=产品名；brand_match=产品 match 配置（B3 产品即品牌）；fact_entries=能用的事实，含过期的。"""
     brand_word = product_name(product_id)
     match = col("products").find_one(live({"product_id": product_id})).get("match") or {}
     brand_match = {"names": match.get("names") or [brand_word],
                    "aliases": match.get("aliases") or [],
                    "exclude": match.get("exclude") or []}
-    fact_entries = list(col("brand_facts").find(live({"product_id": product_id, "confirmed": True})))
-    return brand_word, fact_entries, brand_match
+    triples.fill(product_id)
+    return brand_word, usable_facts(product_id, expired=True), brand_match
 
 
 def needs_scoring(snapshot: dict[str, Any], prev: dict[str, Any] | None, key: str) -> bool:

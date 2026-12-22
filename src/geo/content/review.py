@@ -10,6 +10,7 @@ from typing import Any
 from pymongo import ReturnDocument
 
 from ..db import col
+from ..facts.store import usable_facts
 from ..utils.soft_delete import audit, live
 from .compare import changed_text
 from .redlines import tips
@@ -87,7 +88,7 @@ def edit_draft(draft: dict[str, Any], new: dict[str, Any], rev: int, user: dict[
     if not new["body_paragraphs"]:
         raise EditRejected("没有保存：正文不能为空")
     ids = draft.get("used_fact_ids") or []
-    facts = list(col("brand_facts").find(live({"fact_id": {"$in": ids}})))
+    facts = usable_facts(draft.get("product_id"), fact_id={"$in": ids})
     allowed, before = facts, draft.get("before") or {}
     text = changed_text(before, new)  # 改页面时只查改动的部分，新写的内容就是全文
     if before:  # 原页面里已有的数字可以留着
