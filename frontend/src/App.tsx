@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, getProduct, getToken, getUser, setProduct as setApiProduct, type AuthUser } from './api';
-import Sidebar from './components/Sidebar';
-import Topbar from './components/Topbar';
+import Nav from './components/Nav';
 import Login from './pages/Login';
 import Dashboard from './pages/Dashboard';
 import Questions from './pages/Questions';
@@ -25,6 +24,14 @@ export const PAGE_LABEL: Record<PageKey, string> = {
   facts: '知识库', diagnose: '缺口诊断', content: '内容生成',
   publish: '投放登记', retest: '复测对比', deploy: '官网部署', inspection: '打分抽检',
 };
+
+// 主导航四组：主栏显组名，子导航显组内页面（角色过滤后无可见页的组整组隐藏）
+export const NAV_GROUPS: { key: string; label: string; pages: PageKey[] }[] = [
+  { key: 'overview', label: '概览', pages: ['dashboard'] },
+  { key: 'data', label: '数据', pages: ['questions', 'facts'] },
+  { key: 'eval', label: '评测', pages: ['runs', 'reports', 'inspection'] },
+  { key: 'loop', label: '优化', pages: ['diagnose', 'content', 'publish', 'deploy', 'retest'] },
+];
 
 export const ROLE_LABEL: Record<string, string> = {
   admin: '管理员', operator: '运营', fact_reviewer: '审核员',
@@ -54,6 +61,12 @@ export default function App() {
   const [product, setProductState] = useState(getProduct());
   const setProduct = (id: string) => { setProductState(id); setApiProduct(id); };
   const [company, setCompany] = useState<any | null>(null);
+  const [theme, setTheme] = useState(localStorage.getItem('geo-theme') || 'light');
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem('geo-theme', theme);
+  }, [theme]);
 
   useEffect(() => {
     const onLogout = () => setUser(null);
@@ -82,12 +95,11 @@ export default function App() {
 
   return (
     <div className="app">
-      <Sidebar page={page} onNavigate={setPage} product={product} onProduct={setProduct}
-               role={user.role} company={company} />
-      <div className="main">
-        <Topbar page={page} user={user} company={company} onCompany={setCompany} onLogout={logout} />
-        <div className="content">
-          {page === 'dashboard' && <Dashboard key={product} onNavigate={setPage} />}
+      <Nav page={page} onNavigate={setPage} product={product} onProduct={setProduct}
+           role={user.role} company={company} user={user} onCompany={setCompany}
+           onLogout={logout} theme={theme} onTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')} />
+      <div className={page === 'facts' ? 'content content-fit' : 'content'}>
+        {page === 'dashboard' && <Dashboard key={product} onNavigate={setPage} />}
           {page === 'questions' && <Questions key={product} role={user.role} product={product} />}
           {page === 'runs' && <Runs key={product} />}
           {page === 'reports' && <Reports key={product} />}
@@ -97,8 +109,7 @@ export default function App() {
           {page === 'publish' && <Publish key={product} />}
           {page === 'retest' && <Retest key={product} />}
           {page === 'deploy' && <Deploy key={product} />}
-          {page === 'inspection' && <Inspection key={product} />}
-        </div>
+        {page === 'inspection' && <Inspection key={product} />}
       </div>
     </div>
   );

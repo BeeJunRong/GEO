@@ -100,7 +100,7 @@ export default function Questions({ role = 'admin', product = '' }: { role?: str
         <span className="muted">共 {list.length} 题</span>
       </div>
 
-      <h2 style={{ fontSize: 15 }}>AI 生成基准问句（进备选库）</h2>
+      <h2>AI 生成基准问句（进备选库）</h2>
       <div className="toolbar">
         <input placeholder="品牌写法（自动匹配真实产品）"
                value={gen.brand} onChange={(e) => setGen({ ...gen, brand: e.target.value })} />
@@ -120,7 +120,7 @@ export default function Questions({ role = 'admin', product = '' }: { role?: str
         </div>
       )}
 
-      <h2 style={{ fontSize: 15 }}>批量导入（进备选库）</h2>
+      <h2>批量导入（进备选库）</h2>
       <div className="toolbar">
         <textarea placeholder="每行一题" style={{ minWidth: 320, minHeight: 60 }} value={batchText} onChange={(e) => setBatchText(e.target.value)} />
         <button className="btn" disabled={busy} onClick={doBatch}>加入备选库</button>
