@@ -53,16 +53,14 @@ _NOUNS = """精华液 精华水 精华油 精华 面霜 眼霜 乳霜 日霜 晚
 _NOUN = "(?:" + "|".join(sorted(_NOUNS, key=len, reverse=True)) + ")"
 _PLATFORM = "京东|天猫|淘宝|拼多多|抖音|快手|小红书|唯品会|苏宁|亚马逊|官网|屈臣氏|丝芙兰|免税店|专柜"
 _PLATFORMS = f"(?:{_PLATFORM})(?:[、和及与](?:{_PLATFORM}))*"
-# 同一种成分的不同叫法。成分清单里写的常是学名，漏了会把对的说成错的
-_SAME = {w: names.split()[0] for names in (
-    "酒精 乙醇", "玻尿酸 透明质酸 透明质酸钠", "烟酰胺 尼克酰胺 维生素b3 vb3", "维生素c 维c vc 抗坏血酸", "维生素e 维e ve 生育酚",
-    "视黄醇 a醇 维a醇", "水杨酸 bha", "果酸 aha", "玻色因 羟丙基四氢吡喃三醇", "传明酸 凝血酸 氨甲环酸", "泛醇 维生素b5 vb5 维生素原b5",
-    "依克多因 四氢甲基嘧啶羧酸", "咖啡因 咖啡碱", "精华 精华液", "门店 线下门店 实体店 线下店 店铺 实体门店", "网点 服务网点 售后网点 售后点",
-) for w in names.split()}
-# 类别名：清单里写的是具体名字，对不上不代表没有
-_GENERIC_INGREDIENT = re.compile(
-    r"防腐剂|色素|硅油|激素|重金属|胜肽|多肽|维生素$|提取物|精油|果酸|氨基酸|皂基|表活|表面活性剂|荧光|抗生素|矿物油|香精|香料|"
-    r"添加剂|油脂|植物|动物|活性|天然|神经酰胺|益生菌|酵母|胶原|蛋白|糖|盐|酸$|成分|因子|复合|专利")
+# 叫法已经列全的成分。成分清单写学名、回答写俗名，只有这些才敢凭「清单里没有」下结论；
+# 往里加之前先确认各种叫法都列上了，漏一个就会把对的说成错的
+_INGREDIENTS = [names.split() for names in (
+    "酒精 乙醇", "玻尿酸 透明质酸 透明质酸钠", "烟酰胺 尼克酰胺 维生素b3 vb3 b3", "维生素c 维c vc 抗坏血酸",
+    "维生素e 维e ve 生育酚", "视黄醇 a醇 维a醇", "水杨酸 bha", "玻色因 羟丙基四氢吡喃三醇", "传明酸 凝血酸 氨甲环酸",
+    "泛醇 维生素b5 vb5 b5 维生素原b5", "依克多因 四氢甲基嘧啶羧酸", "咖啡因 咖啡碱", "甘油 丙三醇")]
+_SAME = {w: names[0] for names in (*_INGREDIENTS, ["精华", "精华液"], ["门店", "线下门店", "实体店", "线下店", "店铺", "实体门店"],
+                                   ["网点", "服务网点", "售后网点", "售后点"]) for w in names}
 # 只是形容，不是产品名
 _DESCRIPTIVE = re.compile(
     r"新款|新品|全新|新|首款|多款|一款|几款|各种|多种|系列|经典|明星|热门|人气|爆款|限定|限量|联名|年度|节日|平价|高端|国货|专业|"
@@ -151,7 +149,7 @@ def _name(text: str) -> str:
     """成分名、产品名去掉修饰，不同叫法统一成一个。"""
     s = re.sub(r"[\s:()]", "", text)
     s = re.sub(r"^(?:任何|任意|大量|丰富的?|多种|各种|少量|微量|高浓度|高含量|高纯度|其他|有|了|的|一款)+", "", s)
-    s = re.sub(r"(?:等|成分|物质|添加|残留|的|且|并|了)+$", "", s)
+    s = re.sub(r"(?:等|成分|物质|添加|残留|的|且|并|了)+$", "", s).replace("维他命", "维生素")
     return _SAME.get(s, s)
 
 
@@ -213,12 +211,15 @@ def _with_quantity(subject: str, attribute: str, q: Quantity, scope: frozenset[s
 _SOLD = r"(?:均|都)?(?:有售|有卖|在售|销售|出售|售卖|开店|上架|购买|买到|可以买到|能买到|可购买|开设旗舰店)"
 _CHANNEL_NEG = re.compile(rf"(?:尚未|暂未|并未|未|没有|没)(?:入驻|进驻|上架|在)(?P<a>{_PLATFORMS})(?:{_SOLD})?|"
                           rf"不在(?P<b>{_PLATFORMS}){_SOLD}|(?P<c>{_PLATFORMS})(?:买不到|不卖|不售|没有?售|没有?卖|无售|未上架)")
+_OWN_SHOP = re.compile(r"官方|自营|直营|旗舰店|开店")  # 没开官方店，不等于没有卖
 _CHANNEL_POS = re.compile(rf"(?:入驻|进驻|上架)了?(?P<a>{_PLATFORMS})|在(?P<b>{_PLATFORMS}){_SOLD}|(?P<c>{_PLATFORMS})(?:旗舰店)?{_SOLD}")
 
 
 def _channel(clause: str, ctx: _Context) -> list[Triple]:
     for rx, polarity in ((_CHANNEL_NEG, "-"), (_CHANNEL_POS, "+")):
         if m := rx.search(clause):
+            if polarity == "-" and _OWN_SHOP.search(clause):
+                return [_unknown(clause)]
             before = re.sub(r"(?:可以?|能够?)$", "", _TRAIL.sub("", clause[:m.start()]))
             subject = ctx.resolve(before or clause[m.end():])
             names = re.split("[、和及与]", m["a"] or m["b"] or m["c"])
@@ -316,7 +317,10 @@ def _numbers(clause: str, ctx: _Context) -> list[Triple]:
             places = re.findall(_PLATFORM, who)
             who = re.sub(_PLATFORM, "", who)
             scope = frozenset(places + _PACK.findall(clause))
-        subject = ctx.resolve(re.sub(r"承诺$|(?:下单|付款|拍下)后?$|(?:覆盖|遍布|布局|进驻|开了|在?全国(?:范围内?)?)+$", "", _TRAIL.sub("", who)))
+        if re.match(r"装|规格|版", after) and q.unit in ("ml", "g"):
+            scope = frozenset(["装"])  # 「50ml 装」是其中一种规格，和资料里的不同很正常
+        reach = "" if re.search("店|专柜|点", attribute) else "覆盖|遍布|布局|进驻|"  # 「覆盖 500 家门店」可能是别人的店
+        subject = ctx.resolve(re.sub(rf"承诺$|(?:下单|付款|拍下)后?$|(?:{reach}开了|在?全国(?:范围内?)?)+$", "", _TRAIL.sub("", who)))
         if sizes:
             ctx.scope = frozenset(sizes)
         if q.unit == "元":
@@ -339,7 +343,7 @@ def _attribute(q: Quantity, before: str, after: str) -> tuple[str, str] | None:
         m = found[-1]
         return (m, before[:m.start()]) if not _TRAIL.sub("", before[m.end():]) else None
 
-    if before.endswith("每"):  # 「每 100ml 含 5g 糖」说的是比例
+    if before.endswith("每") or re.search(r"最[高低]", before[-2:] + q.text[:2]):  # 「每 100ml 含 5g 糖」是比例；「最高 599 元」是某一款
         return None
     if q.unit == "元":
         for attribute, pattern in _PRICE_WORDS:
@@ -498,7 +502,8 @@ def _relate(c: Triple, f: Triple) -> str | None:
 def _in_full_list(c: Triple, items: list[str]) -> str:
     if c.value in items:
         return "same" if c.polarity == "+" else "different"
-    if len(c.value) < 2 or _GENERIC_INGREDIENT.search(c.value) or any(c.value in x or x in c.value for x in items):
+    names = next((names for names in _INGREDIENTS if names[0] == c.value), [])
+    if not names or any(n in x or x in n for n in names for x in items):  # 「抗坏血酸葡糖苷」算不算维 C，说不准
         return "unsure"
     return "different" if c.polarity == "+" else "same"
 
@@ -546,8 +551,9 @@ def judge_claim(claim: str, category: str, facts: list[dict[str, Any]], brand_wo
 
     # 「有 30ml 和 50ml 两种」而库里只有 30ml：对上一个，另一个可能是库里没录全，不算矛盾
     held = {(c.subject, c.attribute) for c, rel, _ in results if rel == "same" and c.quantity}
+    unread = any(not t.subject and re.search(r"\d", t.value) for t in parsed)  # 还有没看懂的数值，可能是在补充说明
     for c, rel, f in results:
-        if rel == "different" and not (c.quantity and (c.subject, c.attribute) in held):
+        if rel == "different" and not (c.quantity and (unread or (c.subject, c.attribute) in held)):
             return Verdict(CONTRADICTED, f.get("fact_id"), _error_type(c, f, known), "rule", str(f.get("fact") or ""), timely)
     if results and all(rel == "same" for _, rel, _ in results):
         f = next((f for c, _, f in results if c.quantity), results[0][2])
@@ -581,7 +587,8 @@ _JUDGE_SYSTEM = (
     '2. "verdict"：\n'
     "   supported：资料明确说了同样的意思；\n"
     "   contradicted：资料里有明确相反的内容，而且说的是同一个产品、同一件事；\n"
-    "   unverified：资料没提到、只提到一部分、说的是别的产品，或者拿不准。拿不准一律填 unverified。\n"
+    "   unverified：资料没提到、只提到一部分、说的是别的产品，或者拿不准。拿不准一律填 unverified。"
+    "成分有俗名和学名，名字对不上不等于没有。\n"
     '3. "error_type"：只在 contradicted 时填，其余填 null。factual 事实不符；outdated 说的是旧情况；'
     "confusion 把别的产品或品牌的特点安过来；overclaim 夸大功效；bad_comparison 比较不成立；fabricated 编造。\n"
     '只输出 JSON：{"basis": "", "verdict": "", "error_type": null}'
