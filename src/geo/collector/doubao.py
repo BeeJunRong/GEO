@@ -50,6 +50,10 @@ def _open_page(p: Any, headless: bool):
     - 持久化 user_data_dir：登录+校验会话跨运行复用，减少验证码触发。
     """
     BROWSER_PROFILE_DIR.mkdir(parents=True, exist_ok=True)
+    if not headless and not os.environ.get("DISPLAY"):
+        from .assist import ensure_assist
+        if not ensure_assist():
+            headless = True  # 无虚拟屏可用则回退无头，避免 500
     ctx = p.chromium.launch_persistent_context(
         user_data_dir=str(BROWSER_PROFILE_DIR),
         headless=headless,
