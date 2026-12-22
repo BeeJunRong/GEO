@@ -210,10 +210,12 @@ a { color: var(--accent); }
 .kb-split { display: flex; gap: 18px; flex: 1; min-height: 0; }
 .kb-left { flex: 1 1 52%; min-width: 0; display: flex; flex-direction: column; min-height: 0; padding-right: 10px; }
 .kb-left h2, .kb-left .toolbar, .kb-left .empty { flex-shrink: 0; }
-.kb-pane { overflow: auto; min-height: 0; }
-/* 列宽随文字撑开（事实不再截断换行），超宽时面板内横向滚动 */
-.kb-pane table { width: max-content; min-width: 100%; }
-.kb-pane th, .kb-pane td { white-space: nowrap; }
+.kb-pane { overflow-y: auto; overflow-x: hidden; min-height: 0; }
+/* 列宽固定占满面板，文字多时行纵向变高（完整显示，不横向滚动） */
+.kb-pane table { width: 100%; }
+.kb-pane td.fact-text { white-space: normal; word-break: break-word; }
+.kb-pane th, .kb-pane td:not(.fact-text) { white-space: nowrap; }
+.kb-pane .btn { white-space: nowrap; }
 .kb-pane { scrollbar-width: thin; }
 /* 窗口变矮时文档面板先压缩，事实列表始终保底 200px 可视 */
 .kb-docs { flex: 0 1 auto; min-height: 48px; max-height: 26%; }
