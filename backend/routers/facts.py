@@ -212,7 +212,7 @@ def get_chunks(doc_id: str | None = None, product_id: str = Query(...),
 
 @router.post("/conflict")
 def post_conflict(fact_id: str, user: dict = Depends(_REVIEW)) -> dict:
-    check_doc("brand_facts", {"fact_id": fact_id}, user)
+    _found(check_doc("brand_facts", live({"fact_id": fact_id}), user))
     mark_conflict(fact_id)
     audit("fact_conflict_marked", actor=user, target=fact_id)
     return {"ok": True}
@@ -220,8 +220,8 @@ def post_conflict(fact_id: str, user: dict = Depends(_REVIEW)) -> dict:
 
 @router.post("/resolve")
 def post_resolve(fact_id: str, keep_id: str, user: dict = Depends(_REVIEW)) -> dict:
-    for fid in (fact_id, keep_id):
-        check_doc("brand_facts", {"fact_id": fid}, user)
+    for fid in (fact_id, keep_id):  # 要留的那条已经删了还裁决，两条就都不能用了
+        _found(check_doc("brand_facts", live({"fact_id": fid}), user))
     resolve_conflict(fact_id, keep_id)
     audit("fact_conflict_resolved", actor=user, target=fact_id, detail={"keep_id": keep_id})
     return {"ok": True}
@@ -229,9 +229,8 @@ def post_resolve(fact_id: str, keep_id: str, user: dict = Depends(_REVIEW)) -> d
 
 @router.post("/{fact_id}/confirm")
 def post_confirm(fact_id: str, user: dict = Depends(_REVIEW)) -> dict:
-    doc = check_doc("brand_facts", live({"fact_id": fact_id}), user)
-    if doc:
-        confirm_facts(doc.get("product_id"), [doc])
+    doc = _found(check_doc("brand_facts", live({"fact_id": fact_id}), user))
+    confirm_facts(doc.get("product_id"), [doc])
     audit("fact_confirmed", actor=user, target=fact_id)
     return {"ok": True}
 
@@ -264,7 +263,7 @@ def delete_document(doc_id: str, user: dict = Depends(_REVIEW)) -> dict:
     """软删文档 + 其块 + 由文档产生的事实（级联软删，可恢复）。"""
     from geo.utils.soft_delete import soft_delete_many
     from geo.utils.trash import DOCUMENT_CASCADE
-    check_doc("documents", {"doc_id": doc_id}, user)
+    _found(check_doc("documents", live({"doc_id": doc_id}), user))  # 删过的再删，会带走后来单独恢复的事实
     counts = soft_delete_many(["documents", *DOCUMENT_CASCADE],
                               {"doc_id": doc_id}, actor=user,
                               action="delete_document", target=doc_id)
@@ -274,7 +273,7 @@ def delete_document(doc_id: str, user: dict = Depends(_REVIEW)) -> dict:
 @router.delete("/{fact_id}")
 def delete_fact(fact_id: str, user: dict = Depends(_REVIEW)) -> dict:
     from geo.utils.soft_delete import soft_delete
-    check_doc("brand_facts", {"fact_id": fact_id}, user)
+    _found(check_doc("brand_facts", live({"fact_id": fact_id}), user))
     marked = soft_delete("brand_facts", {"fact_id": fact_id}, actor=user,
                          action="delete_fact", target=fact_id)
     return {"ok": marked > 0}

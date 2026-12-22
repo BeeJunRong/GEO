@@ -140,6 +140,42 @@ def test_review_keeps_and_confirms(client):
     assert f["reviewed"]["at"] and col("audit_logs").count_documents({"action": "fact_reviewed", "target": fid}) == 1
 
 
+# ---- 页面没刷新，那条已经被别人删了 ----
+
+def _everything() -> dict:
+    return {c: list(col(c).find()) for c in ("brand_facts", "documents", "doc_chunks", "fact_history", "audit_logs")}
+
+
+@pytest.mark.parametrize("gone", ["deleted", "never_existed"])
+@pytest.mark.parametrize("method,path", [
+    ("POST", "/{gone}/confirm"), ("POST", "/{gone}/review"), ("POST", "/conflict?fact_id={gone}"),
+    ("POST", "/resolve?fact_id={other}&keep_id={gone}"), ("POST", "/resolve?fact_id={gone}&keep_id={other}"),
+    ("PUT", "/{gone}"), ("PUT", "/{gone}/triples"), ("DELETE", "/{gone}")])
+def test_acting_on_a_deleted_fact_changes_nothing(client, method, path, gone):
+    h = _h(client)
+    a, b = _fact("精华售价 299 元", "price"), _fact("精华售价 399 元", "price")
+    client.delete(f"/api/facts/{a}", headers=h)
+    before = _everything()
+    r = client.request(method, "/api/facts" + path.format(gone=a if gone == "deleted" else "f-none", other=b), headers=h,
+                       json={"triples": None} if path.endswith("triples") else {"fact": "精华售价 199 元"} if method == "PUT" else None)
+    assert r.status_code == 404 and "已经删除" in r.json()["detail"], r.text
+    assert _everything() == before
+
+
+def test_deleting_a_document_twice_does_not_take_a_restored_fact(client):
+    """单独删过的事实可以在文档删掉以后恢复，旧页面上再点一次删除文档，不能把它又带走。"""
+    h, admin = _h(client), _h(client, "admin")
+    col("documents").insert_one({"doc_id": "doc-1", "product_id": PID, "filename": "说明.docx"})
+    fid = _fact()
+    col("brand_facts").update_one({"fact_id": fid}, {"$set": {"doc_id": "doc-1"}})
+    client.delete(f"/api/facts/{fid}", headers=h)
+    assert client.delete("/api/facts/documents/doc-1", headers=h).json()["ok"] is True
+    assert client.post("/api/trash/restore", headers=admin, json={"kind": "fact", "id": fid, **P}).status_code == 200
+    before = _everything()
+    assert client.delete("/api/facts/documents/doc-1", headers=h).status_code == 404
+    assert _everything() == before
+
+
 # ---- 固定版本 ----
 
 def _save(client, h, **params) -> dict:
