@@ -172,6 +172,11 @@ def complete_json(system: str, user: str, model: str | None = None,
         raise LLMError("LLM 输出非 JSON") from None
 
 
+def complete_json_on_page(system: str, user: str) -> dict[str, Any]:
+    """在网页请求里等模型用这个。写内容一次请求最多调两回，加上抓网页，合计要小于 frontend/nginx.conf 的 600 秒。"""
+    return complete_json(system, user, timeout=240.0)
+
+
 def stream_chat(system: str, user: str, model: str | None = None,
                 timeout: float = 120.0):
     """流式单次调用：逐 token yield 内容片段。仅传输方式，不增加生成式调用次数。"""

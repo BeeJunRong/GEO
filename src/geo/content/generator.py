@@ -7,7 +7,7 @@ from typing import Any
 
 from ..db import col
 from ..rag.index import retrieve
-from ..llm.client import complete_json
+from ..llm.client import complete_json_on_page as complete_json
 from ..utils.product_match import own
 from ..utils.soft_delete import live
 from .prompt_v1 import PROMPT_VERSION, SYSTEM, build_user

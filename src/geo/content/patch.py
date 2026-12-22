@@ -13,7 +13,7 @@ from typing import Any, Callable
 from ..db import col
 from ..diagnosis.cause import _norm, ask, find_quote
 from ..facts.store import usable, usable_facts
-from ..llm.client import complete_json
+from ..llm.client import complete_json_on_page as complete_json
 from ..rag.index import retrieve
 from ..utils.soft_delete import live
 from .compare import changed_text

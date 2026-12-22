@@ -139,7 +139,7 @@ export default function Diagnose() {
             <form className="toolbar" onSubmit={(e) => { e.preventDefault(); check(); }}>
               <input aria-label="自己的页面网址" placeholder="回答这个问题的自己的页面网址，https://…" style={{ flex: 1, minWidth: 260 }}
                      value={ownUrl} disabled={checking} onChange={(e) => setOwnUrl(e.target.value)} />
-              <button className="btn btn-primary" disabled={checking || !ownUrl.trim()}>{checking ? '正在查，约一分钟…' : '查原因'}</button>
+              <button className="btn btn-primary" disabled={checking || !ownUrl.trim()}>{checking ? '正在查，最长四分多钟…' : '查原因'}</button>
             </form>
             {detailErr && <div className="error">{detailErr}</div>}
             <div className="note-box">

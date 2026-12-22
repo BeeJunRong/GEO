@@ -84,7 +84,7 @@ class CauseIn(BaseModel):
 @router.post("/gaps/{report_id}/cause")
 def post_gap_cause(report_id: str, c: CauseIn,
                    user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
-    """拿自己的页面和这一轮被引用的页面对比，查没被引用的原因。要抓网页和调模型，最长一分多钟。"""
+    """拿自己的页面和这一轮被引用的页面对比，查没被引用的原因。要抓网页和调模型，最长四分多钟。"""
     gap = check_doc("gap_reports", live({"report_id": report_id}), user)
     if not gap:
         raise HTTPException(status_code=404, detail="缺口不存在")

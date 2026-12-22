@@ -20,7 +20,7 @@ from pymongo import ReturnDocument
 from ..content.generator import _question_text
 from ..content.redlines import blocked
 from ..db import col
-from ..llm.client import complete_json
+from ..llm.client import complete_json_on_page as complete_json
 from ..rag.index import _bm25, _tokens
 from ..report.sources import resident_sites
 from ..utils.snapshots import round_filter, valid_snapshots

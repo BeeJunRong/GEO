@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import contextlib
 import json
+import re
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import httpx
 import pytest
@@ -13,8 +15,10 @@ from backend import services
 from geo.collector import api_engines
 from geo.collector.answers import Answer
 from geo.db import col
+from geo.diagnosis.fetch import MAX_SECONDS, Page
 from geo.evalset.gate import check_release
 from geo.evalset.runner import run_exam
+from geo.facts.store import add_fact
 from geo.jobs import quota, store, worker
 from geo.jobs.estimate import estimate
 from geo.jobs.store import JobError
@@ -486,6 +490,34 @@ def test_nothing_to_score_is_told_at_once(client, path):
     r = client.post(path, params={"platform": API, "product_id": PID})
     assert r.status_code == 409 and "采" in r.json()["detail"]
     assert not col("collect_jobs").count_documents({})
+
+
+# ---- 还在网页请求里等模型的几处 ----
+@pytest.mark.parametrize("path, asks", [(f"/api/content/generate?gap_id=g1&product_id={PID}", 2),
+                                        (f"/api/content/patch?gap_id=g1&product_id={PID}", 1), ("/api/gaps/g1/cause", 1)])
+def test_page_requests_end_before_nginx_gives_up(client, monkeypatch, path, asks):
+    """模型卡住时，也要在 nginx 断开之前把「再点一次」告诉人。"""
+    _add(["云岫不错。"])
+    col("eval_snapshots").update_one({"_id": "s1-0"}, {"$set": {"cited_urls": ["https://media.example/a"]}})
+    col("questions").update_one({"question_id": "q0"}, {"$set": {"text": "星澜 A1 售价多少"}})
+    add_fact("星澜", "星澜 A1 售价 299 元", "price", "手册", product_id=PID)
+    col("gap_reports").insert_one({
+        "report_id": "g1", "question_id": "q0", "product_id": PID, "question_set_version": "formal", "platform": API,
+        "snapshot_id": "s1-0", "collect_round": 1, "own_page": {"url": "https://x.example/p", "title": "星澜", "summary": "", "paragraphs": ["星澜 A1 很好。"]},
+        "cause": {"stage": "answer", "reason": "missing_info", "evidence": [{"need": "售价", "quote": "星澜 A1 售价 299 元"}]}})
+    page = "<title>标题</title>" + "<p>星澜 A1 是一款台灯，这里介绍它的外观、用料和使用方法。</p>" * 9
+    monkeypatch.setattr("geo.diagnosis.cause.fetch_page", lambda url: Page(url, 200, page.encode()))
+    waits = []
+
+    def stuck(timeout):
+        waits.append(timeout)
+        raise httpx.ReadTimeout("超时")
+    monkeypatch.setattr(llm_client, "_client", stuck)
+    r = client.post(path, json={"own_url": "https://x.example/p"})
+    assert r.status_code == 200, r.text
+    nginx = (Path(__file__).resolve().parents[1] / "frontend/nginx.conf").read_text(encoding="utf-8")
+    assert len(waits) == asks and sum(waits) + MAX_SECONDS < int(re.search(r"proxy_read_timeout (\d+)s", nginx)[1]) - 60
+    assert waits[0] < 300  # 300 秒只给后台打分和考试用
 
 
 # ---- 考试 ----
