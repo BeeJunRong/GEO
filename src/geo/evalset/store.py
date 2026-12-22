@@ -12,6 +12,8 @@ from datetime import datetime, timedelta, timezone
 from itertools import combinations
 from typing import Any
 
+from pymongo.errors import DuplicateKeyError
+
 from ..db import col
 from ..facts.versions import content
 from ..utils.soft_delete import audit, live, now
@@ -87,14 +89,16 @@ def check_answer(answer: dict[str, Any], text: str, fact_ids: set[str] | None) -
             "facts": [_check_claim(f, i, text, fact_ids) for i, f in enumerate(facts, 1)]}
 
 
-def _check_claim(f: dict[str, Any], no: int, text: str, fact_ids: set[str]) -> dict[str, Any]:
+def _check_claim(f: Any, no: int, text: str, fact_ids: set[str]) -> dict[str, Any]:
+    if not isinstance(f, dict):
+        raise LabelError(f"第 {no} 条说法格式不对")
     span, start, end, verdict = f.get("span"), f.get("start"), f.get("end"), f.get("verdict")
     if type(start) is not int or type(end) is not int or not 0 <= start < end <= len(text) or text[start:end] != span:
         raise LabelError(f"第 {no} 条说法和回答原文对不上，请删掉重新选一次")
     if verdict not in VERDICTS:
         raise LabelError(f"第 {no} 条说法还没选支持、矛盾或查不到")
     judged = verdict != "unverified"
-    if judged and f.get("fact_id") not in fact_ids:
+    if judged and str(f.get("fact_id")) not in fact_ids:
         raise LabelError(f"第 {no} 条说法要选一条事实作依据；找不到依据就选查不到")
     wrong = verdict == "contradicted"
     if wrong and f.get("error_type") not in ERROR_TYPES:
@@ -104,8 +108,13 @@ def _check_claim(f: dict[str, Any], no: int, text: str, fact_ids: set[str]) -> d
             "time_sensitive": bool(f.get("time_sensitive"))}
 
 
+def _next_seq(item_id: str, labeler: dict[str, str]) -> int:
+    return col("gold_labels").count_documents(
+        {"item_id": item_id, "labeler.type": labeler["type"], "labeler.name": labeler["name"]}) + 1
+
+
 def add_label(item: dict[str, Any], labeler: dict[str, str], answer: dict[str, Any] | None = None, *,
-              skipped: bool = False, note: str = "", kind: str = "new") -> dict[str, Any]:
+              skipped: bool = False, note: str = "", kind: str = "new", seq: int | None = None) -> dict[str, Any]:
     """记一次标注。labeler = {type: human|ai, name}。kind：new 盲标，repeat 隔几天重标，final 看过别人答案后再定。"""
     version = item.get("facts_version")
     if skipped:
@@ -113,19 +122,22 @@ def add_label(item: dict[str, Any], labeler: dict[str, str], answer: dict[str, A
     else:
         fact_ids = set(_versions(item["product_id"])[version]) if version else None
         answer = check_answer(answer or {}, item["answer"], fact_ids)
-    mine = {"item_id": item["item_id"], "labeler.type": labeler["type"], "labeler.name": labeler["name"]}
+    seq = seq or _next_seq(item["item_id"], labeler)
     doc = {"label_id": f"gl-{uuid.uuid4().hex[:10]}", "item_id": item["item_id"], "product_id": item["product_id"],
            "labeler": {"type": labeler["type"], "name": labeler["name"]}, "guideline": GUIDELINE,
-           "facts_version": version, "kind": kind, "seq": col("gold_labels").count_documents(mine) + 1, "at": now(),
+           "facts_version": version, "kind": kind, "seq": seq, "at": now(),
            "answer": answer, "skipped": skipped, "note": note.strip()[:500]}
-    col("gold_labels").insert_one(dict(doc))
+    try:  # 同一个人同一题的同一次只能存进一条
+        col("gold_labels").insert_one({"_id": f"{item['item_id']}/{labeler['type']}/{labeler['name']}/{seq}", **doc})
+    except DuplicateKeyError as exc:
+        raise NotYourTurn("这题刚才已经存过了") from exc
     return doc
 
 
 def _labels(product_id: str) -> dict[str, list[dict[str, Any]]]:
     """{题号: [标注记录，旧的在前]}"""
     out: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    for x in col("gold_labels").find(live({"product_id": product_id})).sort([("at", 1), ("_id", 1)]):
+    for x in col("gold_labels").find(live({"product_id": product_id})).sort([("at", 1), ("seq", 1)]):
         out[x["item_id"]].append(x)
     return out
 
@@ -164,13 +176,19 @@ def resolve(labels: list[dict[str, Any]]) -> dict[str, Any] | None:
 
 
 def load_set(product_id: str, split: str) -> tuple[list[dict], dict[str, dict], dict[str, int]]:
-    """考试用的一份题：(题目, {题号: 答案}, 答案来源各多少题)。没标完的题不算在内。"""
-    labels = _labels(product_id)
-    chosen = {i["item_id"]: pick(labels[i["item_id"]]) for i in _items(product_id, split=split)}
-    items = [{k: v for k, v in i.items() if k != "opened_by"}
-             for i in _items(product_id, split=split) if chosen[i["item_id"]]]
-    source = {t: sum(bool(x) and x["labeler"]["type"] == t for x in chosen.values()) for t in ("human", "ai")}
-    return items, {k: x["answer"] for k, x in chosen.items() if x}, source
+    """考试用的一份题：(题目, {题号: 答案}, 答案来源各多少题)。
+
+    没标完的，和答案引用的事实在题目用的这一版里已经改掉的，都不算在内。
+    """
+    labels, versions = _labels(product_id), _versions(product_id)
+    items, chosen = [], {}
+    for i in _items(product_id, split=split):
+        x = pick(labels[i["item_id"]])
+        if x and not _cites_changed(x, versions, versions.get(i.get("facts_version")) or {}):
+            items.append({k: v for k, v in i.items() if k != "opened_by"})
+            chosen[i["item_id"]] = x
+    source = {t: sum(x["labeler"]["type"] == t for x in chosen.values()) for t in ("human", "ai")}
+    return items, {k: x["answer"] for k, x in chosen.items()}, source
 
 
 # ---------- 哪些要重看 ----------
@@ -251,6 +269,8 @@ def next_item(product_id: str, name: str, repeat: bool = False) -> tuple[dict[st
 def save_answer(item: dict[str, Any], name: str, answer: dict[str, Any] | None, *,
                 skipped: bool = False, note: str = "") -> dict[str, Any]:
     """存一个人标的结果。算第一次、重标还是商量后定的，由系统判断，不由页面说了算。"""
+    who = {"type": "human", "name": name}
+    seq = _next_seq(item["item_id"], who)  # 先占好次数再检查：两个请求同时来，后存的会撞号
     if name in item.get("opened_by", []):
         kind = "final"
     else:
@@ -259,7 +279,7 @@ def save_answer(item: dict[str, Any], name: str, answer: dict[str, Any] | None, 
                      if any(i["item_id"] == item["item_id"] for i, _ in board[key])), None)
         if not kind:
             raise NotYourTurn("这题你已经标过了")
-    return add_label(item, {"type": "human", "name": name}, answer, skipped=skipped, note=note, kind=kind)
+    return add_label(item, who, answer, skipped=skipped, note=note, kind=kind, seq=seq)
 
 
 def progress(product_id: str, name: str) -> dict[str, Any]:

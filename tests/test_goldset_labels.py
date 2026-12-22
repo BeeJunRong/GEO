@@ -73,6 +73,8 @@ def test_span_is_checked_against_the_original_text():
     _answer([_claim("售价 299 元", "supported", "f-none")]),             # 依据不在这一版事实库里
     _answer([_claim("售价 299 元", "contradicted", "f-1")]),             # 矛盾要选错在哪
     _answer([_claim("售价 299 元", "contradicted", "f-1", error_type="别的")]),
+    _answer(["售价 299 元"]), _answer([None]),                            # 模型标注时可能给出这种残缺的结果
+    _answer([_claim("售价 299 元", "supported", ["f-1"])]),
 ])
 def test_bad_answers_are_rejected(answer):
     with pytest.raises(LabelError):
@@ -106,6 +108,21 @@ def test_labels_are_only_added():
     rows = list(col("gold_labels").find({"item_id": "i1"}))
     assert len(rows) == 3 and rows[0]["answer"]["mentioned"] is True  # 第一次的还在
     assert set(a) >= {"label_id", "item_id", "product_id", "labeler", "guideline", "seq", "at", "answer", "skipped", "note"}
+
+
+def test_two_saves_at_the_same_moment_leave_one_label(monkeypatch):
+    """两个请求都过了「还没标」的检查：后存的要被拒绝，不能多出一条。"""
+    item, real = _item(), store.check_answer
+
+    def other_request_gets_in_first(*args):
+        monkeypatch.setattr(store, "check_answer", real)
+        store.save_answer(item, "甲", NOT_MENTIONED)
+        return real(*args)
+
+    monkeypatch.setattr(store, "check_answer", other_request_gets_in_first)
+    with pytest.raises(store.NotYourTurn):
+        store.save_answer(item, "甲", _answer(facts=None))
+    assert [x["answer"] for x in col("gold_labels").find()] == [NOT_MENTIONED]
 
 
 # ---- 以谁为准 ----
@@ -194,6 +211,16 @@ def test_half_done_items_come_back_after_facts_are_fixed(fact):
 
 
 # ---- 给考试用 ----
+
+def test_answer_based_on_a_changed_fact_is_not_used_in_exams(fact):
+    """答案是照旧事实标的，题目已经换成新版本：拿来考会把答对的判成答错。"""
+    _item("i1", facts_version=_version())
+    add_label(col("gold_items").find_one({}), {"type": "human", "name": "甲"}, _answer([_claim("容量 30ml", fact_id=fact)]))
+    update_fact(fact, {"fact": "精华容量 50ml"}, WHO)
+    assert len(store.load_set(PID, "practice")[0]) == 1  # 还没存新版本，题目和答案对的都是旧版，照常考
+    store.use_version(PID, _version())
+    assert store.load_set(PID, "practice") == ([], {}, {"human": 0, "ai": 0})
+
 
 def test_load_set_gives_only_finished_items_of_one_half(fact):
     vid = _version()
