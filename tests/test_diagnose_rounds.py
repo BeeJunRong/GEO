@@ -70,6 +70,22 @@ def test_rounds_retained_and_detail() -> None:
     _cleanup()
 
 
+def test_gaps_from_before_numbering_can_be_opened() -> None:
+    """早期的缺口没记是第几次，页面上叫「更早的诊断」，用 round=0 看。"""
+    _seed()
+    scope = {"product_id": PID, "question_set_version": "formal", "platform": "doubao"}
+    col("diagnose_runs").insert_one({**scope, "diagnose_run_id": "dg-1", "diagnose_number": 1, "status": "finished", "gaps": 1})
+    gap = {**scope, "question_id": QID, "gap_type": "visibility", "severity": "high"}
+    col("gap_reports").insert_many([{**gap, "report_id": "old"}, {**gap, "report_id": "new", "diagnose_number": 1}])
+    with TestClient(app) as c:
+        t = c.post("/api/auth/login", json={"username": "admin", "password": "test-admin-pw"}).json()["token"]
+        h = {"Authorization": f"Bearer {t}"}
+        assert [r["diagnose_number"] for r in c.get(f"/api/gaps/rounds?product_id={PID}", headers=h).json()] == [1, None]
+        ids = [[g["report_id"] for g in c.get(f"/api/gaps?product_id={PID}{q}", headers=h).json()]
+               for q in ("", "&round=1", "&round=0")]
+    assert ids == [["new"], ["new"], ["old"]]
+
+
 def test_script_and_plain_calls_keep_earlier_rounds(monkeypatch) -> None:
     """命令行诊断和网页一样记第几次；不带编号直接调用，也不删以前的。"""
     _seed()

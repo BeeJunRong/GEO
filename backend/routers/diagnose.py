@@ -58,13 +58,13 @@ def _diagnose_runs(scope: dict[str, Any]) -> list[dict[str, Any]]:
 def get_gaps(version: str = "formal", platform: str = "doubao", round: int | None = None,
              product_id: str = Query(...),
              user: dict = Depends(_READ)) -> list[dict[str, Any]]:
-    """缺口列表；round 是第几次诊断，不填就看最新一次。带问句原文便于展示。"""
+    """缺口列表；round 是第几次诊断，不填就看最新一次，0 看早期没记第几次的。带问句原文便于展示。"""
     check_product(product_id, user)
     q: dict[str, Any] = {"question_set_version": version, "platform": platform,
                          "product_id": product_id}
     if round is None:
         round = next((d["diagnose_number"] for d in _diagnose_runs(q)), None)
-    q["diagnose_number"] = round
+    q["diagnose_number"] = round or None
     gs = list(col("gap_reports").find(live(q), {"own_page": 0}))  # 页面正文太长，列表不带
     qtexts = {d["question_id"]: d.get("text", "")
               for d in col("questions").find(live({"question_id": {"$in": [g.get("question_id") for g in gs]}}))}
