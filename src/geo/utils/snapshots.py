@@ -23,12 +23,22 @@ def _rounds(query: dict[str, Any]) -> list[int]:
     return [s.get("collect_round") or 1 for s in col("eval_snapshots").find(query, {"collect_round": 1})]
 
 
+def _half_rounds(version: str, platform: str, product_id: str) -> set[int]:
+    """只采了一部分的轮次：任务还没结束，或者中途取消了。往采完的一轮里补采后取消，那一轮仍算采完。"""
+    status: dict[int, set[str]] = defaultdict(set)
+    for j in col("collect_jobs").find({"question_set_version": version, "platform": platform, "product_id": product_id,
+                                       "status": {"$ne": "pending"}}, {"collect_round": 1, "status": 1}):
+        status[j["collect_round"]].add(j["status"])
+    return {r for r, s in status.items() if s & {"queued", "running", "paused"} or s == {"cancelled"}}
+
+
 def latest_round(version: str, platform: str, product_id: str, include_sample: bool = False) -> int | None:
-    """已有快照的最新一轮；一条都没有时返回 None。"""
+    """最新的一轮；一条快照都没有时返回 None。只采了一部分的轮次先跳过，全都没采完时才用它。"""
     query: dict[str, Any] = {"question_set_version": version, "platform": platform, "product_id": product_id}
     if not include_sample:
         query["is_sample"] = {"$ne": True}
-    return max(_rounds(live(query)), default=None)
+    rounds = set(_rounds(live(query)))
+    return max(rounds - _half_rounds(version, platform, product_id) or rounds, default=None)
 
 
 def next_round(version: str, platform: str, product_id: str) -> int:

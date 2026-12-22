@@ -30,7 +30,7 @@ def list_products(user: dict = Depends(current_user)) -> list[dict[str, Any]]:
 
 
 @router.get("/companies")
-def list_companies(user: dict = Depends(current_user)) -> list[dict[str, Any]]:
+def list_companies(user: dict = Depends(require_role(ADMIN))) -> list[dict[str, Any]]:
     cs = list(col("companies").find())
     for c in cs:
         c["_id"] = str(c["_id"])

@@ -113,7 +113,10 @@ python scripts/generate_report.py --product p-huawei-phone --version v1 --platfo
 cd frontend
 npm install --registry=https://registry.npmmirror.com
 npm run dev        # 或 npm run build（构建已验证）
+
+# 采集执行进程：网页确认后的任务由它去提问，不启动任务就一直排队。建议开两个
+.\.venv\Scripts\python tools/run_worker.py
 ```
 
 - 后端探活：`http://127.0.0.1:8010/api/health`；文档 `http://127.0.0.1:8010/docs`。
-- 首期内网**无鉴权**（W-04）；对外暴露前需加鉴权（见 `docs/13` §9）。
+- 账号由管理员在「设置」里建，第一个管理员来自 `.env` 的 `ADMIN_*`。部署到服务器见 `docs/25` 和 `deploy/`。

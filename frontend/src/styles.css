@@ -104,6 +104,13 @@ html[data-theme="dark"] .gnav-logo { background: #f5f5f7; }
 }
 .gnav-icon:hover { color: #fff; background: rgba(255, 255, 255, .1); }
 
+/* 手机上收起名字，菜单放不下时横向滑，不能被右边的按钮盖住 */
+@media (max-width: 640px) {
+  .gnav { padding: 0 12px; gap: 8px; }
+  .gnav-name, .user-chip .uname { display: none; }
+  .gnav-links { justify-content: flex-start; overflow-x: auto; scrollbar-width: none; }
+}
+
 /* ===== 子导航（sub-nav-frosted：52px parchment 毛玻璃，产品即品类） ===== */
 .snav {
   flex-shrink: 0; min-height: 52px; display: flex; align-items: center; gap: 10px;
@@ -181,6 +188,7 @@ h2 { font-size: 19px; font-weight: 600; letter-spacing: -0.018em; margin: 26px 0
 .badge-blue { background: var(--wash-blue); color: var(--num-blue); }
 .badge-gray { background: var(--hover); color: var(--muted); }
 .badge-green { background: rgba(26, 127, 55, .1); color: var(--num-green); }
+.badge-red { background: rgba(207, 34, 46, .1); color: var(--num-red); }
 
 .toolbar { display: flex; gap: 10px; align-items: center; margin-bottom: 18px; flex-wrap: wrap; }
 .toolbar select, .toolbar input, .login-card input, .modal input, .modal select, .um-body input, .um-body select {

@@ -102,6 +102,7 @@ export interface GoldRun {
   run_id: string; at?: string | null; set?: string | null; llm?: string | null; model?: string | null;
   code_version?: string | null; rule_version?: string | null; fact_versions?: string[] | null;
   n_items?: number | null; n_groups?: number | null; label_source?: { ai?: number; human?: number } | null; paper_changed: boolean;
+  gate?: { ok: boolean; overridden: boolean; reasons: string[] } | null;
   points: Record<string, null | {
     value: number | null; k: number | null; n: number | null; ci: [number, number] | null;
     unavailable: number | null; change: number | null;

@@ -449,7 +449,7 @@ def test_round_limits_cover_earlier_jobs_of_the_same_round(env, monkeypatch):
     """命令行可以指定轮次，往同一轮里补采：不能靠分几次采绕过单轮的上限。"""
     monkeypatch.setattr(quota, "ROUND_MAX_NO_CAP", 10)
     worker.collect_now("formal", API, product_id=PID, repeats=3, confirmed=True)
-    with pytest.raises(JobError, match="这一轮已经问过 6 次"):
+    with pytest.raises(JobError, match="这一轮各平台合计已经占了 6 次"):
         worker.collect_now("formal", API, product_id=PID, repeats=3, collect_round=1, confirmed=True)
     worker.collect_now("formal", API, product_id=PID, repeats=2, collect_round=1, confirmed=True)
     assert len(env.asked) == 10

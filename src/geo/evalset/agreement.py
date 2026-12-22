@@ -4,39 +4,14 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any
 
+from .metrics import pair_spans
+
 POINTS = ("mention", "recommend", "rank", "fact_extract", "fact_verdict")
 
 
 def pair_claims(a: list[dict[str, Any]], b: list[dict[str, Any]]) -> list[tuple[dict, dict]]:
-    """说法一对一配对：较短的一段有超过一半落在另一段里，才算同一条。
-
-    能配几对就配几对，重叠多的先挑。和考试计分的 metrics.pair_spans 是同一种配法，改一处要改两处。
-    """
-    options: dict[int, list[tuple[float, int]]] = {}
-    for i, x in enumerate(a):
-        for j, y in enumerate(b):
-            common = min(x["end"], y["end"]) - max(x["start"], y["start"])
-            if common * 2 > min(x["end"] - x["start"], y["end"] - y["start"]):
-                union = max(x["end"], y["end"]) - min(x["start"], y["start"])
-                options.setdefault(i, []).append((-common / union, j))
-    owner: dict[int, int] = {}
-
-    def place(i: int, tried: set[int]) -> bool:
-        choices = [j for _, j in sorted(options[i]) if j not in tried]
-        for j in choices:
-            if j not in owner:
-                owner[j] = i
-                return True
-        for j in choices:  # 都被占了，就请占着的那条挪到别处
-            tried.add(j)
-            if place(owner[j], tried):
-                owner[j] = i
-                return True
-        return False
-
-    for i in sorted(options, key=lambda i: min(options[i])):
-        place(i, set())
-    return [(a[i], b[j]) for i, j in sorted((i, j) for j, i in owner.items())]
+    """说法一对一配对，和考试计分用同一种配法。"""
+    return [(a[i], b[j]) for i, j in sorted(pair_spans(a, b).items())]
 
 
 def same_answer(a: dict[str, Any], b: dict[str, Any]) -> bool:

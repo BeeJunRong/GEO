@@ -397,8 +397,17 @@ def list_runs(product_id: str) -> list[dict[str, Any]]:
                 and None not in (m.get("value"), before.get("value")) else None}
         out.append({**{k: r.get(k) for k in ("run_id", "at", "set", "llm", "model", "code_version", "rule_version",
                                              "fact_versions", "n_items", "n_groups", "label_source")},
-                    "paper_changed": bool(prev) and not same_paper, "points": points})
+                    "paper_changed": bool(prev) and not same_paper, "gate": _gate(r), "points": points})
     return out[::-1]
+
+
+def _gate(run: dict[str, Any]) -> dict[str, Any] | None:
+    """能不能上线。原因里可能有题号，只有公开的难题才给看。"""
+    if not (g := run.get("gate")):
+        return None
+    ok, reasons = bool(g.get("ok")), g.get("reasons") or []
+    return {"ok": ok, "overridden": ok and bool(reasons),
+            "reasons": reasons if run.get("set") == "hard" else []}
 
 
 def _point(run: dict[str, Any] | None, name: str) -> dict[str, Any] | None:

@@ -25,7 +25,6 @@ def create_session(user: dict[str, Any]) -> str:
     col("sessions").insert_one({
         "token_hash": hashlib.sha256(token.encode()).hexdigest(),
         "user_id": user["user_id"],
-        "role": user.get("role", "client"),
         "created_at": _now(),
         "expires_at": _now() + TTL,
     })
@@ -42,7 +41,7 @@ def get_session(token: str) -> dict[str, Any] | None:
     if not user:
         return None
     return {"user_id": user["user_id"], "username": user.get("username"),
-            "role": doc["role"], "products": user.get("products") or [],
+            "role": user.get("role", "client"), "products": user.get("products") or [],
             "session_id": str(doc["_id"])}
 
 

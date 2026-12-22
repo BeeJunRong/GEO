@@ -18,6 +18,7 @@ API_PER_DAY = 300       # 每个引擎
 PER_MONTH = 2500        # 全部平台合计
 ROUND_MAX = 625
 ROUND_MAX_NO_CAP = 250  # 费用上限没填好之前
+ROUND_SPAN = timedelta(days=7)  # 几个平台相隔多久以内算同一轮
 WEB_GAP_S = 20          # 网页两次提问至少隔这么久
 
 
@@ -81,22 +82,32 @@ def web_gap(platform: str) -> float:
 
 
 def round_limit(platform: str) -> int:
-    """单轮最多问几次。费用上限要两个都填、并且有价格，才管得住；网页没有接口费。"""
+    """单轮最多问几次，几个平台合计。费用上限要两个都填、并且有价格，才管得住；网页没有接口费。"""
     capped = cost.round_cap() is not None and cost.month_cap() is not None
     return ROUND_MAX if capped and (channel_of(platform) == WEB or cost.price(platform)) else ROUND_MAX_NO_CAP
 
 
-def _same_round(job: dict[str, Any]) -> dict[str, Any]:
-    """同一轮的查询条件。命令行可以往一轮里补采，所以一轮可能有几个任务，上限要合起来算。"""
-    return {k: job[k] for k in ("product_id", "platform", "question_set_version", "collect_round")}
+def _this_round(job: dict[str, Any]) -> list[dict[str, Any]]:
+    """和这个任务算同一轮的查询条件：自己平台的这一轮，加上别的平台 7 天内最近的一轮。
+
+    ADR-006 的单轮上限是几个平台合计的。各平台的轮次编号互不相干，所以别的平台按时间算。
+    命令行可以往一轮里补采，所以一轮可能有几个任务。
+    """
+    base = {k: job[k] for k in ("product_id", "question_set_version")}
+    rounds = {job["platform"]: job["collect_round"]} if job["collect_round"] else {}
+    for j in col("collect_jobs").find({**base, "platform": {"$ne": job["platform"]}, "$or": [
+            {"confirmed_at": {"$gte": _now() - ROUND_SPAN}}, {"open_key": {"$ne": None}}]}):
+        rounds[j["platform"]] = max(rounds.get(j["platform"], 0), j["collect_round"])
+    return [{**base, "platform": p, "collect_round": r} for p, r in rounds.items()]
 
 
-def asked_before(job: dict[str, Any]) -> int:
-    """这一轮里，别的任务已经问过几次。还没定轮次的是新的一轮。"""
-    if not job["collect_round"]:
+def asked_before(job: dict[str, Any], planned: bool = False) -> int:
+    """这一轮里，别的任务已经问过几次。planned=True 时，没结束的任务按计划的次数算。"""
+    if not (same := _this_round(job)):
         return 0
-    others = {**_same_round(job), "job_id": {"$ne": job["job_id"]}}
-    return sum(j["asked"] for j in col("collect_jobs").find(others, {"asked": 1}))
+    others = col("collect_jobs").find({"$or": same, "job_id": {"$ne": job["job_id"]}},
+                                      {"asked": 1, "total": 1, "open_key": 1})
+    return sum(max(j["asked"], j["total"]) if planned and j.get("open_key") else j["asked"] for j in others)
 
 
 def _spent(query: dict[str, Any]) -> float:
@@ -106,7 +117,7 @@ def _spent(query: dict[str, Any]) -> float:
 def over_cost(job: dict[str, Any]) -> str | None:
     """费用到了上限时返回 cost_round 或 cost_month。"""
     cap = cost.round_cap()
-    if cap is not None and job["collect_round"] and _spent(_same_round(job)) >= cap:
+    if cap is not None and (same := _this_round(job)) and _spent({"$or": same}) >= cap:
         return "cost_round"
     cap = cost.month_cap()
     if cap is not None:

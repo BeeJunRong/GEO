@@ -68,6 +68,10 @@ export default function GoldRuns() {
                 <td>{SET[r.set || ''] || r.set || '没有记录'}
                   {r.n_items != null && <div className="muted">{r.n_items} 题{r.n_groups != null && `，${r.n_groups} 个问题`}</div>}
                   {r.paper_changed && <div className="muted">题目或答案换过，不和上次比</div>}
+                  {r.gate && r.set !== 'practice' && (
+                    <div><span className={r.gate.ok ? 'badge badge-green' : 'badge badge-red'} title={r.gate.reasons.join('\n')}>
+                      {r.gate.ok ? (r.gate.overridden ? '写了理由后放行' : '可以上线') : '不许上线'}</span></div>
+                  )}
                 </td>
                 <td><Source s={r.label_source} /></td>
                 {POINTS.map(([k]) => <td key={k}><Score p={r.points?.[k]} /></td>)}

@@ -37,9 +37,9 @@ def estimate(job: dict[str, Any]) -> dict[str, Any]:
     problems, notes = [], []
     if not total:
         problems.append("这个题库里没有可以采集的问句")
-    if (before := quota.asked_before(job)) + total > limit:
+    if (before := quota.asked_before(job, planned=True)) + total > limit:
         more = "；填好价格和费用上限后，单轮可以到 625 次" if limit == quota.ROUND_MAX_NO_CAP else ""
-        already = f"这一轮已经问过 {before} 次，" if before else ""
+        already = f"这一轮各平台合计已经占了 {before} 次，" if before else ""
         problems.append(f"单轮最多问 {limit} 次，{already}这次要问 {total} 次，请减少次数或范围{more}")
     if open_job(job["product_id"], platform):
         problems.append(f"{label}已经有一个采集任务没结束，请先等它完成，或者取消它")
