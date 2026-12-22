@@ -428,7 +428,8 @@ def _captcha_present(page: Any) -> bool:
     return False
 
 
-def _build_and_save(q: dict[str, Any], raw: str, cited: list[str], collect_round: int) -> dict[str, Any]:
+def _build_and_save(q: dict[str, Any], raw: str, cited: list[str], collect_round: int,
+                    shot_path: Any = None) -> dict[str, Any]:
     """由问句+原始答案+引用构造快照并幂等落库，返回带 _id 的快照。"""
     mentions = any(w in raw for w in _brand_words(q.get("product_id", "p-huawei-phone")))
     _, rank_ev = dim_rank(raw)
@@ -447,7 +448,7 @@ def _build_and_save(q: dict[str, Any], raw: str, cited: list[str], collect_round
         "brand_rank": _parse_rank(rank_ev),
         "sentiment": _parse_sentiment(senti_ev),
         "cited_urls": cited,
-        "screenshot_path": None,
+        "screenshot_path": str(shot_path) if shot_path else None,
         "collect_round": collect_round,
         "is_sample": False,
         "product_id": q.get("product_id", "p-huawei-phone"),
@@ -530,7 +531,14 @@ def collect_batch(question_set_version: str = "formal", collect_round: int = 1,
                     dbg = Path(__file__).resolve().parents[3] / "artifacts" / "inspect"
                     dbg.mkdir(parents=True, exist_ok=True)
                     (dbg / f"batch_{qid}.html").write_text(page.content(), encoding="utf-8")
-                snap = _build_and_save(q, raw, cited, collect_round)
+                shot_path = SCREENSHOT_DIR / f"{qid}_{PLATFORM}_{collect_round}_{int(time.time())}.png"
+                try:
+                    SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
+                    page.screenshot(path=str(shot_path))
+                except Exception as exc:  # noqa: BLE001
+                    print(f"[shot] {qid}: 截图失败: {exc}")
+                    shot_path = None
+                snap = _build_and_save(q, raw, cited, collect_round, shot_path)
                 results.append({
                     "question_id": qid, "ok": True, "snapshot_id": snap["_id"],
                     "mentions": snap["mentions_brand"], "rank": snap["brand_rank"], "cited": len(cited),

@@ -80,7 +80,9 @@ def run_pipeline(version: str = "formal", platform: str = "doubao",
             stage_eval_run(eval_run_id, "diagnose")
             drun = start_diagnose_run(product_id, version, platform, brand)
             try:
-                dres = diagnose(version, platform, entity=brand, product_id=product_id)
+                dres = diagnose(version, platform, entity=brand, product_id=product_id,
+                                diagnose_run_id=drun["diagnose_run_id"],
+                                diagnose_number=drun["diagnose_number"])
             except Exception as exc:  # noqa: BLE001
                 finish_diagnose_run(drun["diagnose_run_id"], {}, error=format_exc(exc))
                 raise

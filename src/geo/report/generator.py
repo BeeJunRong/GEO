@@ -25,22 +25,24 @@ LABELS: dict[str, dict[str, str]] = {
         "title": "GEO 评测报表",
         "overview": "总览",
         "total_questions": "问句数",
-        "avg_score": "平均总分",
-        "mention_rate": "品牌提及率",
-        "avg_rank": "平均位次",
-        "cite_rate": "引用率",
-        "sentiment_dist": "情感分布",
-        "dimensions": "维度明细",
+        "avg_score": "GEO综合分",
+        "mr": "提及率 MR",
+        "pr": "位次分 PR",
+        "rs": "推荐强度 RS",
+        "acc": "准确率 ACC",
+        "acc_note": "全部跳过",
+        "formula": "GEO综合分 = 0.35·MR + 0.25·PR + 0.25·RS + 0.15·ACC；单题缺 ACC 事实点时该维度跳过、按参与权重归一化（/0.85）。",
+        "dimensions": "维度汇总（r4）",
         "dimension": "维度",
         "score": "得分",
         "weight": "权重",
-        "evidence": "依据（追溯）",
+        "evidence": "口径与参与题数",
         "per_question": "问句级明细",
         "question": "问句",
-        "mentioned": "提及",
-        "rank": "位次",
-        "sentiment": "情感",
-        "cited": "引用",
+        "mentioned": "MR 提及",
+        "rank": "PR 位次(分)",
+        "recommend": "RS 档位(分)",
+        "acc_detail": "ACC 支持/反驳/未核实",
         "total": "总分",
         "traceability": "追溯链(snapshot_id)",
         "conclusion": "结论（规则化摘要）",
@@ -55,22 +57,24 @@ LABELS: dict[str, dict[str, str]] = {
         "title": "GEO Evaluation Report",
         "overview": "Overview",
         "total_questions": "Questions",
-        "avg_score": "Avg Score",
-        "mention_rate": "Mention Rate",
-        "avg_rank": "Avg Rank",
-        "cite_rate": "Cite Rate",
-        "sentiment_dist": "Sentiment",
-        "dimensions": "Dimensions",
+        "avg_score": "GEO Score",
+        "mr": "MR Mention",
+        "pr": "PR Rank",
+        "rs": "RS Recommend",
+        "acc": "ACC Accuracy",
+        "acc_note": "all skipped",
+        "formula": "GEO = 0.35·MR + 0.25·PR + 0.25·RS + 0.15·ACC; per-question ACC skipped when no facts (normalized by participating weights, /0.85).",
+        "dimensions": "Dimensions (r4)",
         "dimension": "Dimension",
         "score": "Score",
         "weight": "Weight",
-        "evidence": "Evidence",
+        "evidence": "Definition & coverage",
         "per_question": "Per-question Detail",
         "question": "Question",
-        "mentioned": "Mentioned",
-        "rank": "Rank",
-        "sentiment": "Sentiment",
-        "cited": "Cited",
+        "mentioned": "MR",
+        "rank": "PR rank(score)",
+        "recommend": "RS tier(score)",
+        "acc_detail": "ACC sup/con/unverified",
         "total": "Total",
         "traceability": "Trace(snapshot_id)",
         "conclusion": "Conclusion (rule-based)",
@@ -108,22 +112,37 @@ def collect_run_data(question_set_version: str, platform: str, include_sample: b
 
 
 def _stats(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """r4 四维聚合：MR/PR/RS/ACC + GEO 综合分（与打分口径一致）。"""
     scored = [r for r in rows if r["score"]]
+    n = len(rows)
     totals = [r["score"]["total_score"] for r in scored]
-    mentioned = [r["snapshot"].get("mentions_brand") for r in rows]
-    ranks = [r["snapshot"].get("brand_rank") for r in rows if r["snapshot"].get("brand_rank") is not None]
-    cited = [bool(r["snapshot"].get("cited_urls")) for r in rows]
-    senti: dict[str, int] = {}
-    for r in rows:
-        v = r["snapshot"].get("sentiment") or "unknown"
-        senti[v] = senti.get(v, 0) + 1
+
+    def dim_avg(key: str) -> float:
+        vals = [(r["score"].get("dimensions", {}).get(key) or {}).get("score", 0.0) for r in scored]
+        return round(sum(vals) / len(vals), 4) if vals else 0.0
+
+    mr = dim_avg("mention")
+    pr = dim_avg("rank_pr")
+    rs = dim_avg("recommend")
+    n_sup = n_con = n_unv = acc_qs = 0
+    for r in scored:
+        if "acc" in r["score"].get("dimensions", {}):
+            acc_qs += 1
+        for it in r["score"].get("acc_items", []) or []:
+            v = it.get("verdict")
+            if v == "supported":
+                n_sup += 1
+            elif v == "contradicted":
+                n_con += 1
+            else:
+                n_unv += 1
+    acc = round(n_sup / (n_sup + n_con), 4) if (n_sup + n_con) else None
     return {
-        "total": len(rows),
-        "avg_score": round(sum(totals) / len(totals), 3) if totals else 0.0,
-        "mention_rate": round(sum(1 for m in mentioned if m) / len(mentioned), 3) if mentioned else 0.0,
-        "avg_rank": round(sum(ranks) / len(ranks), 2) if ranks else None,
-        "cite_rate": round(sum(1 for c in cited if c) / len(cited), 3) if cited else 0.0,
-        "sentiment": senti,
+        "total": n,
+        "scored": len(scored),
+        "avg_score": round(sum(totals) / len(totals), 4) if totals else 0.0,
+        "mr": mr, "pr": pr, "rs": rs, "acc": acc,
+        "acc_qs": acc_qs, "n_sup": n_sup, "n_con": n_con, "n_unv": n_unv,
     }
 
 
@@ -133,30 +152,46 @@ def render_html(rows: list[dict[str, Any]], language: str, brand_name: str, incl
     e = html.escape
     now = datetime.now(timezone.utc).isoformat()
 
-    dim_rows = ""
-    if rows and rows[0]["score"]:
-        for name, d in rows[0]["score"]["dimensions"].items():
-            dim_rows += (
-                f"<tr><td>{e(name)}</td><td>{d['score']}</td><td>{d['weight']}</td>"
-                f"<td>{e(str(d['evidence']))}</td></tr>"
-            )
+    acc_str = st["acc"] if st["acc"] is not None else L["acc_note"]
+    dim_defs = [
+        ("MR 提及率", st["mr"], 0.35, f"提及品牌题数/总题数 · 参与 {st['total']} 题"),
+        ("PR 位次分", st["pr"], 0.25, "PR=1/log2(rank+1)，未提及=0 · 参与 {} 题".format(st["total"])),
+        ("RS 推荐强度", st["rs"], 0.25, "rubric rs1：首选1/一般推荐0.7/备选0.4/中性0.2/负面0 · 参与 {} 题".format(st["total"])),
+        ("ACC 准确率", acc_str, 0.15,
+         f"支持{st['n_sup']}/反驳{st['n_con']}/未核实{st['n_unv']} · 参与 {st['acc_qs']} 题"),
+    ]
+    dim_rows = "".join(
+        f"<tr><td>{e(name)}</td><td>{sc}</td><td>{w}</td><td>{e(ev)}</td></tr>"
+        for name, sc, w, ev in dim_defs
+    )
 
     q_rows = ""
     for r in rows:
         q = r["question"] or {}
         s = r["snapshot"]
         sc = r["score"] or {}
+        dims = sc.get("dimensions", {}) if sc else {}
+        mr_d = dims.get("mention", {})
+        pr_d = dims.get("rank_pr", {})
+        rs_d = dims.get("recommend", {})
+        acc_items = sc.get("acc_items", []) if sc else []
+        sup = sum(1 for it in acc_items if it.get("verdict") == "supported")
+        con = sum(1 for it in acc_items if it.get("verdict") == "contradicted")
+        unv = len(acc_items) - sup - con
+        rank_txt = (f"{pr_d.get('rank', '-')}"
+                    if mr_d.get("score") else "-")
         q_rows += (
             f"<tr><td>{e(str(q.get('text','')))}</td>"
-            f"<td>{s.get('mentions_brand')}</td><td>{s.get('brand_rank')}</td>"
-            f"<td>{e(str(s.get('sentiment','')))}</td><td>{bool(s.get('cited_urls'))}</td>"
+            f"<td>{'✓' if mr_d.get('score') else '✗'}</td>"
+            f"<td>{rank_txt}（{pr_d.get('score', 0)}）</td>"
+            f"<td>{e(str(rs_d.get('category', '-')))}（{rs_d.get('score', 0)}）</td>"
+            f"<td>{sup}/{con}/{unv}{'（跳过）' if 'acc' not in dims else ''}</td>"
             f"<td>{sc.get('total_score','')}</td><td>{e(str(s.get('_id','')))}</td></tr>"
         )
 
     watermark = (
         f"<div class='wm'>{e(L['watermark_sample'])}</div>" if include_sample else ""
     )
-    senti_str = ", ".join(f"{k}:{v}" for k, v in st["sentiment"].items())
 
     return f"""<!DOCTYPE html><html lang="{language}"><head><meta charset="utf-8">
 <title>{e(L['title'])}</title><style>
@@ -174,20 +209,21 @@ th{{background:#f5f5f5}}
 {e(L['version'])}: {e(str(rows[0]['snapshot'].get('question_set_version','') if rows else ''))} |
 {e(L['generated_at'])}: {now}</div>
 <h2>{e(L['overview'])}</h2>
-<table><tr><th>{e(L['total_questions'])}</th><th>{e(L['avg_score'])}</th><th>{e(L['mention_rate'])}</th>
-<th>{e(L['avg_rank'])}</th><th>{e(L['cite_rate'])}</th><th>{e(L['sentiment_dist'])}</th></tr>
-<tr><td>{st['total']}</td><td>{st['avg_score']}</td><td>{st['mention_rate']}</td>
-<td>{st['avg_rank']}</td><td>{st['cite_rate']}</td><td>{e(senti_str)}</td></tr></table>
+<table><tr><th>{e(L['total_questions'])}</th><th>{e(L['avg_score'])}</th><th>{e(L['mr'])}</th>
+<th>{e(L['pr'])}</th><th>{e(L['rs'])}</th><th>{e(L['acc'])}</th></tr>
+<tr><td>{st['total']}</td><td>{st['avg_score']}</td><td>{st['mr']}</td>
+<td>{st['pr']}</td><td>{st['rs']}</td><td>{acc_str}</td></tr></table>
+<p class="meta">{e(L['formula'])}</p>
 <h2>{e(L['dimensions'])}</h2>
 <table><tr><th>{e(L['dimension'])}</th><th>{e(L['score'])}</th><th>{e(L['weight'])}</th><th>{e(L['evidence'])}</th></tr>
 {dim_rows}</table>
 <h2>{e(L['per_question'])}</h2>
 <table><tr><th>{e(L['question'])}</th><th>{e(L['mentioned'])}</th><th>{e(L['rank'])}</th>
-<th>{e(L['sentiment'])}</th><th>{e(L['cited'])}</th><th>{e(L['total'])}</th><th>{e(L['traceability'])}</th></tr>
+<th>{e(L['recommend'])}</th><th>{e(L['acc_detail'])}</th><th>{e(L['total'])}</th><th>{e(L['traceability'])}</th></tr>
 {q_rows}</table>
 <h2>{e(L['conclusion'])}</h2>
 <p>{e(L['llm_pending'])}</p>
-<p>规则摘要：共 {st['total']} 条问句，平均总分 {st['avg_score']}，提及率 {st['mention_rate']}，引用率 {st['cite_rate']}。</p>
+<p>规则摘要：共 {st['total']} 条问句，GEO综合分 {st['avg_score']}（MR={st['mr']}、PR={st['pr']}、RS={st['rs']}、ACC={acc_str}）。</p>
 </body></html>"""
 
 

@@ -40,7 +40,9 @@ def _gap(qid: str, gap_type: str, severity: str, evidence: str,
 
 
 def diagnose(version: str = "formal", platform: str = "doubao",
-             entity: str = DEFAULT_ENTITY, product_id: str = "p-huawei-phone") -> dict[str, Any]:
+             entity: str = DEFAULT_ENTITY, product_id: str = "p-huawei-phone",
+             diagnose_run_id: str | None = None,
+             diagnose_number: int | None = None) -> dict[str, Any]:
     snaps = list(col("eval_snapshots").find(live({
         "question_set_version": version, "platform": platform,
         "collect_path": "c_web", "scoring_eligible": True, "is_sample": {"$ne": True},
@@ -74,23 +76,30 @@ def diagnose(version: str = "formal", platform: str = "doubao",
     if not facts:
         gaps.append(_gap("-", "coverage", "high", f"知识库无实体「{entity}」的事实", None))
 
-    # 幂等写：同 product+version+platform 覆盖
-    col("gap_reports").delete_many({"question_set_version": version, "platform": platform,
-                                    "product_id": product_id})
+    # 轮次保留：缺口挂 diagnose_run_id/diagnose_number（第几轮）；跨轮不 wipe，
+    # 幂等仅在重放同一 diagnose_run 时覆盖该轮。
+    del_q: dict[str, Any] = {"question_set_version": version, "platform": platform,
+                             "product_id": product_id}
+    if diagnose_run_id:
+        del_q["diagnose_run_id"] = diagnose_run_id
+    col("gap_reports").delete_many(del_q)
     now = datetime.now(timezone.utc)
     for g in gaps:
         g["report_id"] = f"gap-{uuid.uuid4().hex[:8]}"
         g["question_set_version"] = version
         g["platform"] = platform
         g["product_id"] = product_id
+        g["diagnose_run_id"] = diagnose_run_id
+        g["diagnose_number"] = diagnose_number
         g["created_at"] = now
         col("gap_reports").insert_one(g)
 
     by_type: dict[str, int] = {}
     for g in gaps:
         by_type[g["gap_type"]] = by_type.get(g["gap_type"], 0) + 1
-    gaps_detail = [{k: g[k] for k in ("report_id", "question_id", "gap_type", "severity",
-                                      "evidence", "snapshot_id", "missing_fact_ids")} for g in gaps]
+    gaps_detail = [{k: (str(g[k]) if k == "snapshot_id" and g[k] is not None else g[k])
+                    for k in ("report_id", "question_id", "gap_type", "severity",
+                              "evidence", "snapshot_id", "missing_fact_ids")} for g in gaps]
     return {"version": version, "platform": platform, "entity": entity, "product_id": product_id,
             "snapshots": len(snaps), "facts": len(facts), "gaps": len(gaps),
             "by_type": by_type, "gaps_detail": gaps_detail}

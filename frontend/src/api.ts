@@ -103,8 +103,14 @@ export const api = {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text, keys }),
     }),
-  gaps: (version = 'formal', platform = 'doubao') =>
-    req(withP(`/gaps?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}`)),
+  gaps: (version = 'formal', platform = 'doubao', round?: number) =>
+    req(withP(`/gaps?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}${round != null ? `&round=${round}` : ''}`)),
+  gapRounds: (version = 'formal', platform = 'doubao') =>
+    req<any[]>(withP(`/gaps/rounds?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}`)),
+  gapDetail: (reportId: string) => req<any>(`/gaps/${encodeURIComponent(reportId)}/detail`),
+  // 截图 <img> 不能带 Authorization 头，走 ?token=
+  gapShotUrl: (reportId: string) =>
+    `${BASE}/gaps/${encodeURIComponent(reportId)}/screenshot?token=${encodeURIComponent(token || '')}`,
   genContent: (gapId: string, entity = '华为手机') =>
     req(withP(`/content/generate?gap_id=${encodeURIComponent(gapId)}&entity=${encodeURIComponent(entity)}`), { method: 'POST' }),
   drafts: () => req(withP('/content/drafts')),
