@@ -220,7 +220,8 @@ def _stats(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "scored": len(scored),
         "avg_score": round(sum(totals) / len(totals), 4) if totals else None,
         "mr": mr, "pr": pr, "rs": rs, "acc": acc,
-        "rank_missing": sum("rank_pr" not in r["score"].get("dimensions", {}) for r in scored),
+        **{f"{k}_missing": sum(d not in r["score"].get("dimensions", {}) for r in scored)
+           for k, d in (("rank", "rank_pr"), ("rec", "recommend"))},
         "acc_qs": acc_qs, "n_sup": n_sup, "n_con": n_con, "n_unv": n_unv,
     }
 
@@ -339,12 +340,15 @@ def render_html(rows: list[dict[str, Any]], language: str, brand_name: str, incl
     def acc_ev(s: dict[str, Any]) -> str:
         return f"支持{s['n_sup']}/反驳{s['n_con']}/未核实{s['n_unv']}（{s['acc_qs']} 条回答）"
 
-    missing = st["rank_missing"] + bst["rank_missing"]
+    def missing(key: str, what: str) -> str:
+        n = st[key] + bst[key]
+        return f"；{n} 条没测到{what}，不计入平均" if n else ""
+
     dim_defs = [
         ("MR 提及率", "mr", 0.35, "提及品牌的回答数/有效回答数"),
-        ("PR 位次分", "pr", 0.25, "PR=1/log2(rank+1)，未提及=0"
-         + (f"；{missing} 条没测到位次，不计入平均" if missing else "")),
-        ("RS 推荐强度", "rs", 0.25, "rubric rs1：首选1/一般推荐0.7/备选0.4/中性0.2/负面0；未提及=0"),
+        ("PR 位次分", "pr", 0.25, "PR=1/log2(rank+1)，未提及=0" + missing("rank_missing", "位次")),
+        ("RS 推荐强度", "rs", 0.25, "rubric rs1：首选1/一般推荐0.7/备选0.4/中性0.2/负面0；未提及=0"
+         + missing("rec_missing", "推荐态度")),
         ("ACC 准确率", "acc", 0.15, f"不含品牌名：{acc_ev(st)}；含品牌名：{acc_ev(bst)}"),
     ]
     dim_rows = "".join(
@@ -372,13 +376,14 @@ def render_html(rows: list[dict[str, Any]], language: str, brand_name: str, incl
             rank_txt = f"{pr_d.get('rank', '-') if mr_d.get('score') else '-'}（{pr_d.get('score', 0)}）"
         else:
             rank_txt = L["not_measured"] if sc else "-"
+        rec_txt = f"{rs_d['category']}（{rs_d['score']}）" if rs_d else L["not_measured"] if sc else "-"
         q_rows += (
             f"<tr><td>{e(str(q.get('text') or s.get('question_id') or ''))}</td>"
             f"<td>{e(L['branded'] if is_brand_question(q) else L['natural'])}</td>"
             f"<td>{s.get('repeat_idx') or 1}</td>"
             f"<td>{'✓' if mr_d.get('score') else '✗'}</td>"
             f"<td>{e(rank_txt)}</td>"
-            f"<td>{e(str(rs_d.get('category', '-')))}（{rs_d.get('score', 0)}）</td>"
+            f"<td>{e(rec_txt)}</td>"
             f"<td>{sup}/{con}/{unv}{'（跳过）' if 'acc' not in dims else ''}</td>"
             f"<td>{sc.get('total_score','')}</td><td>{e(str(s.get('_id','')))}</td></tr>"
         )

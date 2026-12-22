@@ -32,16 +32,20 @@ def check_doc(doc: dict) -> list[str]:
     rp = dims.get("rank_pr") or {}
     rank = rp.get("rank", 0)
     want = _pr(rank) if rank > 0 else 0.0
-    if rp.get("score") != want:
+    if bool(rp) != (doc.get("rank_status") == "ok"):
+        errs.append(f"rank_status={doc.get('rank_status')}，和有没有位次维度对不上")
+    elif rp and rp.get("score") != want:
         errs.append(f"rank_pr score {rp.get('score')} != PR({rank})={want}")
     rec = dims.get("recommend") or {}
+    if bool(rec) != (doc.get("recommend_status") == "ok"):
+        errs.append(f"recommend_status={doc.get('recommend_status')}，和有没有推荐维度对不上")
     cat = rec.get("category")
     if dims.get("mention", {}).get("score") == 0.0:
         if cat != RS_NOT_MENTIONED or rec.get("score") != 0.0:
             errs.append(f"未提及但 recommend={cat}/{rec.get('score')}，应为 {RS_NOT_MENTIONED}/0")
-    elif cat not in RS_CATEGORY_SCORES:
+    elif rec and cat not in RS_CATEGORY_SCORES:
         errs.append(f"recommend 档位非法: {cat}")
-    elif rec.get("score") != RS_CATEGORY_SCORES[cat]:
+    elif rec and rec.get("score") != RS_CATEGORY_SCORES[cat]:
         errs.append(f"recommend score {rec.get('score')} != {RS_CATEGORY_SCORES[cat]}")
     wsum = sum(d["weight"] for d in dims.values())
     total = round(sum(d["score"] * d["weight"] for d in dims.values()) / wsum, 4)
@@ -88,10 +92,10 @@ def main() -> None:
                 continue
             n += 1
             new, _, _ = score_snapshot(snap, brand, fact_entries=facts, llm_enabled=True)
-            r_old = d["dimensions"]["rank_pr"].get("rank")
-            r_new = new["dimensions"]["rank_pr"].get("rank")
-            c_old = d["dimensions"]["recommend"]["category"]
-            c_new = new["dimensions"]["recommend"]["category"]
+            r_old = (d["dimensions"].get("rank_pr") or {}).get("rank")
+            r_new = (new["dimensions"].get("rank_pr") or {}).get("rank")
+            c_old = (d["dimensions"].get("recommend") or {}).get("category")
+            c_new = (new["dimensions"].get("recommend") or {}).get("category")
             same_rank += r_old == r_new
             same_rec += c_old == c_new
             if r_old != r_new or c_old != c_new:

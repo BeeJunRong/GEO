@@ -82,50 +82,89 @@ def test_db_replay_anchor_05365(monkeypatch):
 
 
 def test_llm_off_degrades(monkeypatch):
-    """LLM 关闭：llm_mode=off、brand_only 位次=1、词表兜底分档、ACC 跳过。"""
+    """LLM 关闭：llm_mode=off、位次没测到、词表兜底分档、ACC 跳过。"""
     doc, pending, writeback = r4.score_snapshot(_snap("推荐 A 品牌，小奥汀也不错，值得推荐。"), "小奥汀", llm_enabled=False)
     assert doc["llm_mode"] == "off"
-    assert doc["dimensions"]["rank_pr"]["rank_method"] == "brand_only"
-    assert doc["dimensions"]["rank_pr"]["score"] == 1.0
+    assert "rank_pr" not in doc["dimensions"] and doc["rank_status"] == "unavailable"
     assert doc["dimensions"]["recommend"]["method"] == "lexicon_offline"
     assert doc["dimensions"]["recommend"]["score"] == 0.7  # 词表「值得推荐」
     assert "acc" not in doc["dimensions"]
     w = sum(d["weight"] for d in doc["dimensions"].values())
-    assert w == pytest.approx(0.85)
+    assert w == pytest.approx(0.60)
 
 
-def test_extract_failure_falls_back(monkeypatch):
+def test_extract_failure_keeps_other_dimensions(monkeypatch):
+    """名单没抽到只影响位次，推荐分档照常。"""
     _mock_llm(monkeypatch, fail_extract=True, rubric={"category": "first", "basis": "小奥汀"})
     doc, _, _ = r4.score_snapshot(_snap("首选小奥汀。"), "小奥汀", llm_enabled=True)
-    assert doc["dimensions"]["rank_pr"]["rank_method"] == "brand_only"
+    assert "rank_pr" not in doc["dimensions"]
     assert doc["dimensions"]["recommend"]["method"] == "llm_rubric"
     assert doc["dimensions"]["recommend"]["score"] == 1.0
 
 
-def test_target_missing_in_order_falls_back(monkeypatch):
-    """抽取成功但名单缺目标品牌 → 退化 brand_only（防误伤位次）。"""
-    _mock_llm(monkeypatch, brands=["其他品牌"], rubric={"category": "neutral", "basis": "小奥汀"})
-    doc, _, _ = r4.score_snapshot(_snap("小奥汀还行。"), "小奥汀", llm_enabled=True)
-    assert doc["dimensions"]["rank_pr"]["rank_method"] == "brand_only"
-    assert doc["dimensions"]["rank_pr"]["rank"] == 1
-
-
 def test_acc_exclusive_contradicted(monkeypatch):
     """排他型类目：知识库有同类条目但数值不匹配 → contradicted + acc_risk + ACC 参与总分。"""
-    _mock_llm(monkeypatch, brands=["小奥汀"],
-              facts=[{"category": "价格区间", "claim": "售价 299 元", "span": "售价 299 元"},
-                     {"category": "价格区间", "claim": "售价 199 元", "span": "售价 199 元"}],
-              rubric={"category": "neutral", "basis": "小奥汀"})
-    facts_kb = [{"fact": "小奥汀眼线液笔价格 199 元"}]  # 排他类候选须品牌专属
+    _mock_llm(monkeypatch, brands=["甲"],
+              facts=[{"category": "价格区间", "claim": "甲眼线液笔售价 299 元", "span": "售价 299 元"},
+                     {"category": "价格区间", "claim": "甲眼线液笔售价 199 元", "span": "售价 199 元"}],
+              rubric={"category": "neutral", "basis": "甲"})
+    facts_kb = [{"fact_id": "f-1", "entity": "甲", "fact": "甲眼线液笔价格 199 元"}]
     doc, pending, _ = r4.score_snapshot(
-        _snap("小奥汀眼线液笔售价 199 元，另有售价 299 元版本。"), "小奥汀",
+        _snap("甲眼线液笔售价 199 元，另有售价 299 元版本。"), "甲",
         fact_entries=facts_kb, llm_enabled=True)
     verdicts = [f["verdict"] for f in doc["acc_items"]]
     assert verdicts == ["contradicted", "supported"]
     assert doc["dimensions"]["acc"]["score"] == 0.5
-    assert doc["acc_risk"] == [{"category": "价格区间", "claim": "售价 299 元", "span": "售价 299 元"}]
+    assert doc["acc_risk"] == [{"category": "价格区间", "claim": "甲眼线液笔售价 299 元", "span": "售价 299 元"}]
     assert "acc" in doc["dimensions"]
     assert pending == []
+    assert doc["acc_items"][0] == {
+        "category": "价格区间", "claim": "甲眼线液笔售价 299 元", "span": "售价 299 元",
+        "verdict": "contradicted", "fact_id": "f-1", "error_type": "factual", "time_sensitive": True,
+        "method": "rule", "basis": "甲眼线液笔价格 199 元"}
+
+
+def test_acc_without_product_name_is_not_compared(monkeypatch):
+    """说法里没说是哪个产品的价格，就不能拿某个产品的价格判它错。"""
+    _mock_llm(monkeypatch, brands=["甲"],
+              facts=[{"category": "价格区间", "claim": "售价 299 元", "span": "售价 299 元"}],
+              rubric={"category": "neutral", "basis": "甲"})
+    doc, _, _ = r4.score_snapshot(_snap("甲新品售价 299 元。"), "甲",
+                                  fact_entries=[{"fact": "甲眼线液笔价格 199 元"}], llm_enabled=True)
+    assert doc["acc_items"][0]["verdict"] == "unverified"
+    assert "acc" not in doc["dimensions"] and doc["acc_risk"] == []
+
+
+def test_acc_wording_goes_to_the_model(monkeypatch):
+    """文字类说法由模型对照资料；模型坏了记查不到，不影响其他维度。"""
+    fact = {"fact_id": "f-2", "entity": "甲", "fact": "甲眼线液笔笔尖纤细，适合新手描画"}
+    claim = {"category": "功效宣称", "claim": "甲眼线液笔新手容易上手", "span": "新手容易上手"}
+
+    def run(reply):
+        _mock_llm(monkeypatch, brands=["甲"], facts=[claim], rubric={"category": "neutral", "basis": "甲"})
+        rubric = llm_client.complete_json
+        monkeypatch.setattr(llm_client, "complete_json",
+                            lambda system, user, **kw: rubric(system, user) if system == r4._RUBRIC_SYSTEM else reply())
+        return r4.score_snapshot(_snap("甲眼线液笔新手容易上手。"), "甲", fact_entries=[fact], llm_enabled=True)[0]
+
+    doc = run(lambda: {"basis": "适合新手描画", "verdict": "supported", "error_type": None})
+    assert (doc["acc_items"][0]["verdict"], doc["acc_items"][0]["method"]) == ("supported", "llm")
+    assert doc["dimensions"]["acc"]["score"] == 1.0
+
+    def broken():
+        raise llm_client.LLMError("超时")
+    doc = run(broken)
+    assert (doc["acc_items"][0]["verdict"], doc["acc_items"][0]["method"]) == ("unverified", "none")
+    assert "acc" not in doc["dimensions"] and doc["dimensions"]["recommend"]["method"] == "llm_rubric"
+
+
+def test_invented_number_falls_back_to_original_text(monkeypatch):
+    """模型改写时多出来的数字不能当成回答说过的话。"""
+    answer = "甲眼线液笔售价 199 元。"
+    monkeypatch.setattr(llm_client, "complete_json", lambda s, u, **kw: {"brands": ["甲"], "facts": [
+        {"category": "价格区间", "claim": "甲眼线液笔售价 299 元", "span": "甲眼线液笔售价 199 元"}]})
+    out = extract_mod.extract_from_answer(answer, "甲")
+    assert out["facts"][0]["claim"] == "甲眼线液笔售价 199 元"
 
 
 def test_acc_exclusive_cross_brand_no_false_contradicted(monkeypatch):
@@ -137,7 +176,7 @@ def test_acc_exclusive_cross_brand_no_false_contradicted(monkeypatch):
         _snap("小奥汀于2013年创立。"), "小奥汀",
         fact_entries=[{"fact": "2017年，完美日记创立，为冲破审美桎梏而来。"}], llm_enabled=True)
     assert doc["acc_items"][0]["verdict"] == "unverified"
-    assert "acc_risk" not in doc and "acc" not in doc["dimensions"]
+    assert doc["acc_risk"] == [] and "acc" not in doc["dimensions"]
     assert len(pending) == 1
 
 

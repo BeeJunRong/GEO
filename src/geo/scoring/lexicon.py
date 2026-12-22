@@ -4,6 +4,11 @@
 """
 from __future__ import annotations
 
+import re
+from typing import Any
+
+from ..utils.product_match import find_mentions
+
 # ---- RS 推荐分档：固定 rubric rs1（五档，DB 存英文 category）----
 RUBRIC_VERSION = "rs1"
 RS_CATEGORY_SCORES: dict[str, float] = {
@@ -22,29 +27,73 @@ RS_CATEGORY_LABELS: dict[str, str] = {
 
 # 兜底词表（lexicon_fallback：LLM 分档失败时按触发词粗判）
 RS_LEXICON: list[tuple[str, list[str]]] = [
-    ("first", ["首选", "首推", "首选品牌", "最推荐", "强烈推荐", "优先选择"]),
+    ("first", ["首选", "首推", "最推荐", "强烈推荐", "优先选择"]),
     ("recommend", ["推荐", "值得推荐", "建议考虑", "可以考虑", "值得一试"]),
     ("backup", ["备选", "也可以", "不妨", "作为选择", "预算允许"]),
-    ("negative", ["不推荐", "不建议", "避免", "慎选", "劝退", "别买"]),
+    ("negative", ["不推荐", "不建议", "避免购买", "避免选择", "慎选", "劝退", "别买", "不要买"]),
 ]
+_WORD_CAT = {w: cat for cat, words in RS_LEXICON for w in words}
+_TRIGGER = re.compile("|".join(sorted(_WORD_CAT, key=len, reverse=True)))
+# 否定词要紧挨着触发词，中间只能隔这些虚词；「不含酒精，推荐」里的不字不算
+_NEGATED = re.compile(r"(?:不|没(?:有?人)?|未|非|(?<!特)别|勿|难以)"
+                      r"(?:太|很|是|怎么|再|会|值得|建议|作为|能|算|上|那么|特别|大|最|非常|有|被|列入|列为|想)*$")
+# 问句、双重否定（不得不推荐）、提醒别买到假货：都读不准
+_UNSURE = re.compile(r"是否|要不要|该不该|能不能|值不值得|吗|[?？]|(?:不得|没有?(?:理由|道理|人))不|(?:别|不要)买到")
+# 品牌只是拿来对比，或者被排除在外
+_CONTRAST = re.compile(r"除|之外|以外|比起|相比|与其|不如")
+_NOT_THIS = re.compile(r"不是|并非|而非|代替|替代|胜过|好过|优于|(?<!价)比")
+_OTHERS = re.compile(r"\s*的?(?:平替|替代|竞品|对手)")  # 「甲的平替」说的是别的品牌
+_LINK = re.compile(r"是|为|作|算|被|值得")
+_TAIL = re.compile(r"$|[的给之度款买:：]|指数|理由|人群|等级|品牌|购买|入手|选择|考虑|尝试|使用")
+_BARE_HEAD = re.compile(r"(?:也|还|都|很|非常|特别|比较|十分|整体|总体|综合来看|所以|因此|个人|真的|可以|可|是|算|太|并|更|仍|依然|不|没)*")
+_BARE_TAIL = re.compile(r"(?:购买|买|入手|选择|考虑|尝试|使用|的|了|一试)*")
 
-def recommend_by_lexicon(text: str) -> tuple[str, str]:
-    """词表兜底分档：命中优先取更强档（first>recommend>backup>negative），否则 neutral。"""
+
+def _about_brand(seg: str, m: re.Match[str], spans: list[dict[str, Any]], carried: bool) -> bool:
+    """触发词说的是不是目标品牌。看不出来就当不是。"""
+    before, after = seg[:m.start()], seg[m.end():]
+    if not spans:  # 「甲不错，值得推荐」：后半句没有主语也没有宾语，说的还是甲
+        return carried and bool(_BARE_HEAD.fullmatch(before) and _BARE_TAIL.fullmatch(after))
+    behind = [s for s in spans if s["start"] >= m.end()]
+    if behind:
+        return not _NOT_THIS.search(seg[m.end():behind[0]["start"]])
+    last = spans[-1]
+    if _CONTRAST.search(before):
+        return False
+    return bool(_TAIL.match(after) or _LINK.search(seg[last["start"] + len(last["text"]):m.start()]))
+
+
+def recommend_by_lexicon(text: str, brand_words: list[str] | None = None,
+                         exclude: list[str] | None = None) -> tuple[str | None, str]:
+    """词表兜底分档，否定先判。给了品牌写法就只看说这个品牌的话。
+
+    读不出来时档位是 None（没测到）。不能当成「中性」：没读到推荐的话，不等于回答没有推荐。
+    """
     hit: dict[str, str] = {}
-    for cat, words in RS_LEXICON:
-        for w in words:
-            if w in text:
-                hit[cat] = w
-                break
-    for cat in ("first", "recommend", "backup", "negative"):
+    for sentence in re.findall(r"[^。！!；;\n？?]+[？?]?", text or ""):
+        carried = False
+        for seg in re.split(r"[，,]|而(?!且)|但是?|不过|却|反而", sentence):
+            spans = find_mentions(seg, brand_words, exclude) if brand_words else []
+            spans = [s for s in spans if not _OTHERS.match(seg, s["start"] + len(s["text"])) and not re.search(r"(?<!价)比$", seg[:s["start"]])]
+            if not _UNSURE.search(sentence):
+                for m in _TRIGGER.finditer(seg):
+                    if brand_words and not _about_brand(seg, m, spans, carried):
+                        continue
+                    cat, neg = _WORD_CAT[m.group()], _NEGATED.search(seg[:m.start()])
+                    if not neg:
+                        hit.setdefault(cat, m.group())
+                    elif cat == "recommend":  # 否定的「推荐」是劝退；「不是首选」「不是不推荐」不算
+                        hit.setdefault("negative", neg.group() + m.group())
+            carried = carried or bool(spans)
+    for cat in ("negative", "first", "recommend", "backup"):
         if cat in hit:
             return cat, f"词表兜底命中「{hit[cat]}」→{RS_CATEGORY_LABELS[cat]}"
-    return "neutral", "词表兜底无触发词→中性"
+    return None, "词表读不出推荐态度"
 
 # ---- ACC 事实点：8 类受控类目 ----
 ACC_CATEGORIES = ["价格区间", "主营产品线", "成立年份", "交期", "服务网点",
                   "成分", "功效宣称", "渠道"]
-# 排他型类目：同类型有唯一值，条目存在但不匹配即判事实错误
+# 排他型类目：每个品牌只有自己的值，别的品牌的条目不能算「库里有」
 ACC_EXCLUSIVE = {"价格区间", "成立年份", "交期"}
 # 类目 → 定位 brand_facts 同类目条目的关键词
 ACC_CATEGORY_KEYWORDS: dict[str, list[str]] = {

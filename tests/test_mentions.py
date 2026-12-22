@@ -44,8 +44,9 @@ def test_excluded_word_scores_zero_everywhere():
     assert (back["mentions_brand"], back["brand_rank"], back["mention_spans"]) == (False, None, [])
 
 
-def test_config_change_flips_old_judgement():
+def test_config_change_flips_old_judgement(monkeypatch):
     """改了剔除词，下一次打分把旧回答重判过来；配置没变就不重复打分。"""
+    monkeypatch.setattr("geo.scoring.persist.MAX_TRIES", 1)  # 这里没有模型，不测「没测到就重试」
     col("products").insert_one({"product_id": PID, "name": "华为"})
     col("questions").insert_one({"question_id": "q1", "text": "云存储怎么选", "product_id": PID,
                                  "question_set_version": "formal", "frozen": True})
