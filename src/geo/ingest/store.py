@@ -75,4 +75,5 @@ def import_document(path: str | Path, entity: str | None = None,
             "doc_id": doc_id, "confirmed": False,
         })
         candidates += 1
-    return {"doc_id": doc_id, "reused": False, "chunks": len(chunks), "candidate_facts": candidates}
+    return {"doc_id": doc_id, "reused": False, "chunks": len(chunks), "candidate_facts": candidates,
+            **({"notice": "PDF 里的白字查不出来，请人工看一眼"} if p.suffix.lower() == ".pdf" else {})}

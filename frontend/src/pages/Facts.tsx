@@ -55,7 +55,8 @@ export default function Facts({ product = '' }: { product?: string }) {
     setErr(''); setMsg('');
     try {
       const r = await api.importFact(f);
-      setMsg(`导入 ${f.name}：chunks=${r.chunks} 候选事实=${r.candidate_facts}${r.reused ? '（重复，跳过）' : ''}`);
+      setMsg(r.reused ? `${f.name} 以前导入过，这次没有重复导入`
+        : `已导入 ${f.name}：分成 ${r.chunks} 段，找到 ${r.candidate_facts} 条待确认的事实。${r.notice || ''}`);
       load();
     } catch (e) { setErr(String(e)); }
   };

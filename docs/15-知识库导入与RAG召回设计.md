@@ -20,7 +20,7 @@
                                         ▼ (索引) 向量/关键词索引 over facts 或 chunks
 ```
 - parsers：pdf=`pypdf`/`pdfplumber`；word=`python-docx`；excel=`openpyxl`/`pandas`。扫描版 PDF/OCR **不做**（标未验证/拒收）。
-- 导入前查红线（`08` §4）：Word 的隐藏字、白字、极小字，Excel 的白字，以及写给 AI 的指令。查到就整份不导入。PDF 的隐藏文字查不出来。
+- 导入前查红线（`08` §4）：Word 的隐藏字、白字、极小字，Excel 的白字，以及写给 AI 的指令。查到就整份不导入。PDF 只查显示不到 2 磅的字，白字查不出来，导入成功后页面提醒人工看一眼。
 - `documents`：`{doc_id, filename, filetype, imported_at, status}`。
 - `doc_chunks`：`{chunk_id, doc_id, locator, text}`。
 
