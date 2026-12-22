@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 
 from geo.content.generator import generate_for_gap
 from geo.db import col
@@ -20,10 +20,10 @@ _PENDING = require_role(ADMIN, OPERATOR, FACT_REVIEWER, ANNOTATOR)  # 待补队�
 def post_generate(gap_id: str, entity: str = "", product_id: str = "p-huawei-phone",
                   user: dict = Depends(_DRAFT)) -> dict[str, Any]:
     check_product(product_id, user)
-    if not entity:  # 实体默认取产品名（产品即品牌）
-        prod = col("products").find_one({"product_id": product_id})
-        entity = (prod or {}).get("name") or "华为手机"
-    return generate_for_gap(gap_id, entity=entity, product_id=product_id)
+    try:  # 实体缺省取产品名（产品即品牌）
+        return generate_for_gap(gap_id, entity=entity or None, product_id=product_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.get("/drafts")

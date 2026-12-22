@@ -50,7 +50,7 @@ export interface RunSummary { [k: string]: unknown }
 export interface RunCurrent {
   current: null | {
     eval_run_id: string; eval_number?: number; status: string; stage?: string;
-    chain?: string[]; version: string; platform: string; scope?: string; collect_round: number;
+    chain?: string[]; version: string; platform: string; scope?: string; collect_round: number; repeats?: number;
     started_at: string | null; ended_at: string | null; error: string | null; collect_failures: number;
   };
   collect?: { done: number; total: number };
@@ -72,8 +72,8 @@ export const api = {
   me: () => req<AuthUser & { products?: string[] }>('/auth/me'),
   questions: (version = 'formal') => req<Question[]>(withP(`/questions?version=${encodeURIComponent(version)}`)),
   reports: () => req<ReportRun[]>(withP('/reports')),
-  triggerRun: (version = 'formal', platform = 'doubao', scope = 'standard') =>
-    req<RunSummary>(withP(`/runs?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}&scope=${encodeURIComponent(scope)}`), { method: 'POST' }),
+  triggerRun: (version = 'formal', platform = 'doubao', scope = 'standard', repeats = 5) =>
+    req<RunSummary>(withP(`/runs?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}&scope=${encodeURIComponent(scope)}&repeats=${repeats}`), { method: 'POST' }),
   runCurrent: () => req<RunCurrent>(withP('/runs/current')),
   // SSE 无法带 Authorization 头，用 ?token=（后端仅对无头的请求读 query）
   runStreamUrl: () => `${BASE}${withP(`/runs/stream?token=${encodeURIComponent(token || '')}`)}`,
@@ -114,8 +114,9 @@ export const api = {
   // 截图 <img> 不能带 Authorization 头，走 ?token=
   gapShotUrl: (reportId: string) =>
     `${BASE}/gaps/${encodeURIComponent(reportId)}/screenshot?token=${encodeURIComponent(token || '')}`,
-  genContent: (gapId: string, entity = '华为手机') =>
-    req(withP(`/content/generate?gap_id=${encodeURIComponent(gapId)}&entity=${encodeURIComponent(entity)}`), { method: 'POST' }),
+  // 品牌名由后端按当前产品取，前端不传
+  genContent: (gapId: string) =>
+    req(withP(`/content/generate?gap_id=${encodeURIComponent(gapId)}`), { method: 'POST' }),
   drafts: () => req(withP('/content/drafts')),
   pending: () => req(withP('/content/pending')),
   publish: (b: { draft_id: string; channel: string; published_url: string; owner: string }) =>

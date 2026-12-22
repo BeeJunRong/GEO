@@ -25,7 +25,7 @@ def _next_number(product_id: str, field: str, coll: str) -> int:
 
 def start_eval_run(product_id: str, question_set_version: str, platform: str,
                    scope: str = "standard", collect_round: int = 1,
-                   chain: list[str] | None = None) -> dict[str, Any]:
+                   chain: list[str] | None = None, repeats: int = 1) -> dict[str, Any]:
     doc = {
         "eval_run_id": f"er-{uuid.uuid4().hex[:8]}",
         "product_id": product_id,
@@ -34,6 +34,7 @@ def start_eval_run(product_id: str, question_set_version: str, platform: str,
         "platform": platform,
         "scope": scope,
         "collect_round": collect_round,
+        "repeats": repeats,
         "chain": chain or DEFAULT_CHAIN,
         "status": "running",
         "started_at": _now(),
