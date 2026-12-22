@@ -21,7 +21,7 @@ SPLITS = ("practice", "sealed")
 FIELDS = ("question", "answer", "engine", "channel", "date", "model", "mentioned")
 OPTIONAL = ("date", "model")  # 没有就记「未知」
 _YES, _NO = {"true", "1", "是", "yes"}, {"false", "0", "否", "no"}
-_DATE = re.compile(r"(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?((?:T|\s+)\d{1,2}:.*)?")
+_DATE = re.compile(r"(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?(?:(?:T|\s+)(\d{1,2})(:.*))?")
 
 
 def _flag(value: Any) -> bool:
@@ -37,7 +37,7 @@ def _date(value: Any) -> str:
     if text in ("", "未知"):
         return "未知"
     m = _DATE.fullmatch(text)
-    day = to_day(f"{m[1]}-{m[2]:0>2}-{m[3]:0>2}{m[4] or ''}") if m else None
+    day = to_day(f"{m[1]}-{m[2]:0>2}-{m[3]:0>2}" + (f"T{m[4]:0>2}{m[5]}" if m[4] else "")) if m else None
     if not day:
         raise ValueError(f"看不懂日期「{text[:25]}」，请写成 2026-12-05、2026/12/5 或 2026年12月5日")
     return day.isoformat()
