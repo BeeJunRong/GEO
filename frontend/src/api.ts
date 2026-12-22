@@ -1,4 +1,4 @@
-// 后端 API 客户端（FastAPI /api）。POST 用 query 参数（与后端路由一致）。
+// 后端 API 客户端（FastAPI /api）。参数放在网址上还是请求体里以后端为准，tests/test_frontend_api.py 会逐个对。
 const BASE = '/api';
 
 export interface AuthUser { username: string; role: string }
@@ -16,6 +16,11 @@ function setAuth(t: string | null, u: AuthUser | null) {
 export const authHeaders = (extra: Record<string, string> = {}): Record<string, string> =>
   token ? { Authorization: `Bearer ${token}`, ...extra } : extra;
 
+// 内容不合规定时 detail 是一个列表，一项说一个字段
+const detailText = (detail: any): string | undefined => (Array.isArray(detail)
+  ? `提交的内容不对。${detail.map((x) => `${x.loc.slice(-1)}${x.type === 'missing' ? ' 没有填' : `：${x.msg}`}`).join('；')}`
+  : detail);
+
 async function req<T = any>(path: string, opts: RequestInit = {}): Promise<T> {
   const r = await fetch(BASE + path, { ...opts, headers: authHeaders(opts.headers as Record<string, string>) });
   if (r.status === 401) {
@@ -25,7 +30,7 @@ async function req<T = any>(path: string, opts: RequestInit = {}): Promise<T> {
   }
   if (!r.ok) {
     const body = await r.json().catch(() => null);
-    throw new Error(body?.detail || `${r.status} ${path}`);
+    throw new Error(detailText(body?.detail) || `${r.status} ${path}`);
   }
   return (await r.json()) as T;
 }
@@ -34,7 +39,7 @@ async function saveFile(path: string, name: string) {
   const r = await fetch(BASE + path, { headers: authHeaders() });
   if (!r.ok) {
     const body = await r.json().catch(() => null);
-    throw new Error(body?.detail || `${r.status} 下载失败`);
+    throw new Error(detailText(body?.detail) || `${r.status} 下载失败`);
   }
   const url = URL.createObjectURL(await r.blob());
   const a = document.createElement('a');
@@ -223,7 +228,7 @@ export const api = {
   // ---- 全功能（docs/14） ----
   facts: (entity?: string) => req(withP(`/facts${entity ? `?entity=${encodeURIComponent(entity)}` : ''}`)),
   addFact: (b: { entity: string; fact: string; fact_type: string; source_url: string }) =>
-    req('/facts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...b, product_id: curProduct }) }),
+    req(withP('/facts'), jsonBody('POST', b)),
   genQuestions: (b: { brand?: string; competitor?: string; count?: number }) =>
     req('/questions/generate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...b, product_id: curProduct }) }),
   batchAddQuestions: (version: string, items: string[]) =>
