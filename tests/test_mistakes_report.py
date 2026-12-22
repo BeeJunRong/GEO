@@ -244,6 +244,32 @@ def test_internal_nothing_wrong(price):
     assert "没有判出说错的内容" in inner()
 
 
+def test_internal_says_when_wording_was_not_checked(price):
+    """文字类说法没有交给模型对照资料：要写明没有核对，不能让人以为查过、没有错。"""
+    answer("s1")
+    answer("s2", qid="q2")
+    assert "文字类说法没有核对" not in inner()
+    col("scores").update_one({"snapshot_id": "s1"}, {"$set": {"claim_llm": "off"}})
+    col("scores").update_one({"snapshot_id": "s2"}, {"$set": {"claim_llm": "on"}})
+    t = inner()
+    assert "第 1 轮：文字类说法没有核对（1 条回答）" in t and "没有判出说错的内容。" not in t.replace("规则能判的说法里没有判出说错的内容。", "")
+    answer("s3", "售价 399 元", qid="q3")
+    t = inner()
+    assert "和事实不符 1" in t and "文字类说法没有核对（1 条回答）" in t
+    en = generator.generate_report("formal", "doubao", language="en", product_id=PID)
+    assert "wording was not checked" in text(open(en["html_path"], encoding="utf-8").read())
+
+
+def test_internal_unchecked_note_skips_answers_with_nothing_to_check(price):
+    """没提到品牌的没有说法可核对；没测到的已经另外写了。"""
+    answer("s1")
+    answer("s2", qid="q2", acc="unavailable")
+    answer("s3", qid="q3")
+    col("scores").update_many({"snapshot_id": {"$ne": "s1"}}, {"$set": {"claim_llm": "off"}})
+    col("scores").update_one({"snapshot_id": "s3"}, {"$set": {"dimensions.mention.score": 0.0, "acc_items": []}})
+    assert "文字类说法没有核对" not in inner()
+
+
 def test_marks_match_what_the_queue_stores(price):
     answer("s1", "售价 399 元")
     assert col("review_queue").find_one({})["fact_mark"] == fact_marks([price])[price["fact_id"]]
