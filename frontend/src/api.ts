@@ -84,6 +84,8 @@ export const fmtTime = (s: string) => {
   const t = s.replace(' ', 'T');
   return new Date(/Z|[+-]\d\d:\d\d$/.test(t) ? t : `${t}Z`).toLocaleString('zh-CN', { dateStyle: 'short', timeStyle: 'short' });
 };
+// 缺口对应的问题。- 是整套问题一起的缺口；别的查不到原文，就是问题删了
+export const questionText = (id: string, text?: string) => text || (id === '-' ? '（整套问题）' : '（问题已删除）');
 // 没被引用的原因：stage 为 unknown 时表示「无法判断」
 export interface Evidence { text: string; quote?: string; own_quote?: string; url?: string }
 export interface Cause {

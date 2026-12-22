@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, fmtTime, getUser, PLATFORMS, type Cause } from '../api';
+import { api, fmtTime, getUser, PLATFORMS, questionText, type Cause } from '../api';
 import { usePlatform } from '../usePlatform';
 
 interface Gap {
@@ -12,7 +12,6 @@ const GAP: Record<string, string> = { visibility: '品牌露出不够', fact_sup
 const SEVERITY: Record<string, [string, string]> = {
   high: ['高', 'badge-red'], med: ['中', 'badge-amber'], low: ['低', 'badge-gray'],
 };
-const questionText = (id: string, text?: string) => text || (id === '-' ? '（整套问题）' : '（问题已删除）');
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const causeBadge = (c: Cause) => (
   <span className={`badge ${c.stage === 'unknown' ? 'badge-gray' : c.stage === 'external' ? 'badge-amber' : 'badge-red'}`}

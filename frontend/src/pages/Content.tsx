@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, getUser, PLATFORMS, type Cause, type Draft, type DraftDetail, type GenResult, type Pieces, type ReviewKind } from '../api';
+import { api, getUser, PLATFORMS, questionText, type Cause, type Draft, type DraftDetail, type GenResult, type Pieces, type ReviewKind } from '../api';
 import { usePlatform } from '../usePlatform';
 
-interface Gap { report_id: string; question_text?: string; cause: Cause }
+interface Gap { report_id: string; question_id: string; question_text?: string; cause: Cause }
 interface Pending { pending_id: string; missing_desc: string }
 
 const KIND: Record<ReviewKind, { label: string; hint: string; roles: string[] }> = {
@@ -195,11 +195,11 @@ export default function Content() {
           <table><thead><tr><th>问题</th><th>没被引用的原因</th><th>怎么办</th><th /></tr></thead>
             <tbody>{gaps.slice(0, all ? undefined : 20).map((g) => (
               <tr key={g.report_id}>
-                <td>{g.question_text || '（整套问题）'}</td>
+                <td>{questionText(g.question_id, g.question_text)}</td>
                 <td>{g.cause.label}</td>
                 <td className="muted">{g.cause.advice}</td>
                 <td><div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-                  {g.cause.patchable && <button className="btn btn-primary" disabled={!!busy} onClick={() => write(g.report_id, api.patchContent)}>
+                  {g.cause.patchable && g.question_text && <button className="btn btn-primary" disabled={!!busy} onClick={() => write(g.report_id, api.patchContent)}>
                     {busy === g.report_id ? '正在写…' : '只改这一段'}</button>}
                   {g.question_text && <button className="btn" disabled={!!busy} onClick={() => write(g.report_id, api.genContent)}>
                     {busy === g.report_id && !g.cause.patchable ? '正在写…' : '写一篇新的'}</button>}

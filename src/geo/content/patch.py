@@ -196,6 +196,8 @@ def patch_for_gap(gap_id: str, *, product_id: str) -> dict[str, Any]:
     if cause["reason"] not in TEXT_REASONS or not gap.get("own_page"):
         return {"status": "advice", "reasons": [ADVICE[cause["reason"]]]}
     question, entity = _question_text(gap), _brand_name(product_id)
+    if not question:
+        return {"status": "advice", "reasons": ["找不到这个缺口对应的问题，没法围绕问题改"]}
     p = build_patch(cause, gap["own_page"], question,
                     lambda q: retrieve(q, top_k=5, product_id=product_id), complete_json)
     reasons = [f"事实库里没有能用的资料：{'、'.join(p['missing'])}"] if p["missing"] else []

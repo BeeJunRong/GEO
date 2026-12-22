@@ -218,6 +218,15 @@ def test_patch_without_facts_goes_to_pending(api, monkeypatch):
     assert col("content_drafts").count_documents({}) == 0
 
 
+def test_page_is_not_changed_for_a_deleted_question(api, monkeypatch):
+    _gap("buried", [{"quote": PAGE["paragraphs"][1]}])
+    monkeypatch.setattr(mod, "complete_json", _never)
+    col("questions").update_many({}, {"$set": {"deleted_at": "2026-12-01"}})
+    r = api("POST", f"/content/patch?gap_id=g1&product_id={PID}").json()
+    assert r["status"] == "advice" and "找不到这个缺口对应的问题" in r["reasons"][0]
+    assert not col("content_drafts").count_documents({}) and not col("pending_facts").count_documents({})
+
+
 def test_model_timeout_asks_to_try_again(api, monkeypatch):
     _gap("missing_info", [NEED])
     col("brand_facts").insert_one({**PRICE, "entity": "甲", "fact_type": "price", **P})
