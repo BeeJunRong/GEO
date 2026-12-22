@@ -85,7 +85,7 @@ export default function App() {
         <Topbar page={page} user={user} onLogout={logout} />
         <div className="content">
           {page === 'dashboard' && <Dashboard key={product} onNavigate={setPage} />}
-          {page === 'questions' && <Questions key={product} />}
+          {page === 'questions' && <Questions key={product} role={user.role} />}
           {page === 'runs' && <Runs key={product} />}
           {page === 'reports' && <Reports key={product} />}
           {page === 'facts' && <Facts key={product} />}

@@ -43,8 +43,8 @@ export default function Reports() {
       {err && <div className="error">{err}</div>}
       <div className="toolbar">
         <select value={version} onChange={(e) => setVersion(e.target.value)}>
-          <option value="formal">formal 正式题</option>
-          <option value="candidate">candidate 候选题</option>
+          <option value="formal">标准库</option>
+          <option value="candidate">备选库</option>
         </select>
         <select value={lang} onChange={(e) => setLang(e.target.value)}>
           <option value="zh">中文</option>

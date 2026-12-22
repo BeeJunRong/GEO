@@ -76,6 +76,21 @@ def post_confirm(c: ConfirmIn, user: dict = Depends(require_role(ADMIN, OPERATOR
     return {"confirmed": confirm(ids=c.ids, version=c.version, product_id=c.product_id)}
 
 
+class BatchDelIn(BaseModel):
+    ids: list[str]
+    product_id: str = "p-huawei-phone"
+
+
+@router.post("/batch_delete")
+def post_batch_delete(b: BatchDelIn, user: dict = Depends(require_role(ADMIN))) -> dict:
+    """批量软删（产品内限定）。"""
+    check_product(b.product_id, user)
+    from geo.utils.soft_delete import soft_delete
+    marked = soft_delete("questions", {"question_id": {"$in": b.ids}, "product_id": b.product_id},
+                         actor=user, action="delete_questions", target=f"{len(b.ids)} 题")
+    return {"ok": marked > 0, "marked": marked}
+
+
 @router.delete("/{question_id}")
 def delete_question(question_id: str, user: dict = Depends(require_role(ADMIN))) -> dict:
     from geo.utils.soft_delete import soft_delete

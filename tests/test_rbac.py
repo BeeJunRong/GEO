@@ -97,6 +97,25 @@ def test_role_matrix_smoke(client: TestClient) -> None:
     assert client.delete("/api/questions/q-x", headers=_h(top)).status_code == 403
 
 
+def test_question_batch_delete_scoped(client: TestClient) -> None:
+    admin_tok = _token(client, "admin", _admin_pw())
+    for i in ("a", "b"):
+        col("questions").insert_one({"question_id": f"q-bd-{i}", "text": f"批删{i}?",
+                                     "question_set_version": "candidate", "status": "draft",
+                                     "product_id": "p-huawei-phone"})
+    col("questions").insert_one({"question_id": "q-bd-x", "text": "别家?",
+                                 "question_set_version": "candidate", "status": "draft",
+                                 "product_id": "p-alpha"})
+    _mkuser("op10", "pw", "operator", ["p-huawei-phone"])
+    op_tok = _token(client, "op10", "pw")
+    assert client.post("/api/questions/batch_delete", headers=_h(op_tok),
+                       json={"ids": ["q-bd-a"], "product_id": "p-huawei-phone"}).status_code == 403
+    r = client.post("/api/questions/batch_delete", headers=_h(admin_tok),
+                    json={"ids": ["q-bd-a", "q-bd-b", "q-bd-x"], "product_id": "p-huawei-phone"})
+    assert r.status_code == 200 and r.json()["marked"] == 2  # 跨产品 id 不被误删
+    assert col("questions").find_one({"question_id": "q-bd-x"}).get("deleted_at") is None
+
+
 def test_admin_user_management(client: TestClient) -> None:
     admin_tok = _token(client, "admin", _admin_pw())
     r = client.post("/api/auth/users", headers=_h(admin_tok),
