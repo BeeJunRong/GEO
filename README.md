@@ -23,7 +23,7 @@ GEO/
 │   ├── questions/seed.py     # 问句集入库（幂等）
 │   ├── collector/            # 采集：豆包网页，DeepSeek 和通义的官方接口
 │   ├── jobs/                 # 采集任务、限额、执行进程（docs/27）
-│   ├── scoring/              # 打分（现在的规则是 r4.4，docs/04）
+│   ├── scoring/              # 打分（现在的规则是 r4.7，docs/04）
 │   ├── facts/ rag/ ingest/   # 事实库、检索、资料导入
 │   ├── report/               # 内部版和客户版报表
 │   ├── diagnosis/ content/   # 缺口诊断、内容生成和审核

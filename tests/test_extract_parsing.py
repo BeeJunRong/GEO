@@ -39,7 +39,31 @@ def test_fact_validation() -> None:
 def test_non_string_entries_dropped() -> None:
     out = _validate({"brands": [None, 123, " 华为 ", ""], "facts": ["x", 7]}, ANSWER)
     assert out["brands"] == ["华为"]
-    assert out["facts"] == []
+    assert out["facts"] is None  # 给了东西但都不能用，不等于「没有说法」
+
+
+TABLE = "| 项目 | 檬栗精华 |\n|---|---|\n| **售价** | **99 元** |\n| **容量** | **30ml** |\n\n- **成分**：含 5% 烟酰胺"
+
+
+def test_span_without_markdown_is_found_in_the_answer() -> None:
+    """模型抄片段时常丢掉 ** 和 |，要能找回原文那一段，不能当成编的。"""
+    out = _validate({"brands": [], "facts": [
+        {"category": "价格区间", "claim": "檬栗精华售价 99 元", "span": "售价 99 元"},
+        {"category": "主营产品线", "claim": "檬栗精华容量 30ml", "span": "容量30ml"},
+        {"category": "成分", "claim": "檬栗精华含 5% 烟酰胺", "span": "成分：含 5% 烟酰胺"}]}, TABLE)
+    assert [f["span"] for f in out["facts"]] == ["售价** | **99 元", "容量** | **30ml", "成分**：含 5% 烟酰胺"]
+    assert all(f["span"] in TABLE for f in out["facts"])
+    assert [f["claim"] for f in out["facts"]] == ["檬栗精华售价 99 元", "檬栗精华容量 30ml", "檬栗精华含 5% 烟酰胺"]
+
+
+def test_nothing_usable_is_not_the_same_as_nothing_said() -> None:
+    """模型给了说法、一条都用不了：是没有测到。真的没有说法、或者还留下几条的，算测到了。"""
+    lost = {"category": "价格区间", "claim": "檬栗精华售价 99 元", "span": "只要九十九"}
+    good = {"category": "价格区间", "claim": "檬栗精华售价 99 元", "span": "99 元"}
+    assert _validate({"brands": [], "facts": [lost]}, TABLE)["facts"] is None
+    assert _validate({"brands": [], "facts": [{**good, "category": "口碑"}]}, TABLE)["facts"] is None
+    assert _validate({"brands": [], "facts": []}, TABLE)["facts"] == []
+    assert len(_validate({"brands": [], "facts": [lost, good]}, TABLE)["facts"]) == 1
 
 
 def test_prompt_explains_every_category() -> None:

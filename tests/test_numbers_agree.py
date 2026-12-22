@@ -119,6 +119,47 @@ def test_same_answers_do_not_move_the_score_when_the_model_is_down():
     assert down["delta_total"] is None and down["delta_mention"] == 0
 
 
+@pytest.mark.parametrize("base,cur,why", [
+    (["on", "on"], ["off", "off"], "文字类说法有没有交给模型核对（GEO_CLAIM_LLM），两轮不一样"),
+    (["on", "off"], ["on", "on"], "文字类说法有没有交给模型核对（GEO_CLAIM_LLM），同一轮里就不一样"),
+    (["on", "off"], ["on", "off"], "文字类说法有没有交给模型核对（GEO_CLAIM_LLM），同一轮里就不一样"),
+    (["on", "on"], ["on", "on"], None), (["off", "off"], ["off", "off"], None)])
+def test_scores_made_in_different_ways_are_not_subtracted(base, cur, why):
+    """回答一字不差，只是打分时开关不同：综合分变化不能给数，要写明原因。提及率照常比。"""
+    for rnd, ways in ((1, base), (2, cur)):
+        for i, way in enumerate(ways):
+            snap(f"a{rnd}{i}", qid=f"q{i + 1}", rnd=rnd)
+            score(f"a{rnd}{i}", claim_mode="single", claim_llm=way)
+    c = retest.run_retest(product_id=PID)
+    assert c["delta_mention"] == 0 and c["conclusion"]["status"] == "no_control"
+    if why:
+        assert c["delta_total"] is None and why in c["total_reason"]
+    else:
+        assert (c["delta_total"], c["total_reason"]) == (0, None)
+    assert col("retest_comparisons").find_one({})["total_reason"] == c["total_reason"]
+
+
+def test_other_way_of_extracting_is_not_subtracted_either():
+    for rnd, mode in ((1, "single"), (2, "steps")):
+        snap(f"a{rnd}", rnd=rnd)
+        score(f"a{rnd}", claim_mode=mode, claim_llm="on")
+    c = retest.run_retest(product_id=PID)
+    assert c["delta_total"] is None and "GEO_CLAIM_MODE" in c["total_reason"] and "GEO_CLAIM_LLM" not in c["total_reason"]
+
+
+def test_answers_without_the_brand_or_unmeasured_do_not_block_the_comparison():
+    """没提到品牌的、没测到的，没有说法可核对，或者本来就不用来算综合分，开关不同也不影响。"""
+    for rnd, other in ((1, "on"), (2, "off")):
+        snap(f"a{rnd}", rnd=rnd)
+        score(f"a{rnd}", claim_mode="single", claim_llm="on")
+        snap(f"b{rnd}", "云杉。", qid="q2", rnd=rnd)
+        score(f"b{rnd}", claim_mode="single", claim_llm=other)
+        snap(f"c{rnd}", qid="q3", rnd=rnd)
+        score(f"c{rnd}", down=True, claim_mode="single", claim_llm=other)
+    c = retest.run_retest(product_id=PID)
+    assert (c["delta_total"], c["total_reason"]) == (0, None)
+
+
 # ---- 复测用哪两轮 ----
 
 def _job(rnd, status):

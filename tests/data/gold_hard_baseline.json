@@ -3,7 +3,8 @@
  "set": "hard",
  "llm": "off",
  "claim_mode": null,
- "rule_version": "r4.6",
+ "claim_llm": null,
+ "rule_version": "r4.7",
  "n_items": 60,
  "items_sha256": "3636656ba673a6fe",
  "summary": {

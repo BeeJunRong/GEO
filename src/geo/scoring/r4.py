@@ -1,4 +1,4 @@
-"""r4 打分引擎（现行 r4.6；ADR-001/002、docs/04 §3）。
+"""r4 打分引擎（现行 r4.7；ADR-001/002、docs/04 §3）。
 
 维度：mention 0.35 / rank_pr 0.25（PR=1/log2(rank+1)）/ recommend 0.25（rubric rs2）/ acc 0.15。
 总分 = Σ(参与维度×权重)/Σ(参与维度权重)。没测到的维度不出现在 dimensions 里，不当 0 分也不当满分。
@@ -10,6 +10,8 @@ r4.3：名单没抽到或缺目标品牌时位次记「没测到」（此前记�
 r4.4：事实可以有有效期，按回答采集那天（北京时间）判；对得上过期的旧值、又有新值时判矛盾，错误类型记「过时」。
 r4.5：拆不成要点的说法，再和资料逐句对照（sentences.py），不认识的行业和参数也能比；带条件的说法不下结论，屏幕尺寸、功率等规格不同的价格不再互相比。
 r4.6：英文写法不分大小写；推荐分档升为 rs2；规则说不准有没有某个产品时，完整的产品清单总会给模型看。
+r4.7：抽取说明写清每类包含什么；片段对原文时不看空格和 Markdown 符号，给了说法却一条都用不了、判到一半模型服务断了，都记没测到；
+      退回的原文片段没说是谁时不判；产品简称和全名算同一个产品，拿不准仍判查不到。
 """
 from __future__ import annotations
 
@@ -23,7 +25,7 @@ from functools import lru_cache
 from typing import Any
 
 from . import extract
-from .claims import claim_llm_on, judge_claim, to_day
+from .claims import UNVERIFIED, Verdict, claim_llm_on, judge_claim, to_day
 from .extract_steps import claim_mode, extract_claims
 from .lexicon import (ACC_CATEGORY_KEYWORDS, ACC_EXCLUSIVE, RUBRIC_VERSION,
                       RS_CATEGORY_SCORES, RS_NOT_MENTIONED, recommend_by_lexicon)
@@ -34,9 +36,10 @@ from .r1 import TraceabilityError, _check_traceability
 
 log = logging.getLogger(__name__)
 
-RULE_VERSION = "r4.6"
+RULE_VERSION = "r4.7"
 
 MAX_SPANS = 20  # 快照上最多留多少个命中片段
+NAMELESS = "模型写的说法和回答对不上，原文这一段又没说是谁"  # 这样的说法没有拿去判，复核队列靠这句话认出来
 
 WEIGHTS: dict[str, float] = {"mention": 0.35, "rank_pr": 0.25, "recommend": 0.25, "acc": 0.15}
 
@@ -157,6 +160,7 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
     brands: list[str] = []
     facts: list[dict[str, str]] = []
     facts_ok = not mentioned  # 没提到品牌就没有要抽的事实，不算没测到
+    products = sorted({str(p) for e in fact_entries for p in e.get("products") or []})
     if llm_on and mentioned:
         try:
             out = extract.extract_from_answer(answer, brand_word, aliases=aliases,
@@ -167,7 +171,6 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
         except LLMError:
             pass
         if mode != "single":
-            products = sorted({str(p) for e in fact_entries for p in e.get("products") or []})
             try:
                 facts, facts_ok = extract_claims(answer, variants, products, mode=mode, exclude=exclude_words), True
             except LLMError:
@@ -213,10 +216,20 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
     acc_risk: list[dict[str, str]] = []
     n_sup = n_con = 0
     asked_on = to_day(snapshot["collected_at"])
+    failed_before = service_failures()
     for f in facts:
-        verdict = judge_claim(f["claim"], f["category"], fact_entries, variants,
-                              llm=extract.ask_json if claim_llm else None, day=asked_on)
-        acc_items.append({**f, **asdict(verdict)})
+        if f.get("fallback") and not find_mentions(f["claim"], variants + products, exclude_words):
+            # 「两百元」没说是谁的价格，拿去判会当成品牌的
+            verdict = Verdict(UNVERIFIED, basis=NAMELESS)
+        else:
+            verdict = judge_claim(f["claim"], f["category"], fact_entries, variants,
+                                  llm=extract.ask_json if claim_llm else None, day=asked_on)
+        if service_failures() != failed_before:
+            # 判到一半模型服务断了：判过的也不能单独出分，整条算没测到，恢复后重打
+            facts_ok = False
+            acc_items, acc_pending, acc_risk, n_sup, n_con = [], [], [], 0, 0
+            break
+        acc_items.append({**{k: f[k] for k in ("category", "claim", "span")}, **asdict(verdict)})
         if verdict.verdict == "supported":
             n_sup += 1
         elif verdict.verdict == "contradicted":
@@ -248,7 +261,7 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
         # 三个状态和 acc_risk 每次都写：重新打分是覆盖更新，只在有的时候写会留下旧标记
         "rank_status": "ok" if "rank_pr" in dims else "unavailable",
         "recommend_status": "ok" if "recommend" in dims else "unavailable",
-        "acc_status": "ok" if facts_ok else "unavailable",
+        "acc_status": "ok" if facts_ok else "unavailable",  # 没测到时 acc_items 一定是空的
         "llm_down": service_failures()[0] > down_before,
         "acc_items": acc_items,
         "acc_risk": acc_risk,

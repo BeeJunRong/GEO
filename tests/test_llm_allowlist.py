@@ -137,6 +137,24 @@ def test_local_model_still_works(allow, model_server):
     assert llm.probe()[0] is True
 
 
+def test_model_without_a_key_still_works(allow, model_server, monkeypatch):
+    """本地模型常常不要密钥。密钥留空时不能发「Bearer 」加空白，httpx 会拒绝发送。"""
+    monkeypatch.setattr(llm, "llm_conf", lambda: (srv.base, "m", ""))
+    srv = model_server()
+    assert llm.complete_json("s", "u") == {"ok": True}
+
+
+@pytest.mark.parametrize("status, ours", [(401, 1), (402, 1), (403, 1), (404, 1), (429, 1), (503, 1), (400, 0)])
+def test_refused_calls_count_as_service_failures(monkeypatch, status, ours):
+    """密钥失效、欠费、模型名写错，每一条都会失败，是服务的问题，不能当成「查不到」照样出分。400 可能只是这条太长。"""
+    monkeypatch.setattr(llm, "_client", lambda timeout: httpx.Client(
+        transport=httpx.MockTransport(lambda r: httpx.Response(status, text="no")), base_url="http://127.0.0.1/v1"))
+    before = llm.service_failures()[0]
+    with pytest.raises(llm.LLMError):
+        llm.complete_json("s", "u")
+    assert llm.service_failures()[0] - before == ours
+
+
 @pytest.mark.parametrize("value, sent", [("", None), ("none", "none")])
 def test_thinking_can_be_turned_off(allow, monkeypatch, value, sent):
     """默认不多传参数：有的模型服务见到不认识的参数会报错。"""

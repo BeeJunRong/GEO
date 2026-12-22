@@ -117,7 +117,7 @@ def _client(timeout: float) -> httpx.Client:
     check_base_url(base)
     # 不跟随跳转、不走系统代理：这两样都会把内容送到没检查过的地址
     return httpx.Client(base_url=base, timeout=httpx.Timeout(timeout, connect=min(timeout, CONNECT_S)),
-                        headers={"Authorization": f"Bearer {key}"}, follow_redirects=False, trust_env=False)
+                        headers={"Authorization": f"Bearer {key}"} if key else {}, follow_redirects=False, trust_env=False)
 
 
 def probe(timeout: float = 8.0) -> tuple[bool, str]:
@@ -156,7 +156,7 @@ def complete_json(system: str, user: str, model: str | None = None,
     except httpx.HTTPError as e:  # 传输错误包装为 LLMError，避免裸 500
         _count_failure(isinstance(e, httpx.TimeoutException) and not isinstance(e, httpx.ConnectTimeout))
         raise LLMError(f"LLM 传输错误: {str(e)[:150]}") from e
-    if r.status_code == 429 or r.status_code >= 500:
+    if r.status_code in (401, 402, 403, 404, 429) or r.status_code >= 500:  # 密钥失效、欠费、模型名写错：哪一条都调不通
         _count_failure(slow=False)
     else:
         _failed.replies = service_replies() + 1

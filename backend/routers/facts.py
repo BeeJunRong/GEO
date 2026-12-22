@@ -220,6 +220,8 @@ def post_conflict(fact_id: str, user: dict = Depends(_REVIEW)) -> dict:
 
 @router.post("/resolve")
 def post_resolve(fact_id: str, keep_id: str, user: dict = Depends(_REVIEW)) -> dict:
+    if fact_id == keep_id:
+        raise HTTPException(422, "要选两条不同的事实")
     for fid in (fact_id, keep_id):  # 要留的那条已经删了还裁决，两条就都不能用了
         _found(check_doc("brand_facts", live({"fact_id": fid}), user))
     resolve_conflict(fact_id, keep_id)

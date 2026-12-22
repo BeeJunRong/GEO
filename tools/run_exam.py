@@ -198,6 +198,8 @@ def show_gate(run: dict[str, Any], previous: dict[str, Any] | None, gate: GateRe
         return
     how = "" if previous else "（没有上次的成绩可比）"
     print(f"上线检查：{'通过' + how if gate.ok else '不许上线'}")
+    if previous and previous.get("model") and previous["model"] != run["model"]:
+        print(f"上次用的模型是 {previous['model']}。换了模型，对错会来回变，不一定是规则变差了。")
     for r in gate.reasons:
         print(f"  - {r}")
     if previous and run.get("status"):

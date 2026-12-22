@@ -4,13 +4,13 @@
 """
 from __future__ import annotations
 
-import re
 from typing import Any
 
+from ..evalset.ai_labeler import locate
 from ..llm import client as llm_client
 from ..llm.client import LLMError
 from .lexicon import ACC_CATEGORIES, is_channel_or_platform
-from .quantities import normalize
+from .quantities import same_numbers_text
 
 # 只给类别名时模型漏得多，所以每类写清包含什么
 _CATEGORY_HELP = {
@@ -53,7 +53,8 @@ def ask_json(system: str, user: str, temperature: float = 0.2) -> dict[str, Any]
 
 def extract_from_answer(answer: str, brand_word: str, aliases: list[str] | None = None,
                         exclude_words: list[str] | None = None) -> dict[str, Any]:
-    """返回 {"brands": [..按出现顺序..], "facts": [{category,claim,span}]}；校验失败即剔除。模型没给事实那一半时 facts 是 None。
+    """返回 {"brands": [..按出现顺序..], "facts": [{category,claim,span}]}；校验失败即剔除。
+    模型没给事实那一半，或者给了却一条都用不了时，facts 是 None，表示没测到。
 
     产品配置（B3）：aliases=同族写法提示；exclude_words=产品级剔除词（叠加在渠道/平台词表兜底之上）。
     其它品牌不设监视名单，完全由 LLM 从回答原文抽取。
@@ -71,27 +72,26 @@ def _as_list(value: Any) -> list[Any]:
     return value if isinstance(value, list) else []
 
 
-def same_numbers(text: str, answer: str) -> bool:
-    """改写出来的话里，数字都要在回答里出现过。"""
-    def digits(s: str) -> set[str]:
-        return set(re.findall(r"\d+(?:\.\d+)?", normalize(s)))
-    return digits(text) <= digits(answer)
+def valid_facts(items: Any, answer: str) -> list[dict[str, Any]]:
+    """只留类别对、原文里找得到的事实点。改写时多出数字的，换回原文那一段。
 
-
-def valid_facts(items: Any, answer: str) -> list[dict[str, str]]:
-    """只留类别对、原文里找得到的事实点。改写时多出数字的，换回原文那一段。"""
-    facts: list[dict[str, str]] = []
+    模型抄片段时常丢掉空格、** 和 |，所以比对时不看这些，找到后 span 换成原文那一段。
+    用原文片段顶替说法的带 fallback：片段往往很短，没说是谁，能不能拿去判由 r4 决定。
+    """
+    facts: list[dict[str, Any]] = []
     for f in _as_list(items):
         if not isinstance(f, dict):
             continue
         cat, claim, span = (str(f.get(k) or "").strip() for k in ("category", "claim", "span"))
-        if cat not in ACC_CATEGORIES or not span or span not in answer:
+        at = locate(answer, span)
+        if cat not in ACC_CATEGORIES or not at:
             continue
-        if not claim or not same_numbers(claim, answer):
+        span = answer[at[0]:at[1]]
+        fallback = not claim or not same_numbers_text(claim, answer)
+        if fallback:
             claim = span
-        fact = {"category": cat, "claim": claim, "span": span}
-        if fact not in facts:
-            facts.append(fact)
+        if all((cat, claim, span) != (x["category"], x["claim"], x["span"]) for x in facts):
+            facts.append({"category": cat, "claim": claim, "span": span, **({"fallback": True} if fallback else {})})
     return facts
 
 
@@ -110,4 +110,5 @@ def _validate(out: dict[str, Any], answer: str,
         if b not in brands:
             brands.append(b)
     given = out.get("facts")
-    return {"brands": brands, "facts": valid_facts(given, answer) if isinstance(given, list) else None}
+    facts = valid_facts(given, answer)
+    return {"brands": brands, "facts": None if not isinstance(given, list) or given and not facts else facts}

@@ -162,6 +162,14 @@ def test_acting_on_a_deleted_fact_changes_nothing(client, method, path, gone):
     assert _everything() == before
 
 
+def test_a_fact_cannot_be_settled_against_itself(client):
+    """两个编号填成同一条，会把它自己判为不能用。"""
+    fid = _fact()
+    before = _everything()
+    r = client.post(f"/api/facts/resolve?fact_id={fid}&keep_id={fid}", headers=_h(client))
+    assert r.status_code == 422 and _everything() == before
+
+
 def test_deleting_a_document_twice_does_not_take_a_restored_fact(client):
     """单独删过的事实可以在文档删掉以后恢复，旧页面上再点一次删除文档，不能把它又带走。"""
     h, admin = _h(client), _h(client, "admin")

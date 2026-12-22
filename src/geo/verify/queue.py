@@ -11,11 +11,12 @@ import re
 from typing import Any
 
 from ..db import col
-from ..evalset.system import _place
+from ..evalset.system import _place, _rivals_at
 from ..facts.store import usable
 from ..facts.versions import fingerprint
 from ..scoring.claims import CONTRADICTED, ERROR_TYPES, parse_triples
 from ..scoring.quantities import normalize
+from ..scoring.r4 import NAMELESS
 from ..utils.snapshots import valid_snapshots
 from ..utils.soft_delete import audit, live, now
 
@@ -30,24 +31,32 @@ class NotReviewable(ValueError):
 
 
 def sync(snapshot: dict[str, Any], doc: dict[str, Any], facts: list[dict[str, Any]]) -> None:
-    """一个回答打完分后更新队列：判出来的矛盾进来，这次没有的关掉。给 acc_items 补上 review_id 和原文位置 start。
+    """一个回答打完分后更新队列：判出来的矛盾进来，这次判下来不是矛盾的关掉。给 acc_items 补上 review_id 和原文位置 start。
 
     snapshot 要带上这次打分找到的 mention_spans：同样的话竞品也说过时，靠它认出哪一处说的是我们。
     """
     if doc["acc_status"] != "ok":  # 没抽出说法，不等于没有矛盾
         return
     by_id = {f.get("fact_id"): f for f in facts}
-    answer, brand_at = snapshot["raw_answer_full"], [m["start"] for m in snapshot.get("mention_spans") or []]
+    answer, ours = snapshot["raw_answer_full"], snapshot.get("mention_spans") or []
+    brand_at, rivals_at = [m["start"] for m in ours], _rivals_at(doc, answer, [doc["brand_word"], *(m["text"] for m in ours)])
     seen, used = [], set()
     for item in doc["acc_items"]:
-        item["start"] = _place(item["span"], answer, brand_at, used) if item["span"] in answer else -1
+        item["start"], end = _place(item["span"], answer, brand_at, used, rivals_at) if item["span"] in answer else (-1, -1)
         used.add((item["span"], item["start"]))
+        if end > 0:
+            item["span"] = answer[item["start"]:end]
         if item["verdict"] != CONTRADICTED:
             continue
         fact = by_id.get(item["fact_id"]) or {}
         mark = fingerprint(fact)
         key = [str(snapshot["_id"]), item["category"], normalize(item["span"]), _meaning(item["claim"], doc["brand_word"]), item["fact_id"], mark]
         rid = "rq-" + hashlib.sha1(json.dumps(key, ensure_ascii=False).encode()).hexdigest()[:16]
+        # 片段长一点短一点、换了类别，说的还是同一件事：接着用人工判过的那一条，不然要重判一遍，报表里也会列两次
+        judged = [e for e in col("review_queue").find({"snapshot_id": snapshot["_id"], "fact_id": item["fact_id"], "fact_mark": mark,
+                                                       "decision": {"$ne": None}}) if _same_place(e, item, answer) and _same_meaning(e, item, doc)]
+        if judged and rid not in {e["_id"] for e in judged}:
+            rid = judged[0]["_id"]
         item["review_id"] = rid
         seen.append(rid)
         col("review_queue").update_one({"_id": rid}, {
@@ -57,8 +66,39 @@ def sync(snapshot: dict[str, Any], doc: dict[str, Any], facts: list[dict[str, An
                      "fact": fact.get("fact"), "source_url": fact.get("source_url"),
                      **{k: item[k] for k in ("category", "claim", "span", "start", "error_type", "method", "basis", "fact_id")}},
             "$setOnInsert": {"decision": None, "created_at": now()}}, upsert=True)
-    col("review_queue").update_many({"snapshot_id": snapshot["_id"], "_id": {"$nin": seen}, "open": True},
-                                    {"$set": {"open": False, "updated_at": now()}})
+    gone = [e["_id"] for e in col("review_queue").find({"snapshot_id": snapshot["_id"], "_id": {"$nin": seen}, "open": True})
+            if not (ours and e["span"] in answer and fingerprint(by_id.get(e["fact_id"])) == e["fact_mark"] and _not_judged(e, doc, answer))]
+    col("review_queue").update_many({"_id": {"$in": gone}}, {"$set": {"open": False, "updated_at": now()}})
+
+
+def _not_judged(entry: dict[str, Any], doc: dict[str, Any], answer: str) -> bool:
+    """以前判为矛盾的这一条，这次没有改判，不能当成「没说错」关掉。多半是没有真正判：没交给模型，模型回的不能用，
+    退回的片段没说是谁，或者抽取时漏列了、换了说法。漏列的只留人确认过说错的，其余的照旧关掉，不然队列里全是找不回来的旧说法。"""
+    here = [i for i in doc["acc_items"] if _same_place(entry, i, answer)]
+    same = [i for i in here if _same_meaning(entry, i, doc)]
+    by_model = entry["method"] == "llm"
+    # 规则每次都会判，查不到也是判过；模型那边没有结果，是没问或者回的不能用
+    judged = [i for i in same if i["basis"] != NAMELESS and (i["method"] != "none" or not by_model)]
+    if (entry["decision"] or {}).get("result") == "said_wrong":
+        # 旁边的说法判过了不算。还是矛盾、只是对照了另一条资料的，也不是改判
+        return not judged or any(i["verdict"] == CONTRADICTED for i in judged)
+    if same:
+        return not judged
+    near = [i for i in here if i["category"] == entry["category"]]
+    if by_model:
+        return doc.get("claim_llm") == "off" or bool(near) and all(i["method"] == "none" for i in near)
+    return any(i["basis"] == NAMELESS for i in near)
+
+
+def _same_place(entry: dict[str, Any], item: dict[str, Any], answer: str) -> bool:
+    """引用的是不是同一处。模型每次取的片段不一样，长一点短一点、错开一截都算。"""
+    x, y = normalize(entry["span"]), normalize(item["span"])
+    a, b = _find(answer, entry["span"], entry["start"]), item["start"]
+    return x in y or y in x or a >= 0 and max(a, b) < min(a + len(entry["span"]), b + len(item["span"]))
+
+
+def _same_meaning(a: dict[str, Any], b: dict[str, Any], doc: dict[str, Any]) -> bool:
+    return _meaning(a["claim"], doc["brand_word"]) == _meaning(b["claim"], doc["brand_word"])
 
 
 def _meaning(claim: str, brand: str) -> list[list[Any]]:
@@ -74,7 +114,7 @@ def _find(answer: str, span: str, start: int) -> int:
 def entries(query: dict[str, Any]) -> list[dict[str, Any]]:
     """队列里的条目，带上问题、回答和现在的状态。回答或问题已经删掉的不列。
 
-    current：最近一次打分还判为矛盾，事实没改过，那句话也还在回答里。人工结论只有这时才能给客户看。
+    current：最近一次打分没有改判，事实没改过，那句话也还在回答里。人工结论只有这时才能给客户看。
     """
     docs = list(col("review_queue").find(live(query)).sort([("collect_round", -1), ("created_at", 1), ("_id", 1)]))
     snaps = {s["_id"]: (s, q) for s, q in valid_snapshots({"_id": {"$in": [d["snapshot_id"] for d in docs]}})}

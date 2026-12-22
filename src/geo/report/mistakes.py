@@ -16,6 +16,8 @@ LABELS = {
     "zh": {"title": "说错的内容", "type": "错误类型", "round": "第 {n} 轮", "none": "没有判出说错的内容。", "missing": "没测到",
            "unreviewed": "其中还没有人工复核", "not_wrong": "人工判为没说错（不算在上面）", "fact_wrong": "是事实库该改（不算在上面）",
            "platform": "平台", "question": "问句", "quote": "回答原话", "fact": "资料里写的", "review": "复核", "said_wrong": "已确认", "to_review": "待复核",
+           "none_rules": "规则能判的说法里没有判出说错的内容。",
+           "unchecked": "{name}：文字类说法没有核对（{n} 条回答）。打分时没有交给模型对照品牌资料（GEO_CLAIM_LLM 是 off），只核对了规则能判的，例如价格和规格，可能还有没查出来的错误。",
            "waiting": "等重新打分（不算在上面）", "unmeasured": "{name}：{n} 条提到品牌的回答没测到说了什么，里面有没有说错不知道。",
            "note": "别的平台取各自最新的一轮，几个平台的数量不能相加。人工判为没说错或事实库该改的，准确率里已经去掉；综合分是打分时算好的，没有跟着变。",
            **ERROR_NAMES},
@@ -24,6 +26,9 @@ LABELS = {
            "fact_wrong": "Our facts need fixing (not counted above)",
            "platform": "Platform", "question": "Question", "quote": "Quote", "fact": "Brand facts", "review": "Review",
            "said_wrong": "confirmed", "to_review": "to review",
+           "none_rules": "No wrong statements found among those the rules can check.",
+           "unchecked": "{name}: wording was not checked in {n} answers. It was not sent to the model (GEO_CLAIM_LLM is off); only statements the rules can "
+                        "check, such as prices and specs, were compared, so some mistakes may be missing here.",
            "waiting": "Waiting for rescoring (not counted above)", "unmeasured": "{name}: {n} answers that mention the brand were not checked.",
            "note": "Other platforms show their own latest round; do not add platforms up. Overruled statements are left out of the accuracy figure, "
                    "but the overall score was computed at scoring time and does not change.",
@@ -55,7 +60,7 @@ def _error(item: dict[str, Any]) -> str:
 def internal_html(platforms: list[tuple[str, int, list[dict[str, Any]]]], language: str) -> str:
     """platforms 是 [(平台, 第几轮, 那一轮的数据)]，一个平台一列，不相加。"""
     L, e = LABELS.get(language, LABELS["zh"]), html.escape
-    columns, examples, notes = [], [], []
+    columns, examples, notes, unchecked = [], [], [], []
     for platform, rnd, rows in platforms:
         n: Counter[str] = Counter()
         shown: Counter[str] = Counter()
@@ -77,16 +82,21 @@ def internal_html(platforms: list[tuple[str, int, list[dict[str, Any]]]], langua
                                  item.get("basis") or "", L["said_wrong"] if decided else L["to_review"]))
         # 只看提到品牌的回答：没提到的本来就没有说法可查，不能靠它们说「测过了」
         scores = [r["score"] for r in rows if r["score"]]
-        states = [s.get("acc_status", "ok") for s in scores if s["dimensions"]["mention"]["score"]]
+        ours = [s for s in scores if s["dimensions"]["mention"]["score"]]
+        states = [s.get("acc_status", "ok") for s in ours]
         name, missed = f"{platform_label(platform)} {L['round'].format(n=rnd)}", states.count("unavailable")
         columns.append((name, n, bool(scores) and (not states or missed < len(states))))
         if missed:
             notes.append(L["unmeasured"].format(name=name, n=missed))
+        unchecked.append(sum(s.get("claim_llm") == "off" and state == "ok" for s, state in zip(ours, states)))
+        if unchecked[-1]:
+            notes.append(L["unchecked"].format(name=name, n=unchecked[-1]))
 
     note = "".join(f"<p>{e(x)}</p>" for x in notes)
     kinds = [k for k in ERROR_NAMES if any(n[k] for _, n, _ in columns)]
     if not kinds and not any(n for _, n, _ in columns):
-        return f"<h2>{e(L['title'])}</h2><p>{e(L['none'] if columns[0][2] else L['missing'])}</p>{note}"
+        nothing = L["missing"] if not columns[0][2] else L["none_rules"] if unchecked[0] else L["none"]
+        return f"<h2>{e(L['title'])}</h2><p>{e(nothing)}</p>{note}"
     head = "".join(f"<th>{e(name)}</th>" for name, *_ in columns)
     body = "".join(
         f"<tr><td>{e(L[k])}</td>" + "".join(f"<td>{n[k] if ok else e(L['missing'])}</td>" for _, n, ok in columns) + "</tr>"
@@ -108,11 +118,14 @@ def client_html(entries: list[dict[str, Any]], answered: bool) -> str:
     for x in entries:
         if x["current"] and (x["decision"] or {}).get("result") == "said_wrong":
             groups.setdefault((x["question"], normalize(x["span"]), x["fact_id"], x["decision"]["error_type"]), []).append(x)
+    shown: dict[tuple, set] = {}
+    for (question, _, _, error), same in sorted(groups.items(), key=lambda g: g[0][0]):
+        # 模型换过说法的，同一句话可能确认过两次：写出来一样的合成一行
+        row = (question, sentence(same[0]["answer"], same[0]["span"], same[0]["start"]), same[0]["fact"], ERROR_NAMES[error])
+        shown.setdefault(row, set()).update(x["snapshot_id"] for x in same)
     rows = "".join(
-        f"<tr><td>{e(question)}</td><td>{e(sentence(same[0]['answer'], same[0]['span'], same[0]['start']))}"
-        + (f"<div class='note'>{n} 个回答这么说</div>" if (n := len({x["snapshot_id"] for x in same})) > 1 else "")
-        + f"</td><td>{e(same[0]['fact'])}</td><td>{e(ERROR_NAMES[error])}</td></tr>"
-        for (question, _, _, error), same in sorted(groups.items(), key=lambda g: g[0][0]))
+        f"<tr><td>{e(question)}</td><td>{e(quote)}" + (f"<div class='note'>{len(said)} 个回答这么说</div>" if len(said) > 1 else "")
+        + f"</td><td>{e(fact)}</td><td>{e(error)}</td></tr>" for (question, quote, fact, error), said in shown.items())
     table = (f"<table><tr><th>问题</th><th>AI 的原话</th><th>正确说法</th><th>错在哪里</th></tr>{rows}</table>" if rows
              else "<p>这一轮没有人工确认说错的内容。</p>")
     return f"""<section>

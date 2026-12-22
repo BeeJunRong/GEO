@@ -12,8 +12,9 @@ from typing import Any
 
 from ..llm.client import LLMError
 from ..utils.product_match import find_mentions
-from .extract import ask_json, same_numbers, valid_facts
+from .extract import ask_json, valid_facts
 from .lexicon import ACC_CATEGORIES
+from .quantities import same_numbers_text
 
 LLM = Callable[..., dict[str, Any]]
 
@@ -84,6 +85,7 @@ class _Steps:
 
     def __init__(self, brand_words: list[str], products: list[str], exclude: list[str], answer: str, llm: LLM, temperature: float):
         self.words, self.exclude = brand_words + products, exclude
+        self.listed = False  # 模型有没有给过说法，不管能不能用
         self.answer, self.llm, self.temperature = answer, llm, temperature
         self.target = (f"目标品牌：{'、'.join(brand_words)}" + (f"\n目标品牌的产品：{'、'.join(products)}" if products else "")
                        + (f"\n不视为品牌：{'、'.join(exclude)}" if exclude else ""))
@@ -103,17 +105,18 @@ class _Steps:
         for row in _items(self._ask(RESOLVE, context, picked, self.temperature), "sentences"):
             n, text = (_number(row.get("n")), row.get("text")) if isinstance(row, dict) else (0, None)
             if (n in picked and isinstance(text, str) and find_mentions(text, self.words, self.exclude)
-                    and not _VAGUE.match(text) and same_numbers(text, self.answer)):
+                    and not _VAGUE.match(text) and same_numbers_text(text, self.answer)):
                 out[n] = text.strip()
         return out
 
     def decompose(self, picked: dict[int, str], resolved: dict[int, str]) -> list[dict[str, str]]:
         rows = {n: f"{text}（原文：{picked[n]}）" for n, text in resolved.items()}
-        facts = []
-        for f in _items(self._ask(DECOMPOSE, "", rows, 0), "facts"):
+        facts, listed = [], _items(self._ask(DECOMPOSE, "", rows, 0), "facts")
+        self.listed = self.listed or bool(listed)
+        for f in listed:
             n = _number(f.get("n")) if isinstance(f, dict) else 0
             claim = str(f.get("claim") or "").strip() if n in resolved else ""
-            if not claim or _VAGUE.match(claim) or not same_numbers(claim, self.answer):
+            if not claim or _VAGUE.match(claim) or not same_numbers_text(claim, self.answer):
                 continue
             span = str(f.get("span") or "").strip()
             facts.append({**f, "span": span if span and span in picked[n] else picked[n]})
@@ -160,7 +163,7 @@ def extract_claims(answer: str, brand_words: list[str], products: list[str], mod
     if mode == "steps":
         picked = ask.select(answer, {n: rows[i] for n, i in enumerate(kept, 1)}) if kept else {}
         resolved = ask.resolve(answer, picked) if picked else {}
-        return ask.decompose(picked, resolved) if resolved else []
+        return _usable(ask, ask.decompose(picked, resolved)) if resolved else []
 
     facts: list[dict[str, str]] = []
     for i in kept:
@@ -171,4 +174,11 @@ def extract_claims(answer: str, brand_words: list[str], products: list[str], mod
             continue
         if resolved := _vote(lambda: ask.resolve(before, one)):
             facts += [f for f in _retry(lambda: ask.decompose(one, resolved)) if f not in facts]
+    return _usable(ask, facts)
+
+
+def _usable(ask: _Steps, facts: list[dict[str, str]]) -> list[dict[str, str]]:
+    """给了说法、一条都用不了的，和一次调用那边一样算没有测到。"""
+    if ask.listed and not facts:
+        raise LLMError("模型给的说法一条都用不了")
     return facts

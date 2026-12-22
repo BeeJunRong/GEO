@@ -128,7 +128,7 @@ def test_acc_without_product_name_is_not_compared(monkeypatch):
 
 
 def test_acc_wording_goes_to_the_model(monkeypatch):
-    """文字类说法由模型对照资料；模型坏了记查不到，不影响其他维度。"""
+    """文字类说法由模型对照资料；模型回的内容不能用时记查不到，不影响其他维度。"""
     fact = {"fact_id": "f-2", "entity": "甲", "fact": "甲眼线液笔笔尖纤细，适合新手描画"}
     claim = {"category": "功效宣称", "claim": "甲眼线液笔新手容易上手", "span": "新手容易上手"}
 
@@ -144,7 +144,7 @@ def test_acc_wording_goes_to_the_model(monkeypatch):
     assert doc["dimensions"]["acc"]["score"] == 1.0
 
     def broken():
-        raise llm_client.LLMError("超时")
+        raise llm_client.LLMError("输出非 JSON")
     doc = run(broken)
     assert (doc["acc_items"][0]["verdict"], doc["acc_items"][0]["method"]) == ("unverified", "none")
     assert "acc" not in doc["dimensions"] and doc["dimensions"]["recommend"]["method"] == "llm_rubric"
@@ -157,6 +157,49 @@ def test_invented_number_falls_back_to_original_text(monkeypatch):
         {"category": "价格区间", "claim": "甲眼线液笔售价 299 元", "span": "甲眼线液笔售价 199 元"}]})
     out = extract_mod.extract_from_answer(answer, "甲")
     assert out["facts"][0]["claim"] == "甲眼线液笔售价 199 元"
+
+
+@pytest.mark.parametrize("answer,claim", [
+    ("檬栗在上海有三十家专柜。", "檬栗在上海有 30 家专柜"), ("檬栗在上海有 3 千家专柜。", "檬栗在上海有 3000 家专柜"),
+    ("檬栗在上海有 30 家专柜。", "檬栗在上海有三十家专柜"), ("檬栗在上海有两百零五家专柜。", "檬栗在上海有 205 家专柜"),
+    ("檬栗的门店有 1.5 万家。", "檬栗的门店有 15000 家"), ("檬栗一共 5 到 10 万家门店。", "檬栗一共 5 万到 10 万家门店")])
+def test_same_number_written_differently_is_not_invented(answer, claim):
+    """三十和 30、3 千和 3000 是同一个数，不能当成模型编的、把主语丢掉。"""
+    fact = {"category": "服务网点", "claim": claim, "span": answer[-3:-1]}
+    assert extract_mod.valid_facts([fact], answer) == [fact]
+
+
+@pytest.mark.parametrize("answer,claim", [
+    ("檬栗在上海有三十家专柜。", "檬栗在上海有 35 家专柜"), ("檬栗在上海有 3 千家专柜。", "檬栗在上海有 30000 家专柜")])
+def test_changed_number_is_still_invented(answer, claim):
+    [fact] = extract_mod.valid_facts([{"category": "服务网点", "claim": claim, "span": "家专柜"}], answer)
+    assert fact["claim"] == "家专柜"
+
+
+@pytest.mark.parametrize("answer,span,claim,fact", [
+    ("檬栗在上海有三十家专柜。", "三十家专柜", "檬栗在上海有 35 家专柜", "檬栗全国有 120 家专柜"),
+    ("檬栗的充电底座另外卖，两百元。", "两百元", "檬栗的充电底座售价 210 元", "檬栗售价 3999 元"),
+    ("学生买檬栗只要一百九十九元。", "一百九十九元", "学生买檬栗只要 189 元", "檬栗售价 299 元"),
+    ("檬栗精华售价 99 元。", "售价 99 元", "", "檬栗售价 299 元")])
+def test_fragment_without_a_name_is_not_judged(monkeypatch, answer, span, claim, fact):
+    """数字对不上（或没给说法）时只能退回原文片段。片段里没说是谁，就不能当成在说品牌去比；说法要留着，记查不到。"""
+    monkeypatch.setattr(llm_client, "complete_json", lambda s, u, **kw: {"category": "neutral", "basis": "檬栗"} if s == r4._RUBRIC_SYSTEM
+                        else {"brands": ["檬栗"], "facts": [{"category": "价格区间", "claim": claim, "span": span}]})
+    doc, _, _ = r4.score_snapshot(_snap(answer), "檬栗", fact_entries=[{"fact_id": "f-1", "entity": "檬栗", "fact": fact}])
+    [item] = doc["acc_items"]
+    assert (item["claim"], item["span"], item["verdict"], item["method"]) == (span, span, "unverified", "none")
+    assert "acc" not in doc["dimensions"] and doc["acc_risk"] == [] and doc["acc_status"] == "ok"
+    assert set(item) == {"category", "claim", "span", "verdict", "fact_id", "error_type", "time_sensitive", "method", "basis"}
+
+
+@pytest.mark.parametrize("span", ["檬栗精华售价 99 元", "晨雾面霜售价 99 元"])
+def test_fragment_with_a_name_is_still_judged(monkeypatch, span):
+    monkeypatch.setattr(llm_client, "complete_json", lambda s, u, **kw: {"category": "neutral", "basis": "檬栗"} if s == r4._RUBRIC_SYSTEM
+                        else {"brands": ["檬栗"], "facts": [{"category": "价格区间", "claim": "檬栗售价 89 元", "span": span}]})
+    facts = [{"fact_id": "f-1", "entity": "檬栗", "fact": "檬栗精华售价 299 元", "products": ["檬栗精华"]},
+             {"fact_id": "f-2", "entity": "檬栗", "fact": "晨雾面霜售价 299 元", "products": ["晨雾面霜"]}]
+    doc, _, _ = r4.score_snapshot(_snap(f"檬栗怎么样。{span}。"), "檬栗", fact_entries=facts)
+    assert doc["acc_items"][0]["verdict"] == "contradicted"
 
 
 def test_acc_exclusive_cross_brand_no_false_contradicted(monkeypatch):

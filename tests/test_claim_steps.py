@@ -127,8 +127,12 @@ def test_unresolved_or_changed_sentence_is_dropped(text):
     {"category": "价格区间", "claim": "甲精华售价 299 元"}, "甲精华售价 299 元", None,
 ])
 def test_bad_claims_are_dropped(fact):
-    out, _ = run(decompose={"facts": [fact]})
-    assert out == []
+    good = GOOD["decompose"]["facts"][1]
+    assert run(decompose={"facts": [fact, good]})[0] == [{k: good[k] for k in ("category", "claim", "span")}]
+    for mode in ("steps", "vote"):          # 给了说法、一条都用不了：是没有测到，不是「没有说法」
+        with pytest.raises(LLMError):
+            run(mode, decompose={"facts": [fact]})
+    assert run(decompose={"facts": []})[0] == []
 
 
 def test_span_is_always_original_text():

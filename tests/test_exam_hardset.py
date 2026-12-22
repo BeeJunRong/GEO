@@ -260,6 +260,16 @@ def test_exams_with_different_extraction_modes_are_not_compared(monkeypatch):
     assert seen[:2] == [None, None] and seen[2]["run_id"] == runs[0]["run_id"]
 
 
+def test_a_change_of_model_is_said_out_loud(monkeypatch, capsys):
+    """换了模型，对错会来回变，照样拦；但要让人看出不一定是规则变差了。"""
+    monkeypatch.setattr(tool, "answer_item", lambda item, facts: {
+        "mentioned": False, "recommend": None, "rank": None, "facts": []})
+    for model, told in (("m1", False), ("m1", False), ("m2", True)):
+        monkeypatch.setattr(tool, "llm_conf", lambda model=model: ("http://127.0.0.1:1/v1", model, "k"))
+        _cli("--set", "hard", "--save")
+        assert ("上次用的模型是 m1" in capsys.readouterr().out) is told
+
+
 def test_an_exam_that_ended_early_is_not_the_one_to_compare_with(monkeypatch):
     """模型断开时写理由放行的那次，大多数题没有考。拿它当底，以后变差多少都看不出来。"""
     monkeypatch.setattr(tool, "llm_conf", lambda: ("http://127.0.0.1:1/v1", "m", "k"))
