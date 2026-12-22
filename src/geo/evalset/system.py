@@ -40,7 +40,7 @@ def answer_item(item: dict[str, Any], facts: list[dict[str, Any]], llm: bool = T
     rank = _rank(dims.get("rank_pr"), words)
     brand_at = [m["start"] for m in find_mentions(item["answer"], words, match.get("exclude"))]
     return {"mentioned": True, "recommend": RECOMMEND[dims["recommend"]["category"]] if "recommend" in dims else UNAVAILABLE,
-            "rank": rank, "facts": _facts(doc, rank, item["answer"], brand_at)}
+            "rank": rank, "facts": _facts(doc, rank, item["answer"], brand_at, _rivals_at(doc, item["answer"], words))}
 
 
 def rule_only(claims: dict[str, list[dict[str, Any]]]) -> Callable[[dict[str, Any], list[dict[str, Any]]], K2]:
@@ -75,7 +75,8 @@ def _rank(dim: dict[str, Any] | None, words: list[str]) -> int | str | None:
     return None if alone else dim["rank"]
 
 
-def _facts(doc: dict[str, Any], rank: int | str | None, answer: str, brand_at: list[int]) -> list[dict[str, Any]] | str:
+def _facts(doc: dict[str, Any], rank: int | str | None, answer: str, brand_at: list[int],
+           rivals_at: list[int] | None) -> list[dict[str, Any]] | str:
     items = doc["acc_items"]
     # r4.2 不记抽取有没有成功，只能从「没用模型」或「名单和说法都是空的」看出来
     failed = doc["llm_mode"] == "off" or (rank == UNAVAILABLE and not items)
@@ -84,19 +85,33 @@ def _facts(doc: dict[str, Any], rank: int | str | None, answer: str, brand_at: l
     used: set[tuple[str, int]] = set()
     out = []
     for f in items:
-        start = _place(f["span"], answer, brand_at, used)
+        start = _place(f["span"], answer, brand_at, used, rivals_at)
         used.add((f["span"], start))
         out.append(_fact(f["span"], start, f))
     return out
 
 
-def _place(span: str, answer: str, brand_at: list[int], used: set[tuple[str, int]]) -> int:
-    """抽取只给文字不给位置。同一段文字出现几次时，竞品可能也这么写，取离前面的品牌名最近、还没用过的那一处。"""
+def _rivals_at(doc: dict[str, Any], answer: str, words: list[str]) -> list[int] | None:
+    """回答里哪些位置写着别的品牌，取自位次用的品牌名单。名单没测到时是 None：不知道有没有。"""
+    order = ((doc.get("dimensions") or {}).get("rank_pr") or {}).get("order")
+    return None if order is None else [m["start"] for m in find_mentions(answer, [b for b in order if not _brand_in_order(words, [b])])]
+
+
+def _place(span: str, answer: str, brand_at: list[int], used: set[tuple[str, int]], rivals_at: list[int] | None) -> int:
+    """抽取只给文字不给位置。同一段文字出现几次时，竞品可能也这么写，取离前面的品牌名最近、还没用过的那一处。
+
+    往后找时只看说我们的地方：前面最近的品牌是我们；不知道谁是竞品时，前面要又提到一次我们。
+    没有这样的地方，就是同一段原文拆成了几条说法，用原来那一处。
+    """
     spots = [m.start() for m in re.finditer(re.escape(span), answer)]
 
-    def gap(start: int) -> int:
-        return start - max((b for b in brand_at if b < start + len(span)), default=-len(answer))
-    return min([s for s in spots if (span, s) not in used] or spots, key=gap)
+    def before(marks: list[int], start: int) -> int:
+        return max((m for m in marks if m < start + len(span)), default=-len(answer))
+    taken = [s for s in spots if (span, s) in used]
+    seen = {-len(answer), *(before(brand_at, s) for s in taken)}
+    free = [s for s in spots if s not in taken and (
+        before(brand_at, s) not in seen if rivals_at is None else before(brand_at, s) > before(rivals_at, s))]
+    return min(free or taken or spots, key=lambda s: s - before(brand_at, s))
 
 
 def judge(claim: dict[str, Any], facts: list[dict[str, Any]], words: list[str],

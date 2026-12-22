@@ -91,6 +91,37 @@ def test_same_span_twice_points_to_both_places(scored):
     assert starts == [5, 18]
 
 
+RIVAL_ROW = "檬栗精华：99 元 30ml。\n霜耳朵精华：99 元 30ml。"
+
+
+def _split_in_two(monkeypatch, order):
+    """「99 元 30ml」拆成两条说法，返回两条各定位到哪里。order 是 None 表示名单没测到。"""
+    doc = _doc(acc_status="ok", acc_items=[{"span": "99 元 30ml", "claim": c, "verdict": "supported"}
+                                           for c in ("檬栗精华售价 99 元", "檬栗精华容量 30ml")])
+    doc["dimensions"]["rank_pr"]["order"] = order
+    if order is None:
+        del doc["dimensions"]["rank_pr"]
+    monkeypatch.setattr(system, "score_snapshot", lambda *a, **k: (doc, [], {"mentions_brand": True}))
+    return lambda answer: [f["start"] for f in system.answer_item({**ITEM, "answer": answer}, [])["facts"]]
+
+
+def test_one_piece_split_in_two_stays_on_our_line(monkeypatch):
+    """竞品那行也写着一样的字：两条说的都是我们那一处。"""
+    starts = _split_in_two(monkeypatch, ["檬栗", "霜耳朵"])
+    for answer, at in ((RIVAL_ROW, 5), ("霜耳朵精华：99 元 30ml。\n檬栗精华：99 元 30ml。", 22),
+                       ("比起檬栗，霜耳朵精华：99 元 30ml。\n檬栗精华：99 元 30ml。", 27)):
+        assert answer[:at].endswith("檬栗精华：")
+        assert starts(answer) == [at, at]
+    assert starts("檬栗的产品。\n- 精华：99 元 30ml\n- 面霜：99 元 30ml") == [12, 27]  # 没有竞品，照旧往后找
+
+
+def test_one_piece_split_in_two_when_the_name_list_is_missing(monkeypatch):
+    """名单没测到，不知道哪些是竞品：前面没有再提到我们的，不当成另一处。"""
+    starts = _split_in_two(monkeypatch, None)
+    assert starts(RIVAL_ROW) == [5, 5]
+    assert starts("檬栗精华：99 元 30ml。\n檬栗面霜：99 元 30ml。") == [5, 21]
+
+
 def test_same_words_about_a_rival_are_not_taken_for_ours(scored):
     """竞品和本品牌写了一模一样的几个字：抽取只给文字不给位置，要对到说本品牌的那一处。"""
     scored(_doc(acc_items=[{"span": "一瓶 50ml", "verdict": "supported"}]))

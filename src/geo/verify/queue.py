@@ -11,7 +11,7 @@ import re
 from typing import Any
 
 from ..db import col
-from ..evalset.system import _place
+from ..evalset.system import _place, _rivals_at
 from ..facts.store import usable
 from ..facts.versions import fingerprint
 from ..scoring.claims import CONTRADICTED, ERROR_TYPES, parse_triples
@@ -37,10 +37,11 @@ def sync(snapshot: dict[str, Any], doc: dict[str, Any], facts: list[dict[str, An
     if doc["acc_status"] != "ok":  # 没抽出说法，不等于没有矛盾
         return
     by_id = {f.get("fact_id"): f for f in facts}
-    answer, brand_at = snapshot["raw_answer_full"], [m["start"] for m in snapshot.get("mention_spans") or []]
+    answer, ours = snapshot["raw_answer_full"], snapshot.get("mention_spans") or []
+    brand_at, rivals_at = [m["start"] for m in ours], _rivals_at(doc, answer, [doc["brand_word"], *(m["text"] for m in ours)])
     seen, used = [], set()
     for item in doc["acc_items"]:
-        item["start"] = _place(item["span"], answer, brand_at, used) if item["span"] in answer else -1
+        item["start"] = _place(item["span"], answer, brand_at, used, rivals_at) if item["span"] in answer else -1
         used.add((item["span"], item["start"]))
         if item["verdict"] != CONTRADICTED:
             continue

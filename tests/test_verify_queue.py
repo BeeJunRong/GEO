@@ -13,6 +13,7 @@ from geo.facts.store import add_fact, update_fact, update_triples, usable_facts
 from geo.facts.versions import fact_marks
 from geo.llm.client import LLMError
 from geo.pipeline.run import _score_step
+from geo.report.mistakes import client_html
 from geo.scoring import extract
 from geo.scoring.persist import load_scoring_inputs, score_and_store
 from geo.verify import queue
@@ -147,6 +148,27 @@ def test_points_at_the_right_place_when_a_rival_says_the_same(said, facts):
     _snap(answer=text)
     doc = _score()
     assert _only()["start"] == text.rindex("售价 399 元") == doc["acc_items"][0]["start"]
+
+
+def test_two_claims_from_one_piece_never_quote_the_rival(model, facts):
+    """「99 元 30ml」拆成售价和容量两条，竞品那行也是这几个字：队列和客户版引用的都得是说我们的那一行。"""
+    add_fact("星澜", "星澜精华容量 50ml", "spec", "https://example.com/size", product_id=PID)
+    ours, rival = "星澜精华：99 元 30ml。", "云杉精华：99 元 30ml。"
+    model["facts"] = [{"category": c, "claim": f"星澜精华{x}", "span": "99 元 30ml"}
+                      for c, x in (("价格区间", "售价 99 元"), ("主营产品线", "容量 30ml"))]
+    for brands in (["星澜", "云杉"], []):       # 后一种是名单没测到，不知道谁是竞品
+        for sid, answer in (("s-1", f"{ours}\n{rival}"), ("s-2", f"{rival}\n{ours}")):
+            model["brands"] = brands
+            _snap(sid, answer=answer)
+            doc = _score(sid)
+            assert [i["verdict"] for i in doc["acc_items"]] == ["contradicted"] * 2
+            assert [i["start"] for i in doc["acc_items"]] == [answer.index(ours) + 5] * 2
+    rows = queue.entries({"product_id": PID})
+    assert len(rows) == 4 and {queue.sentence(e["answer"], e["span"], e["start"]) for e in rows} == {ours}
+    for e in rows:
+        queue.decide(e["review_id"], "said_wrong", ME)
+    page = client_html(queue.entries({"product_id": PID}), True)
+    assert ours in page and "云杉" not in page
 
 
 # ---- 重新打分 ----
