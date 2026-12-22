@@ -70,7 +70,7 @@ def test_rank_unavailable(reply, out):
 def test_rank_ok_when_measured(reply):
     reply["extract"] = '{"brands": ["云岫", "星澜"], "facts": []}'
     doc, _, back = score_snapshot(_snap(), BRAND)
-    assert doc["rule_version"] == RULE_VERSION == "r4.3"
+    assert doc["rule_version"] == RULE_VERSION == "r4.4"
     assert (doc["rank_status"], back["brand_rank"], doc["dimensions"]["rank_pr"]["rank"]) == ("ok", 2, 2)
 
 

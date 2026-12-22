@@ -1,4 +1,4 @@
-"""r4 打分引擎（现行 r4.3；ADR-001/002、docs/04 §3）。
+"""r4 打分引擎（现行 r4.4；ADR-001/002、docs/04 §3）。
 
 维度：mention 0.35 / rank_pr 0.25（PR=1/log2(rank+1)）/ recommend 0.25（rubric rs1）/ acc 0.15。
 总分 = Σ(参与维度×权重)/Σ(参与维度权重)。没测到的维度不出现在 dimensions 里，不当 0 分也不当满分。
@@ -7,6 +7,7 @@ r4.1：未提及目标品牌时推荐分记 0（r4 误记 neutral 0.2），且�
 r4.2：剔除词对提及判定生效（此前只用于品牌名单）；品牌配置改动后重新判定。
 r4.3：名单没抽到或缺目标品牌时位次记「没测到」（此前记第 1 位）；词表兜底只看说目标品牌的话、否定先判；
       事实点改为逐项比较（claims.py），主体、属性、单位都对上才比数值，拿不准记查不到。
+r4.4：事实可以有有效期，按回答采集那天（北京时间）判；对得上过期的旧值、又有新值时判矛盾，错误类型记「过时」。
 """
 from __future__ import annotations
 
@@ -18,7 +19,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from . import extract
-from .claims import judge_claim
+from .claims import judge_claim, to_day
 from .extract_steps import claim_mode, extract_claims
 from .lexicon import (ACC_CATEGORY_KEYWORDS, ACC_EXCLUSIVE, RUBRIC_VERSION,
                       RS_CATEGORY_SCORES, RS_NOT_MENTIONED, recommend_by_lexicon)
@@ -27,7 +28,7 @@ from ..llm.client import LLMError
 from ..utils.product_match import find_mentions, match_key
 from .r1 import TraceabilityError, _check_traceability
 
-RULE_VERSION = "r4.3"
+RULE_VERSION = "r4.4"
 
 MAX_SPANS = 20  # 快照上最多留多少个命中片段
 
@@ -190,9 +191,10 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
     acc_pending: list[dict[str, Any]] = []
     acc_risk: list[dict[str, str]] = []
     n_sup = n_con = 0
+    asked_on = to_day(snapshot["collected_at"])
     for f in facts:
         verdict = judge_claim(f["claim"], f["category"], fact_entries, variants,
-                              llm=extract.ask_json if llm_on else None)
+                              llm=extract.ask_json if llm_on else None, day=asked_on)
         acc_items.append({**f, **asdict(verdict)})
         if verdict.verdict == "supported":
             n_sup += 1
