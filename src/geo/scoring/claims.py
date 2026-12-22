@@ -201,7 +201,7 @@ def _name(text: str) -> str:
 
 
 _CONTAIN = re.compile(
-    r"(?P<neg>不再?含有?|不会?添加|不加(?!价)|未添加|未含|没有?添加|无添加|零添加|0添加)|"
+    r"(?P<neg>不再?含有?|不会?添加|不加(?!价)|未添加|未含|没有?添加|无添加|零添加|(?<![a-z\d.])0添加)|"
     r"(?P<pos>(?<![包隐饱不未])含有?(?![量税蓄义运])|富含|蕴含|添加了?(?=[^、])|成分(?:有|为|是|包括|包含|里有|:))")
 _CONCENTRATION = re.compile(r"(?P<name>[^\d%]*?)的?(?:浓度|(?<!净)含量|添加量)[为是达到高约:]*(?=\d)")
 
@@ -469,7 +469,7 @@ def _attribute(q: Quantity, before: str, after: str) -> tuple[str, str] | None:
 
 
 _STRONG = re.compile(r"是|主打|主要|主营|推出|拥有|专注|定位|提供|生产|旗下|擅长|开设|开通|设有")
-_WEAK = re.compile(rf"不|未|没|无|零|0(?=[^\d.])|有|为|{CAN}|适合|适用|支持|采用|属于|位于|来自|覆盖|在|以|具|很|非常|十分|较|更|最|超")
+_WEAK = re.compile(rf"不|未|没|无|零|(?<![a-z\d.])0(?=[^\d.])|有|为|{CAN}|适合|适用|支持|采用|属于|位于|来自|覆盖|在|以|具|很|非常|十分|较|更|最|超")
 
 
 def _split_head(clause: str, ctx: _Context, nouns_only: bool = False) -> tuple[str, str]:

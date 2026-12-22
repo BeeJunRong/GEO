@@ -151,8 +151,9 @@ def normalize(text: str) -> str:
 
 def spell_grades(text: str) -> str:
     """「SPF50+、PA+++」「IPX7」写成「50spf以上;3pa级」「7ipx」，后面就能当数值读。text 要先过 normalize。"""
-    text = re.sub(r"(?<![a-z\d])(spf|ipx|ip) ?(?:值|指数|系数|[为是:])*(?<!\d)(\d{1,3})(?![\d.a-z])(\+?)", lambda m: f"{m[2]}{m[1]}{'以上' * bool(m[3])}", text)
-    return re.sub(r"(\d(?:spf|ipx|ip)(?:以上)?)?[ /、]*(?<![a-z])pa(\++)", lambda m: f"{m[1] + ';' if m[1] else ''}{len(m[2])}pa级", text)
+    text = re.sub(r"(?<![a-z\d])(spf|ipx|ip) ?(?:值|指数|系数|[为是:])*(?<!\d)(\d{1,3})(?![\d.]|(?!pa\+)[a-z])(\+?)", lambda m: f"{m[2]}{m[1]}{'以上' * bool(m[3])}", text)
+    text = re.sub(r"(?<=\d)(spf|ipx|ip)(以上)?[ /、]*(?=pa\+)", r"\1\2;", text)
+    return re.sub(r"(?<![a-z])pa(\++)", lambda m: f"{' ' * text[:m.start()][-1:].isdigit()}{len(m[1])}pa级", text)  # 「防晒乳2 PA++」不能连成 22
 
 
 def _percent(m: re.Match[str]) -> str:
