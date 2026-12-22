@@ -20,6 +20,8 @@ artifacts/screenshots/
 artifacts/raw/
 artifacts/.browser_profile/
 artifacts/inspect/
+# 新生成的报表含客户数据，不进公开仓库
+artifacts/reports/
 *.log
 
 # ===== IDE / 系统 =====
