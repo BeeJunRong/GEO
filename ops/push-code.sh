@@ -12,7 +12,7 @@ version="$(git rev-parse --short HEAD)"
 # 全部收到之后才换掉旧代码，中途断线不影响正在用的脚本。先删旧目录，仓库里删掉的文件才不会留在服务器上。
 # 不碰 .env、数据和备份
 git -c core.autocrlf=false archive HEAD docker-compose.yml .env.example requirements.txt \
-    src backend frontend tools scripts ops config data | ssh "$1" "set -e
+    src backend frontend tools scripts ops config data tests/data | ssh "$1" "set -e
   mkdir -p '$2'
   cd '$2'
   if [ -n \"\$(ls -A | grep -vx .incoming)\" ] && [ ! -f ops/release.sh ]; then
@@ -22,7 +22,7 @@ git -c core.autocrlf=false archive HEAD docker-compose.yml .env.example requirem
   mkdir ./.incoming
   tar -x -C ./.incoming
   echo '$version' > ./.incoming/ops/VERSION
-  rm -rf ./src ./backend ./frontend ./tools ./scripts ./ops
+  rm -rf ./src ./backend ./frontend ./tools ./scripts ./ops ./tests
   cp -a ./.incoming/. .
   rm -rf ./.incoming"
 echo "已传到 $1:$2，版本 $version"

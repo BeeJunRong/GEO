@@ -6,4 +6,5 @@
 !scripts
 !config/config.example.yaml
 !data/questions
+!tests/data
 **/__pycache__

@@ -46,7 +46,8 @@ def test_images_do_not_carry_secrets_or_customer_files():
     rules = (ROOT / "backend" / "Dockerfile.dockerignore").read_text(encoding="utf-8").split()
     assert rules[0] == "*"
     allowed = {r[1:].split("/")[0] for r in rules if r.startswith("!")}
-    assert allowed == {"requirements.txt", "src", "backend", "tools", "scripts", "config", "data"}
+    assert allowed == {"requirements.txt", "src", "backend", "tools", "scripts", "config", "data", "tests"}
+    assert "!tests/data" in rules and "!tests" not in rules  # 只要考试用的虚构题
 
 
 def test_example_env_has_no_usable_password():
