@@ -1,0 +1,143 @@
+"""r4 打分引擎单元测试（mock LLM，不依赖 Mongo / 端点）。
+
+对账锚点：2026-12-21 实样 total=0.5365（mention 1.0 / rank21 PR=0.2242 / neutral 0.2 / ACC 跳过）。
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+import pytest  # noqa: E402
+
+from geo.config import Settings  # noqa: E402
+from geo.llm import client as llm_client  # noqa: E402
+from geo.scoring import extract as extract_mod  # noqa: E402
+from geo.scoring import r4  # noqa: E402
+from geo.scoring.r1 import TraceabilityError  # noqa: E402
+
+ANSWER_21 = "盘点彩妆品牌：" + "、".join(f"{i}号品牌X{i}" for i in range(1, 21)) + \
+    "。小奥汀：眼线、彩妆色彩风格鲜明。"
+
+BASE = {
+    "_id": "mem-r4-0001",
+    "collect_path": "c_web", "scoring_eligible": True, "platform": "doubao",
+    "model_or_product_version": "未验证", "question_id": "q-0001",
+    "product_id": "p-test", "collected_at": "2026-12-21T00:00:00Z",
+    "collect_method": "playwright_c_web", "cited_urls": [],
+}
+
+
+def _snap(answer: str) -> dict:
+    s = dict(BASE)
+    s["raw_answer_full"] = answer
+    return s
+
+
+class _StubSettings(Settings):
+    def __init__(self):  # noqa: D107
+        self.llm_base_url = "http://stub:1/v1"
+        self.llm_api_key = "k"
+        self.llm_model = "m"
+
+
+@pytest.fixture(autouse=True)
+def _stub_settings(monkeypatch):
+    monkeypatch.setattr("geo.config.get_settings", lambda: _StubSettings())
+
+
+def _mock_llm(monkeypatch, brands=None, facts=None, rubric=None, fail_extract=False, fail_rubric=False):
+    def fake_extract(answer, brand_word):
+        if fail_extract:
+            raise llm_client.LLMError("mock fail")
+        b = brands if brands is not None else ([brand_word] if brand_word in answer else [])
+        return {"brands": b, "facts": facts or []}
+
+    def fake_complete_json(system, user, **kw):
+        if rubric is None or fail_rubric:
+            raise llm_client.LLMError("mock rubric fail")
+        return rubric
+
+    monkeypatch.setattr(extract_mod, "extract_from_answer", fake_extract)
+    monkeypatch.setattr(llm_client, "complete_json", fake_complete_json)
+
+
+def test_db_replay_anchor_05365(monkeypatch):
+    """对账锚点：DB 实样（rank21, neutral, 1 条 unverified 事实点→ACC 跳过）。"""
+    _mock_llm(monkeypatch, brands=[f"{i}号品牌X{i}" for i in range(1, 21)] + ["小奥汀"],
+              facts=[{"category": "主营产品线", "claim": "眼线、彩妆色彩风格鲜明。",
+                      "span": "小奥汀：眼线、彩妆色彩风格鲜明。"}],
+              rubric={"category": "neutral", "basis": "小奥汀：眼线、彩妆色彩风格鲜明"})
+    doc, pending, writeback = r4.score_snapshot(_snap(ANSWER_21), "小奥汀", fact_entries=[], llm_enabled=True)
+    assert doc["dimensions"]["rank_pr"]["rank"] == 21
+    assert doc["dimensions"]["rank_pr"]["score"] == 0.2242
+    assert doc["dimensions"]["rank_pr"]["order"][-1] == "小奥汀"
+    assert doc["dimensions"]["recommend"]["category"] == "neutral"
+    assert "acc" not in doc["dimensions"]
+    assert doc["total_score"] == pytest.approx(0.5365, abs=1e-4)
+    assert doc["acc_items"][0]["verdict"] == "unverified"
+    assert len(pending) == 1 and pending[0]["source"] == "acc"
+    assert writeback["brand_rank"] == 21 and writeback["recommend"] == "neutral"
+
+
+def test_llm_off_degrades(monkeypatch):
+    """LLM 关闭：llm_mode=off、brand_only 位次=1、词表兜底分档、ACC 跳过。"""
+    doc, pending, writeback = r4.score_snapshot(_snap("推荐 A 品牌，小奥汀也不错，值得推荐。"), "小奥汀", llm_enabled=False)
+    assert doc["llm_mode"] == "off"
+    assert doc["dimensions"]["rank_pr"]["rank_method"] == "brand_only"
+    assert doc["dimensions"]["rank_pr"]["score"] == 1.0
+    assert doc["dimensions"]["recommend"]["method"] == "lexicon_offline"
+    assert doc["dimensions"]["recommend"]["score"] == 0.7  # 词表「值得推荐」
+    assert "acc" not in doc["dimensions"]
+    w = sum(d["weight"] for d in doc["dimensions"].values())
+    assert w == pytest.approx(0.85)
+
+
+def test_extract_failure_falls_back(monkeypatch):
+    _mock_llm(monkeypatch, fail_extract=True, rubric={"category": "first", "basis": "小奥汀"})
+    doc, _, _ = r4.score_snapshot(_snap("首选小奥汀。"), "小奥汀", llm_enabled=True)
+    assert doc["dimensions"]["rank_pr"]["rank_method"] == "brand_only"
+    assert doc["dimensions"]["recommend"]["method"] == "llm_rubric"
+    assert doc["dimensions"]["recommend"]["score"] == 1.0
+
+
+def test_target_missing_in_order_falls_back(monkeypatch):
+    """抽取成功但名单缺目标品牌 → 退化 brand_only（防误伤位次）。"""
+    _mock_llm(monkeypatch, brands=["其他品牌"], rubric={"category": "neutral", "basis": "小奥汀"})
+    doc, _, _ = r4.score_snapshot(_snap("小奥汀还行。"), "小奥汀", llm_enabled=True)
+    assert doc["dimensions"]["rank_pr"]["rank_method"] == "brand_only"
+    assert doc["dimensions"]["rank_pr"]["rank"] == 1
+
+
+def test_acc_exclusive_contradicted(monkeypatch):
+    """排他型类目：知识库有同类条目但数值不匹配 → contradicted + acc_risk + ACC 参与总分。"""
+    _mock_llm(monkeypatch, brands=["小奥汀"],
+              facts=[{"category": "价格区间", "claim": "售价 299 元", "span": "售价 299 元"},
+                     {"category": "价格区间", "claim": "售价 199 元", "span": "售价 199 元"}],
+              rubric={"category": "neutral", "basis": "小奥汀"})
+    facts_kb = [{"fact": "眼线液笔价格 199 元"}]
+    doc, pending, _ = r4.score_snapshot(
+        _snap("小奥汀眼线液笔售价 199 元，另有售价 299 元版本。"), "小奥汀",
+        fact_entries=facts_kb, llm_enabled=True)
+    verdicts = [f["verdict"] for f in doc["acc_items"]]
+    assert verdicts == ["contradicted", "supported"]
+    assert doc["dimensions"]["acc"]["score"] == 0.5
+    assert doc["acc_risk"] == [{"category": "价格区间", "claim": "售价 299 元", "span": "售价 299 元"}]
+    assert "acc" in doc["dimensions"]
+    assert pending == []
+
+
+def test_sample_flag_deterministic():
+    assert r4._sample_flag("6b292d830e2d5178f7e7e9ac") == r4._sample_flag("6b292d830e2d5178f7e7e9ac")
+
+
+def test_guards():
+    bad = _snap("小奥汀不错")
+    bad.pop("raw_answer_full")
+    with pytest.raises(TraceabilityError):
+        r4.score_snapshot(bad, "小奥汀", llm_enabled=False)
+    bad2 = _snap("小奥汀不错")
+    bad2["collect_path"] = "official_api"
+    with pytest.raises(ValueError):
+        r4.score_snapshot(bad2, "小奥汀", llm_enabled=False)

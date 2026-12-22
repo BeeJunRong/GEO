@@ -1,6 +1,6 @@
-"""打分引擎单元测试（纯内存，不依赖 MongoDB / 豆包）。
+"""r1 打分引擎回归测试（历史版本，纯内存）。现行 r4 见 tests/test_scoring_r4.py。
 
-用法：python tests/test_scoring.py
+用法：pytest tests/test_scoring.py 或 python tests/test_scoring.py
 数据为示例构造，仅验证规则逻辑，非真实采集结果。
 """
 from __future__ import annotations
@@ -10,7 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from geo.scoring.engine import (  # noqa: E402
+from geo.scoring.r1 import (  # noqa: E402
     TraceabilityError,
     dim_absolutism_risk,
     dim_rank,
@@ -40,7 +40,7 @@ def _snap(answer: str, cited=None):
     return s
 
 
-def main() -> None:
+def _run() -> bool:
     ok = True
 
     # 1. 华为第1位 + 正面 + 有引用
@@ -104,9 +104,13 @@ def main() -> None:
     except ValueError:
         print("[case7] OK 非法路径拦截")
 
-    print("\n==== 打分引擎单元测试:", "PASS" if ok else "FAIL", "====")
-    sys.exit(0 if ok else 1)
+    print("\n==== r1 打分引擎单元测试:", "PASS" if ok else "FAIL", "====")
+    return ok
+
+
+def test_r1_engine() -> None:
+    assert _run()
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(0 if _run() else 1)
