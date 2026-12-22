@@ -1,0 +1,146 @@
+"""没测到就写没测到：模型超时、返回半截或缺目标品牌时，不能补一个第 1 位（PRD 4.1、K5）。"""
+from __future__ import annotations
+
+import importlib.util
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+import httpx
+import pytest
+
+from geo.db import col
+from geo.llm import client as llm_client
+from geo.report import generator
+from geo.scoring.persist import score_and_store
+from geo.scoring.r4 import RULE_VERSION, score_snapshot
+
+ROOT = Path(__file__).resolve().parents[1]
+BRAND, PID = "星澜", "p-unavail"
+RUBRIC = {"category": "recommend", "basis": "推荐星澜"}
+ANSWER = "推荐星澜，也可以看看云岫。"
+
+
+def _snap(answer: str = ANSWER, sid: str = "s1", **kw) -> dict:
+    return {"_id": sid, "question_id": "q1", "product_id": PID, "platform": "doubao", "collect_path": "c_web",
+            "scoring_eligible": True, "model_or_product_version": "x", "raw_answer_full": answer,
+            "collect_method": "t", "collected_at": datetime.now(timezone.utc), **kw}
+
+
+@pytest.fixture()
+def reply(monkeypatch):
+    """换掉网络层，走真实的解析代码。值是模型返回的原文；给异常就抛出。"""
+    monkeypatch.setattr("geo.config.get_settings", lambda: SimpleNamespace(llm_base_url="http://stub/v1"))
+    monkeypatch.setattr(llm_client, "llm_conf", lambda: ("http://stub/v1", "m", ""))
+    box = {"extract": "{}", "rubric": json.dumps(RUBRIC)}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        system = json.loads(request.content)["messages"][0]["content"]
+        out = box["rubric" if "分档器" in system else "extract"]
+        if isinstance(out, Exception):
+            raise out
+        return httpx.Response(200, json={"choices": [{"message": {"content": out}}]})
+
+    real = httpx.Client
+    monkeypatch.setattr(llm_client.httpx, "Client",
+                        lambda **kw: real(transport=httpx.MockTransport(handler), base_url="http://stub/v1"))
+    return box
+
+
+@pytest.mark.parametrize("out", [
+    pytest.param(httpx.ReadTimeout("超时"), id="超时"),
+    pytest.param('{"brands": ["星澜"', id="半截JSON"),
+    pytest.param('{"brands": ["星澜"], "facts": [{"category": "成分"}, {"cat', id="半截JSON带右括号"),
+    pytest.param('["星澜"]', id="不是对象"),
+    pytest.param('{"brands": "星澜", "facts": []}', id="名单不是列表"),
+    pytest.param('{"brands": [], "facts": []}', id="空名单"),
+    pytest.param('{"brands": ["云岫"], "facts": []}', id="名单缺目标品牌"),
+    pytest.param('{"brands": ["星河"], "facts": []}', id="名单是编的"),
+])
+def test_rank_unavailable(reply, out):
+    reply["extract"] = out
+    doc, _, back = score_snapshot(_snap(), BRAND)
+    assert "rank_pr" not in doc["dimensions"]
+    assert doc["rank_status"] == "unavailable"
+    assert back["mentions_brand"] is True and back["brand_rank"] is None
+    assert doc["total_score"] == pytest.approx((0.35 + 0.25 * 0.7) / 0.6, abs=1e-4)  # 位次不进分子也不进分母
+
+
+def test_rank_ok_when_measured(reply):
+    reply["extract"] = '{"brands": ["云岫", "星澜"], "facts": []}'
+    doc, _, back = score_snapshot(_snap(), BRAND)
+    assert doc["rule_version"] == RULE_VERSION == "r4.3"
+    assert (doc["rank_status"], back["brand_rank"], doc["dimensions"]["rank_pr"]["rank"]) == ("ok", 2, 2)
+
+
+def test_llm_off_is_unavailable_too():
+    doc, _, back = score_snapshot(_snap(), BRAND, llm_enabled=False)
+    assert doc["rank_status"] == "unavailable" and back["brand_rank"] is None
+
+
+def test_not_mentioned_is_measured():
+    """没提到品牌是测出来的结果，位次分仍是 0。"""
+    doc, _, back = score_snapshot(_snap("云岫不错。"), BRAND, llm_enabled=False)
+    assert (doc["rank_status"], doc["dimensions"]["rank_pr"]["score"], back["brand_rank"]) == ("ok", 0.0, None)
+
+
+def test_facts_status_follows_the_model(reply):
+    """「模型没返回」和「回答里没有事实」要分得开。"""
+    reply["extract"] = httpx.ReadTimeout("超时")
+    assert score_snapshot(_snap(), BRAND)[0]["acc_status"] == "unavailable"
+    reply["extract"] = '{"brands": ["星澜"], "facts": []}'
+    assert score_snapshot(_snap(), BRAND)[0]["acc_status"] == "ok"
+
+
+@pytest.mark.parametrize("out", ['{"category": "很好"}', '{"category": "first", "basis"', '[]', '{}'])
+def test_bad_rubric_falls_back_to_lexicon(reply, out):
+    """分档返回看不懂的内容时走词表，不能悄悄记成中性。"""
+    reply["extract"], reply["rubric"] = '{"brands": ["星澜"], "facts": []}', out
+    rec = score_snapshot(_snap(), BRAND)[0]["dimensions"]["recommend"]
+    assert (rec["category"], rec["method"]) == ("recommend", "lexicon_fallback")
+
+
+def test_rescoring_clears_the_mark(reply):
+    snap = _snap()
+    col("eval_snapshots").insert_one(snap)
+    reply["extract"] = httpx.ReadTimeout("超时")
+    score_and_store(snap, BRAND, [])
+    assert col("eval_snapshots").find_one({"_id": "s1"})["brand_rank"] is None
+    reply["extract"] = '{"brands": ["星澜"], "facts": []}'
+    score_and_store(snap, BRAND, [])
+    doc = col("scores").find_one({"snapshot_id": "s1", "rule_version": RULE_VERSION})
+    assert doc["rank_status"] == "ok" and doc["dimensions"]["rank_pr"]["rank"] == 1
+    assert col("eval_snapshots").find_one({"_id": "s1"})["brand_rank"] == 1
+
+
+def _rows(reply, *extracts):
+    out = []
+    for i, ex in enumerate(extracts):
+        reply["extract"] = ex
+        snap = _snap(sid=f"s{i}")
+        out.append({"question": {"text": f"问句{i}"}, "snapshot": snap, "score": score_snapshot(snap, BRAND)[0]})
+    return out
+
+
+def test_report_average_skips_unmeasured(reply):
+    rows = _rows(reply, '{"brands": ["云岫", "星澜"], "facts": []}', '{"brands": []}')
+    st = generator._stats(rows)
+    assert st["pr"] == 0.6309 and st["mr"] == 1.0  # 只平均测到的那一条，不被没测到的拉成一半
+    html = generator.render_html(rows, "zh", BRAND, False, {"natural": 2, "branded": 0})
+    assert html.count("<td>没测到</td>") == 1 and "2（0.6309）" in html
+
+
+def test_report_all_unmeasured_shows_no_data(reply):
+    rows = _rows(reply, '{"brands": []}')
+    assert generator._stats(rows)["pr"] is None
+    assert "None" not in generator.render_html(rows, "zh", BRAND, False, {"natural": 1, "branded": 0})
+
+
+def test_replay_accepts_unmeasured(reply):
+    spec = importlib.util.spec_from_file_location("replay", ROOT / "scripts" / "replay_r4.py")
+    replay = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(replay)
+    good, bad = (r["score"] for r in _rows(reply, '{"brands": ["星澜"]}', '{"brands": []}'))
+    assert replay.check_doc(good) == [] and replay.check_doc(bad) == []
+    assert replay.check_doc({**bad, "rank_status": "ok"}) != []  # 说测到了却没有位次，要报出来

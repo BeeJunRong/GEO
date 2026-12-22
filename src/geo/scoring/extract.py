@@ -1,12 +1,13 @@
 """r4 打分侧受控抽取（ADR-002 调用点 S1）：单次调用产出 品牌出现顺序 + 8 类事实点。
 
-固定 prompt、单次、JSON 校验、原文子串校验；失败抛 LLMError 由 r4 走退化路径。
+固定 prompt、单次、JSON 校验、原文子串校验；失败抛 LLMError，由 r4 记为「没测到」。
 """
 from __future__ import annotations
 
 from typing import Any
 
-from ..llm.client import LLMError, complete_json
+from ..llm import client as llm_client
+from ..llm.client import LLMError
 from .lexicon import ACC_CATEGORIES, is_channel_or_platform
 
 _CATS = "、".join(ACC_CATEGORIES)
@@ -23,6 +24,17 @@ _SYSTEM = (
 )
 
 
+def ask_json(system: str, user: str) -> dict[str, Any]:
+    """打分侧统一的模型入口。超时、半截 JSON、缺字段都抛 LLMError，调用方只需要处理这一种失败。"""
+    try:
+        out = llm_client.complete_json(system, user)
+    except (ValueError, KeyError, IndexError, TypeError) as e:
+        raise LLMError(f"模型返回的格式不对：{str(e)[:100]}") from e
+    if not isinstance(out, dict):
+        raise LLMError("模型返回的不是 JSON 对象")
+    return out
+
+
 def extract_from_answer(answer: str, brand_word: str, aliases: list[str] | None = None,
                         exclude_words: list[str] | None = None) -> dict[str, Any]:
     """返回 {"brands": [..按出现顺序..], "facts": [{category,claim,span}]}；校验失败即剔除。
@@ -36,17 +48,18 @@ def extract_from_answer(answer: str, brand_word: str, aliases: list[str] | None 
     if exclude_words:
         lines.append(f"不视为品牌：{'、'.join(exclude_words)}")
     user = "\n".join(lines) + f"\n\n回答原文：\n{answer}"
-    out = complete_json(_SYSTEM, user)
-    if not isinstance(out, dict):
-        raise LLMError("抽取输出非对象")
-    return _validate(out, answer, exclude_words=exclude_words)
+    return _validate(ask_json(_SYSTEM, user), answer, exclude_words=exclude_words)
+
+
+def _as_list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else []
 
 
 def _validate(out: dict[str, Any], answer: str,
               exclude_words: list[str] | None = None) -> dict[str, Any]:
     brands: list[str] = []
     excl = [w.lower() for w in (exclude_words or []) if w]
-    for b in out.get("brands") or []:
+    for b in _as_list(out.get("brands")):
         if not isinstance(b, str):
             continue
         b = b.strip()
@@ -57,7 +70,7 @@ def _validate(out: dict[str, Any], answer: str,
         if b not in brands:
             brands.append(b)
     facts: list[dict[str, str]] = []
-    for f in out.get("facts") or []:
+    for f in _as_list(out.get("facts")):
         if not isinstance(f, dict):
             continue
         cat, claim, span = str(f.get("category", "")).strip(), str(f.get("claim", "")).strip(), str(f.get("span", "")).strip()

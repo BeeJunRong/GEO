@@ -1,10 +1,11 @@
-"""r4 打分引擎（现行 r4.2；ADR-001/002、docs/04 §3）。
+"""r4 打分引擎（现行 r4.3；ADR-001/002、docs/04 §3）。
 
 维度：mention 0.35 / rank_pr 0.25（PR=1/log2(rank+1)）/ recommend 0.25（rubric rs1）/ acc 0.15。
-总分 = Σ(参与维度×权重)/Σ(参与维度权重)（ACC 跳过时分母 0.85）。
+总分 = Σ(参与维度×权重)/Σ(参与维度权重)。没测到的维度不出现在 dimensions 里，不当 0 分也不当满分。
 受控 LLM 只产出中间量（品牌名单/事实点/推荐档位）；分值与数值判定恒为规则。
 r4.1：未提及目标品牌时推荐分记 0（r4 误记 neutral 0.2），且不再调用 LLM 分档。
 r4.2：剔除词对提及判定生效（此前只用于品牌名单）；品牌配置改动后重新判定。
+r4.3：名单没抽到或缺目标品牌时位次记「没测到」（此前记第 1 位）；词表兜底只看说目标品牌的话、否定先判。
 """
 from __future__ import annotations
 
@@ -14,13 +15,15 @@ import re
 from datetime import datetime, timezone
 from typing import Any
 
+from . import extract
 from .lexicon import (ACC_CATEGORY_KEYWORDS, ACC_EXCLUSIVE, RUBRIC_VERSION,
                       RS_CATEGORY_SCORES, RS_NOT_MENTIONED, recommend_by_lexicon)
 from ..collector.platforms import CHANNELS
+from ..llm.client import LLMError
 from ..utils.product_match import find_mentions, match_key
 from .r1 import TraceabilityError, _check_traceability
 
-RULE_VERSION = "r4.2"
+RULE_VERSION = "r4.3"
 
 MAX_SPANS = 20  # 快照上最多留多少个命中片段
 
@@ -133,7 +136,6 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
         raise ValueError("通道不明或 scoring_eligible=false 的快照禁止进入评分（A-04）")
 
     from ..config import get_settings
-    from ..llm.client import LLMError, complete_json
     llm_on = bool(llm_enabled and get_settings().llm_base_url)
     answer: str = snapshot["raw_answer_full"]
     fact_entries = fact_entries or []
@@ -157,53 +159,44 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
     # ---- 单次受控抽取：品牌名单 + 事实点 ----
     brands: list[str] = []
     facts: list[dict[str, str]] = []
-    extract_ok = False
+    facts_ok = not mentioned  # 没提到品牌就没有要抽的事实，不算没测到
     if llm_on and mentioned:
         try:
-            from .extract import extract_from_answer
-            out = extract_from_answer(answer, brand_word, aliases=aliases,
-                                      exclude_words=exclude_words)
+            out = extract.extract_from_answer(answer, brand_word, aliases=aliases,
+                                              exclude_words=exclude_words)
             brands, facts = out["brands"], out["facts"]
-            extract_ok = True
+            facts_ok = True
         except LLMError:
-            extract_ok = False
+            pass
 
-    # ---- rank_pr ----
+    # ---- rank_pr：没测到就不放这一维，不能补一个位次 ----
+    rank = _brand_in_order(variants, brands)
     if not mentioned:
-        dims["rank_pr"] = {"score": 0.0, "weight": WEIGHTS["rank_pr"], "rank": 0,
-                           "rank_method": "llm_extract" if extract_ok else "brand_only",
-                           "order": brands, "evidence": f"未提及目标品牌「{brand_word}」，位次分=0"}
-    else:
-        rank = _brand_in_order(variants, brands) if extract_ok else 0
-        if extract_ok and rank == 0:
-            extract_ok = False  # 名单缺目标品牌 → 退化
-        if extract_ok:
-            dims["rank_pr"] = {"score": _pr(rank), "weight": WEIGHTS["rank_pr"], "rank": rank,
-                               "rank_method": "llm_extract", "order": brands,
-                               "evidence": f"答案品牌出现顺序={brands}，'{brand_word}'位次={rank}，PR=1/log2({rank}+1)={_pr(rank)}"}
-        else:
-            dims["rank_pr"] = {"score": _pr(1), "weight": WEIGHTS["rank_pr"], "rank": 1,
-                               "rank_method": "brand_only", "order": [hit or brand_word],
-                               "evidence": f"抽取不可用/名单缺目标品牌，退化只计目标品牌位次=1，PR=1/log2(2)=1.0"}
+        dims["rank_pr"] = {"score": 0.0, "weight": WEIGHTS["rank_pr"], "rank": 0, "rank_method": "rule",
+                           "order": [], "evidence": f"未提及目标品牌「{brand_word}」，位次分=0"}
+    elif rank:
+        dims["rank_pr"] = {"score": _pr(rank), "weight": WEIGHTS["rank_pr"], "rank": rank,
+                           "rank_method": "llm_extract", "order": brands,
+                           "evidence": f"答案品牌出现顺序={brands}，'{brand_word}'位次={rank}，PR=1/log2({rank}+1)={_pr(rank)}"}
 
     # ---- recommend（固定 rubric 分档）----
-    category, method, basis = "neutral", "lexicon_offline", ""
     if not mentioned:
         category, method, basis = RS_NOT_MENTIONED, "rule", "未提及目标品牌，推荐分=0"
-    elif llm_on:
-        try:
-            out = complete_json(_RUBRIC_SYSTEM, f"目标品牌：{brand_word}\n\n回答原文：\n{answer}")
-            cat = str(out.get("category", "")).strip()
-            if cat in RS_CATEGORY_SCORES:
-                category, method = cat, "llm_rubric"
-                basis = str(out.get("basis", "")).strip()
-                if basis not in answer:
-                    basis = brand_word
-        except LLMError:
-            category, ev = recommend_by_lexicon(answer, variants, exclude_words)
-            method, basis = "lexicon_fallback", ev
     else:
         category, basis = recommend_by_lexicon(answer, variants, exclude_words)
+        method = "lexicon_offline"
+        if llm_on:
+            method = "lexicon_fallback"
+            try:
+                out = extract.ask_json(_RUBRIC_SYSTEM, f"目标品牌：{brand_word}\n\n回答原文：\n{answer}")
+                cat = str(out.get("category", "")).strip()
+                if cat in RS_CATEGORY_SCORES:
+                    category, method = cat, "llm_rubric"
+                    basis = str(out.get("basis", "")).strip()
+                    if basis not in answer:
+                        basis = brand_word
+            except LLMError:
+                pass
     dims["recommend"] = {"score": RS_CATEGORY_SCORES.get(category, 0.0), "weight": WEIGHTS["recommend"],
                          "category": category, "method": method, "rubric_version": RUBRIC_VERSION,
                          "evidence": (f"rubric({RUBRIC_VERSION}) 判 {category}（依据「{basis}」）"
@@ -243,6 +236,9 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
         "match_key": match_key(variants, exclude_words),
         "llm_mode": "on" if llm_on else "off",
         "dimensions": dims,
+        # 两个状态每次都写：重新打分是覆盖更新，只在失败时写会留下旧标记
+        "rank_status": "ok" if "rank_pr" in dims else "unavailable",
+        "acc_status": "ok" if facts_ok else "unavailable",
         "acc_items": acc_items,
         "total_score": total,
         "sample_flag": _sample_flag(snapshot.get("_id")),
@@ -254,5 +250,5 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
     # 没提到也要回写：品牌配置改动后，旧的「提到了」必须能改回来
     writeback: dict[str, Any] = {"recommend": category, "recommend_method": method,
                                  "mentions_brand": mentioned, "mention_spans": spans[:MAX_SPANS],
-                                 "brand_rank": dims["rank_pr"]["rank"] if mentioned else None}
+                                 "brand_rank": rank or None}
     return doc, acc_pending, writeback

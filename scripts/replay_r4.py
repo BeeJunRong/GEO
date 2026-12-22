@@ -32,7 +32,9 @@ def check_doc(doc: dict) -> list[str]:
     rp = dims.get("rank_pr") or {}
     rank = rp.get("rank", 0)
     want = _pr(rank) if rank > 0 else 0.0
-    if rp.get("score") != want:
+    if bool(rp) != (doc.get("rank_status") == "ok"):
+        errs.append(f"rank_status={doc.get('rank_status')}，和有没有位次维度对不上")
+    elif rp and rp.get("score") != want:
         errs.append(f"rank_pr score {rp.get('score')} != PR({rank})={want}")
     rec = dims.get("recommend") or {}
     cat = rec.get("category")
@@ -88,8 +90,8 @@ def main() -> None:
                 continue
             n += 1
             new, _, _ = score_snapshot(snap, brand, fact_entries=facts, llm_enabled=True)
-            r_old = d["dimensions"]["rank_pr"].get("rank")
-            r_new = new["dimensions"]["rank_pr"].get("rank")
+            r_old = (d["dimensions"].get("rank_pr") or {}).get("rank")
+            r_new = (new["dimensions"].get("rank_pr") or {}).get("rank")
             c_old = d["dimensions"]["recommend"]["category"]
             c_new = new["dimensions"]["recommend"]["category"]
             same_rank += r_old == r_new

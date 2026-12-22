@@ -82,32 +82,24 @@ def test_db_replay_anchor_05365(monkeypatch):
 
 
 def test_llm_off_degrades(monkeypatch):
-    """LLM 关闭：llm_mode=off、brand_only 位次=1、词表兜底分档、ACC 跳过。"""
+    """LLM 关闭：llm_mode=off、位次没测到、词表兜底分档、ACC 跳过。"""
     doc, pending, writeback = r4.score_snapshot(_snap("推荐 A 品牌，小奥汀也不错，值得推荐。"), "小奥汀", llm_enabled=False)
     assert doc["llm_mode"] == "off"
-    assert doc["dimensions"]["rank_pr"]["rank_method"] == "brand_only"
-    assert doc["dimensions"]["rank_pr"]["score"] == 1.0
+    assert "rank_pr" not in doc["dimensions"] and doc["rank_status"] == "unavailable"
     assert doc["dimensions"]["recommend"]["method"] == "lexicon_offline"
     assert doc["dimensions"]["recommend"]["score"] == 0.7  # 词表「值得推荐」
     assert "acc" not in doc["dimensions"]
     w = sum(d["weight"] for d in doc["dimensions"].values())
-    assert w == pytest.approx(0.85)
+    assert w == pytest.approx(0.60)
 
 
-def test_extract_failure_falls_back(monkeypatch):
+def test_extract_failure_keeps_other_dimensions(monkeypatch):
+    """名单没抽到只影响位次，推荐分档照常。"""
     _mock_llm(monkeypatch, fail_extract=True, rubric={"category": "first", "basis": "小奥汀"})
     doc, _, _ = r4.score_snapshot(_snap("首选小奥汀。"), "小奥汀", llm_enabled=True)
-    assert doc["dimensions"]["rank_pr"]["rank_method"] == "brand_only"
+    assert "rank_pr" not in doc["dimensions"]
     assert doc["dimensions"]["recommend"]["method"] == "llm_rubric"
     assert doc["dimensions"]["recommend"]["score"] == 1.0
-
-
-def test_target_missing_in_order_falls_back(monkeypatch):
-    """抽取成功但名单缺目标品牌 → 退化 brand_only（防误伤位次）。"""
-    _mock_llm(monkeypatch, brands=["其他品牌"], rubric={"category": "neutral", "basis": "小奥汀"})
-    doc, _, _ = r4.score_snapshot(_snap("小奥汀还行。"), "小奥汀", llm_enabled=True)
-    assert doc["dimensions"]["rank_pr"]["rank_method"] == "brand_only"
-    assert doc["dimensions"]["rank_pr"]["rank"] == 1
 
 
 def test_acc_exclusive_contradicted(monkeypatch):

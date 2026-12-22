@@ -42,6 +42,7 @@ LABELS: dict[str, dict[str, str]] = {
         "answered": "有效回答",
         "group_note": "含品牌名的问句，回答几乎都会提到品牌，所以单独统计，不计入主指标。有效回答不含未采到的回答。",
         "no_data": "无数据",
+        "not_measured": "没测到",
         "reliability": "提及率与样本量",
         "mr_answers": "提及率：提及回答/有效回答（95% 区间）",
         "mr_questions": "有提及的问句占比：至少提及一次的问句/有回答的问句（95% 区间）",
@@ -93,6 +94,7 @@ LABELS: dict[str, dict[str, str]] = {
         "answered": "Valid answers",
         "group_note": "Questions that already name the brand almost always get a mention, so they are reported separately and excluded from the primary metrics. Uncollected answers are not counted as valid.",
         "no_data": "no data",
+        "not_measured": "not measured",
         "reliability": "Mention Rate and Sample Size",
         "mr_answers": "Mention rate: mentioned / valid answers (95% CI)",
         "mr_questions": "Questions with a mention: at least one mention / answered questions (95% CI)",
@@ -178,7 +180,8 @@ def _stats(rows: list[dict[str, Any]]) -> dict[str, Any]:
     totals = [r["score"]["total_score"] for r in scored]
 
     def dim_avg(key: str) -> float | None:
-        vals = [(r["score"].get("dimensions", {}).get(key) or {}).get("score", 0.0) for r in scored]
+        dims = [r["score"].get("dimensions", {}).get(key) for r in scored]
+        vals = [d["score"] for d in dims if d]  # 没测到的维度不在里面，不能当 0 分平均
         return round(sum(vals) / len(vals), 4) if vals else None
 
     mr = dim_avg("mention")
@@ -295,7 +298,7 @@ def render_html(rows: list[dict[str, Any]], language: str, brand_name: str, incl
 
     dim_defs = [
         ("MR 提及率", "mr", 0.35, "提及品牌的回答数/有效回答数"),
-        ("PR 位次分", "pr", 0.25, "PR=1/log2(rank+1)，未提及=0"),
+        ("PR 位次分", "pr", 0.25, "PR=1/log2(rank+1)，未提及=0；没测到的回答不计入"),
         ("RS 推荐强度", "rs", 0.25, "rubric rs1：首选1/一般推荐0.7/备选0.4/中性0.2/负面0；未提及=0"),
         ("ACC 准确率", "acc", 0.15, f"不含品牌名：{acc_ev(st)}；含品牌名：{acc_ev(bst)}"),
     ]
@@ -320,14 +323,13 @@ def render_html(rows: list[dict[str, Any]], language: str, brand_name: str, incl
         sup = sum(1 for it in acc_items if it.get("verdict") == "supported")
         con = sum(1 for it in acc_items if it.get("verdict") == "contradicted")
         unv = len(acc_items) - sup - con
-        rank_txt = (f"{pr_d.get('rank', '-')}"
-                    if mr_d.get("score") else "-")
+        rank_txt = f"{pr_d['rank'] if mr_d.get('score') else '-'}（{pr_d['score']}）" if pr_d else L["not_measured"]
         q_rows += (
             f"<tr><td>{e(str(q.get('text') or s.get('question_id') or ''))}</td>"
             f"<td>{e(L['branded'] if is_brand_question(q) else L['natural'])}</td>"
             f"<td>{s.get('repeat_idx') or 1}</td>"
             f"<td>{'✓' if mr_d.get('score') else '✗'}</td>"
-            f"<td>{rank_txt}（{pr_d.get('score', 0)}）</td>"
+            f"<td>{e(rank_txt)}</td>"
             f"<td>{e(str(rs_d.get('category', '-')))}（{rs_d.get('score', 0)}）</td>"
             f"<td>{sup}/{con}/{unv}{'（跳过）' if 'acc' not in dims else ''}</td>"
             f"<td>{sc.get('total_score','')}</td><td>{e(str(s.get('_id','')))}</td></tr>"
