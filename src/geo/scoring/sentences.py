@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass, replace
 from typing import Any
 
-from .quantities import Quantity, compare, normalize, quantities
+from .quantities import GRADES, Quantity, compare, normalize, quantities, spell_grades
 
 SPLIT = re.compile(r"[,;。!?]|(?<!不)但是?|不过|然而|而且|并且|同时|此外|另外|而(?=[不未无含])|也(?=不含|没有|未|含)")
 # 传闻、假设、将来、过去、比较、涨跌：说的不是现在的确定事实，整句不比
@@ -48,7 +48,11 @@ _OTHER = r"[a-z]+\d|[\u4e00-\u9fff]{1,4}(?:[版款型]|系列)"  # 开头说到�
 _LOOSE = re.compile(r"单次|连续")  # 资料说得更细：数字一样算对得上，数字不同可能是别的算法
 # 参数名常见的最后一个字。看不出主体到哪里为止时，靠它确认数字前面是参数名，而不是商品名：「数据线 2 米」是另一个规格
 _MEASURE = re.compile(r"[量度力率期数距速压幅值音]$|时长|时间|质保|保修|续航|噪声|寿命|起[售订购批]")
+_GRADE_WORDS = {**dict.fromkeys(("spf", "pa"), "防晒(?:系数|值|倍数|能力|力|等级)?$"), **dict.fromkeys(("ipx", "ip"), "(?:防[水尘护汗]|等级|级别|级|能力|性能)+$")}  # 单位已经说明了
 _TITLE_NOTE = re.compile(r"(?:价格|规格|参数|配置)+表?$|(?:分为?|有)[两三四五六\d][个种档级挡]$|如下$|分别$")
+# 品类词后面再跟这些字，是另一种东西：「精华露」不是「精华」。「水润」「乳木果油」「膏体」不是
+FORM = (r"(?:露(?![出营])|乳(?![化糖胶白木液])|膏(?!体)|液(?![体晶态压位])|霜(?!体)|皂(?!基)|泥(?!沙)|水(?![压箱泵管路垢杯壶槽质分润温量位光嫩感亮解洗杨乳油果])|"
+        r"油(?![脂性皮耗烟污润橄箱路门])|粉(?![色尘质红刺碎]))")
 _CODE = r"[a-z]*\d+[a-z]*(?: [a-z]+\d*)*"  # 「s3」「s3 pro」
 _MODEL = r"[\u4e00-\u9fff]{0,6}?" + _CODE    # 「云顶 2」
 _CALLED = r"({model})\s*((?:(?![版款装套代型的配底座件间等是])[\u4e00-\u9fff]){{0,6}}(?:{kind}))"
@@ -125,10 +129,10 @@ def _clean(text: str, unit: str | None = None) -> str:
     s = s.replace("保质期", "保鲜")  # 前后两截可以对调，别和「质保」混了
     s = re.sub(r"一(?=[\u4e00-\u9fff]$)", "每", s)  # 「一罐 85g」就是「每罐 85g」
     s = re.sub(r"重量|净重", "重", re.sub(r"容量|时长|时间|数量|期|[高可]?达到?|[为是有约在]", "", s))
-    return re.sub({"%": r"含量|占比?|比例|浓度", "元": r"售价|价格|定价|标价|卖价?"}.get(unit, "$^"), "", s)
+    return re.sub({"%": r"含量|占比?|比例|浓度", "元": r"售价|价格|定价|标价|卖价?", "人": "人数|门槛", **_GRADE_WORDS}.get(unit, "$^"), "", s)
 
 
-def _drop_kind(s: str, words: Words) -> str:
+def drop_kind(s: str, words: Words) -> str:
     """「s3 扫拖机器人」就是「s3」；「s3 旅行版」「s3 底座」不是。
 
     资料给这个型号写过类别的，要和那个一样，或者是它的后半截（「s3 推车」和「s3 婴儿推车」）：「s3 滚刷」「s3 商用咖啡机」是别的东西。
@@ -166,7 +170,7 @@ class _Reader:
                 title = _TITLE_NOTE.sub("", re.sub(r"(?<=.)是.+", "", m[1]))  # 「K1 是半自动咖啡机：」
                 if y := re.search(_YEAR, title):  # 「2025 年价格：」
                     old, title = int(y[0][:4]) < self.year, title.replace(y[0], "")
-                self.head, own, starts, titled = _clean(_drop_kind((self.head or "") + title, self.words)), m[2], False, True
+                self.head, own, starts, titled = _clean(drop_kind((self.head or "") + title, self.words)), m[2], False, True
             got = self._clause(own, starts)
             if out and not starts and (NEEDS.search(own) or out[-1].number and self._trails(own, out[-1].number.unit)):
                 out[-1] = replace(out[-1], trailed=True)
@@ -189,7 +193,8 @@ class _Reader:
         """没有动词、没有冒号时，开头哪一段是产品名：清单里有的、带型号的。end 是第一个数值的位置。"""
         listed = "|".join(map(re.escape, self.words.names)) or "$^"
         # 「团队版海外版」「K1 第二代」是另一款
-        found = re.match(rf"(?:{listed}|{_MODEL}|\D*?(?:{self.words.kind})+)(?:[\u4e00-\u9fff ]{{0,6}}?[版款型代])?", clause)
+        clause = clause[:end] if re.match(r"\d+(?:spf|ipx?)", clause[end:]) else clause  # 「防晒乳 50spf」：型号的写法也像这样
+        found = re.match(rf"(?:(?:{listed}){FORM}?|{_MODEL}|\D*?(?:{self.words.kind})+{FORM}?)(?:[\u4e00-\u9fff ]{{0,6}}?[版款型代])?", clause)
         return found[0] if found and found.end() <= end else None
 
     def _clause(self, clause: str, starts: bool) -> list[Point]:
@@ -211,7 +216,7 @@ class _Reader:
             first = found[0].start if found else len(clause)
             stop = min((m.start() for m in (verb, edge) if m), default=len(clause) + 1)
             name = _lead(clause[:stop]) if stop <= first else self._name(clause, first)
-            base, self.head = "", None if name is None else _clean(_drop_kind(name, self.words))
+            base, self.head = "", None if name is None else _clean(drop_kind(name, self.words))
             # 「团队版的配件 10 件起订，每件 36 元」：后一句说的多半是配件
             part = re.match(r"的(.*?)[为是有约]?$", clause[len(name or ""):first]) if found else None
             self.drift = bool(part) and not _MEASURE.search(part[1])
@@ -226,7 +231,8 @@ class _Reader:
         out: list[Point] = []
         for i, part in enumerate(parts):
             if quantities(part, more=True):
-                out += self._number(clause, base, lead, part, bool(verb and verb["neg"]), note, past)
+                who = self.head if starts and i and not verb and not self._new_subject(part) else base  # 「K1 噪音 62 分贝、水压 9 帕」：后一项说的还是 K1
+                out += unread if who is None else self._number(clause, who, lead, part, bool(verb and verb["neg"]), note, past)
                 continue
             # 「支持导出 PDF 和 Excel」也支持导出 Excel。只认外文名：「有室内健身房和泳池」，泳池不一定在室内
             shared = re.match(r"[\u4e00-\u9fff]+(?=[a-z])", parts[0]) if self.fact and i and re.match("[a-z]", part) else None
@@ -234,7 +240,7 @@ class _Reader:
         return out
 
     def _full(self, base: str, text: str, unit: str | None = None) -> str:
-        return _clean(base + text if base else _drop_kind(text, self.words), unit)  # base 里的类别已经去掉了
+        return _clean(base + text if base else drop_kind(text, self.words), unit)  # base 里的类别已经去掉了
 
     def _words(self, clause: str, before: str, part: str, verb: re.Match[str] | None, past: bool) -> Point:
         label = _clean(part)
@@ -248,15 +254,22 @@ class _Reader:
     def _number(self, clause: str, base: str, lead: str, part: str, negative: bool, note: re.Match[str] | None, past: bool) -> list[Point]:
         numbers = quantities(part, more=True)
         q, before = numbers[0], base + lead + part[:numbers[0].start]
+        if re.search(r"约[为是有在]+$", clause[:clause.find(q.text)]):  # 「噪音约为 55 分贝」：「为」当动词拿走了，数字前面看不到「约」
+            q = replace(q, approx=True)
         if len(numbers) > 1 or negative:
             return [Point(clause, number=n) for n in numbers]
         tail = _clean(part[q.end:], q.unit)
         full, head = self._full(base, before.removeprefix(base), q.unit), _clean(self.head or "", q.unit)
         label = full.removeprefix(head) + tail
-        named = bool(label) and not re.search(r"[到至]\s*$", before) and (self.head is not None or "的" in before) or bool(_MEASURE.search(_clean(before)) or _MEASURE.match(tail))
+        named = q.unit in GRADES or bool(label) and not re.search(r"[到至]\s*$", before) and (self.head is not None or "的" in before) or bool(_MEASURE.search(_clean(before)) or _MEASURE.match(tail))
         point = Point(clause, head if full.startswith(head) else "", label, number=q, tail=tail, named=named, past=past)
         old = quantities(note[0], more=True) if note else []
         return [point, *(replace(point, number=n, past=True) for n in old[-1:])]
+
+
+def is_predicate(text: str) -> bool:
+    """「支持…」「没有…」「适合…」：前面的主体到这里为止。"""
+    return bool(_VERB.match(text) or _START.match(text))
 
 
 def _own_subject(clause: str) -> bool:
@@ -275,13 +288,13 @@ def _tidy(clause: str, fact: bool, past: bool) -> str:
         clause = re.sub(rf"(?:{_YEAR})?(?:{PAST.pattern})?(?:购买|上市)?(?:时|的)?", "", clause)
     if fact:  # 资料说「只有云端版」「全部帐篷」，说法说「有云端版」「帐篷」，对得上；反过来不行。「不支持全部退款」是能退一部分
         clause = re.sub(r"只(?!\d)|仅(?!\d)" + ("" if re.search(_NEG, clause) else "|全部|所有|全系列?|全线"), "", clause)
-    clause = re.sub(r"(?:只有|仅有|只要|只需|仅需|仅仅|仅|只|才)(?=\d)", "", clause)
+    clause = re.sub(r"(?:只有|仅有|只要|只需|仅需|仅仅|仅|只|才)(?=\d)", lambda m: " " if clause[m.start() - 1:m.start()].isdigit() else "", clause)  # 「2.0 只有 3 千克」不能连成 2.03
     return re.sub(r"^(.*)的([^的是为]+)[是为]([^的\d]+)的$", r"\1\3\2", clause)  # 「锅体是不锈钢的」就是「不锈钢锅体」
 
 
 def read(text: str, words: Words, year: int, fact: bool = False) -> list[Point]:
     """断句，每个分句读成一到几件事。读不懂的也留一条，head 是 None。"""
-    text = normalize(text)
+    text = spell_grades(normalize(text))
     reader = _Reader(words, year, fact)
     out = [p for i, s in enumerate(re.split(r"[。!?]", text)) for p in reader.sentence(s, not i)]
     return [replace(p, limited=True) for p in out] if CHARGING.search(text) else out
@@ -289,7 +302,7 @@ def read(text: str, words: Words, year: int, fact: bool = False) -> list[Point]:
 
 # ---------------------------------------------------------------- 比
 def _exact(q: Quantity) -> bool:
-    return q.lo == q.hi and not q.approx and not q.starts_from
+    return not q.approx and not q.starts_from and (q.lo == q.hi or q.unit in GRADES and q.lo > 0)  # 「SPF50+」也是确定的一级
 
 
 def _equal(c: Quantity | None, f: Quantity | None) -> bool:
@@ -300,6 +313,8 @@ def _equal(c: Quantity | None, f: Quantity | None) -> bool:
 
 def _alike(a: Point, b: Point) -> bool:
     """说的是同一项。带数字的，前后两截可以对调：「静音档噪音」就是「噪音：静音档」；「上海到北京」不是「北京到上海」。"""
+    if a.number and b.number and a.number.unit != b.number.unit and {a.number.unit, b.number.unit} & GRADES:  # 「SPF50、PA+++」是两项
+        return False
     x, y = a.about, b.about
     while x and y and x[0] == y[0]:
         x, y = x[1:], y[1:]

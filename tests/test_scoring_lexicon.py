@@ -1,9 +1,13 @@
 """词表兜底：只看提到品牌的句子，否定先判；读不准就是没测到，不猜。"""
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import pytest
 
 from geo.scoring.lexicon import recommend_by_lexicon
+from geo.scoring.r4 import _category_cands
 
 A = ["甲品牌", "甲"]
 
@@ -86,3 +90,36 @@ def test_without_brand_words_reads_whole_text(text, want):
 
 def test_evidence_names_the_hit_word():
     assert "不推荐" in recommend_by_lexicon("不推荐甲。", A)[1]
+
+
+# ---- 库里有没有这一类：关键词要跟得上抽取提示词写的范围，认不出就会往待补事实里写错「知识库缺…」----
+@pytest.mark.parametrize("category,fact", [
+    ("主营产品线", "甲精华容量 50ml"), ("主营产品线", "续航 30 小时，支持降噪"), ("主营产品线", "总部在杭州，有自己的工厂"), ("主营产品线", "获得红点奖"),
+    ("主营产品线", "甲标准版 5 人起售"), ("主营产品线", "甲整机质保 2 年"), ("主营产品线", "甲薄云防晒乳为 SPF50、PA+++"),
+    ("功效宣称", "适合敏感肌"), ("功效宣称", "能淡化细纹"), ("功效宣称", "甲猫粮不能预防或治疗泌尿疾病"),
+    ("成分", "含烟酰胺，不含酒精"), ("成分", "甲帐篷使用无氟防水涂层"), ("渠道", "在京东和天猫能买到"), ("服务网点", "3 家维修点"),
+    ("交期", "48 小时内发出"), ("交期", "甲私有化部署的交付周期是 6 周"), ("成立年份", "甲软件 2017 年上线"), ("价格区间", "标准版不收费"),
+])
+def test_library_has_this_category(category, fact):
+    assert _category_cands(category, [{"fact": fact}], [])
+
+
+def test_hard_set_libraries_have_the_cited_categories():
+    """标准答案在一个品牌的库里引用过这一类资料，就该认得出库里有这一类。"""
+    data = Path(__file__).parent / "data"
+    libraries = [v["facts"] for v in json.loads((data / "gold_hard_facts.json").read_text(encoding="utf-8"))]
+    items = [json.loads(line) for line in (data / "gold_hard.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
+    cited = {(c["category"], c["fact_id"]) for i in items for c in i["gold"]["facts"] or [] if c.get("fact_id")}
+    missing = {(facts[0]["entity"], c) for facts in libraries for c, i in cited
+               if any(f["fact_id"] == i for f in facts) and not _category_cands(c, facts, [facts[0]["entity"]])}
+    assert len(cited) > 40 and missing == set()
+
+
+@pytest.mark.parametrize("category,fact", [
+    ("成分", "甲精华售价 299 元"), ("成分", "甲成立于 2013 年"), ("价格区间", "甲精华不含酒精"), ("交期", "甲在全国有 200 家门店"),
+    ("服务网点", "甲 48 小时内发货"), ("渠道", "甲精华含烟酰胺"), ("功效宣称", "甲成立于 2013 年"), ("成立年份", "甲精华售价 299 元"),
+    ("主营产品线", "甲在京东有售"), ("主营产品线", "甲成立于 2013 年"),
+])
+def test_library_lacks_this_category(category, fact):
+    """真缺的照样要提醒补。"""
+    assert not _category_cands(category, [{"fact": fact}], [])

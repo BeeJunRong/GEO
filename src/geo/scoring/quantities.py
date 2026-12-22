@@ -27,7 +27,9 @@ _MORE_UNITS = [
     ("v 伏", "伏", 1), ("kw 千瓦", "瓦", 1000), ("wh 瓦时", "瓦时", 1), ("kwh 千瓦时 度电", "瓦时", 1000), ("hz 赫兹", "赫兹", 1), ("khz 千赫", "赫兹", 1000),
     ("lm 流明", "流明", 1), ("nit nits 尼特", "尼特", 1), ("rpm 转 转/分", "转", 1), ("度 摄氏度 °c", "度", 1), ("kcal 千卡 大卡", "千卡", 1),
     ("人 个人 名 位", "人", 1), ("次", "次", 1),
+    ("spf", "spf", 1), ("pa级", "pa", 1), ("ipx", "ipx", 1), ("ip", "ip", 1),  # 等级，由 spell_grades 改写成这样
 ]
+GRADES = {"spf", "pa", "ipx", "ip"}
 _UNIT = {w: (unit, k) for words, unit, k in _UNITS for w in words.split()}
 _MORE = {w: (unit, k) for words, unit, k in _MORE_UNITS for w in words.split()}
 BASE_UNITS = {unit for _, unit, _ in _UNITS}
@@ -61,8 +63,9 @@ def _quantity(unit: str, start: str) -> re.Pattern[str]:
         rf"(?P<u>{unit})(?P<tail>多|以上|以下|以内|之内|之间|内|{start}|左右|上下|出头|封顶|都?不到|\+(?!\d))?(?!档|价位|级)")
 
 
+_ANY_UNIT = _any_of(_UNIT | _MORE)
 _QUANTITY = _quantity(_any_of(_UNIT), "起(?![来到始])")
-_QUANTITY_MORE = _quantity(_any_of(_UNIT | _MORE), "起(?![来到始售订购批])")  # 「5 人起售」说的就是 5 人
+_QUANTITY_MORE = _quantity(_ANY_UNIT, "起(?![来到始售订购批])")  # 「5 人起售」说的就是 5 人
 _BEFORE = re.compile(r"(?P<upper>不到|不足|低于|少于|小于|不超过|不高于|至多|最多|最高)$"
                      r"|(?P<lower>超过|超|高于|大于|多于|至少|最少|不低于|不少于|逾|突破)$"
                      r"|(?P<start>最低|低至)$|(?P<approx>大约|大概|大致|约|将近|接近|近|差不多|~)[是为在要]?$")
@@ -146,6 +149,13 @@ def normalize(text: str) -> str:
     return re.sub(rf"((?:售价|价格|定价|标价)(?:为|是|:|约|仅|才|只要)*{num})(?=$|[,;。!?、()])", r"\1元", s)
 
 
+def spell_grades(text: str) -> str:
+    """「SPF50+、PA+++」「IPX7」写成「50spf以上;3pa级」「7ipx」，后面就能当数值读。text 要先过 normalize。"""
+    text = re.sub(r"(?<![a-z\d])(spf|ipx|ip) ?(?:值|指数|系数|[为是:])*(?<!\d)(\d{1,3})(?![\d.]|(?!pa\+)[a-z])(\+?)", lambda m: f"{m[2]}{m[1]}{'以上' * bool(m[3])}", text)
+    text = re.sub(r"(?<=\d)(spf|ipx|ip)(以上)?[ /、]*(?=pa\+)", r"\1\2;", text)
+    return re.sub(r"(?<![a-z])pa(\++)", lambda m: f"{' ' * text[:m.start()][-1:].isdigit()}{len(m[1])}pa级", text)  # 「防晒乳2 PA++」不能连成 22
+
+
 def _percent(m: re.Match[str]) -> str:
     pair = (float(m[1]),) if m[1][0].isdigit() else _cn_number(m[1])
     return f"{pair[0]:g}%" if pair else m[0]
@@ -186,6 +196,40 @@ def quantities(text: str, more: bool = False) -> list[Quantity]:
     return out
 
 
+_TIMES = "(?:[百万亿]|千(?![克米瓦帕卡赫伏]))+"  # 「3 千克」是 3，不是 3000
+_ANY_NUMBER = re.compile(rf"(?P<digits>\d+(?:\.\d+)?)(?P<times>{_TIMES}(?:\d+(?:\.\d+)?{_TIMES})*)?|(?P<cn>(?:[零〇一二两三四五六七八九十]|{_TIMES})+)")
+_SHARED = re.compile(rf"(\d+(?:\.\d+)?)(?=[-~到至](\d+(?:\.\d+)?)({_TIMES}))")
+# 单个中文数字后面跟着单位或这些字才算数量：「三种颜色」「六大功能」；「三文鱼」「四季」不是
+_COUNTED = rf"(?:{_ANY_UNIT}|[种款项档层级段组版类代倍折成张颗粒片支瓶盒袋罐包杯条只件套台辆间节场届批座双对]|大(?![小量多部]))"
+_VAGUE = re.compile(rf"(?!百度)[几十百千万亿][十百千万亿多余]*{_COUNTED}|数[十百千万亿]|半[年月天个价]|[过一大]半|一倍|翻[倍番]|分之")
+
+
+def _numbers(text: str, loose: bool) -> set[float | str]:
+    """文字里出现的数。单个中文数字常常不是数量，loose 时才全算上。"""
+    text = _SHARED.sub(lambda m: m[1] + m[3] if float(m[1]) < float(m[2]) else m[1], normalize(text))  # 「5-10 万」是 5 万到 10 万
+    out: set[float | str] = set(re.findall(r"pa\++", text))  # 「PA+++」有几个加号也是数
+    for m in _ANY_NUMBER.finditer(text):
+        if cn := m["cn"]:
+            # 「这两款」是代词
+            if loose or len(cn) > 1 or cn != "一" and re.match(_COUNTED, text[m.end():]) and not text[:m.start()].endswith(("这", "那")):
+                out |= set(_cn_number(cn) or ())
+            continue
+        parts = re.findall(rf"(\d+(?:\.\d+)?)({_TIMES})", m[0])  # 「1 万 5 千」「1.2 千万」
+        out.add(round(sum(float(n) * math.prod(_SCALE[c] for c in k) for n, k in parts), 6) if parts else float(m["digits"]))
+    return out
+
+
+def same_numbers_text(a: str, b: str) -> bool:
+    """a 里的数字，换算成同一种写法后 b 里都有：「三十家」和「30 家」、「1.5 万」和「15000」一样。b 可以多出别的数字。只换数字，不换单位。"""
+    return _numbers(a, loose=False) <= _numbers(b, loose=True)
+
+
+def has_number(text: str) -> bool:
+    """说到了数量，中文数字和「上百家」「半年」这种大概的也算。"""
+    text = normalize(text)
+    return bool(_numbers(text, loose=False) or _VAGUE.search(text) or quantities(text, more=True))
+
+
 def years(text: str) -> list[Quantity]:
     """读出年份。「13 年」「90 年代」「2015 年之前」和一段年份都不算。"""
     if re.search(r"\d{4}年?[-~到至]\d{4}", text):
@@ -199,6 +243,8 @@ def compare(claim: Quantity, fact: Quantity) -> str:
     """同一单位的两个数值：same 相符、different 不符、unsure 拿不准。只有明显对不上才算不符。"""
     gap = max(claim.lo - fact.hi, fact.lo - claim.hi, 0.0)
     size = min((abs(x) for x in (claim.lo, claim.hi, fact.lo, fact.hi) if math.isfinite(x) and x), default=1.0)
+    if claim.unit in GRADES:  # 没有约数，差一级就是不同；「SPF50+」和「SPF50」说不准
+        return "same" if (claim.lo, claim.hi) == (fact.lo, fact.hi) else "different" if gap else "unsure"
     if claim.unit == "年份":
         return "same" if gap == 0 else "unsure" if claim.approx or fact.approx else "different"
     if gap > size * 1e-6:

@@ -15,9 +15,11 @@ from typing import Any
 
 from ..llm.client import LLMError, is_local
 from ..utils.product_match import find_mentions
+from . import names as naming
 from . import sentences
-from .quantities import BASE_UNITS, Quantity, compare, normalize, quantities, years
-from .sentences import CAN, CHARGING, LIMIT, NEEDS, NOT_ONLY, PAST, PROMOTED, SPLIT, UNSURE, WHEN, is_past
+from .names import Names
+from .quantities import BASE_UNITS, Quantity, compare, has_number, normalize, quantities, same_numbers_text, years
+from .sentences import CAN, CHARGING, FORM, LIMIT, NEEDS, NOT_ONLY, PAST, PROMOTED, SPLIT, UNSURE, WHEN, is_past
 
 SUPPORTED, CONTRADICTED, UNVERIFIED = "supported", "contradicted", "unverified"
 ERROR_TYPES = {"factual", "outdated", "confusion", "overclaim", "bad_comparison", "fabricated"}
@@ -89,7 +91,7 @@ _SINCE = re.compile(r"[从自]?(?P<y>20\d{2})年(?:(?P<m>\d{1,2})月(?:(?P<d>\d{
 _WHEN = re.compile(rf"^\D*{WHEN}")  # 「节能模式下，不支持远程控制」：管着后面的话，直到句号
 _LEAD = re.compile(r"^(?:[:、()/ -]|的|其中|首先|其次|目前|现在|如今|据了解|\d+[.)])+")
 _TRAIL = re.compile(
-    r"(?:[:、()/ -]|的|是|为|有|了|在|仅|只|才|需|要|卖|高达|达到?|共计?|拥有|设有|开设|目前|现在|如今|官方|完全|绝对|真正|全部|并|均|都|既|就|"
+    r"(?:[:、()/ -]|的|是|为|有|了|在|仅|只|才|需|要|卖|高达|达到?|共计?|拥有|设有|提供|享受|享有|开设|目前|现在|如今|官方|完全|绝对|真正|全部|并|均|都|既|就|"
     r"已经?|一直|本身|整体|通常|一般|大多|普遍|主要|核心|其实|确实|不仅|不但|不只|任何|[每单一][瓶支件个])+$")  # 不删「还有」：说的是另一款
 _PRONOUN = re.compile(r"(?:它|其|她家?|他家|该|这|此|本)(?:个|款|支|瓶|家)?(?:品牌|牌子|公司|产品|单品|品|款)?")
 
@@ -199,7 +201,7 @@ def _name(text: str) -> str:
 
 
 _CONTAIN = re.compile(
-    r"(?P<neg>不再?含有?|不会?添加|不加(?!价)|未添加|未含|没有?添加|无添加|零添加|0添加)|"
+    r"(?P<neg>不再?含有?|不会?添加|不加(?!价)|未添加|未含|没有?添加|无添加|零添加|(?<![a-z\d.])0添加)|"
     r"(?P<pos>(?<![包隐饱不未])含有?(?![量税蓄义运])|富含|蕴含|添加了?(?=[^、])|成分(?:有|为|是|包括|包含|里有|:))")
 _CONCENTRATION = re.compile(r"(?P<name>[^\d%]*?)的?(?:浓度|(?<!净)含量|添加量)[为是达到高约:]*(?=\d)")
 
@@ -406,7 +408,10 @@ def _numbers(clause: str, ctx: _Context) -> list[Triple]:
         if re.search(rf"单[{_WHOLE}]", clause) or _PIECES.search(who) and re.search(rf"[/每一][{_WHOLE}]", clause):
             scope |= {"单支"}
         reach = "" if re.search("店|专柜|点", attribute) else "覆盖|遍布|布局|进驻|"  # 「覆盖 500 家门店」可能是别人的店
-        subject = ctx.resolve(re.sub(rf"承诺$|(?:下单|付款|拍下)后?$|(?:{reach}开了|在?全国(?:范围内?)?)+$", "", _TRAIL.sub("", who)))
+        who = re.sub(rf"承诺$|(?:下单|付款|拍下)后?$|(?:{reach}开了|在?全国(?:范围内?)?)+$", "", _TRAIL.sub("", who))
+        if i and found[i - 1].unit in _SIZE_WORDS and who.strip() in ("装", "款", "版"):
+            who = ""  # 「50ml 装 148 元」：「装」不是产品，说的还是前面那个
+        subject = ctx.resolve(who)
         if sizes:
             ctx.scope = frozenset(sizes)
         # 「12 寸款 2999 元」「30ml 款重 50 克」：前面的规格也是条件
@@ -464,12 +469,12 @@ def _attribute(q: Quantity, before: str, after: str) -> tuple[str, str] | None:
 
 
 _STRONG = re.compile(r"是|主打|主要|主营|推出|拥有|专注|定位|提供|生产|旗下|擅长|开设|开通|设有")
-_WEAK = re.compile(rf"不|未|没|无|零|0(?=[^\d.])|有|为|{CAN}|适合|适用|支持|采用|属于|位于|来自|覆盖|在|以|具|很|非常|十分|较|更|最|超")
+_WEAK = re.compile(rf"不|未|没|无|零|(?<![a-z\d.])0(?=[^\d.])|有|为|{CAN}|适合|适用|支持|采用|属于|位于|来自|覆盖|在|以|具|很|非常|十分|较|更|最|超")
 
 
 def _split_head(clause: str, ctx: _Context, nouns_only: bool = False) -> tuple[str, str]:
     """分出主体和后面的话。先认产品名，再认动词；都认不出来就都算主体。"""
-    noun, strong = re.search(f"{_NOUN}+", clause), _STRONG.search(clause)
+    noun, strong = re.search(f"{_NOUN}+{FORM}?", clause), _STRONG.search(clause)
     if noun and not (strong and strong.start() < noun.start()):
         return clause[:noun.end()], clause[noun.end():]
     if nouns_only:
@@ -531,7 +536,7 @@ def _category(t: Triple) -> str | None:
 
 
 def _key(subject: str, brand: list[str]) -> str | None:
-    """主体统一成「品牌下的哪个产品」：空串是品牌本身，「*」是全线产品，None 是不知道在说谁。"""
+    """主体统一成「品牌下的哪个产品」：空串是品牌本身，「*」是全线产品，「*面霜」是全部面霜，None 是不知道在说谁。"""
     if not subject:
         return None
     names = "|".join(map(re.escape, brand))
@@ -542,8 +547,8 @@ def _key(subject: str, brand: list[str]) -> str | None:
             return None
     s = re.sub(r"[\s:()·、/-]", "", s)
     s = re.sub(r"^(?:的|牌|家的|品牌|公司|旗下|自有品牌|这款|该款|此款|它|其)+", "", s)
-    if re.match(r"全线|全系|所有|全部", s):
-        return "*"
+    if m := re.match(r"(?:全线|全系列?|所有|全部)的?(?:在售)?(?:产品线?|商品|单品|系列|型号|[机车]型|款式|设备|机器)?", s):
+        return "*" + s[m.end():]
     s = re.sub(r"^(?:产品|彩妆品牌|国货品牌)$", "", s)
     return _SAME.get(s, s)
 
@@ -555,16 +560,22 @@ def _in_full_line(subject: str, brand: list[str]) -> bool:
     return bool(re.search(rf"(?:^|\*|产品|{_NOUN})$", _key(subject, brand) or "?"))
 
 
-def _fact_triples(fact: dict[str, Any], brand: list[str]) -> list[Triple]:
-    """事实拆成三元组，主体换成 _key。存好的 triples 优先；原文改过、还没人重看的那些先不用。"""
+def _who(subject: str, brand: list[str], names: Names) -> str | None:
+    """主体换成 _key，产品再统一叫法：「s3 扫拖机器人」「s3」是一个；「三文鱼主食罐每罐」就是「三文鱼主食罐」。"""
+    key = _key(subject, brand)
+    return re.sub(r"(?<=(.))[每一]\1$", "", names.one(key)) if key else key
+
+
+def _fact_triples(fact: dict[str, Any], brand: list[str], names: Names) -> list[Triple]:
+    """事实拆成三元组，主体换成 _who。存好的 triples 优先；原文改过、还没人重看的那些先不用。"""
     if fact.get("triples_stale"):
         return []
     entity = normalize(str(fact.get("entity") or ""))
     rows = [_from_stored(t) for t in fact["triples"]] if fact.get("triples") is not None else \
         parse_triples(str(fact.get("fact") or ""), entity)  # 没写是谁的，就当不知道
     other = entity if entity and not find_mentions(entity, brand) else ""
-    return [replace(t, subject=_key(other + t.subject if other and t.subject and other not in t.subject
-                                    and not find_mentions(t.subject, brand) else t.subject, brand)) for t in rows]
+    return [replace(t, subject=_who(other + t.subject if other and t.subject and other not in t.subject
+                                    and not find_mentions(t.subject, brand) else t.subject, brand, names)) for t in rows]
 
 
 TEXT_ATTRIBUTES = ("成分", "全成分", "产品", "渠道", "网点", "描述")  # 值是文字，里面有数字也不当数值比
@@ -601,7 +612,7 @@ def _relate(c: Triple, f: Triple) -> str | None:
     """说法和事实的关系：same、different、unsure；说的不是一回事返回 None。c、f 的主体都已换成 _key。"""
     if c.subject is None or f.subject is None:
         return None
-    if c.subject != f.subject and not (f.subject == "*" and not c.quantity):
+    if c.subject != f.subject and not (f.subject.startswith("*") and c.subject.endswith(f.subject[1:]) and not c.quantity):
         return None
     if c.quantity or f.quantity:
         if (not c.quantity or not f.quantity or c.attribute != f.attribute or c.quantity.unit != f.quantity.unit
@@ -651,11 +662,17 @@ def judge_claim(claim: str, category: str, facts: list[dict[str, Any]], brand_wo
     """
     brand = [w for w in map(normalize, brand_words) if w] or [""]
     today = (day or to_day(datetime.now(timezone.utc))).isoformat()
+    names = naming.learn(facts, brand, _MAIN_KINDS)
+    claim, asked = names.full(claim), claim
+    if category:  # 事实之间查冲突时不带类别：品牌质保 2 年、某款质保 5 年可以同时成立
+        claim = _brand_promise(claim, facts, brand, names)
     parsed = [_unknown(t.value) if _when(t, today) == "future" else t for t in parse_triples(claim, brand[0])]
     mine = [t for t in parsed if _category(t) == category]
-    focus = [(replace(t, subject=_key(t.subject, brand)), _in_full_line(t.subject, brand)) for t in mine or parsed]
+    focus = [(replace(t, subject=_who(t.subject, brand, names)), _in_full_line(t.subject, brand)) for t in mine or parsed]
+    if names.another(claim):  # 拆句子时在产品名那里断开，后面的「+」「二代」丢了
+        focus = [(replace(c, subject=None) if any(c.subject == re.sub(r"\s", "", n) for _, n in names.titles) else c, covered) for c, covered in focus]
     timely = category == "价格区间" or not mine and bool(_PROMOTION.search(claim))
-    dated = [(f, t, _when(t, today)) for f in facts for t in _fact_triples(f, brand)]
+    dated = [(f, t, _when(t, today)) for f in facts for t in _fact_triples(f, brand, names)]
     known, past, coming = ([(f, t) for f, t, at in dated if at == when] for when in ("now", "past", "future"))
     # 有一项不在有效期内，或者要点等人重看，整条原文和产品清单都不能当依据
     off = {id(f) for f, _ in (*past, *coming)} | {id(f) for f in facts if f.get("triples_stale")}
@@ -667,7 +684,7 @@ def judge_claim(claim: str, category: str, facts: list[dict[str, Any]], brand_wo
     results = []
     unsettled: list[dict[str, Any]] = []  # 规则说不准有没有这个产品的完整清单，要给模型看
     for c, covered in focus:
-        now, was, later = ([(f, t, _relate(c, t)) for f, t in rows if covered or t.subject != "*"] for rows in (known, past, coming))
+        now, was, later = ([(f, t, _relate(c, t)) for f, t in rows if covered or not (t.subject or "").startswith("*")] for rows in (known, past, coming))
         seen = [(f, rel) for f, _, rel in now]
         if c.attribute == "产品" and c.subject == "":
             named = replace(c, value=_strip_brand(c.value, brand))
@@ -712,7 +729,53 @@ def judge_claim(claim: str, category: str, facts: list[dict[str, Any]], brand_wo
         return Verdict(verdict, f.get("fact_id"), error, "rule", str(f.get("fact") or ""), timely)
     if llm is None or category in _RULE_ONLY or any(c.quantity for c, _ in focus):
         return Verdict(UNVERIFIED, basis="资料里没有能直接对照的内容", time_sensitive=timely)
-    return replace(_ask(claim, category, facts, unsettled, brand, {c.subject for c, _ in focus}, llm), time_sensitive=timely)
+    return replace(_ask(asked, claim, category, facts, unsettled, brand, names, {c.subject for c, _ in focus} - {None}, llm), time_sensitive=timely)
+
+
+# 品牌对所有产品的承诺，按种类分。「起售价」「试用装」不是
+_PROMISES = [re.compile(p) for p in ("质保|保修|包修", "发货|出货", "试用(?![装品价])", "起[售订](?!价)", "退货|退换|换货")]
+# 资料写了只管一部分产品、一部分情况
+_PARTLY = re.compile(r"仅|只|限|除|部分|一般|通常|大多|多数|某些|个别|指定|以外|不包括|不含|其他|其余|现货|预售|定制|会员|新客|新用户|首次|首单|订单|活动|大促|注册|延长|延保|加购|[商家]用|(?<!付)款|型|版|系列|"
+                     rf"渠道|线[上下]|门店|旗舰店|专柜|{_PLATFORM}")
+
+
+def _brand_promise(claim: str, facts: list[dict[str, Any]], brand: list[str], names: Names) -> str:
+    """「K1 质保 5 年」要能和「沐野质保 2 年」比：没有哪个产品另有规定时，把产品名去掉，当成品牌的承诺。
+
+    只管质保、发货、试用、起售、退换；价格、参数、成分每款都不同，不能这样推。
+    """
+    said = names.about(claim)
+    kinds = [rx for rx in _PROMISES if rx.search(claim)]
+    units = {q.unit for q in quantities(names.instead(claim, ""), more=True)}  # 「K1 7 天」连着读，7 会被当成型号的一部分
+    if not said or len(kinds) != 1 or SPLIT.search(claim.rstrip("。!;")) or units & {"元", "%"}:
+        return claim
+    general, values = "", set()
+    for f in facts:
+        text = normalize(str(f.get("fact") or ""))
+        if not kinds[0].search(text):
+            continue
+        values |= _promised(claim, units, text, kinds[0])
+        if names.find(text) or _PARTLY.search(text) or _conditional(text):  # 别的产品有自己的规定，这个产品可能也有，只是没录
+            return claim
+        for owner in {t.subject for t in _fact_triples(f, brand, names)} - {None}:
+            if names.covers(owner, said):
+                general = owner
+            elif re.search(rf"(?:{names.words.kind})$", owner):  # 说的是另一类产品
+                return claim
+    moved = names.instead(claim, general)
+    # 「质保 2 年，海外购买的质保 1 年」：看不出 K1 归哪个数管。说法自己写明「整机」「电池」的，能对上那一项
+    named = {_who(t.subject, brand, names) for t in parse_triples(moved, brand[0]) if t.quantity} - {None, "", general}
+    return claim if len(values) > 1 and not named else moved
+
+
+def _promised(claim: str, units: set[str], text: str, kind: re.Pattern[str]) -> set[float]:
+    """资料给这种承诺写了哪几个数，以前的不算。"""
+    out: set[float] = set()
+    for part in re.split(r"[,;。()]", text):
+        other = set(re.findall("[退换]", part))  # 「7 天无理由退货，30 天质量问题换货」是两种承诺
+        if not PAST.search(part) and (kind.search(part) or not re.search(_TIME, part)) and not (other and not other & set(claim)):
+            out |= {q.lo if q.hi == float("inf") else q.hi for q in quantities(part, more=True) if q.unit in units}
+    return out
 
 
 def _only(claim: str, fact: dict[str, Any]) -> bool:
@@ -848,9 +911,12 @@ def _pairs(text: str, brand: list[str]) -> set[str]:
     return {s[i:i + 2] for i in range(len(s) - 1) if " " not in s[i:i + 2]}
 
 
-def _ask(claim: str, category: str, facts: list[dict[str, Any]], lists: list[dict[str, Any]], brand: list[str],
-         subjects: set[str | None], llm: LLM) -> Verdict:
-    """只给模型看和说法有两个相连的字相同的资料，一条都没有就不问。lists 是完整的产品清单，不看字面，都给。"""
+def _ask(asked: str, claim: str, category: str, facts: list[dict[str, Any]], lists: list[dict[str, Any]], brand: list[str], names: Names,
+         subjects: set[str], llm: LLM) -> Verdict:
+    """只给模型看和说法有两个相连的字相同的资料，一条都没有就不问。lists 是完整的产品清单，不看字面，都给。
+
+    asked 是原来的说法，给模型看；claim 是产品名换成全名以后的，用来检查模型的结论。
+    """
     want = _pairs(claim, brand)
     ranked = sorted(((len(want & _pairs(str(f.get("fact") or ""), brand)), i, f) for i, f in enumerate(facts)),
                     key=lambda x: (-x[0], x[1]))
@@ -861,42 +927,77 @@ def _ask(claim: str, category: str, facts: list[dict[str, Any]], lists: list[dic
         return Verdict(UNVERIFIED, basis="资料里没有相关内容")
     listed = "\n".join(f"{i}. {f['fact']}" for i, f in enumerate(near, 1))
     try:
-        out = llm(_JUDGE_SYSTEM, f"类别：{category}\n说法：{claim}\n\n资料：\n{listed}")
+        out = llm(_JUDGE_SYSTEM, f"类别：{category}\n说法：{asked}\n\n资料：\n{listed}")
     except LLMError:
         return Verdict(UNVERIFIED, basis="模型没有返回可用的结果")
     verdict, basis = out.get("verdict"), out.get("basis")
     if verdict == UNVERIFIED:
         return Verdict(UNVERIFIED, method="llm", basis="资料里没有相关内容")
-    fact = _quoted(basis, near, brand) if verdict in (SUPPORTED, CONTRADICTED) and isinstance(basis, str) else None
-    if fact is None:
+    found = _quoted(basis, near, brand) if verdict in (SUPPORTED, CONTRADICTED) and isinstance(basis, str) else None
+    if found is None:
         return Verdict(UNVERIFIED, basis="模型给的依据在资料里找不到")
-    theirs = {t.subject for t in _fact_triples(fact, brand)} - {None}
-    ours = subjects - {None}
-    same_thing = bool(ours & theirs) or "*" in theirs or "" in ours and isinstance(fact.get("products"), list)
-    if not same_thing and (verdict == CONTRADICTED or ours and theirs):
+    fact, about = found[0], names.about_quote(*found[1:])
+    if not _same_product(claim, verdict == CONTRADICTED, fact, about, brand, names, subjects):
         return Verdict(UNVERIFIED, basis="模型用了别的产品的资料")
-    if not _digits(claim, brand) <= _digits(fact["fact"], brand):
+    rest, known = names.strip(claim), names.strip(fact["fact"])  # 「云脊 2」里的 2 不是说法的数字
+    if verdict == CONTRADICTED and has_number(re.sub("一年(?:到头|四季)", "", rest)):
+        return Verdict(UNVERIFIED, basis="说法里有数字，不由模型判矛盾")
+    if not same_numbers_text(rest, known):
         return Verdict(UNVERIFIED, basis="说法里的数字在依据里找不到")
+    if verdict == CONTRADICTED and _nothing_opposite(claim, basis, names):
+        return Verdict(UNVERIFIED, basis="模型判矛盾，但依据和说法是同样的意思")
     error = out.get("error_type")
     error = error if isinstance(error, str) and error in ERROR_TYPES else "factual"
     return Verdict(verdict, fact.get("fact_id"), error if verdict == CONTRADICTED else None, "llm", basis.strip())
 
 
-def _digits(text: str, brand: list[str]) -> set[str]:
-    s = normalize(text)
-    for w in brand:
-        s = s.replace(w, "") if w else s
-    return set(re.findall(r"\d+(?:\.\d+)?", s))
+def _same_product(claim: str, opposite: bool, fact: dict[str, Any], about: set[str | None], brand: list[str], names: Names, subjects: set[str]) -> bool:
+    """说法和依据说的是同一个产品。about 是依据那一段提到的产品；opposite 是要判矛盾，得更有把握。"""
+    theirs = {t.subject if t.subject == "*" else t.subject.removeprefix("*") for t in _fact_triples(fact, brand, names) if t.subject is not None}
+    listing = isinstance(fact.get("products"), list)
+    if said := names.about(claim):
+        if listing:  # 清单只说明有哪些产品，说不了某个产品怎么样
+            return False
+        return said in about if about else any(t in ("*", said) or names.covers(t, said) for t in theirs)
+    mentioned = names.mentions(claim)
+    if names.another(claim) or not listing and (None in mentioned or names.stranger(claim)):  # 「K1 Pro」：拆句子时可能只认出「K1」
+        return False
+    if naming.VERSUS.search(claim) and (listing or not mentioned <= about or len(mentioned) < 2 and not naming.VERSUS.search(normalize(fact["fact"]))):
+        return False  # 比较的话，依据里得两边都有
+    if not listing and mentioned and about and (not mentioned & (about - {None}) or len(mentioned - {None}) > 1 and not mentioned <= about):
+        return False
+    if subjects & theirs or "*" in theirs or "" in subjects and listing:
+        return True
+    return not opposite and not (subjects and theirs)
 
 
-def _quoted(basis: str, facts: list[dict[str, Any]], brand: list[str]) -> dict[str, Any] | None:
-    """依据必须是资料原文。抄漏了前面的否定词，意思就反了，也不算。"""
+_FILLER = re.compile(r"[的了是为有用在由于和也都还能]|采用|使用|支持|具有|具备|可以|能够|材质|材料|功能|目前|现在")
+_NO = re.compile("[不没未无非免勿禁]|停产|停售")
+
+
+def _nothing_opposite(claim: str, basis: str, names: Names) -> bool:
+    """说法里的字在依据的一句里都有，肯定否定也一样：「帐杆材质是铝合金」和「铝合金帐杆」。这样的不可能是矛盾。"""
+    said, text = names.about(claim), names.strip(claim)
+    chars = set(_plain(_FILLER.sub("", text)))
+    for part in SPLIT.split(normalize(basis)):
+        about = {name for *_, name in names.find(part)}
+        if said and about and said not in about:  # 「专业版支持私有化部署，标准版只有云端版」
+            continue
+        if chars <= set(_plain(names.strip(part))) and bool(_NO.search(text)) == bool(_NO.search(part)):
+            return True
+    return False
+
+
+def _quoted(basis: str, facts: list[dict[str, Any]], brand: list[str]) -> tuple[dict[str, Any], str, int, int] | None:
+    """依据必须是资料原文。抄漏了前面的否定词，意思就反了，也不算。返回（事实, 统一写法后的原文, 依据的起止位置）。"""
     quote = _plain(basis)
     if len(_pairs(basis, brand)) < 3:
         return None
     for f in facts:
-        text = _plain(str(f["fact"]))
-        at = text.find(quote)
-        if at >= 0 and not re.search(r"[不没未无非]$|没有$", text[:at]):
-            return f
+        text = normalize(str(f["fact"]))
+        kept = [i for i, c in enumerate(text) if re.match(r"[^\W_]", c)]  # 对照时去掉标点，位置要换算回来
+        plain = "".join(text[i] for i in kept)
+        at = plain.find(quote)
+        if at >= 0 and not re.search(r"[不没未无非]$|没有$", plain[:at]):
+            return f, text, kept[at], kept[at + len(quote) - 1] + 1
     return None
