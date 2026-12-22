@@ -7,6 +7,7 @@ from geo.config import Settings
 from geo.db import COLLECTIONS, col
 from geo.evalset import system
 from geo.llm import client as llm_client
+from geo.scoring import extract
 
 ANSWER = "常见的有霜耳朵和檬栗。推荐檬栗晨雾面霜，含 5% 烟酰胺，一瓶 50ml。"
 ITEM = {"item_id": "t-1", "answer": ANSWER, "brand": "檬栗", "channel": "desktop", "date": None, "model": "未知",
@@ -94,7 +95,8 @@ def test_same_span_twice_points_to_both_places(scored):
 # ---- 接上真的打分程序 ----
 
 def test_any_channel_can_take_the_exam_and_nothing_is_stored(monkeypatch):
-    monkeypatch.setattr(llm_client, "complete_json", lambda *a, **k: pytest.fail("说好不用模型"))
+    for module in (llm_client, extract):
+        monkeypatch.setattr(module, "complete_json", lambda *a, **k: pytest.fail("说好不用模型"), raising=False)
     out = system.answer_item(ITEM, FACTS, llm=False)
     assert out["mentioned"] is True and out["rank"] == "unavailable" and out["facts"] == "unavailable"
     assert all(col(c).count_documents({}) == 0 for c in COLLECTIONS)
@@ -108,7 +110,8 @@ def test_model_failure_becomes_unavailable(monkeypatch):
     def down(*a, **k):
         raise llm_client.LLMError("超时")
     monkeypatch.setattr("geo.config.get_settings", lambda: Stub())
-    monkeypatch.setattr(llm_client, "complete_json", down)
+    for module in (llm_client, extract):
+        monkeypatch.setattr(module, "complete_json", down, raising=False)
     out = system.answer_item(ITEM, FACTS)
     assert out["rank"] == "unavailable" and out["facts"] == "unavailable"
 

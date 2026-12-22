@@ -3,15 +3,18 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections import Counter
 from datetime import datetime, timezone
 
 import pytest
 
+from geo.config import Settings
 from geo.db import COLLECTIONS, col
 from geo.evalset import system
 from geo.evalset.gate import check_release
-from geo.scoring import r4
+from geo.llm import client as llm_client
+from geo.scoring import extract, r4
 from geo.scoring.lexicon import ACC_CATEGORIES
 from tools import run_exam as tool
 
@@ -134,6 +137,33 @@ def test_a_broken_mention_rule_is_caught(baseline, monkeypatch):
     monkeypatch.setattr(r4, "find_mentions", lambda text, words, exclude=None: real(text, words))
     r = check_release(_exam(), baseline)
     assert not r.ok and any("提及" in x for x in r.reasons)
+
+
+# ---- 用模型的考试（假模型，照着标准答案说） ----
+
+def test_a_perfect_model_gets_full_marks_where_rules_do_not_interfere(monkeypatch):
+    """抽取、位次、推荐都交给模型。模型全说对时还拿不到满分，就说明是题目、换算或计分写错了。"""
+    class Stub(Settings):
+        def __init__(self):
+            self.llm_base_url, self.llm_api_key, self.llm_model = "http://stub:1/v1", "k", "m"
+
+    def perfect(system_prompt, user, **kw):
+        answer = user.split("回答原文：\n", 1)[1]
+        item = next(i for i in ITEMS if i["answer"] == answer)
+        gold = GOLDS[item["item_id"]]
+        if "分档器" in system_prompt:
+            return {"category": {"mentioned_only": "neutral"}.get(gold["recommend"], gold["recommend"]), "basis": ""}
+        name = re.search("|".join([item["brand"], *item["brand_match"]["aliases"]]), answer, re.I).group()
+        brands = [name if b == item["brand"] else b for b in item["brands_in_order"]]
+        return {"brands": brands, "facts": [{k: f[k] for k in ("category", "claim", "span")} for f in gold["facts"]]}
+    monkeypatch.setattr("geo.config.get_settings", lambda: Stub())
+    for module in (llm_client, extract):
+        monkeypatch.setattr(module, "complete_json", perfect, raising=False)
+    run = tool.exam("hard", ITEMS, GOLDS, FACTS, llm=True, label_source={"ai": len(ITEMS), "human": 0})
+    seen = {i for i, s in run["status"].items() if s["mention"] == "right"}  # 没认出品牌的题走不到模型
+    assert len(seen) >= 50 and run["errors"] == 0
+    for point in ("recommend", "rank", "fact_extract"):
+        assert {i for i in seen if run["status"][i][point] not in ("right", None)} == set(), point
 
 
 # ---- 命令 ----
