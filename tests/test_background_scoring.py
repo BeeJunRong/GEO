@@ -23,7 +23,7 @@ from geo.jobs import quota, store, worker
 from geo.jobs.estimate import estimate
 from geo.jobs.store import JobError
 from geo.llm import client as llm_client
-from geo.pipeline.run import ModelDown, _score_step
+from geo.pipeline.run import ModelDown, _score_step, run_pipeline
 from geo.scheduler.retest import run_retest
 from geo.scoring import r4
 from geo.scoring.persist import unmeasured
@@ -140,6 +140,14 @@ def test_answers_too_long_for_the_model_do_not_block_forever(model, monkeypatch)
         with pytest.raises(ModelDown):
             _score_step("formal", API, PID)
     assert _score_step("formal", API, PID)["scored"] == 1
+
+
+def test_command_line_run_scores_its_own_unfinished_round(model, clock, monkeypatch):
+    """命令行一条龙采到一半停下（额度用完、被限流），后面照样出这一轮的报表：打分不能把它跳过去。"""
+    _add(["推荐星澜。"] * 3)
+    col("collect_jobs").insert_one({"job_id": "cj-cli", "status": "paused", "product_id": PID, "platform": API,
+                                    "question_set_version": "formal", "collect_round": 1, "confirmed_at": clock.now})
+    assert run_pipeline("formal", API, do_collect=False, product_id=PID, collect_round=1)["score"]["scored"] == 3
 
 
 def test_retest_stops_too(model):

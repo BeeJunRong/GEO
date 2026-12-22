@@ -32,10 +32,12 @@ class ModelDown(JobError):
 
 
 def _score_step(version: str | None, platform: str, product_id: str,
-                rounds: set[int] | None = None, tick: Callable[[int, int], None] | None = None) -> dict[str, int]:
+                rounds: set[int] | None = None, tick: Callable[[int, int], None] | None = None,
+                own: int | None = None) -> dict[str, int]:
     """补打该打的回答。rounds 不填就是全部轮次，还在采的那一轮除外。模型服务没有回应时抛 ModelDown，不再一条条等满。
 
     tick(打完几条, 一共几条)：每打一条前和全部打完时各调用一次，它抛错就停。
+    own：马上要用它出报表的那一轮，没采完也打。
     """
     query: dict[str, Any] = {"collect_path": channel_of(platform), "scoring_eligible": True,
                              "platform": platform, "is_sample": {"$ne": True},
@@ -45,7 +47,8 @@ def _score_step(version: str | None, platform: str, product_id: str,
     if rounds:
         query["$or"] = [{"collect_round": round_filter(r)} for r in sorted(rounds)]
     asking = [] if rounds else [(j["question_set_version"], j["collect_round"]) for j in col("collect_jobs").find(
-        {"product_id": product_id, "platform": platform, "kind": None, "status": {"$in": OPEN}, "stage": None})]
+        {"product_id": product_id, "platform": platform, "kind": None, "status": {"$in": OPEN}, "stage": None,
+         "collect_round": {"$ne": own}})]
     brand_word, fact_entries, brand_match = load_scoring_inputs(product_id)
     key, marks = scoring_key(brand_word, brand_match), fact_marks(fact_entries)
     scored = {s["snapshot_id"]: s for s in
@@ -125,7 +128,7 @@ def run_pipeline(version: str = "formal", platform: str = "doubao",
         # 3. 规则打分（r4）
         if do_score:
             stage_eval_run(eval_run_id, "score")
-            summary["score"] = _score_step(version, platform, product_id, tick=tick)
+            summary["score"] = _score_step(version, platform, product_id, tick=tick, own=collect_round)
 
         # 4. 缺口诊断（纯规则，每运行一文档 diagnose_runs）
         if do_diagnose:
