@@ -85,12 +85,12 @@ export default function Facts({ product = '' }: { product?: string }) {
       <div className="kb-split">
         {/* 左：导入 + 文档 + 事实 */}
         <div className="kb-left">
-          <h2 style={{ fontSize: 15 }}>导入资料</h2>
+          <h2>导入资料</h2>
           <div className="toolbar">
             <input ref={fileRef} type="file" accept=".pdf,.docx,.doc,.xlsx,.xls"
                    onChange={(e) => { const f = e.target.files?.[0]; if (f) onImport(f); e.target.value = ''; }} />
           </div>
-          <h2 style={{ fontSize: 15 }}>已导入文档</h2>
+          <h2>已导入文档</h2>
           {docs.length === 0 ? <div className="empty">暂无文档</div> : (
             <table><thead><tr><th>文件名</th><th>类型</th><th>状态</th><th>操作</th></tr></thead>
               <tbody>{docs.map((d) => (
@@ -98,7 +98,7 @@ export default function Facts({ product = '' }: { product?: string }) {
                   <td><button className="btn" onClick={() => delDoc(d.doc_id)}>删除</button></td></tr>))}
               </tbody></table>
           )}
-          <h2 style={{ fontSize: 15 }}>事实条目</h2>
+          <h2>事实条目</h2>
           {list.some((f) => f.confirmed === false) && (
             <div className="toolbar">
               <span className="muted">{list.filter((f) => f.confirmed === false).length} 条待确认——确认后才会进入打分（ACC）与问答</span>

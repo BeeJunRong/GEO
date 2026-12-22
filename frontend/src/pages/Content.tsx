@@ -30,14 +30,14 @@ export default function Content() {
       <h1 className="page-title">内容生成</h1>
       <div className="page-sub">缺事实不生成 · LLM 单次 · 事实校验 · 待补事实队列</div>
       {err && <div className="error">{err}</div>}
-      <h2 style={{ fontSize: 15 }}>缺口 → 生成</h2>
+      <h2>缺口 → 生成</h2>
       {gaps.slice(0, 20).map((g) => (
         <div key={g.report_id} className="card" style={{ marginBottom: 8, display: 'flex', gap: 10, alignItems: 'center' }}>
           <code>{g.report_id}</code><span>{g.gap_type}</span>
           <button className="btn" onClick={() => gen(g.report_id)}>生成</button>
         </div>
       ))}
-      <h2 style={{ fontSize: 15 }}>草稿（drafts）</h2>
+      <h2>草稿（drafts）</h2>
       {drafts.length === 0 ? <div className="empty">暂无草稿</div> : (
         <table><thead><tr><th>draft_id</th><th>状态</th><th>attempt</th><th>标题</th><th>操作</th></tr></thead>
           <tbody>{drafts.map((d) => (
@@ -47,7 +47,7 @@ export default function Content() {
               <td><button className="btn" onClick={() => delDraft(d.draft_id)}>删除</button></td></tr>))}
           </tbody></table>
       )}
-      <h2 style={{ fontSize: 15 }}>待补事实队列</h2>
+      <h2>待补事实队列</h2>
       {pending.length === 0 ? <div className="empty">无待补</div> : (
         <table><thead><tr><th>pending_id</th><th>缺失描述</th><th>状态</th><th>操作</th></tr></thead>
           <tbody>{pending.map((p) => (

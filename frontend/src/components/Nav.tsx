@@ -1,48 +1,33 @@
 import { useEffect, useState } from 'react';
-import { api } from '../api';
-import { PAGE_ROLES, type PageKey } from '../App';
+import { api, type AuthUser } from '../api';
+import { PAGE_LABEL, PAGE_ROLES, type PageKey } from '../App';
+import UserMenu from './UserMenu';
 
-interface NavItem { key: PageKey; label: string; icon: string }
-const SECTIONS: { title: string; items: NavItem[] }[] = [
-  { title: '概览', items: [{ key: 'dashboard', label: '仪表盘', icon: '▦' }] },
-  {
-    title: '数据',
-    items: [
-      { key: 'questions', label: '问句集', icon: '☰' },
-      { key: 'facts', label: '知识库', icon: '▣' },
-    ],
-  },
-  {
-    title: '评测',
-    items: [
-      { key: 'runs', label: '评测运行', icon: '▶' },
-      { key: 'reports', label: '报表', icon: '▤' },
-      { key: 'inspection', label: '打分抽检', icon: '✓' },
-    ],
-  },
-  {
-    title: '优化闭环',
-    items: [
-      { key: 'diagnose', label: '缺口诊断', icon: '◔' },
-      { key: 'content', label: '内容生成', icon: '✎' },
-      { key: 'publish', label: '投放登记', icon: '⬆' },
-      { key: 'deploy', label: '官网部署', icon: '⛁' },
-      { key: 'retest', label: '复测对比', icon: '↻' },
-    ],
-  },
+// 主栏页面链接（顺序同原侧栏分区；角色过滤同 PAGE_ROLES）
+const NAV_KEYS: PageKey[] = [
+  'dashboard', 'questions', 'facts', 'runs', 'reports', 'inspection',
+  'diagnose', 'content', 'publish', 'deploy', 'retest',
 ];
 
-export default function Sidebar({ page, onNavigate, product, onProduct, role, company }: {
+// Apple 双层导航壳：44px 近黑毛玻璃主栏（页面+用户+主题） + 52px parchment 毛玻璃子栏（产品即品类）
+export default function Nav({ page, onNavigate, product, onProduct, role, company,
+                              user, onCompany, onLogout, theme, onTheme }: {
   page: PageKey; onNavigate: (p: PageKey) => void; product: string; onProduct: (id: string) => void;
-  role: string; company: any | null;
+  role: string; company: any | null; user: AuthUser;
+  onCompany: (c: any | null) => void; onLogout: () => void;
+  theme: string; onTheme: () => void;
 }) {
   const isAdmin = role === 'admin';
   const [prods, setProds] = useState<any[]>([]);
   const [showProd, setShowProd] = useState(false);
   const [pname, setPname] = useState('');
-  const [pcat, setPcat] = useState('手机');
+  const [pcat, setPcat] = useState('其他');
   const [editProd, setEditProd] = useState<any | null>(null);
   const [eForm, setEForm] = useState({ name: '', category: '', names: '', aliases: '', exclude: '' });
+
+  const loadProds = () => { api.products().then(setProds).catch(() => {}); };
+  useEffect(loadProds, []);
+
   const openEdit = (p: any) => {
     const m = p.match || {};
     setEForm({
@@ -63,9 +48,6 @@ export default function Sidebar({ page, onNavigate, product, onProduct, role, co
       setEditProd(null); loadProds();
     } catch { /* noop */ }
   };
-  const loadProds = () => { api.products().then(setProds).catch(() => {}); };
-  useEffect(loadProds, []);
-  const companyTitle = company?.name || '';
   const delProd = async (id: string) => {
     try {
       await api.delProduct(id);
@@ -86,74 +68,61 @@ export default function Sidebar({ page, onNavigate, product, onProduct, role, co
     } catch { /* noop */ }
   };
 
-  const byCompany: Record<string, any[]> = {};
-  prods.forEach((p) => { (byCompany[p.company_name || '公司'] ||= []).push(p); });
+  const links = NAV_KEYS.filter((k) => PAGE_ROLES[k].includes(role));
 
   return (
-    <aside className="sidebar">
-      <div className="brand">
-        <div className="brand-logo">G</div>
-        <span className="brand-badge">GEO</span>
-      </div>
-
-      {isAdmin && <button className="new-btn" onClick={() => setShowProd(true)}>＋ 新建产品</button>}
-
-      <div className="wb-card">
-        <div className="section-label" style={{ padding: '0 0 4px' }}><span>{companyTitle}</span></div>
-        <div className="wb-list">
-          {Object.entries(byCompany).map(([cname, ps]) => (
-            <div key={cname || '_'}>
-              {cname && cname !== companyTitle && <div className="tree-company">🏢 {cname}</div>}
-              {ps.map((p) => (
-                <div key={p.product_id} className={`tree-item${product === p.product_id ? ' active' : ''}`}
-                     onClick={() => onProduct(p.product_id)}>
-                  <span className="t"> {p.name}</span>
-                  {isAdmin && <button className="tree-del" title="品牌配置"
-                          onClick={(e) => { e.stopPropagation(); openEdit(p); }}>✎</button>}
-                  {isAdmin && <button className="tree-del" title="删除产品"
-                          onClick={(e) => { e.stopPropagation(); delProd(p.product_id); }}>×</button>}
-                </div>
-              ))}
-            </div>
+    <>
+      <div className="gnav">
+        <div className="gnav-brand" onClick={() => onNavigate('dashboard')}>
+          <div className="gnav-logo">G</div>
+          <span className="gnav-name">GEO</span>
+        </div>
+        <nav className="gnav-links">
+          {links.map((k) => (
+            <span key={k} className={`gnav-link${page === k ? ' active' : ''}`} onClick={() => onNavigate(k)}>
+              {PAGE_LABEL[k]}
+            </span>
           ))}
+        </nav>
+        <div className="gnav-right">
+          <button className="gnav-icon" title={theme === 'dark' ? '切到浅色' : '切到深色'} onClick={onTheme}>
+            {theme === 'dark' ? '☀' : '☾'}
+          </button>
+          <UserMenu user={user} company={company} onCompany={onCompany} onLogout={onLogout} />
         </div>
       </div>
 
-      <div className="nav-scroll">
-        {SECTIONS.map((sec) => {
-          const items = sec.items.filter((n) => PAGE_ROLES[n.key].includes(role));
-          if (!items.length) return null;
-          return (
-            <div key={sec.title}>
-              <div className="section-label"><span>{sec.title}</span></div>
-              {items.map((n) => (
-                <div
-                  key={n.key}
-                  className={`nav-item${page === n.key ? ' active' : ''}`}
-                  onClick={() => onNavigate(n.key)}
-                >
-                  <span>{n.icon}</span>
-                  <span>{n.label}</span>
-                </div>
-              ))}
-            </div>
-          );
-        })}
+      <div className="snav">
+        <span className="snav-tag">产品</span>
+        <div className="snav-prods">
+          {prods.map((p) => (
+            <span key={p.product_id} className={`prod-chip${product === p.product_id ? ' active' : ''}`}
+                  onClick={() => onProduct(p.product_id)}>
+              {p.name}
+              {isAdmin && <button className="mini-act" title="品牌配置"
+                     onClick={(e) => { e.stopPropagation(); openEdit(p); }}>✎</button>}
+              {isAdmin && <button className="mini-act" title="删除产品"
+                     onClick={(e) => { e.stopPropagation(); delProd(p.product_id); }}>×</button>}
+            </span>
+          ))}
+          {isAdmin && <button className="prod-add" onClick={() => setShowProd(true)}>＋ 新建产品</button>}
+        </div>
+        {company?.name && <span className="snav-company">{company.name}</span>}
       </div>
 
       {showProd && (
         <div className="modal-mask" onClick={() => setShowProd(false)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <div className="modal-head">新建产品</div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <input placeholder="产品名称" value={pname} onChange={(e) => setPname(e.target.value)} />
               <select value={pcat} onChange={(e) => setPcat(e.target.value)}>
+                <option value="其他">其他</option>
                 <option value="手机">手机</option>
                 <option value="汽车">汽车</option>
-                <option value="其他">其他</option>
               </select>
             </div>
-            <div style={{ marginTop: 12, textAlign: 'right' }}>
+            <div style={{ marginTop: 16, textAlign: 'right' }}>
               <button className="btn" onClick={() => setShowProd(false)}>取消</button>{' '}
               <button className="btn btn-primary" onClick={doCreate}>创建</button>
             </div>
@@ -164,20 +133,20 @@ export default function Sidebar({ page, onNavigate, product, onProduct, role, co
         <div className="modal-mask" onClick={() => setEditProd(null)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <div className="modal-head">品牌配置 · {editProd.product_id}</div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <input placeholder="产品名称" value={eForm.name} onChange={(e) => setEForm({ ...eForm, name: e.target.value })} />
               <input placeholder="品牌名（多个用、分隔）" value={eForm.names} onChange={(e) => setEForm({ ...eForm, names: e.target.value })} />
               <input placeholder="别名/写法（如英文名）" value={eForm.aliases} onChange={(e) => setEForm({ ...eForm, aliases: e.target.value })} />
               <input placeholder="剔除词（不算品牌出现的词）" value={eForm.exclude} onChange={(e) => setEForm({ ...eForm, exclude: e.target.value })} />
               <div className="muted" style={{ fontSize: 12 }}>逗号/顿号分隔；其它品牌由 LLM 从回答原文抽取排名（不设竞品名单）。</div>
             </div>
-            <div style={{ marginTop: 12, textAlign: 'right' }}>
+            <div style={{ marginTop: 16, textAlign: 'right' }}>
               <button className="btn" onClick={() => setEditProd(null)}>取消</button>{' '}
               <button className="btn btn-primary" onClick={doEditSave}>保存</button>
             </div>
           </div>
         </div>
       )}
-    </aside>
+    </>
   );
 }

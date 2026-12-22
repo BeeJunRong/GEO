@@ -32,7 +32,7 @@ export default function Publish() {
         <input placeholder="负责人" value={form.owner} onChange={(e) => setForm({ ...form, owner: e.target.value })} />
         <button className="btn btn-primary" onClick={submit}>登记</button>
       </div>
-      <h2 style={{ fontSize: 15 }}>登记记录</h2>
+      <h2>登记记录</h2>
       {list.length === 0 ? <div className="empty">暂无记录</div> : (
         <table><thead><tr><th>record_id</th><th>draft</th><th>渠道</th><th>URL</th><th>负责人</th><th>操作</th></tr></thead>
           <tbody>{list.map((r) => (

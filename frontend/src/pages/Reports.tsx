@@ -47,7 +47,7 @@ export default function Reports() {
                 <td>{r.platform}</td>
                 <td>{r.language}</td>
                 <td>{r.row_count}</td>
-                <td className="muted">{r.created_at}</td>
+                <td className="muted">{(r.created_at || '').replace('T', ' ').slice(0, 16)}</td>
                 <td>
                   <button className="btn" onClick={() => setView({
                     runId: r.run_id, ver: `${r.question_set_version} · ${r.platform} · ${r.language}`,

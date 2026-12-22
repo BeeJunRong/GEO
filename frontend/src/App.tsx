@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, getProduct, getToken, getUser, setProduct as setApiProduct, type AuthUser } from './api';
-import Sidebar from './components/Sidebar';
-import Topbar from './components/Topbar';
+import Nav from './components/Nav';
 import Login from './pages/Login';
 import Dashboard from './pages/Dashboard';
 import Questions from './pages/Questions';
@@ -54,6 +53,12 @@ export default function App() {
   const [product, setProductState] = useState(getProduct());
   const setProduct = (id: string) => { setProductState(id); setApiProduct(id); };
   const [company, setCompany] = useState<any | null>(null);
+  const [theme, setTheme] = useState(localStorage.getItem('geo-theme') || 'light');
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem('geo-theme', theme);
+  }, [theme]);
 
   useEffect(() => {
     const onLogout = () => setUser(null);
@@ -82,12 +87,11 @@ export default function App() {
 
   return (
     <div className="app">
-      <Sidebar page={page} onNavigate={setPage} product={product} onProduct={setProduct}
-               role={user.role} company={company} />
-      <div className="main">
-        <Topbar page={page} user={user} company={company} onCompany={setCompany} onLogout={logout} />
-        <div className="content">
-          {page === 'dashboard' && <Dashboard key={product} onNavigate={setPage} />}
+      <Nav page={page} onNavigate={setPage} product={product} onProduct={setProduct}
+           role={user.role} company={company} user={user} onCompany={setCompany}
+           onLogout={logout} theme={theme} onTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')} />
+      <div className="content">
+        {page === 'dashboard' && <Dashboard key={product} onNavigate={setPage} />}
           {page === 'questions' && <Questions key={product} role={user.role} product={product} />}
           {page === 'runs' && <Runs key={product} />}
           {page === 'reports' && <Reports key={product} />}
@@ -97,8 +101,7 @@ export default function App() {
           {page === 'publish' && <Publish key={product} />}
           {page === 'retest' && <Retest key={product} />}
           {page === 'deploy' && <Deploy key={product} />}
-          {page === 'inspection' && <Inspection key={product} />}
-        </div>
+        {page === 'inspection' && <Inspection key={product} />}
       </div>
     </div>
   );
