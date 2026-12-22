@@ -92,7 +92,7 @@ def _open_page(p: Any, headless: bool):
 
 
 def _save_session(page: Any) -> None:
-    """登录会话/Cookie 入库复用（不存明文密码）。Cookie 应加密——M1 先存引用，加密待 M1 落地补。"""
+    """只记 Cookie 条数和时间，不存内容。登录状态在 BROWSER_PROFILE_DIR，是浏览器自己的文件。"""
     try:
         cookies = page.context.cookies()
         col("collect_sessions").update_one(

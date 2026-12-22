@@ -1,6 +1,6 @@
 """内容生成脚本（M3）。用法：
-  单缺口：python scripts/generate_content.py --gap-id gap-xxxx
-  全部：  python scripts/generate_content.py --all --version v1 --platform doubao
+  单缺口：python scripts/generate_content.py --product 产品编号 --gap-id gap-xxxx
+  全部：  python scripts/generate_content.py --product 产品编号 --all --platform doubao
 """
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--gap-id", default=None)
     ap.add_argument("--all", action="store_true")
-    ap.add_argument("--version", default="v1")
+    ap.add_argument("--version", default="formal")
     ap.add_argument("--platform", default="doubao")
     ap.add_argument("--entity", default=None, help="品牌名，不填取产品名")
     ap.add_argument("--product", required=True, help="产品编号 product_id")

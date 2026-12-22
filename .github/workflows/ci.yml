@@ -38,7 +38,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: 密钥扫描（真实 API key / 带凭据 Mongo URI；放行示例占位符）
         run: |
-          matches=$(git ls-files | xargs grep -nIE "sk-[A-Za-z0-9]{8,}|mongodb://[^/\"' ]+:[^/\"' ]+@" 2>/dev/null \
+          matches=$(git ls-files -z | xargs -0 grep -nIE "sk-[A-Za-z0-9]{8,}|mongodb://[^/\"' ]+:[^/\"' ]+@" 2>/dev/null \
             | grep -vE "sk-x{8,}|user:pass|USER:PASS|…:…|用户:密码" || true)
           if [ -n "$matches" ]; then
             echo "$matches"

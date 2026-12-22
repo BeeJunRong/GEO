@@ -23,7 +23,7 @@ def main() -> None:
     print("ping:", p)
     ok = ok and p
 
-    print("\n== 1. 问句集 v1 入库（幂等）==")
+    print("\n== 1. 自带问句集入库（幂等）==")
     r = seed_question_set()
     print(r)
     ok = ok and r["total"] == 30 and r["brand_word_ratio"] <= 0.20

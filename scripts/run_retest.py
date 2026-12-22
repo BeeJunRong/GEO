@@ -1,4 +1,4 @@
-"""定时复测脚本（M4）。用法：
+"""复测脚本（M4），由人运行。用法：
   只对比：python scripts/run_retest.py --product 产品编号 --platform doubao
   先采一轮再对比（豆包要登录）：python scripts/run_retest.py --product 产品编号 --platform doubao --collect
 """

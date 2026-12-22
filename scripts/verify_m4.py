@@ -17,7 +17,7 @@ DRAFT = "d-d42ee142"  # M3 端到端产出的草稿，要先在内容页通过�
 
 def main() -> None:
     ok = True
-    c = compare_rounds("v1", "doubao", 1, 1, product_id=PID, save=False)
+    c = compare_rounds("formal", "doubao", 1, 1, product_id=PID, save=False)
     print("[compare 1v1 delta_total=0]", c["delta_total"] == 0, c["delta_total"]); ok = ok and c["delta_total"] == 0
 
     r1 = deploy_draft(DRAFT)
@@ -25,7 +25,7 @@ def main() -> None:
     r2 = deploy_draft(DRAFT)
     print("[deploy 幂等]", r1["record_id"] == r2["record_id"]); ok = ok and r1["record_id"] == r2["record_id"]
 
-    rr = run_retest("v1", "doubao", baseline="previous", do_collect=False, product_id=PID)
+    rr = run_retest("formal", "doubao", baseline="previous", do_collect=False, product_id=PID)
     print("[retest no-collect]", "base=", rr["base_round"], "cur=", rr["cur_round"], "delta=", rr["delta_total"])
     ok = ok and rr["cur_round"] >= 1
 
