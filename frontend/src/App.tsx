@@ -25,6 +25,14 @@ export const PAGE_LABEL: Record<PageKey, string> = {
   publish: '投放登记', retest: '复测对比', deploy: '官网部署', inspection: '打分抽检',
 };
 
+// 主导航四组：主栏显组名，子导航显组内页面（角色过滤后无可见页的组整组隐藏）
+export const NAV_GROUPS: { key: string; label: string; pages: PageKey[] }[] = [
+  { key: 'overview', label: '概览', pages: ['dashboard'] },
+  { key: 'data', label: '数据', pages: ['questions', 'facts'] },
+  { key: 'eval', label: '评测', pages: ['runs', 'reports', 'inspection'] },
+  { key: 'loop', label: '优化闭环', pages: ['diagnose', 'content', 'publish', 'deploy', 'retest'] },
+];
+
 export const ROLE_LABEL: Record<string, string> = {
   admin: '管理员', operator: '运营', fact_reviewer: '审核员',
   annotator: '标注员', editor: '编辑', client: '客户',

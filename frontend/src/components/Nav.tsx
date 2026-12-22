@@ -1,13 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, type AuthUser } from '../api';
-import { PAGE_LABEL, PAGE_ROLES, type PageKey } from '../App';
+import { NAV_GROUPS, PAGE_LABEL, PAGE_ROLES, type PageKey } from '../App';
 import UserMenu from './UserMenu';
-
-// 主栏页面链接（顺序同原侧栏分区；角色过滤同 PAGE_ROLES）
-const NAV_KEYS: PageKey[] = [
-  'dashboard', 'questions', 'facts', 'runs', 'reports', 'inspection',
-  'diagnose', 'content', 'publish', 'deploy', 'retest',
-];
 
 // Apple 双层导航壳：44px 近黑毛玻璃主栏（页面+用户+主题） + 52px parchment 毛玻璃子栏（产品即品类）
 export default function Nav({ page, onNavigate, product, onProduct, role, company,
@@ -68,7 +62,11 @@ export default function Nav({ page, onNavigate, product, onProduct, role, compan
     } catch { /* noop */ }
   };
 
-  const links = NAV_KEYS.filter((k) => PAGE_ROLES[k].includes(role));
+  // 角色可见页面 → 组内可见页；组无可见页则整组隐藏
+  const groupPages = (pages: PageKey[]) => pages.filter((k) => PAGE_ROLES[k].includes(role));
+  const groups = NAV_GROUPS.map((g) => ({ ...g, pages: groupPages(g.pages) })).filter((g) => g.pages.length > 0);
+  const activeGroup = groups.find((g) => g.pages.includes(page)) || groups[0];
+  const subLinks = activeGroup && activeGroup.pages.length > 1 ? activeGroup.pages : [];
 
   return (
     <>
@@ -78,9 +76,10 @@ export default function Nav({ page, onNavigate, product, onProduct, role, compan
           <span className="gnav-name">GEO</span>
         </div>
         <nav className="gnav-links">
-          {links.map((k) => (
-            <span key={k} className={`gnav-link${page === k ? ' active' : ''}`} onClick={() => onNavigate(k)}>
-              {PAGE_LABEL[k]}
+          {groups.map((g) => (
+            <span key={g.key} className={`gnav-link${activeGroup?.key === g.key ? ' active' : ''}`}
+                  onClick={() => onNavigate(g.pages[0])}>
+              {g.label}
             </span>
           ))}
         </nav>
@@ -93,6 +92,14 @@ export default function Nav({ page, onNavigate, product, onProduct, role, compan
       </div>
 
       <div className="snav">
+        {subLinks.length > 0 && <nav className="snav-links">
+          {subLinks.map((k) => (
+            <span key={k} className={`snav-link${page === k ? ' active' : ''}`} onClick={() => onNavigate(k)}>
+              {PAGE_LABEL[k]}
+            </span>
+          ))}
+        </nav>}
+        {subLinks.length > 0 && <span className="snav-sep" />}
         <span className="snav-tag">产品</span>
         <div className="snav-prods">
           {prods.map((p) => (
