@@ -10,7 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from geo.pipeline.run import _score_step  # noqa: E402
+from geo.pipeline.run import ModelDown, _score_step  # noqa: E402
 
 
 def main() -> None:
@@ -19,7 +19,10 @@ def main() -> None:
     ap.add_argument("--platform", default="doubao")
     ap.add_argument("--product", required=True, help="产品编号 product_id")
     args = ap.parse_args()
-    r = _score_step(args.version, args.platform, args.product)
+    try:
+        r = _score_step(args.version, args.platform, args.product)
+    except ModelDown as exc:
+        sys.exit(f"{exc}。打好的分都留着，模型恢复后再运行一次")
     print(f"打分完成：重新打分 {r['scored']}，追溯作废 {r['trace_invalid']}，路径拒算 {r['path_rejected']}")
 
 

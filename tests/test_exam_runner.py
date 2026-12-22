@@ -92,7 +92,7 @@ def test_run_counts_items_hit_by_a_dead_model_service(monkeypatch):
                httpx.Response(200, json={"choices": [{"message": {"content": "不是 JSON"}}]})]
 
     def handler(request):
-        out = replies.pop(0)
+        out = replies.pop(0) if len(replies) > 1 else replies[0]
         if isinstance(out, Exception):
             raise out
         return out
@@ -105,7 +105,7 @@ def test_run_counts_items_hit_by_a_dead_model_service(monkeypatch):
             llm_client.complete_json("s", "u")
         return GOLD
 
-    assert _run(_items(4), system)["no_service"] == 3  # 答得不好的那题不算
+    assert _run(_items(80), system)["no_service"] == 3  # 答得不好的那些题不算。题要够多，不然会提前结束
 
 
 def test_workers_answer_at_the_same_time_and_change_nothing(monkeypatch):
@@ -123,7 +123,7 @@ def test_workers_answer_at_the_same_time_and_change_nothing(monkeypatch):
     def system(item, facts):
         if system.wait:
             together.wait()
-        n = int(item["item_id"][-1])
+        n = int(item["item_id"].split("-")[1])
         with contextlib.suppress(llm_client.LLMError):
             llm_client.complete_json("s", "dead" if n == 4 else "u")
         if n == 2:
@@ -133,7 +133,7 @@ def test_workers_answer_at_the_same_time_and_change_nothing(monkeypatch):
     runs = []
     for workers in (1, 3):
         system.wait = workers > 1
-        runs.append(run_exam(_items(6), {i["item_id"]: GOLD for i in _items(6)}, {"fv-1": []}, system, META, workers=workers))
+        runs.append(run_exam(_items(21), {i["item_id"]: GOLD for i in _items(21)}, {"fv-1": []}, system, META, workers=workers))
     for r in runs:
         del r["run_id"], r["at"]
     assert runs[0] == runs[1] and list(runs[0]["answers"]) == list(runs[1]["answers"])

@@ -7,31 +7,8 @@ from __future__ import annotations
 from typing import Any
 
 from ..analysis.compare import compare_rounds
-from ..db import col
-from ..facts.versions import fact_marks
-from ..scoring.engine import RULE_VERSION, TraceabilityError
-from ..scoring.persist import load_scoring_inputs, needs_scoring, score_and_store, scoring_key
-from ..utils.snapshots import finished_rounds, next_round, round_filter, valid_snapshots
-
-
-def _score_round(version: str, platform: str, round_no: int, product_id: str) -> int:
-    brand_word, fact_entries, brand_match = load_scoring_inputs(product_id)
-    key, marks = scoring_key(brand_word, brand_match), fact_marks(fact_entries)
-    scored = {s["snapshot_id"]: s for s in
-              col("scores").find({"rule_version": RULE_VERSION, "product_id": product_id})}
-    done = 0
-    for s, _ in valid_snapshots({
-        "question_set_version": version, "platform": platform, "collect_round": round_filter(round_no),
-        "is_sample": {"$ne": True}, "product_id": product_id,
-    }):
-        if not needs_scoring(s, scored.get(s["_id"]), key, marks):
-            continue
-        try:
-            score_and_store(s, brand_word, fact_entries, brand_match=brand_match)
-            done += 1
-        except (TraceabilityError, ValueError):
-            pass
-    return done
+from ..pipeline.run import _score_step
+from ..utils.snapshots import finished_rounds, next_round
 
 
 def run_retest(version: str = "formal", platform: str = "doubao",
@@ -51,6 +28,5 @@ def run_retest(version: str = "formal", platform: str = "doubao",
     cur = collect_round or rounds[-1]
     before = [r for r in rounds if r < cur] or [cur]
     base = before[0] if baseline == "first" else before[-1]
-    for r in {base, cur}:  # 基线轮也补打：规则升版后旧分数不消费，否则对比缺基线
-        _score_round(version, platform, r, product_id)
+    _score_step(version, platform, product_id, rounds={base, cur})  # 基线轮也补打：规则升版后旧分数不消费，否则对比缺基线
     return compare_rounds(version, platform, cur, base, product_id=product_id)

@@ -134,6 +134,8 @@ def show(run: dict[str, Any], previous: dict[str, Any] | None) -> None:
         print("真实回答里矛盾很少，矛盾判得准不准主要看难题。")
     if run["errors"]:
         print(f"有 {run['errors']} 条作答时出错，按没有测到算。")
+    if run.get("skipped"):
+        print(f"模型服务没有回应，考试提前结束，还有 {run['skipped']} 题没有考，按没有测到算。")
     print()
     for p, name in {**POINTS, "time_sensitive": "会过期的说法（单独算）"}.items():
         m = run["points"].get(p) or run[p]

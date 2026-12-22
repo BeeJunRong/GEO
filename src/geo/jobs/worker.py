@@ -152,11 +152,14 @@ def _finish(job_id: str, worker: str) -> bool:
         _fail(job, "一条回答都没有采到", failures)
         return True
     if job["pipeline"]:
-        from ..pipeline.run import run_pipeline
+        from ..pipeline.run import ModelDown, run_pipeline
         try:
             run_pipeline(job["question_set_version"], job["platform"], do_collect=False, scope=job["scope"],
                          product_id=job["product_id"], collect_round=job["collect_round"], repeats=job["repeats"],
                          eval_run_id=job["eval_run_id"], collect_failures=failures)
+        except ModelDown as exc:
+            store.finish(job_id, error=f"{exc}，打分停在半路。回答和打好的分都留着，模型恢复后到「报表」页点「重新打分并出报表」")
+            return True
         except Exception as exc:  # noqa: BLE001  # 详情已写 eval_runs.error
             store.finish(job_id, error=f"回答已采到，但打分或出报表失败（{type(exc).__name__}）")
             return True

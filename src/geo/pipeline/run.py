@@ -10,6 +10,7 @@ from typing import Any
 from ..collector.doubao import DEFAULT_REPEATS
 from ..collector.platforms import channel_of
 from ..diagnosis.engine import diagnose
+from ..jobs.store import JobError
 from ..jobs.worker import collect_now
 from ..questions.seed import seed_question_set
 from ..report.generator import generate_report
@@ -17,27 +18,40 @@ from ..runs.trace import (finish_diagnose_run, finish_eval_run, format_exc,
                           stage_eval_run, start_diagnose_run, start_eval_run)
 from ..db import col
 from ..facts.versions import fact_marks
+from ..llm.client import service_failures, service_replies
 from ..scoring.engine import RULE_VERSION, TraceabilityError
 from ..scoring.persist import load_scoring_inputs, needs_scoring, score_and_store, scoring_key
 from ..utils.product_match import BASELINE_PRODUCT_ID, product_name
-from ..utils.snapshots import latest_round, next_round, valid_snapshots
+from ..utils.snapshots import latest_round, next_round, round_filter, valid_snapshots
+
+STOP_AFTER = 3  # 连续几条回答都碰到模型连不上或超时，就不再往下打
 
 
-def _score_step(version: str | None, platform: str,
-                product_id: str) -> dict[str, int]:
+class ModelDown(JobError):
+    """模型服务没有回应，这次打分停在半路。打好的分已经存下。"""
+
+
+def _score_step(version: str | None, platform: str, product_id: str,
+                rounds: set[int] | None = None) -> dict[str, int]:
+    """补打该打的回答。rounds 不填就是全部轮次。模型服务没有回应时抛 ModelDown，不再一条条等满。"""
     query: dict[str, Any] = {"collect_path": channel_of(platform), "scoring_eligible": True,
                              "platform": platform, "is_sample": {"$ne": True},
                              "product_id": product_id}
     if version:
         query["question_set_version"] = version
+    if rounds:
+        query["$or"] = [{"collect_round": round_filter(r)} for r in sorted(rounds)]
     brand_word, fact_entries, brand_match = load_scoring_inputs(product_id)
     key, marks = scoring_key(brand_word, brand_match), fact_marks(fact_entries)
     scored = {s["snapshot_id"]: s for s in
               col("scores").find({"rule_version": RULE_VERSION, "product_id": product_id})}
     done = trace_bad = path_bad = 0
+    stuck: list[Any] = []  # 连着没有得到回应的回答
+    replied = False
     for snap, _ in valid_snapshots(query):
         if not needs_scoring(snap, scored.get(snap["_id"]), key, marks):
             continue
+        failures, replies = service_failures(), service_replies()
         try:
             score_and_store(snap, brand_word, fact_entries, brand_match=brand_match)
             done += 1
@@ -45,6 +59,17 @@ def _score_step(version: str | None, platform: str,
             trace_bad += 1
         except ValueError:
             path_bad += 1
+        answered = service_replies() > replies
+        if service_failures() != failures:
+            stuck.append(snap["_id"])
+            replied = replied or answered
+        elif answered:  # 没提到品牌的回答不问模型，看不出服务好没好
+            stuck, replied = [], False
+        if len(stuck) >= STOP_AFTER:
+            if not replied:  # 一次回应都没有，是服务的问题，不占这几条的重试次数
+                col("scores").update_many({"snapshot_id": {"$in": stuck}, "rule_version": RULE_VERSION,
+                                           "llm_down": False, "tries": {"$gt": 0}}, {"$inc": {"tries": -1}})
+            raise ModelDown(f"模型服务没有回应（连续 {STOP_AFTER} 条回答都连不上或超时）")
     return {"scored": done, "trace_invalid": trace_bad, "path_rejected": path_bad}
 
 

@@ -19,6 +19,8 @@ class LLMError(RuntimeError):
     pass
 
 
+CONNECT_S = 10.0  # 建立连接最多等多久。主机不通时，不能也等满读取的 300 秒
+
 _failed = threading.local()
 
 
@@ -28,6 +30,11 @@ def service_failures() -> tuple[int, int]:
     打分时调用失败都记「没测到」，不往外抛；要靠它区分是服务的问题，还是模型答得不好。
     """
     return getattr(_failed, "down", 0), getattr(_failed, "slow", 0)
+
+
+def service_replies() -> int:
+    """这个线程里到现在为止，模型服务有过几次回应，内容能不能用不管。"""
+    return getattr(_failed, "replies", 0)
 
 
 def _count_failure(slow: bool) -> None:
@@ -109,8 +116,8 @@ def _client(timeout: float) -> httpx.Client:
         raise LLMError("LLM_BASE_URL 未配置")
     check_base_url(base)
     # 不跟随跳转、不走系统代理：这两样都会把内容送到没检查过的地址
-    return httpx.Client(base_url=base, timeout=timeout, headers={"Authorization": f"Bearer {key}"},
-                        follow_redirects=False, trust_env=False)
+    return httpx.Client(base_url=base, timeout=httpx.Timeout(timeout, connect=min(timeout, CONNECT_S)),
+                        headers={"Authorization": f"Bearer {key}"}, follow_redirects=False, trust_env=False)
 
 
 def probe(timeout: float = 8.0) -> tuple[bool, str]:
@@ -149,9 +156,11 @@ def complete_json(system: str, user: str, model: str | None = None,
     except httpx.HTTPError as e:  # 传输错误包装为 LLMError，避免裸 500
         _count_failure(isinstance(e, httpx.TimeoutException) and not isinstance(e, httpx.ConnectTimeout))
         raise LLMError(f"LLM 传输错误: {str(e)[:150]}") from e
+    if r.status_code == 429 or r.status_code >= 500:
+        _count_failure(slow=False)
+    else:
+        _failed.replies = service_replies() + 1
     if r.status_code != 200:
-        if r.status_code == 429 or r.status_code >= 500:
-            _count_failure(slow=False)
         raise LLMError(f"LLM HTTP {r.status_code}: {r.text[:200]}")
     content = r.json()["choices"][0]["message"]["content"]
     try:

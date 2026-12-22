@@ -412,6 +412,11 @@ def test_no_labelled_items_is_reported_not_scored(monkeypatch, capsys):
     assert "没有" in out and "0.0%" not in out
 
 
+def test_the_report_says_when_the_exam_ended_early(capsys):
+    tool.show({**_exam(), "skipped": 7}, None)
+    assert "还有 7 题没有考" in capsys.readouterr().out
+
+
 def test_product_is_required_for_real_sets():
     with pytest.raises(SystemExit):
         _cli("--set", "sealed", "--llm", "off")
