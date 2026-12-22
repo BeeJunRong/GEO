@@ -30,7 +30,7 @@ export const NAV_GROUPS: { key: string; label: string; pages: PageKey[] }[] = [
   { key: 'overview', label: '概览', pages: ['dashboard'] },
   { key: 'data', label: '数据', pages: ['questions', 'facts'] },
   { key: 'eval', label: '评测', pages: ['runs', 'reports', 'inspection'] },
-  { key: 'loop', label: '优化闭环', pages: ['diagnose', 'content', 'publish', 'deploy', 'retest'] },
+  { key: 'loop', label: '优化', pages: ['diagnose', 'content', 'publish', 'deploy', 'retest'] },
 ];
 
 export const ROLE_LABEL: Record<string, string> = {

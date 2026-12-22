@@ -79,7 +79,7 @@ export default function Nav({ page, onNavigate, product, onProduct, role, compan
         <nav className="gnav-links">
           {groups.map((g) => (
             <span key={g.key} className={`gnav-link${activeGroup?.key === g.key ? ' active' : ''}`}
-                  onMouseEnter={() => setOpenGroup(g.key)}
+                  onMouseEnter={() => setOpenGroup(g.pages.length > 1 ? g.key : null)}
                   onClick={() => onNavigate(g.pages[0])}>
               {g.label}
             </span>
