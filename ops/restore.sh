@@ -18,15 +18,24 @@ while [[ $# -gt 0 ]]; do
 done
 [[ -f "$file" ]] || die "没有这个备份文件：$file"
 [[ "$target" =~ ^[A-Za-z0-9_-]+$ && ! "$target" =~ ^(admin|local|config)$ ]] || die "库名不能用：$target"
-[[ -z "$files_dir" || ! -e "$files_dir" || -z "$(find "$files_dir" -type f)" ]] || die "目录里已有文件：$files_dir"
+# 只看这两个目录：旁边的告警标记不算
+count_files() { find "$files_dir/screenshots" "$files_dir/reports" -type f 2>/dev/null | wc -l; }
+[[ -z "$files_dir" || "$(count_files || true)" == 0 ]] || die "目录里已有截图或报表：$files_dir"
 check_pass_file
 
-tmp="$(mktemp -d "${BACKUP_DIR:?}/.tmp-XXXXXX")"
-stopped=""
+mkdir -p "$BACKUP_DIR"
+tmp="$(mktemp -d "$BACKUP_DIR/.tmp-XXXXXX")"
+stopped=""; expiry_off=""
 finish() {
   local rc=$?
   rm -rf "${tmp:?}"
+  expiry true || say "数据库的到期自动删除还关着，重启一次 mongo 就会恢复" >&2
   if ((rc)) && [[ -n "$stopped" ]]; then say "后端还停着。处理好之后运行 docker compose up -d 启动" >&2; fi
+}
+expiry() { # true|false
+  [[ "$1" == false || -n "$expiry_off" ]] || return 0
+  mongo_eval admin "t.adminCommand({setParameter: 1, ttlMonitorEnabled: $1})" >/dev/null || return 1
+  if [[ "$1" == false ]]; then expiry_off=1; else expiry_off=""; fi
 }
 trap finish EXIT
 
@@ -46,12 +55,17 @@ existing="$(mongo_eval "$target" 'print(t.getCollectionNames().length)')"
 if [[ "$existing" != 0 ]]; then
   [[ -n "$overwrite" ]] || die "库 $target 里已有 $existing 个集合。换个库名，或加 --overwrite 覆盖"
   if [[ -n "$live" ]]; then
-    [[ -n "${SKIP_BACKUP:-}" ]] || "$ROOT/ops/backup.sh" before
+    # 正在恢复的可能就是最旧那份，所以这次不清理旧备份
+    [[ -n "${SKIP_BACKUP:-}" ]] || NO_PRUNE=1 "$ROOT/ops/backup.sh" before \
+      || die "备份没做成，没有动数据。确定不要现在的数据时，在命令前加 SKIP_BACKUP=1"
     stopped=1
     COMPOSE_PROFILES=worker dc stop backend worker
   fi
   mongo_eval "$target" 't.dropDatabase()' >/dev/null
 fi
+
+# 有的记录到期会被数据库自动删掉。旧备份里的多半已经到期，核对完之前先不让它删，否则记录数对不上
+expiry false
 
 say "恢复到库 $target"
 decrypt < "$tmp/db.archive.gz.enc" | gunzip \
@@ -67,11 +81,12 @@ if diff "$tmp/expect" "$tmp/actual"; then
 else
   die "记录数对不上（< 备份里的，> 恢复出来的）"
 fi
+expiry true
 
 if [[ -n "$files_dir" ]]; then
   mkdir -p "$files_dir"
   decrypt < "$tmp/files.tar.gz.enc" | tar -C "$files_dir" -xz
-  want="$(sed -n 's/^files //p' "$tmp/manifest.txt")"; got="$(find "$files_dir" -type f | wc -l)"
+  want="$(sed -n 's/^files //p' "$tmp/manifest.txt")"; got="$(count_files)"
   [[ "$want" == "$got" ]] || die "文件数对不上：备份 $want 个，恢复 $got 个"
   say "截图和报表 $got 个文件已放到 $files_dir"
 fi

@@ -11,11 +11,11 @@ case "$kind" in
   *) die "用法：ops/backup.sh [daily|before]" ;;
 esac
 
-step="准备"
-tmp="$(mktemp -d "${BACKUP_DIR:?}/.tmp-XXXXXX")"
+step="准备备份目录"
+tmp=""
 finish() {
   local rc=$?
-  rm -rf "${tmp:?}"
+  [[ -z "$tmp" ]] || rm -rf "$tmp"
   if ((rc)); then
     say "备份失败，步骤：$step" >&2
     alert backup_failed "GEO 备份失败" "步骤：$step。请到服务器上看备份日志。" || true
@@ -24,6 +24,8 @@ finish() {
 }
 trap finish EXIT
 
+mkdir -p "$BACKUP_DIR"
+tmp="$(mktemp -d "$BACKUP_DIR/.tmp-XXXXXX")"
 exec 8>"$BACKUP_DIR/.lock"
 flock -w 1800 8 || die "另一个备份半小时还没结束"
 check_pass_file
@@ -59,7 +61,11 @@ out="$BACKUP_DIR/$kind/$name.tar"
 mv "$tmp/out" "$out"
 if [[ "$kind" == daily ]]; then
   weekly="$BACKUP_DIR/weekly/geo-weekly-$(date +%G-W%V).tar"
-  [[ -e "$weekly" ]] || cp "$out" "$weekly"
+  # 先复制到临时目录：硬盘写满时，不能留下半份占着这一周的位置
+  if [[ ! -e "$weekly" ]]; then
+    cp "$out" "$tmp/out"
+    mv "$tmp/out" "$weekly"
+  fi
 fi
 
 step="清理旧备份"
@@ -67,7 +73,9 @@ prune() { # 目录 份数。只删 geo-*.tar；文件名里有日期，按名字
   local f
   find "$1" -maxdepth 1 -type f -name 'geo-*.tar' | sort | head -n "-$2" | while read -r f; do unlink "$f"; done
 }
-prune "$BACKUP_DIR/$kind" "$keep"
-prune "$BACKUP_DIR/weekly" 4
+if [[ -z "${NO_PRUNE:-}" ]]; then
+  prune "$BACKUP_DIR/$kind" "$keep"
+  prune "$BACKUP_DIR/weekly" 4
+fi
 
 say "备份完成：$out（$(du -h "$out" | cut -f1)，$(wc -l < "$tmp/counts") 个集合）"

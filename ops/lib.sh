@@ -35,7 +35,8 @@ if [[ -f "$ENV_FILE" ]]; then
   PASS_FILE="$(abs "$(cfg GEO_BACKUP_PASS_FILE ./backup.pass)")"
   STATE_DIR="$DATA_DIR/release"
   DB="$(cfg MONGO_DB geo)"
-  mkdir -p "$DATA_DIR"/{artifacts/screenshots,artifacts/reports,models,release} "$BACKUP_DIR"
+  # 硬盘没挂上时这一步会失败，不能就此退出，否则连告警都发不出去
+  mkdir -p "$DATA_DIR"/{artifacts/screenshots,artifacts/reports,models,release} || true
 fi
 
 dc() {

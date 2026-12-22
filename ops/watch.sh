@@ -5,6 +5,8 @@
 #   ops/watch.sh test     发一条测试告警
 source "$(dirname "$0")/lib.sh"
 
+docker() { timeout 30 docker "$@"; }  # Docker 卡死时，命令会一直不返回
+
 report() { # 类别 标题 详情
   say "$2：$3" >&2
   alert "$@" || true
@@ -24,9 +26,12 @@ case "${1:-}" in
 esac
 
 # 发版时服务会短暂中断，不算故障
-exec 9>"$STATE_DIR/lock"
-flock -n 9 || exit 0
-flock -u 9
+if { exec 9>"$STATE_DIR/lock"; } 2>/dev/null; then
+  flock -n 9 || exit 0
+  flock -u 9
+else
+  report service_down "GEO：数据目录用不了" "检查硬盘有没有挂上、是不是写满了"
+fi
 
 problem() { # 没问题时没有输出
   local want running s
