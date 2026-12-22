@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api, fmtTime, type GoldRun } from '../api';
+import { api, fmtTime, getUser, type GoldRun } from '../api';
 
 const SET: Record<string, string> = { practice: '练习份', sealed: '封存份', hard: '难题' };
 const POINTS: [string, string][] = [
@@ -40,11 +40,12 @@ function Source({ s }: { s: GoldRun['label_source'] }) {
       {who && <div className="muted">由 {who}标</div>}
       {!!s.half && <div className="muted">AI 标的题里，有 {s.half} 题的提及、推荐、位次是人标的</div>}
       {!!s.ai && <div className="muted">{s.human ? '其中 AI 标的部分' : '分数'}只是和 AI 标注的一致率</div>}
-      <Agree s={s} />
+      {getUser()?.role === 'admin' && <Agree s={s} />}
     </>
   );
 }
 
+/** 只有管理员能看到。 */
 function Agree({ s }: { s: GoldRun['label_source'] }) {
   if (!s.agreement) return <div className="muted">没有记录一致率</div>;
   const lines = ([['human', '人工', s.people], ['ai', 'AI ', s.models]] as const).flatMap(([type, name, used]) => {

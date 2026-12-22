@@ -418,8 +418,8 @@ def _run(run_id: str, day: int, value: float | None, **extra) -> dict:
             "points": {p: dict(point) for p in ("mention", "recommend", "rank", "fact_extract", "fact_verdict")}, **extra}
 
 
-def _runs(client) -> list[dict]:
-    r = client.get("/api/goldset/runs", headers=_h(client), params=P)
+def _runs(client, role: str = "annotator") -> list[dict]:
+    r = client.get("/api/goldset/runs", headers=_h(client, f"x-{role}", role), params=P)
     assert r.status_code == 200, r.text
     return r.json()
 
@@ -457,11 +457,13 @@ def test_runs_show_who_labelled_and_the_lowest_agreement(client):
     source = {"human": 50, "ai": 0, "half": 0, "people": 1, "models": 0}
     col("gold_runs").insert_many([_run("a", 1, 0.9, label_source={**source, "agreement": [row]}),
                                   _run("b", 2, 0.9, label_source={**source, "agreement": []})])
-    b, a = _runs(client)
+    b, a = _runs(client, "admin")
     assert b["label_source"] == {**source, "agreement": []}
     assert a["label_source"]["agreement"] == [
         {"type": "human", "kind": "repeat", "n": 20, "lowest": {"point": "rank", "rate": 0.9, "agree": 9, "n": 10}}]
     assert "NAME-" not in str(a)
+    # 标注员知道 AI 或别人一共有几题不一致，就能猜出眼前这题；和「一致性」那一页同样处理
+    assert [r["label_source"] for r in _runs(client)] == [source, source]
 
 
 def test_runs_never_leak_wrong_items(client):
