@@ -40,7 +40,7 @@ def _unit_pattern(word: str) -> str:
     if word == "块":  # 「3 块面膜」是量词，不是钱
         return r"块(?=$|[,;。!?、/的起左右以到至~-])"
     if word[0].isascii():
-        return word + "(?![a-z])"
+        return word + ("(?![a-z+])" if word == "pa" else "(?![a-z])")  # 「SPF50 PA+++」是防晒等级，不是帕
     return word + (f"(?![{_NOT_BEFORE[word]}])" if word in _NOT_BEFORE else "")
 
 
@@ -208,6 +208,8 @@ def compare(claim: Quantity, fact: Quantity) -> str:
         return "unsure" if gap <= size * 0.02 else "different"  # 差 2% 以内多半是四舍五入
     if claim.starts_from or fact.starts_from:
         return "same" if math.isclose(claim.lo, fact.lo) else "unsure"
+    if not math.isfinite(claim.hi - fact.lo) and not math.isfinite(fact.hi - claim.lo):  # 都只说了上限，或者都只说了下限：「50 以上」不是「30 以上」
+        return "same" if math.isclose(*((claim.lo, fact.lo) if claim.hi == math.inf else (claim.hi, fact.hi))) else "unsure"
     if claim.lo <= fact.lo and fact.hi <= claim.hi:
         return "same"
     inside = fact.lo <= claim.lo and claim.hi <= fact.hi
