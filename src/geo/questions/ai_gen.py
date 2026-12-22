@@ -93,11 +93,14 @@ def batch_add(version: str = CANDIDATE_VERSION, items: list[str] | None = None,
     return {"version": version, "added": added, "skipped": skipped}
 
 
-def confirm(ids: list[str] | None = None, version: str = CANDIDATE_VERSION) -> int:
-    """确认=候选题并入正式池 formal（frozen=true）。"""
+def confirm(ids: list[str] | None = None, version: str = CANDIDATE_VERSION,
+            product_id: str | None = None) -> int:
+    """确认=候选题并入正式池 formal（frozen=true）。product_id 限定只确认本产品的草稿。"""
     q: dict[str, Any] = {"status": "draft", "question_set_version": version}
     if ids:
         q["question_id"] = {"$in": ids}
+    if product_id:
+        q["product_id"] = product_id
     return col("questions").update_many(
         q, {"$set": {"question_set_version": FORMAL_VERSION, "status": "frozen", "frozen": True}}
     ).modified_count

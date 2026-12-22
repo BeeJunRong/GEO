@@ -20,9 +20,14 @@ def get_questions(version: str = Query("formal"), product_id: str = "p-huawei-ph
     return [q for q in qs if q.get("product_id", "p-huawei-phone") == product_id]
 
 
+BASELINE_PRODUCT = "p-huawei-phone"  # v1.yaml 基线题集（华为手机试点）归属的产品
+
+
 @router.post("/seed")
 def post_seed(user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
-    return services.seed_questions()
+    """导入 data/questions/v1.yaml 基线题集（幂等，直接入 formal/frozen）。仅属基线产品。"""
+    check_product(BASELINE_PRODUCT, user)
+    return {**services.seed_questions(product_id=BASELINE_PRODUCT), "product_id": BASELINE_PRODUCT}
 
 
 class GenIn(BaseModel):
@@ -61,12 +66,14 @@ def post_batch(b: BatchIn, user: dict = Depends(require_role(ADMIN, OPERATOR))) 
 class ConfirmIn(BaseModel):
     ids: list[str] | None = None
     version: str = "candidate"
+    product_id: str = "p-huawei-phone"
 
 
 @router.post("/confirm")
 def post_confirm(c: ConfirmIn, user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
+    check_product(c.product_id, user)
     from geo.questions.ai_gen import confirm
-    return {"confirmed": confirm(ids=c.ids, version=c.version)}
+    return {"confirmed": confirm(ids=c.ids, version=c.version, product_id=c.product_id)}
 
 
 @router.delete("/{question_id}")

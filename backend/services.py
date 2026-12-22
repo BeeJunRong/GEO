@@ -17,8 +17,8 @@ def list_questions(version: str) -> list[dict[str, Any]]:
     return docs
 
 
-def seed_questions() -> dict[str, Any]:
-    return seed_question_set()
+def seed_questions(product_id: str = "p-huawei-phone") -> dict[str, Any]:
+    return seed_question_set(product_id=product_id)
 
 
 def trigger_run(version: str, platform: str = "doubao", do_score: bool = True,

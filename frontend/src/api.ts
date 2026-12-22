@@ -60,7 +60,7 @@ export const api = {
   logout: () => req('/auth/logout', { method: 'POST' }).finally(() => setAuth(null, null)),
   me: () => req<AuthUser & { products?: string[] }>('/auth/me'),
   questions: (version = 'formal') => req<Question[]>(withP(`/questions?version=${encodeURIComponent(version)}`)),
-  seedQuestions: () => req<Record<string, unknown>>('/questions/seed', { method: 'POST' }),
+  seedQuestions: () => req<{ version: string; total: number; inserted: number; updated: number; product_id: string }>('/questions/seed', { method: 'POST' }),
   reports: () => req<ReportRun[]>(withP('/reports')),
   makeReport: (version = 'formal', platform = 'doubao', language = 'zh') =>
     req<Record<string, unknown>>(withP(`/reports?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}&language=${encodeURIComponent(language)}`), { method: 'POST' }),
@@ -85,7 +85,7 @@ export const api = {
   batchAddQuestions: (version: string, items: string[]) =>
     req('/questions/batch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ version, items, product_id: curProduct }) }),
   confirmQuestions: (ids?: string[], version?: string) =>
-    req('/questions/confirm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids, version }) }),
+    req<{ confirmed: number }>('/questions/confirm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids, version, product_id: curProduct }) }),
   collectStatus: (version = 'formal', round = 1) =>
     req(withP(`/collect/status?version=${encodeURIComponent(version)}&collect_round=${round}`)),
   diagnose: (version = 'formal', platform = 'doubao') =>

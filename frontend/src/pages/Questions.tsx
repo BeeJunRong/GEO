@@ -12,13 +12,17 @@ export default function Questions() {
   const [gen, setGen] = useState({ brand: '华为手机', competitor: '', count: 10 });
   const [genRes, setGenRes] = useState<any>(null);
   const [batchText, setBatchText] = useState('');
+  const [msg, setMsg] = useState('');
 
   const load = () => { api.questions(version).then((r) => setList(r as Q[])).catch((e) => setErr(String(e))); };
   useEffect(load, [version]);
 
   const seed = async () => {
-    setSeeding(true); setErr('');
-    try { await api.seedQuestions(); load(); } catch (e) { setErr(String(e)); } finally { setSeeding(false); }
+    setSeeding(true); setErr(''); setMsg('');
+    try {
+      const r = await api.seedQuestions();
+      setMsg(`基线题集 v1（华为手机试点）：共 ${r.total} 题，新增 ${r.inserted}、更新 ${r.updated}（归属产品 ${r.product_id}；当前产品请用「AI 生成/批量加入 → 入库」）`);
+    } catch (e) { setErr(String(e)); } finally { setSeeding(false); }
   };
   const del = async (qid: string) => { setErr(''); try { await api.delQuestion(qid); load(); } catch (e) { setErr(String(e)); } };
   const doGen = async () => {
@@ -34,8 +38,20 @@ export default function Questions() {
       setBatchText(''); setVersion('candidate');
     } catch (e) { setErr(String(e)); } finally { setBusy(false); }
   };
-  const confirmAll = async () => { setErr(''); try { await api.confirmQuestions(undefined, version); load(); } catch (e) { setErr(String(e)); } };
-  const confirmOne = async (id: string) => { setErr(''); try { await api.confirmQuestions([id]); load(); } catch (e) { setErr(String(e)); } };
+  const confirmAll = async () => {
+    setBusy(true); setErr(''); setMsg('');
+    try {
+      const r = await api.confirmQuestions(undefined, 'candidate');
+      setMsg(r.confirmed > 0 ? `已入库 ${r.confirmed} 题：候选题草稿 → formal 正式库（frozen 冻结）`
+                             : '没有待入库的候选题草稿（当前产品 candidate 池为空或已是 formal）');
+      setVersion('formal');
+      load();
+    } catch (e) { setErr(String(e)); } finally { setBusy(false); }
+  };
+  const confirmOne = async (id: string) => {
+    setErr(''); setMsg('');
+    try { await api.confirmQuestions([id]); setMsg('已入库 1 题（frozen 冻结）'); load(); } catch (e) { setErr(String(e)); }
+  };
 
   const drafts = list.filter((q) => q.status === 'draft').length;
 
@@ -50,11 +66,18 @@ export default function Questions() {
           <option value="formal">formal（正式题库）</option>
           <option value="candidate">candidate（候选题）</option>
         </select>
-        <button className="btn btn-primary" disabled={seeding} onClick={seed}>{seeding ? '入库中…' : '入库/刷新正式题库'}</button>
-        {drafts > 0 && <button className="btn" onClick={confirmAll}>确认并入正式题库（{drafts}）</button>}
+        <button className="btn btn-primary" disabled={busy} onClick={confirmAll}
+                title="把当前产品的 candidate 草稿全部并入 formal 正式库（frozen 冻结）">
+          入库候选题 → 正式库（{drafts}）
+        </button>
+        <button className="btn" disabled={seeding} onClick={seed}
+                title="导入内置 v1.yaml 基线题集（华为手机试点集，属产品 p-huawei-phone）">
+          {seeding ? '导入中…' : '导入基线题集 v1（华为试点）'}
+        </button>
         <span className="badge badge-purple">{version}</span>
         <span className="muted">共 {list.length} 题</span>
       </div>
+      {msg && <div className="ok">{msg}</div>}
 
       <h2 style={{ fontSize: 15 }}>AI 生成基准问句</h2>
       <div className="toolbar">
