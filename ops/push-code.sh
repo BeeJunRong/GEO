@@ -9,15 +9,20 @@ cd "$(dirname "$0")/.."
 
 version="$(git rev-parse --short HEAD)"
 [[ -z "$(git status --porcelain --untracked-files=no)" ]] || echo "注意：没有提交的改动不会传上去"
-# 先删旧的代码目录再解开，仓库里删掉的文件才不会留在服务器上。不碰 .env、数据和备份
+# 全部收到之后才换掉旧代码，中途断线不影响正在用的脚本。先删旧目录，仓库里删掉的文件才不会留在服务器上。
+# 不碰 .env、数据和备份
 git -c core.autocrlf=false archive HEAD docker-compose.yml .env.example requirements.txt \
     src backend frontend tools scripts ops config data | ssh "$1" "set -e
   mkdir -p '$2'
   cd '$2'
-  if [ -n \"\$(ls -A)\" ] && [ ! -f ops/release.sh ]; then
+  if [ -n \"\$(ls -A | grep -vx .incoming)\" ] && [ ! -f ops/release.sh ]; then
     echo '这个目录里有别的东西，没有动它' >&2; exit 1
   fi
+  rm -rf ./.incoming
+  mkdir ./.incoming
+  tar -x -C ./.incoming
+  echo '$version' > ./.incoming/ops/VERSION
   rm -rf ./src ./backend ./frontend ./tools ./scripts ./ops
-  tar -x
-  echo '$version' > ops/VERSION"
+  cp -a ./.incoming/. .
+  rm -rf ./.incoming"
 echo "已传到 $1:$2，版本 $version"

@@ -231,3 +231,32 @@ def test_half_copied_weekly_backup_is_not_kept(installed):
     assert installed.run("backup.sh").returncode == 0
     daily, weekly = (next((installed.root / "backups" / d).iterdir()) for d in ("daily", "weekly"))
     assert daily.stat().st_size == weekly.stat().st_size
+
+
+# ---- 从自己电脑传代码 ----
+
+def test_push_can_be_repeated_after_the_connection_dropped(box, tmp_path):
+    server, tree = tmp_path / "server", tmp_path / "tree"
+    server.mkdir()
+    shutil.copytree(box.root / "ops", tree / "ops")
+    (tree / "src").mkdir()
+    (tree / "src" / "big").write_bytes(os.urandom(300_000))
+    box.add_fake("git", f'case "$*" in *archive*) tar -C "{tree}" -c src ops ;; *rev-parse*) echo abc ;; esac')
+    box.add_fake("ssh", f'cd "{server}"; if [ -n "$CUT" ]; then head -c 200000 | bash -c "$2"; else bash -c "$2"; fi')
+    assert box.run("push-code.sh", "srv", "geo", CUT="1").returncode != 0
+    assert box.run("push-code.sh", "srv", "geo").returncode == 0
+    assert box.run("push-code.sh", "srv", "geo", CUT="1").returncode != 0
+    assert (server / "geo" / "ops" / "backup.sh").exists(), "没传完时，服务器上原来的脚本要还在"
+    assert box.run("push-code.sh", "srv", "geo").returncode == 0
+    assert (server / "geo" / "ops" / "VERSION").read_text(encoding="utf-8") == "abc\n"
+    assert sorted(p.name for p in (server / "geo").iterdir()) == ["ops", "src"]
+
+
+def test_push_leaves_other_directories_alone(box, tmp_path):
+    (tmp_path / "server" / "geo").mkdir(parents=True)
+    (tmp_path / "server" / "geo" / "someone.txt").touch()
+    box.add_fake("git", f'case "$*" in *archive*) tar -C "{box.root}" -c ops ;; *) echo abc ;; esac')
+    box.add_fake("ssh", f'cd "{tmp_path / "server"}"; bash -c "$2"')
+    out = box.run("push-code.sh", "srv", "geo")
+    assert out.returncode != 0 and "没有动它" in out.stderr
+    assert [p.name for p in (tmp_path / "server" / "geo").iterdir()] == ["someone.txt"]
