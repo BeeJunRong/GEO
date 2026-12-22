@@ -385,6 +385,21 @@ def test_scoring_can_be_cancelled_halfway(model, alerts, clock):
     assert len(_scored()) == 5 and col("report_runs").count_documents({}) == 1
 
 
+def test_cancelling_during_an_outage_does_not_use_up_the_tries(model, clock):
+    """模型卡住、还没到自动停下时，人等不及会取消再点。来回几次，恢复以后这几条仍然要能补上。"""
+    _add(["推荐星澜，卡住。"] * 4)
+    model.down = ("卡住",)
+    for _ in range(4):
+        jid, start = _rescore(), model.calls
+        model.on_call = lambda jid=jid, start=start: model.calls == start + 4 and store.cancel(jid, OPERATOR)  # 第二条打到一半
+        _run()
+        assert _status(jid) == "cancelled" and len(_scored()) == 2
+    model.down, model.on_call = (), lambda: None
+    _rescore()
+    _run()
+    assert list(_scored().values()) == [True] * 4
+
+
 def test_stale_worker_stops_when_another_took_over(model, clock):
     """进程卡了太久，任务已经由别的进程接手：它醒来后不能接着打，也不能改任务状态。"""
     _add(["推荐星澜。"] * 5)

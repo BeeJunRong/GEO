@@ -56,11 +56,22 @@ def _score_step(version: str | None, platform: str, product_id: str,
     done = trace_bad = path_bad = 0
     stuck: list[Any] = []  # 连着没有得到回应的回答
     replied = False
+
+    def give_back() -> None:
+        """一次回应都没有，是服务的问题，不占这几条的重试次数。"""
+        if not replied:
+            col("scores").update_many({"snapshot_id": {"$in": stuck}, "rule_version": RULE_VERSION,
+                                       "llm_down": False, "tries": {"$gt": 0}}, {"$inc": {"tries": -1}})
+
     todo = [s for s, _ in valid_snapshots(query) if needs_scoring(s, scored.get(s["_id"]), key, marks)
             and (s.get("question_set_version"), s.get("collect_round") or 1) not in asking]
     for i, snap in enumerate(todo):
         if tick:
-            tick(i, len(todo))
+            try:
+                tick(i, len(todo))
+            except JobStopped:  # 模型卡住时，人会取消了再点，来回几次不能把机会用完
+                give_back()
+                raise
         failures, replies = service_failures(), service_replies()
         try:
             score_and_store(snap, brand_word, fact_entries, brand_match=brand_match)
@@ -76,9 +87,7 @@ def _score_step(version: str | None, platform: str, product_id: str,
         elif answered:  # 没提到品牌的回答不问模型，看不出服务好没好
             stuck, replied = [], False
         if len(stuck) >= STOP_AFTER:
-            if not replied:  # 一次回应都没有，是服务的问题，不占这几条的重试次数
-                col("scores").update_many({"snapshot_id": {"$in": stuck}, "rule_version": RULE_VERSION,
-                                           "llm_down": False, "tries": {"$gt": 0}}, {"$inc": {"tries": -1}})
+            give_back()
             raise ModelDown(f"模型服务没有回应（连续 {STOP_AFTER} 条回答都连不上或超时）")
     if tick:
         tick(len(todo), len(todo))
