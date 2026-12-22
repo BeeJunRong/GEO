@@ -24,7 +24,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from geo.config import get_settings  # noqa: E402
 from geo.db import col  # noqa: E402
 from geo.evalset.gate import GateResult, check_release, right_ones  # noqa: E402
-from geo.evalset.metrics import NEED_MODEL, POINTS, not_measured  # noqa: E402
+from geo.evalset.metrics import POINTS, not_measured  # noqa: E402
 from geo.evalset.runner import run_exam  # noqa: E402
 from geo.evalset.system import answer_item, rule_only  # noqa: E402
 from geo.llm.client import llm_conf  # noqa: E402
@@ -117,7 +117,7 @@ def show(run: dict[str, Any], previous: dict[str, Any] | None) -> None:
         m = run["points"].get(p) or run[p]
         n = m["items"]
         if not_measured(p, m, run["llm"]):
-            why = "这一项要用模型" if run["llm"] == "off" and p in NEED_MODEL else f"{n['unavailable']} 题"
+            why = "这一项要用模型" if run["llm"] == "off" else f"{n['unavailable']} 题"
             print(f"{name}：没有测到（{why}）")
             continue
         old = ((previous or {}).get("points") or {}).get(p) or {}
