@@ -663,6 +663,7 @@ def judge_claim(claim: str, category: str, facts: list[dict[str, Any]], brand_wo
              if isinstance(f.get("products"), list) and _key(normalize(str(f.get("entity") or "")) or brand[0], brand) == ""]
 
     results = []
+    unsettled: list[dict[str, Any]] = []  # 规则说不准有没有这个产品的完整清单，要给模型看
     for c, covered in focus:
         now, was, later = ([(f, t, _relate(c, t)) for f, t in rows if covered or t.subject != "*"] for rows in (known, past, coming))
         seen = [(f, rel) for f, _, rel in now]
@@ -680,8 +681,11 @@ def judge_claim(claim: str, category: str, facts: list[dict[str, Any]], brand_wo
         elif rel == "different" and was:  # 清单里没有、但以前确实卖过的产品：不是编造；「2025 年推出」说的是当年，也不算过时
             launch = c.attribute == "产品" and any(t.attribute.endswith("年份") for t in parsed)
             rel, error = ("unsure", None) if launch else (rel, "outdated")
-        if rel == "different" and any(r == "same" for *_, r in later):  # 说的是还没生效的新值，不算说错
+        soon = any(r == "same" for *_, r in later)
+        if rel == "different" and soon:  # 说的是还没生效的新值，不算说错
             rel = "unsure"
+        if c.attribute == "产品" and not was and not soon:  # 以前卖过、快要卖的，现在的清单里没有很正常
+            unsettled += [f for f, r in seen if r == "unsure" and f.get("product_list_complete") is True and f not in unsettled]
         results.append((c, rel, f, error))
 
     year = int(today[:4])
@@ -706,7 +710,7 @@ def judge_claim(claim: str, category: str, facts: list[dict[str, Any]], brand_wo
         return Verdict(verdict, f.get("fact_id"), error, "rule", str(f.get("fact") or ""), timely)
     if llm is None or category in _RULE_ONLY or any(c.quantity for c, _ in focus):
         return Verdict(UNVERIFIED, basis="资料里没有能直接对照的内容", time_sensitive=timely)
-    return replace(_ask(claim, category, facts, brand, {c.subject for c, _ in focus}, llm), time_sensitive=timely)
+    return replace(_ask(claim, category, facts, unsettled, brand, {c.subject for c, _ in focus}, llm), time_sensitive=timely)
 
 
 def _only(claim: str, fact: dict[str, Any]) -> bool:
@@ -816,7 +820,7 @@ _JUDGE_SYSTEM = (
     "   contradicted：资料里有明确相反的内容，而且说的是同一个产品、同一件事；\n"
     "   unverified：资料没提到、只提到一部分、说的是别的产品，或者拿不准。拿不准一律填 unverified。"
     "成分有俗名和学名，名字对不上不等于没有。"
-    "资料写明产品清单完整时，清单里没有的产品填 contradicted、fabricated；如果可能只是清单里某款产品的形容或俗名，填 unverified。\n"
+    "资料写明产品清单完整时，清单里没有的产品填 contradicted、fabricated；如果可能只是清单里某款产品的形容或俗名，或者说的不是产品（计划、活动、卖点），填 unverified。\n"
     '3. "error_type"：只在 contradicted 时填，其余填 null。factual 事实不符；outdated 说的是旧情况；'
     "confusion 把别的产品或品牌的特点安过来；overclaim 夸大功效；bad_comparison 比较不成立；fabricated 编造。\n"
     '只输出 JSON：{"basis": "", "verdict": "", "error_type": null}'
@@ -834,12 +838,15 @@ def _pairs(text: str, brand: list[str]) -> set[str]:
     return {s[i:i + 2] for i in range(len(s) - 1) if " " not in s[i:i + 2]}
 
 
-def _ask(claim: str, category: str, facts: list[dict[str, Any]], brand: list[str],
+def _ask(claim: str, category: str, facts: list[dict[str, Any]], lists: list[dict[str, Any]], brand: list[str],
          subjects: set[str | None], llm: LLM) -> Verdict:
+    """只给模型看和说法有两个相连的字相同的资料，一条都没有就不问。lists 是完整的产品清单，不看字面，都给。"""
     want = _pairs(claim, brand)
     ranked = sorted(((len(want & _pairs(str(f.get("fact") or ""), brand)), i, f) for i, f in enumerate(facts)),
                     key=lambda x: (-x[0], x[1]))
-    near = [f for n, _, f in ranked if n][:_MAX_FACTS]
+    # 原文不一定写了清单完整、有哪些产品，补在后面
+    near = [{**f, "fact": f"{f['fact']}（完整产品清单：{'、'.join(f['products'])}）"} for f in lists]
+    near = (near + [f for n, _, f in ranked if n and f not in lists])[:_MAX_FACTS]
     if not near:
         return Verdict(UNVERIFIED, basis="资料里没有相关内容")
     listed = "\n".join(f"{i}. {f['fact']}" for i, f in enumerate(near, 1))

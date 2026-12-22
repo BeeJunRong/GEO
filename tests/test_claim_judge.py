@@ -297,6 +297,40 @@ def test_llm_decides_when_the_list_has_the_same_kind():
     assert (v.verdict, v.error_type, v.method) == (CON, "fabricated", "llm")
 
 
+def _asked(claim, facts, **out):
+    """返回 (结论, 模型看到的资料)。"""
+    seen = []
+
+    def llm(system, user):
+        seen.append(user.split("资料：\n")[1])
+        return out or {"verdict": UNK}
+    return judge_claim(claim, LINE, facts, BRAND, llm=llm), seen
+
+
+@pytest.mark.parametrize("claim", ["甲推出了舒缓乳", "甲推出了降噪耳机", "甲旗下有星云礼盒"])
+def test_complete_list_reaches_the_model_without_common_words(claim):
+    """清单只写型号，和说法没有相同的字；原文没说清单完整、甚至没写有哪些产品，也要让模型知道。"""
+    v, seen = _asked(claim, _products(["K1", "K2"], True), basis="完整产品清单：K1、K2", verdict=CON, error_type="fabricated")
+    assert seen == ["1. 甲的产品清单（完整产品清单：K1、K2）"]
+    assert (v.verdict, v.error_type, v.method, v.fact_id) == (CON, "fabricated", "llm", "f-list")
+
+
+def test_complete_list_is_not_crowded_out():
+    """字面更像的资料再多，也要给清单留位置；清单本来就像的，不重复给。"""
+    many = F(*(f"甲舒缓乳小知识第{n}条" for n in "一二三四五六七八九"))
+    _, seen = _asked("甲推出了舒缓乳", many + _products(["K1", "K2"], True))
+    assert seen[0].count("\n") == 7 and "K1、K2" in seen[0]
+    _, seen = _asked("甲推出了舒缓乳液和舒缓乳", _products(["舒缓面霜乳液"], True))
+    assert seen[0].count("产品清单：") == 1
+
+
+@pytest.mark.parametrize("claim,complete", [("甲推出了舒缓乳", False), ("甲推出了舒缓乳", None), ("乙推出了舒缓乳", True), ("甲舒缓乳很好用", True)])
+def test_other_claims_do_not_bring_the_list(claim, complete):
+    """清单没标完整、说的是别家、说的不是有没有这个产品，都不多问。"""
+    v, seen = _asked(claim, _products(["K1", "K2"], complete))
+    assert v.verdict == UNK and seen == []
+
+
 # ---- 一条说法里有好几点 ----
 def test_all_points_must_hold():
     fact = "甲精华 30ml，售价 299 元，2013 年上市"

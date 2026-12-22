@@ -225,6 +225,15 @@ def test_discontinued_product_is_outdated_not_made_up():
     assert judge("甲推出了流星口红", LINE, known, JULY) == (CON, "fabricated", "f-2")
 
 
+@pytest.mark.parametrize("period", [{"valid_to": "2026-05-31"}, {"valid_from": "2026-08-01"}])
+def test_model_is_not_asked_about_a_product_sold_before_or_later(period):
+    """清单只列现在卖的。规则已经知道它以前卖过或快要卖了，再让模型看清单，只会说成编造。"""
+    asked = []
+    known = [fact("f-1", "甲推出了云朵面霜", T("云朵面霜", "", "甲", "产品", **period)),
+             fact("f-2", "甲现有 K1、K2", products=["K1", "K2"], product_list_complete=True)]
+    assert judge("甲推出了云朵面霜", LINE, known, JULY, lambda s, u: asked.append(u))[0] == UNK and not asked
+
+
 def test_old_and_new_size_named_together():
     """「有 30ml 和 50ml 两种」：50ml 对得上，30ml 可能还有存货，不判矛盾。"""
     size = [fact("f-1", "甲精华 30ml", T("30", "ml", attribute="容量", valid_to="2026-05-31")),
