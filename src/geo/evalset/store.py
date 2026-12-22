@@ -178,10 +178,10 @@ def _latest(labels: list[dict[str, Any]], kind: str) -> list[dict[str, Any]]:
     return sorted(by_name.values(), key=lambda x: x["at"])
 
 
-def _complete(labels: list[dict[str, Any]], kind: str) -> list[dict[str, Any]]:
-    """说法也标了的才算标完。商量后定的排最后，后来的盲标盖不掉它。"""
-    done = [x for x in _latest(labels, kind) if x["answer"]["facts"] is not None]
-    return sorted(done, key=lambda x: x.get("kind") == "final")
+def _by_people(labels: list[dict[str, Any]], complete: bool) -> list[dict[str, Any]]:
+    """说法也标了的才算标完（complete）。商量后定的排最后，后来的盲标盖不掉它。"""
+    done = [x for x in _latest(labels, "human") if (x["answer"]["facts"] is not None) == complete]
+    return sorted(done, key=lambda x: x["kind"] == "final")
 
 
 def _people_differ(labels: list[dict[str, Any]]) -> bool:
@@ -193,14 +193,26 @@ def _people_differ(labels: list[dict[str, Any]]) -> bool:
 
 def needs_human(labels: list[dict[str, Any]]) -> bool:
     """两个 AI 的答案不一致，又还没有人标完。"""
-    return not _complete(labels, "human") and any(
+    return not _by_people(labels, complete=True) and any(
         not same_answer(x["answer"], y["answer"]) for x, y in combinations(_latest(labels, "ai"), 2))
 
 
 def pick(labels: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """这题以哪条标注为准：人工优先，取最新；没有人工时，用两个 AI 一致的部分。"""
-    if done := _complete(labels, "human"):
+    """这题以哪条标注为准：人工优先，取最新；没有人工时，用两个 AI 一致的部分。
+
+    人只标了提及、推荐、位次的，这三项用人的，说法用 AI 的；AI 也给不出时说法为空值，考试不考说法。
+    """
+    if done := _by_people(labels, complete=True):
         return done[-1]
+    by_ai = _by_ai(labels)
+    if not (half := _by_people(labels, complete=False)):
+        return by_ai
+    if not by_ai or not by_ai["answer"]["mentioned"]:
+        return half[-1]
+    return {**by_ai, "answer": {**half[-1]["answer"], "facts": by_ai["answer"]["facts"]}, "half": True}
+
+
+def _by_ai(labels: list[dict[str, Any]]) -> dict[str, Any] | None:
     done = _latest(labels, "ai")[-2:]
     # 有一个还没标说法，或两个对着不同版本的事实标，都没法合
     if not done or any(x["answer"]["facts"] is None or x["facts_version"] != done[-1]["facts_version"] for x in done):

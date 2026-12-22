@@ -127,9 +127,9 @@ def test_two_saves_at_the_same_moment_leave_one_label(monkeypatch):
 
 # ---- 以谁为准 ----
 
-def _label(kind: str, name: str, answer: dict | None, day: int = 0, skipped: bool = False) -> dict:
-    return {"item_id": "i1", "labeler": {"type": kind, "name": name}, "answer": answer, "skipped": skipped,
-            "at": T0 + timedelta(days=day), "seq": 1, "facts_version": None}
+def _label(kind: str, name: str, answer: dict | None, day: int = 0, skipped: bool = False, **extra) -> dict:
+    return {"item_id": "i1", "labeler": {"type": kind, "name": name}, "answer": answer, "skipped": skipped, "kind": "new",
+            "at": T0 + timedelta(days=day), "seq": 1, "facts_version": None, "guideline": store.GUIDELINE, **extra}
 
 
 def test_resolve_prefers_human_then_newest():
@@ -165,11 +165,21 @@ def test_two_ais_without_common_ground_give_no_answer():
     assert resolve([one, {**_label("ai", "模型乙", _answer(), 2), "facts_version": "fv-2"}]) is None  # 对着不同版本的事实
 
 
-def test_unfinished_label_is_not_an_answer():
-    """说法还没标的只算标了一半，不能拿去考试。"""
-    half = _label("human", "甲", _answer(facts=None), 3)
-    assert resolve([half]) is None
-    assert resolve([half, _label("ai", "模型甲", _answer(), 1)]) == {**_answer(), "skip": []}
+def test_half_done_human_label_still_decides_the_first_three():
+    """事实还没固定版本时，人只标了提及、推荐、位次：这三项以人为准，说法用两个 AI 一致的。"""
+    half = _label("human", "甲", _answer(None, recommend="mentioned_only", rank=3), 3)
+    one = _label("ai", "模型甲", _answer([_claim("容量 30ml"), _claim("售价 299 元")]), 1)
+    two = _label("ai", "模型乙", _answer([_claim("容量 30ml"), _claim("售价 299 元", "unverified")], rank=2), 2)
+    got = resolve([half, one, two])
+    assert (got["mentioned"], got["recommend"], got["rank"]) == (True, "mentioned_only", 3)
+    assert [f["disputed"] for f in got["facts"]] == [False, True]
+    assert "skip" not in got  # 位次两个 AI 说不拢，但人已经定了，照常计分
+    # AI 给不出能用的说法时，说法没有标准答案，不能当成「没有说法」
+    no = _label("ai", "模型丙", NOT_MENTIONED, 4)
+    for others in ([], [no], [one, no], [_label("ai", "模型甲", _answer(None))]):
+        assert resolve([half, *others]) == half["answer"]
+    # 人标完整以后只看人的
+    assert resolve([half, one, _label("human", "甲", _answer(rank=4), 5)]) == _answer(rank=4)
 
 
 # ---- 事实改了要重看 ----

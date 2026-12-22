@@ -61,7 +61,8 @@ def exam(set_name: str, items: list[dict], golds: dict[str, dict], facts: dict[s
     if llm:
         system = answer_item
     else:  # 说法带了类别的题（难题）可以不靠模型，只考判定
-        system = rule_only({i: g["facts"] for i, g in golds.items() if all("category" in f for f in g["facts"])})
+        system = rule_only({i: g["facts"] for i, g in golds.items()
+                            if g["facts"] is not None and all("category" in f for f in g["facts"])})
     return run_exam(items, golds, facts, system, {
         "set": set_name, "product_id": product_id, "llm": "on" if llm else "off", "model": llm_conf()[1] if llm else None,
         "code_version": _code_version(), "rule_version": RULE_VERSION, "label_source": label_source})
