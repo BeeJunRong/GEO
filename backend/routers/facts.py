@@ -78,7 +78,10 @@ def get_facts(entity: str | None = None, product_id: str = Query(...),
 def post_fact(f: FactIn, product_id: str = Query(...),
               user: dict = Depends(_WRITE)) -> dict[str, Any]:
     ent, pid = _resolve_entity(f.entity, product_id, user)
-    d = add_fact(ent, f.fact, f.fact_type, f.source_url, input_mode=f.input_mode, product_id=pid)
+    try:
+        d = add_fact(ent, f.fact, f.fact_type, f.source_url, input_mode=f.input_mode, product_id=pid)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     d["_id"] = str(d["_id"])
     return d
 

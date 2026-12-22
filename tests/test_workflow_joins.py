@@ -75,6 +75,12 @@ def test_keeping_an_unconfirmed_fact_checks_conflicts_once(api):
     assert api("POST", "/facts/f2/review", "fr").json()["conflict_flag"] is False  # 看到了还要留，就两条都留
 
 
+@pytest.mark.parametrize("bad", [{"fact": " "}, {"source_url": ""}, {"fact_type": "别的"}])
+def test_wrong_fact_says_what_is_wrong(api, bad):
+    r = api("POST", "/facts", params=P, json={"fact": "星澜 A1 售价 299 元。", "fact_type": "price", "source_url": "手册"} | bad)
+    assert r.status_code == 422 and isinstance(r.json()["detail"], str)
+
+
 def test_manual_fact_is_compared_with_imported_ones():
     _imported("星澜 A1 售价 299 元", "f1")
     assert add_fact(BRAND, "星澜 A1 售价 199 元", "price", "手册", **P)["conflict_flag"] is False  # 没确认的不算
