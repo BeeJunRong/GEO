@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from ..db import col
+from ..utils.snapshots import valid_snapshots
 from ..utils.soft_delete import live
 
 RANK_THRESHOLD = 3
@@ -43,11 +44,11 @@ def diagnose(version: str = "formal", platform: str = "doubao",
              entity: str = DEFAULT_ENTITY, product_id: str = "p-huawei-phone",
              diagnose_run_id: str | None = None,
              diagnose_number: int | None = None) -> dict[str, Any]:
-    snaps = list(col("eval_snapshots").find(live({
+    snaps = [s for s, _ in valid_snapshots({
         "question_set_version": version, "platform": platform,
         "collect_path": "c_web", "scoring_eligible": True, "is_sample": {"$ne": True},
         "product_id": product_id,
-    })))
+    })]
     facts = list(col("brand_facts").find(live({"entity": entity, "product_id": product_id})))
     fn = _fact_numbers(facts)
 

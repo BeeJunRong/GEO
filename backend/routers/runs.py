@@ -11,6 +11,7 @@ from fastapi.responses import StreamingResponse
 
 from geo.db import col
 from geo.scoring.engine import RULE_VERSION
+from geo.utils.soft_delete import live
 
 from .. import services
 from ..deps import ADMIN, OPERATOR, check_product, require_role
@@ -45,8 +46,8 @@ def _current_payload(product_id: str) -> dict[str, Any]:
     rnd = r.get("collect_round", 1)
     started = r["started_at"]
 
-    qs = list(col("questions").find({"question_set_version": version, "frozen": True,
-                                     "product_id": product_id}))
+    qs = list(col("questions").find(live({"question_set_version": version, "frozen": True,
+                                          "product_id": product_id})))
     if r.get("scope") == "quick":
         from collections import defaultdict
         by_layer: dict[str, int] = defaultdict(int)

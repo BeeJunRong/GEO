@@ -21,6 +21,7 @@ from typing import Any
 
 from ..db import col
 from ..scoring.r1 import BRAND_BASELINE_WORD, dim_rank, dim_sentiment  # 采集期临时提示（r4 打分回写覆盖）
+from ..utils.soft_delete import live
 
 ENTRY_URL = "https://www.doubao.com/chat/"
 PLATFORM = "doubao"
@@ -165,26 +166,41 @@ def _send_question(page: Any, text: str) -> None:
     page.keyboard.press("Enter")
 
 
-def _extract_answer(page: Any, timeout_s: int = 60) -> str:
-    """等待助手答案流式稳定后提取最后一条。角色候选 ASSISTANT_ROLE_SELS。"""
-    last = ""
-    deadline = time.time() + timeout_s
-    while time.time() < deadline:
-        cur = ""
-        for sel in ASSISTANT_ROLE_SELS:
-            els = page.query_selector_all(sel)
-            if els:
-                cur = els[-1].inner_text()
-                break
-        if cur and cur == last and len(cur) > 20:
-            return cur
-        last = cur
-        time.sleep(2)
+class CollectError(RuntimeError):
+    """本题没采到可用回答：记为采集失败，不落快照。"""
+
+
+def _last_answer(page: Any) -> str:
+    """当前页面最后一条助手消息文本；没有则空串。角色候选 ASSISTANT_ROLE_SELS。"""
     for sel in ASSISTANT_ROLE_SELS:
         els = page.query_selector_all(sel)
         if els:
-            return els[-1].inner_text()
+            return els[-1].inner_text() or ""
     return ""
+
+
+def _extract_answer(page: Any, timeout_s: int = 120, captcha_wait_s: int = 60) -> str:
+    """等待助手答案流式稳定后提取最后一条。
+
+    验证码可能在发送后几秒才弹出，所以等待期间持续检测。
+    验证码未过、没有回答、超时仍在输出，都抛 CollectError，由调用方记失败。
+    """
+    last, stable = "", False
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        if _captcha_present(page):
+            if not _wait_captcha(page, captcha_wait_s):
+                raise CollectError("captcha_unresolved_skipped")
+            deadline = time.time() + timeout_s  # 人工处理完，重新计时等回答
+        cur = _last_answer(page)
+        stable = bool(cur.strip()) and cur == last
+        if stable and len(cur) > 20:
+            return cur
+        last = cur
+        time.sleep(2)
+    if stable:
+        return last  # 很短但已稳定的回答
+    raise CollectError("answer_incomplete_timeout" if last.strip() else "no_answer_timeout")
 
 
 def _human_pause(lo: float = 4.0, hi: float = 9.0) -> None:
@@ -417,20 +433,34 @@ def inspect_dom(headless: bool = False, test_question: str = "拍照效果好的
 
 
 def _captcha_present(page: Any) -> bool:
-    """检测拖拽型人验弹窗（豆包反机器人）。不模拟拖拽（=绕过风控，禁止）。"""
-    try:
-        if page.locator("text=拖拽到这里").count() > 0:
-            return True
-        if page.locator("text=请选择所有符合").count() > 0:
-            return True
-    except Exception:  # noqa: BLE001
-        pass
+    """检测拖拽型人验弹窗（豆包反机器人），含 iframe 内的弹窗。不模拟拖拽（=绕过风控，禁止）。"""
+    for frame in page.frames:
+        for text in ("拖拽到这里", "请选择所有符合"):
+            try:
+                loc = frame.locator(f"text={text}")
+                if loc.count() > 0 and loc.first.is_visible():
+                    return True
+            except Exception:  # noqa: BLE001
+                pass
     return False
+
+
+def _wait_captcha(page: Any, wait_s: int = 60) -> bool:
+    """等待人工处理验证码；返回是否已通过。"""
+    from .assist import pump
+    print(f"[captcha] 出现拖拽验证码，等待人工处理（{wait_s}s）…")
+    deadline = time.time() + wait_s
+    while time.time() < deadline and _captcha_present(page):
+        pump(page)  # 文字型验证码可用远程输入；拖滑块用 noVNC 鼠标
+        time.sleep(2)
+    return not _captcha_present(page)
 
 
 def _build_and_save(q: dict[str, Any], raw: str, cited: list[str], collect_round: int,
                     shot_path: Any = None) -> dict[str, Any]:
-    """由问句+原始答案+引用构造快照并幂等落库，返回带 _id 的快照。"""
+    """由问句+原始答案+引用构造快照并幂等落库，返回带 _id 的快照。空回答拒绝落库。"""
+    if not (raw or "").strip():
+        raise CollectError("empty_answer")
     mentions = any(w in raw for w in _brand_words(q.get("product_id", "p-huawei-phone")))
     _, rank_ev = dim_rank(raw)
     _, senti_ev = dim_sentiment(raw)
@@ -475,8 +505,8 @@ def collect_batch(question_set_version: str = "formal", collect_round: int = 1,
         except Exception:  # noqa: BLE001
             no_tty = True
 
-    qs = list(col("questions").find({"question_set_version": question_set_version, "frozen": True,
-                                     "product_id": product_id}))
+    qs = list(col("questions").find(live({"question_set_version": question_set_version, "frozen": True,
+                                          "product_id": product_id})))
     if scope == "quick":
         # 快速=分层随机抽样：各意图层 A-G 随机抽 quick_k 题（spot check）
         import random
@@ -491,7 +521,6 @@ def collect_batch(question_set_version: str = "formal", collect_round: int = 1,
     if only_question_id:
         qs = [q for q in qs if q["question_id"] == only_question_id]
     results: list[dict[str, Any]] = []
-    from .assist import pump
     with sync_playwright() as p:
         ctx, page = _open_page(p, headless)
         page.goto(ENTRY_URL, wait_until="domcontentloaded")
@@ -514,18 +543,7 @@ def collect_batch(question_set_version: str = "formal", collect_round: int = 1,
             try:
                 _reset_conversation(page)  # 每题新建会话，避免上下文污染
                 _send_question(page, q["text"])
-                # 拖拽型验证码：等待用户尝试（60s），未过则跳过该题，不卡死整批
-                if _captcha_present(page):
-                    print(f"[captcha] {qid}: 出现拖拽验证码，等待人工处理（60s）…")
-                    deadline = time.time() + 60
-                    while time.time() < deadline and _captcha_present(page):
-                        pump(page)  # 文字型验证码可用远程输入；拖滑块用 noVNC 鼠标
-                        time.sleep(2)
-                    if _captcha_present(page):
-                        results.append({"question_id": qid, "ok": False, "error": "captcha_unresolved_skipped"})
-                        print(f"[SKIP] {qid}: 验证码未通过，跳过该题")
-                        continue
-                raw = _extract_answer(page)
+                raw = _extract_answer(page)  # 验证码未过/没有回答会抛错，下面记为失败，不卡死整批
                 cited = _extract_cited(page)
                 if os.environ.get("GEO_DUMP_DEBUG"):
                     dbg = Path(__file__).resolve().parents[3] / "artifacts" / "inspect"

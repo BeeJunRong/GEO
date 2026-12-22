@@ -1,8 +1,9 @@
-"""r4 打分引擎（现行，2026-12-21 口径；ADR-001/002、docs/04 §3）。
+"""r4 打分引擎（现行 r4.1；ADR-001/002、docs/04 §3）。
 
 维度：mention 0.35 / rank_pr 0.25（PR=1/log2(rank+1)）/ recommend 0.25（rubric rs1）/ acc 0.15。
 总分 = Σ(参与维度×权重)/Σ(参与维度权重)（ACC 跳过时分母 0.85）。
 受控 LLM 只产出中间量（品牌名单/事实点/推荐档位）；分值与数值判定恒为规则。
+r4.1：未提及目标品牌时推荐分记 0（r4 误记 neutral 0.2），且不再调用 LLM 分档。
 """
 from __future__ import annotations
 
@@ -13,10 +14,10 @@ from datetime import datetime, timezone
 from typing import Any
 
 from .lexicon import (ACC_CATEGORY_KEYWORDS, ACC_EXCLUSIVE, RUBRIC_VERSION,
-                      RS_CATEGORY_SCORES, recommend_by_lexicon)
+                      RS_CATEGORY_SCORES, RS_NOT_MENTIONED, recommend_by_lexicon)
 from .r1 import TraceabilityError, _check_traceability
 
-RULE_VERSION = "r4"
+RULE_VERSION = "r4.1"
 
 WEIGHTS: dict[str, float] = {"mention": 0.35, "rank_pr": 0.25, "recommend": 0.25, "acc": 0.15}
 
@@ -176,7 +177,9 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
 
     # ---- recommend（固定 rubric 分档）----
     category, method, basis = "neutral", "lexicon_offline", ""
-    if llm_on:
+    if not mentioned:
+        category, method, basis = RS_NOT_MENTIONED, "rule", "未提及目标品牌，推荐分=0"
+    elif llm_on:
         try:
             out = complete_json(_RUBRIC_SYSTEM, f"目标品牌：{brand_word}\n\n回答原文：\n{answer}")
             cat = str(out.get("category", "")).strip()
@@ -190,7 +193,7 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
             method, basis = "lexicon_fallback", ev
     else:
         category, basis = recommend_by_lexicon(answer)
-    dims["recommend"] = {"score": RS_CATEGORY_SCORES[category], "weight": WEIGHTS["recommend"],
+    dims["recommend"] = {"score": RS_CATEGORY_SCORES.get(category, 0.0), "weight": WEIGHTS["recommend"],
                          "category": category, "method": method, "rubric_version": RUBRIC_VERSION,
                          "evidence": (f"rubric({RUBRIC_VERSION}) 判 {category}（依据「{basis}」）"
                                       if method == "llm_rubric" else basis)}

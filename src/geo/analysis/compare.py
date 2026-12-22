@@ -1,4 +1,7 @@
-"""对比上期（M4）：delta 总分/提及率/位次。确定性规则，非模型。docs/09 §2。"""
+"""对比上期（M4）：delta 总分/提及率/位次。确定性规则，非模型。docs/09 §2。
+
+主指标只算不含品牌名的问句；含品牌名的问句单列在 base/cur 的 branded 里。
+"""
 from __future__ import annotations
 
 import uuid
@@ -7,16 +10,23 @@ from typing import Any
 
 from ..db import col
 from ..scoring.engine import RULE_VERSION
+from ..utils.snapshots import is_brand_question, valid_snapshots
 
 
 def _round_stats(version: str, platform: str, round_no: int, product_id: str) -> dict[str, Any]:
-    snaps = list(col("eval_snapshots").find({
+    pairs = valid_snapshots({
         "question_set_version": version, "platform": platform, "collect_round": round_no,
         "collect_path": "c_web", "scoring_eligible": True, "is_sample": {"$ne": True},
         "product_id": product_id,
-    }))
+    })
     sc = {s["snapshot_id"]: s for s in
           col("scores").find({"rule_version": RULE_VERSION, "product_id": product_id})}
+    natural = [s for s, q in pairs if not is_brand_question(q)]
+    branded = [s for s, q in pairs if is_brand_question(q)]
+    return {"round": round_no, **_group_stats(natural, sc), "branded": _group_stats(branded, sc)}
+
+
+def _group_stats(snaps: list[dict[str, Any]], sc: dict[Any, dict[str, Any]]) -> dict[str, Any]:
     totals, mentions, ranks = [], [], []
     for s in snaps:
         score = sc.get(s["_id"])
@@ -27,7 +37,7 @@ def _round_stats(version: str, platform: str, round_no: int, product_id: str) ->
             ranks.append(s["brand_rank"])
     n = len(snaps) or 1
     return {
-        "round": round_no, "n": len(snaps),
+        "n": len(snaps),
         "avg_total": round(sum(totals) / len(totals), 4) if totals else None,
         "mention_rate": round(sum(1 for m in mentions if m) / n, 4) if mentions else None,
         "avg_rank": round(sum(ranks) / len(ranks), 3) if ranks else None,
@@ -46,6 +56,7 @@ def compare_rounds(version: str, platform: str, cur_round: int, base_round: int,
     comp = {
         "version": version, "platform": platform, "product_id": product_id,
         "base_round": base_round, "cur_round": cur_round,
+        "rule_version": RULE_VERSION, "metric_scope": "non_brand_questions",
         "delta_total": d("avg_total"), "delta_mention": d("mention_rate"), "delta_rank": d("avg_rank"),
         "base": base, "cur": cur, "created_at": datetime.now(timezone.utc),
     }
