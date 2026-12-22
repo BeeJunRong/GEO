@@ -1,13 +1,14 @@
 """官网部署（M4）：SiteAdapter 抽象 + DryRun 占位。docs/09 §3。
 
 真实目标站点/凭据/方式待 M4-R1；未给前仅提供 DryRunSiteAdapter 以跑通流程与幂等。
-只部署 status=approved 的草稿；同 draft_id 已部署则跳过（幂等）。
+只部署两人审核都通过的草稿；同 draft_id 已部署则跳过（幂等）。
 """
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from typing import Any
 
+from ..content.review import check_publishable
 from ..db import col
 from ..utils.soft_delete import live
 from ..publish.records import register_publish
@@ -33,8 +34,7 @@ def deploy_draft(draft_id: str, adapter: SiteAdapter | None = None) -> dict[str,
     draft = col("content_drafts").find_one(live({"draft_id": draft_id}))
     if not draft:
         raise ValueError(f"draft not found: {draft_id}")
-    if draft.get("status") != "approved":
-        raise ValueError(f"draft not approved: {draft.get('status')}")
+    check_publishable(draft)  # 推送之前就要拦，不能等到登记
     existing = col("publish_records").find_one(live({"draft_id": draft_id}))
     if existing:
         return existing  # 幂等：已部署跳过

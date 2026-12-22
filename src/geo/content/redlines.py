@@ -112,3 +112,8 @@ def check_redlines(text: str, facts: Iterable[dict[str, Any]] = ()) -> list[Hit]
             hits.append(Hit(WARN, "crowd", m[0], "说很多人在买或在用，但没有数据来源，请补来源或删掉"))
             break
     return hits
+
+
+def tips(text: str, facts: Iterable[dict[str, Any]] = ()) -> list[str]:
+    """给审核的人看的修改提示。"""
+    return [f"「{h.quote}」：{h.message}" for h in check_redlines(text, facts) if h.level == WARN]

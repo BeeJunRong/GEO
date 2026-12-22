@@ -12,7 +12,7 @@ from geo.deploy.site import deploy_draft  # noqa: E402
 from geo.scheduler.retest import run_retest  # noqa: E402
 
 PID = "p-huawei-phone"  # 示例数据所属产品
-DRAFT = "d-d42ee142"  # M3 端到端产出的 approved 草稿
+DRAFT = "d-d42ee142"  # M3 端到端产出的草稿，要先在内容页通过两人审核
 
 
 def main() -> None:

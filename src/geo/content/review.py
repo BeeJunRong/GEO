@@ -1,0 +1,104 @@
+"""内容的两人审核（docs/08 §5）：内容审核加事实审核，两项都通过、且不是同一个人，才能登记投放。
+
+内容每改一次 rev 加一，两项审核都作废。审核时要带上看的是哪一版，防止把旧版本的意见算到新版本上。
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any
+
+from pymongo import ReturnDocument
+
+from ..db import col
+from ..utils.soft_delete import audit, live
+from .compare import changed_text
+from .redlines import tips
+from .verifier import verify_draft
+
+KINDS = {"editor": "内容审核", "fact": "事实审核"}
+UNREVIEWED: dict[str, Any] = {"rev": 1, "reviews": {}, "publishable": False}
+FIELDS = ("title", "summary", "body_paragraphs")
+
+
+class ReviewError(ValueError):
+    """现在不能审核、修改或投放。接口层统一转 409。"""
+
+
+class EditRejected(ValueError):
+    """改后的内容没通过检查。接口层统一转 422。"""
+
+
+def publish_block(draft: dict[str, Any]) -> str:
+    """现在为什么不能投放；可以投放时返回空串。"""
+    if draft.get("status") != "approved":
+        return "内容还没写成，不能投放"
+    reviews = draft.get("reviews") or {}
+    todo = [label for kind, label in KINDS.items() if not (reviews.get(kind) or {}).get("ok")]
+    if todo:
+        return f"还差{'和'.join(todo)}通过"
+    if reviews["editor"].get("by") == reviews["fact"].get("by"):
+        return "两项审核不能是同一个人"
+    return ""
+
+
+def check_publishable(draft: dict[str, Any]) -> None:
+    if why := publish_block(draft):
+        raise ReviewError(f"还不能投放：{why}")
+
+
+def _version(draft_id: str, rev: int) -> dict[str, Any]:
+    """早期草稿没有 rev，按第 1 版处理。"""
+    return live({"draft_id": draft_id, "rev": {"$in": [1, None]} if rev == 1 else rev})
+
+
+def _store(draft_id: str, rev: int, kind: str, record: dict[str, Any]) -> dict[str, Any] | None:
+    """写一条审核。版本变了，或另一项是同一个人审的，就写不进去。"""
+    other = next(k for k in KINDS if k != kind)
+    return col("content_drafts").find_one_and_update(
+        {**_version(draft_id, rev), "status": "approved", f"reviews.{other}.by": {"$ne": record["by"]}},
+        {"$set": {f"reviews.{kind}": record}}, return_document=ReturnDocument.AFTER)
+
+
+def review_draft(draft: dict[str, Any], kind: str, ok: bool, note: str, rev: int, user: dict[str, Any]) -> dict[str, Any]:
+    draft_id, me = draft["draft_id"], user["username"]
+    saved = _store(draft_id, rev, kind, {"by": me, "at": datetime.now(timezone.utc), "ok": ok, "note": note.strip()})
+    if not saved:
+        now = col("content_drafts").find_one(live({"draft_id": draft_id})) or {}
+        if now.get("status") != "approved":
+            raise ReviewError("内容还没写成，不能审核")
+        if (now.get("rev") or 1) != rev:
+            raise ReviewError("内容刚被改过，请刷新后重新看一遍再审")
+        raise ReviewError("同一个人不能审两项，请换一位同事审")
+    publishable = not publish_block(saved)
+    # 只在审核记录没有再变时写，避免用旧结果盖掉别人刚写的
+    col("content_drafts").update_one({**_version(draft_id, rev), "reviews": saved["reviews"]},
+                                     {"$set": {"publishable": publishable}})
+    audit("draft_reviewed", actor=user, target=draft_id, detail={"kind": kind, "ok": ok, "rev": rev, "note": note.strip()})
+    return {"draft_id": draft_id, "rev": rev, "reviews": saved["reviews"], "publishable": publishable}
+
+
+def edit_draft(draft: dict[str, Any], new: dict[str, Any], rev: int, user: dict[str, Any]) -> dict[str, Any]:
+    """人工修改内容。重新跑一遍检查；真的改了，两项审核都作废。"""
+    if draft.get("status") != "approved":
+        raise ReviewError("内容还没写成，不能修改")
+    changed = [k for k in FIELDS if (draft.get(k) or "") != (new[k] or "")]
+    if not changed:
+        return {"draft_id": draft["draft_id"], "rev": draft.get("rev") or 1}
+    ids = draft.get("used_fact_ids") or []
+    facts = list(col("brand_facts").find(live({"fact_id": {"$in": ids}})))
+    checked: dict[str, Any] = {**new, "used_fact_ids": [f["fact_id"] for f in facts]}
+    if before := draft.get("before"):  # 原页面里的数字和说法不是我们写的，只查改动的部分
+        page = {"fact_id": "page", "fact": " ".join([before["title"], before["summary"], *before["body_paragraphs"]])}
+        checked = {"body_paragraphs": [changed_text(before, new)], "used_fact_ids": [*checked["used_fact_ids"], "page"]}
+        facts = [*facts, page]
+    ok, reasons = verify_draft(checked, facts)
+    if not ok:
+        raise EditRejected("没有保存：" + "；".join(reasons))
+    text = changed_text(before or {}, new)
+    done = col("content_drafts").update_one(_version(draft["draft_id"], rev), {"$set": {
+        **new, **UNREVIEWED, "rev": rev + 1, "tips": tips(text, facts), "edited_by": user["username"],
+        "edited_at": datetime.now(timezone.utc)}})
+    if not done.matched_count:
+        raise ReviewError("内容刚被别人改过，请刷新后再改")
+    audit("draft_edited", actor=user, target=draft["draft_id"], detail={"fields": changed, "rev": rev + 1})
+    return {"draft_id": draft["draft_id"], "rev": rev + 1}

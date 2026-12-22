@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from geo.publish.records import register_publish
-from geo.utils.soft_delete import live
+from geo.utils.soft_delete import audit, live
 
 from ..deps import ADMIN, EDITOR, check_doc, check_product, require_role
 
@@ -26,7 +26,9 @@ class PubIn(BaseModel):
 def post_publish(p: PubIn, user: dict = Depends(_PUB)) -> dict[str, Any]:
     if not check_doc("content_drafts", live({"draft_id": p.draft_id}), user):
         raise HTTPException(status_code=404, detail="草稿不存在或已删除")
-    return register_publish(p.draft_id, p.channel, p.published_url, p.owner)
+    rec = register_publish(p.draft_id, p.channel, p.published_url, p.owner)
+    audit("publish_registered", actor=user, target=p.draft_id, detail={"record_id": rec["record_id"], "url": p.published_url})
+    return rec
 
 
 @router.delete("/{record_id}")
