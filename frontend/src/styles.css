@@ -296,3 +296,7 @@ html[data-theme="dark"] .kb-msg.user { color: #000; }
 .um-tab.active { background: var(--wash-blue); color: var(--accent); font-weight: 600; }
 .um-tab.danger { color: var(--num-red); }
 .um-body { flex: 1; padding: 15px 17px; max-height: 62vh; overflow: auto; }
+
+/* ===== 交付页面 ===== */
+.table-scroll { overflow-x: auto; }
+.row-acts { display: flex; flex-wrap: wrap; gap: 6px; }

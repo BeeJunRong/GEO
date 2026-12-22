@@ -18,6 +18,7 @@ export default function Inspection() {
   const [stats, setStats] = useState<Stats | null>(null);
   const [err, setErr] = useState('');
   const [note, setNote] = useState<Record<string, string>>({});
+  const [cat, setCat] = useState<Record<string, string>>({});
 
   const load = () => {
     api.inspection().then((r) => setList(r as Sampled[])).catch((e) => setErr(String(e)));
@@ -27,7 +28,7 @@ export default function Inspection() {
 
   const review = async (id: string, agree: boolean) => {
     setErr('');
-    try { await api.reviewSample(id, agree, note[id] || ''); load(); } catch (e) { setErr(String(e)); }
+    try { await api.reviewSample(id, agree, note[id] || '', agree ? undefined : cat[id]); load(); } catch (e) { setErr(String(e)); }
   };
 
   return (
@@ -72,6 +73,12 @@ export default function Inspection() {
             <input placeholder="备注（可选）" style={{ minWidth: 220 }}
                    value={note[s.snapshot_id] || ''}
                    onChange={(e) => setNote({ ...note, [s.snapshot_id]: e.target.value })} />
+            {/* 报表用抽检结果校正推荐率，不一致时必须知道正确的是哪一档 */}
+            <select value={cat[s.snapshot_id] || ''} onChange={(e) => setCat({ ...cat, [s.snapshot_id]: e.target.value })}>
+              <option value="">不一致时，选正确的推荐程度</option>
+              <option value="first">首选</option><option value="recommend">一般推荐</option><option value="backup">备选</option>
+              <option value="neutral">只是提到</option><option value="negative">负面</option><option value="not_mentioned">其实没提到</option>
+            </select>
             <button className="btn btn-primary" onClick={() => review(s.snapshot_id, true)}>一致</button>
             <button className="btn" onClick={() => review(s.snapshot_id, false)}>不一致</button>
             {s.manual_review && (
