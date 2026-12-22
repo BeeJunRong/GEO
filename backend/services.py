@@ -21,12 +21,16 @@ def seed_questions(product_id: str = "p-huawei-phone") -> dict[str, Any]:
     return seed_question_set(product_id=product_id)
 
 
-def trigger_run(version: str, platform: str = "doubao", do_score: bool = True,
-                do_report: bool = True, brand: str = "华为手机",
-                product_id: str = "p-huawei-phone") -> dict[str, Any]:
-    """触发评测运行。首期 collect=False（采集需交互登录，走 CLI run_collect.py）。"""
-    return run_pipeline(version=version, platform=platform, do_collect=False,
-                        do_score=do_score, do_report=do_report, brand=brand, product_id=product_id)
+def trigger_run(version: str, platform: str = "doubao", brand: str | None = None,
+                product_id: str = "p-huawei-phone", scope: str = "standard",
+                collect_round: int = 1, headless: bool = False) -> dict[str, Any]:
+    """触发全流程固定 DAG：采集→打分→诊断→报表（Web 唯一入口）。brand 缺省取产品名。"""
+    if not brand:
+        prod = col("products").find_one({"product_id": product_id}) or {}
+        brand = prod.get("name") or "华为手机"
+    return run_pipeline(version=version, platform=platform, do_collect=True, do_score=True,
+                        do_diagnose=True, do_report=True, brand=brand, product_id=product_id,
+                        scope=scope, collect_round=collect_round, headless=headless)
 
 
 def list_reports(product_id: str = "p-huawei-phone") -> list[dict[str, Any]]:

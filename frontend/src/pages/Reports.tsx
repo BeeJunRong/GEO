@@ -1,30 +1,15 @@
 import { useEffect, useState } from 'react';
 import { api, type ReportRun } from '../api';
 
+// 报表页只展示评测运行产出的报表；生成走「评测运行」全流程按钮。
 export default function Reports() {
   const [list, setList] = useState<ReportRun[]>([]);
   const [err, setErr] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [lang, setLang] = useState('zh');
-  const [version, setVersion] = useState('formal');
 
   const load = () => {
     api.reports().then(setList).catch((e) => setErr(String(e)));
   };
   useEffect(load, []);
-
-  const gen = async () => {
-    setBusy(true);
-    setErr('');
-    try {
-      await api.makeReport(version, 'doubao', lang);
-      load();
-    } catch (e) {
-      setErr(String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
 
   const del = async (runId: string) => {
     setErr('');
@@ -39,23 +24,10 @@ export default function Reports() {
   return (
     <div>
       <h1 className="page-title">报表</h1>
-      <div className="page-sub">HTML 报表列表 · 可下载 · PDF 待 playwright 就绪</div>
+      <div className="page-sub">评测运行全流程自动产出 · 可下载 / 删除</div>
       {err && <div className="error">{err}</div>}
-      <div className="toolbar">
-        <select value={version} onChange={(e) => setVersion(e.target.value)}>
-          <option value="formal">标准库</option>
-          <option value="candidate">备选库</option>
-        </select>
-        <select value={lang} onChange={(e) => setLang(e.target.value)}>
-          <option value="zh">中文</option>
-          <option value="en">English</option>
-        </select>
-        <button className="btn btn-primary" disabled={busy} onClick={gen}>
-          {busy ? '生成中…' : '生成报表'}
-        </button>
-      </div>
       {list.length === 0 ? (
-        <div className="empty">暂无报表，点击「生成报表」</div>
+        <div className="empty">暂无报表，请到「评测运行」点「运行（采集→打分→诊断→报表）」</div>
       ) : (
         <table>
           <thead>

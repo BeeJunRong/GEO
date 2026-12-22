@@ -61,10 +61,8 @@ export const api = {
   me: () => req<AuthUser & { products?: string[] }>('/auth/me'),
   questions: (version = 'formal') => req<Question[]>(withP(`/questions?version=${encodeURIComponent(version)}`)),
   reports: () => req<ReportRun[]>(withP('/reports')),
-  makeReport: (version = 'formal', platform = 'doubao', language = 'zh') =>
-    req<Record<string, unknown>>(withP(`/reports?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}&language=${encodeURIComponent(language)}`), { method: 'POST' }),
-  triggerRun: (version = 'formal', platform = 'doubao') =>
-    req<RunSummary>(withP(`/runs?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}`), { method: 'POST' }),
+  triggerRun: (version = 'formal', platform = 'doubao', scope = 'standard') =>
+    req<RunSummary>(withP(`/runs?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}&scope=${encodeURIComponent(scope)}`), { method: 'POST' }),
   downloadReport: async (runId: string) => {
     const r = await fetch(`${BASE}/reports/${encodeURIComponent(runId)}/download`, { headers: authHeaders() });
     if (!r.ok) throw new Error(`${r.status} 下载失败`);
@@ -77,8 +75,6 @@ export const api = {
   facts: (entity?: string) => req(withP(`/facts${entity ? `?entity=${encodeURIComponent(entity)}` : ''}`)),
   addFact: (b: { entity: string; fact: string; fact_type: string; source_url: string }) =>
     req('/facts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...b, product_id: curProduct }) }),
-  collectStart: (version = 'formal', round = 1, scope = 'standard') =>
-    req(withP(`/collect?version=${encodeURIComponent(version)}&collect_round=${round}&scope=${scope}`), { method: 'POST' }),
   genQuestions: (b: { brand?: string; competitor?: string; count?: number }) =>
     req('/questions/generate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...b, product_id: curProduct }) }),
   batchAddQuestions: (version: string, items: string[]) =>
@@ -87,8 +83,6 @@ export const api = {
     req<{ confirmed: number }>('/questions/confirm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids, version, product_id: curProduct }) }),
   collectStatus: (version = 'formal', round = 1) =>
     req(withP(`/collect/status?version=${encodeURIComponent(version)}&collect_round=${round}`)),
-  diagnose: (version = 'formal', platform = 'doubao') =>
-    req(withP(`/diagnose?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}`), { method: 'POST' }),
   gaps: (version = 'formal', platform = 'doubao') =>
     req(withP(`/gaps?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}`)),
   genContent: (gapId: string, entity = '华为手机') =>

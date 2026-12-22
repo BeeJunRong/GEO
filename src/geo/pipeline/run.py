@@ -57,8 +57,9 @@ def run_pipeline(version: str = "formal", platform: str = "doubao",
                                "platform": platform, "product_id": product_id}
     collect_failures: list[dict[str, Any]] = []
     try:
-        # 1. 问句集入库（幂等）
-        summary["seed"] = seed_question_set()
+        # 1. 基线题集入库（幂等；仅基线产品，其它产品用 AI 生成/导入→标准库）
+        if product_id == "p-huawei-phone":
+            summary["seed"] = seed_question_set(product_id=product_id)
 
         # 2. 采集（⚠️ 未验证：需登录 + 选择器实测）
         if do_collect:

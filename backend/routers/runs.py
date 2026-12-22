@@ -14,11 +14,13 @@ router = APIRouter(prefix="/runs", tags=["runs"])
 
 
 @router.post("")
-def post_run(version: str = "formal", platform: str = "doubao", brand: str = "华为手机",
+def post_run(version: str = "formal", platform: str = "doubao", brand: str | None = None,
+             scope: str = "standard", collect_round: int = 1, headless: bool = False,
              product_id: str = "p-huawei-phone",
              user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
     check_product(product_id, user)
-    return services.trigger_run(version, platform=platform, brand=brand, product_id=product_id)
+    return services.trigger_run(version, platform=platform, brand=brand, product_id=product_id,
+                                scope=scope, collect_round=collect_round, headless=headless)
 
 
 @router.get("")
