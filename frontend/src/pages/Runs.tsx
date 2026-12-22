@@ -74,16 +74,16 @@ function JobCard({ job, busy, act }: { job: RunJob; busy: boolean; act: (a: 'pau
         <b>{job.platform_label}</b><span className={`badge ${st.badge}`}>{reporting ? '正在打分和出报表' : st.text}</span>
         <span className="muted">第 {job.collect_round} 轮 · {time(job.confirmed_at)}{job.confirmed_by ? ` · ${job.confirmed_by}` : ''}</span>
         <span className="run-job-btns">
-          {(job.status === 'queued' || job.status === 'running') && !reporting && <button className="btn" disabled={busy} onClick={() => act('pause')}>暂停</button>}
+          {(job.status === 'queued' || job.status === 'running') && !reporting && !waiting && <button className="btn" disabled={busy} onClick={() => act('pause')}>暂停</button>}
           {job.status === 'paused' && <button className="btn btn-primary" disabled={busy} onClick={() => act('resume')}>继续</button>}
-          {['queued', 'running', 'paused'].includes(job.status) && !reporting && <button className="btn" disabled={busy} onClick={cancel}>取消</button>}
+          {['queued', 'running', 'paused'].includes(job.status) && !reporting && !waiting && <button className="btn" disabled={busy} onClick={cancel}>取消</button>}
         </span>
       </div>
       <div className="run-bar"><div style={{ width: `${pct(job.done, job.total)}%` }} /></div>
       <div>已采到 {job.done} / {job.total} 条{job.failed > 0 && `，${job.failed} 条没采到`}
         {reporting && job.score_total != null && `，已打分 ${job.score_done} / ${job.score_total} 条`}</div>
       {reporting && <div className="muted">这一步不能取消。模型服务没有回应时会自己停下，回答和打好的分都留着。</div>}
-      {waiting && <div className="muted">问完了，等这个平台正在做的打分结束，就给这一轮打分。</div>}
+      {waiting && <div className="muted">问完了，等这个平台正在做的打分结束，就给这一轮打分。现在不能取消。</div>}
       {job.status === 'paused' && <div className="error run-note">已暂停：{job.pause_reason}。处理好后点「继续」，没采到的会重新问。</div>}
       {job.error && <div className="error run-note">{job.error}</div>}
       <div className="muted">

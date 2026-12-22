@@ -355,13 +355,20 @@ def _alert(job: dict[str, Any], what: str) -> None:
                                  f"{job['job_id']} {what}", detail)
 
 
+def _all_asked(job: dict[str, Any]) -> bool:
+    """问完了，正在打分，或者在等这个平台别的打分做完。"""
+    return job.get("stage") == "report" or bool(job.get("pipeline")) and not col("collect_tasks").find_one(
+        {"job_id": job["job_id"], "status": {"$in": ACTIVE}})
+
+
 def pause(job_id: str, kind: str, actor: dict[str, Any] | None = None, detail: str = "") -> bool:
     """暂停。自动暂停（没有 actor）时发告警。"""
     job = get_job(job_id)
     if job.get("kind"):
         raise JobError(f"{SCORING[job['kind']]}不能暂停，可以取消，已经打好的分会留着")
-    if job.get("stage") == "report":
-        raise JobError("采集已经结束，正在打分和出报表，不能暂停")
+    # 自动暂停（没有 actor）可能就出在最后一条上，那时要让它停
+    if job.get("stage") == "report" or actor and job["status"] in ACTIVE and _all_asked(job):
+        raise JobError("采集已经结束，正在打分和出报表，或者在等着打分，不能暂停")
     job = _close(job_id, ACTIVE, "paused", pause_kind=kind, pause_detail=detail, paused_at=_now(),
                  pauses=job.get("pauses", 0) + 1)
     if not job:
@@ -390,8 +397,8 @@ def resume(job_id: str, actor: dict[str, Any] | None) -> None:
 def cancel(job_id: str, actor: dict[str, Any] | None, reason: str | None = None) -> None:
     """取消。已经采到的回答、打好的分留着。reason：不是人点的取消，写明为什么。"""
     job = get_job(job_id)
-    if not job.get("kind") and job.get("stage") == "report" and job["status"] in ACTIVE:  # 取消了的一轮会当成没采完
-        raise JobError("采集已经结束，正在打分和出报表，不能取消")
+    if not job.get("kind") and job["status"] in ACTIVE and _all_asked(job):  # 取消了的一轮会当成没采完
+        raise JobError("采集已经结束，正在打分和出报表，或者在等着打分，不能取消")
     if not _close(job_id, OPEN, "cancelled", error=reason):
         raise JobError("这个任务已经结束了")
     col("collect_tasks").update_many({"job_id": job_id, "status": "queued"}, {"$set": {"status": "cancelled"}})

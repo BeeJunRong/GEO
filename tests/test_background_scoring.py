@@ -319,6 +319,21 @@ def test_collected_round_waits_for_the_scoring_job(model, clock, monkeypatch):
     assert model.calls == 8 and col("report_runs").count_documents({}) == 2
 
 
+def test_collected_round_waiting_to_be_scored_cannot_be_stopped(client, model, clock, monkeypatch):
+    """问完了，在等别的打分做完：这时取消，采齐的一轮会当成没采完，再也出不了报表。"""
+    _add(["推荐星澜。"] * 2)
+    rescore = store.get_job(_rescore())
+    assert store.claim_finish(rescore["job_id"], "w1")
+    jid = _collect(monkeypatch)
+    _run("w2")
+    for action in ("cancel", "pause"):
+        r = client.post(f"/api/runs/jobs/{jid}/{action}")
+        assert r.status_code == 409 and "采集已经结束" in r.json()["detail"]
+    store.cancel(rescore["job_id"], OPERATOR)
+    _run("w2")
+    assert _status(jid) == "done" and finished_rounds("formal", API, PID) == [1, 2]
+
+
 def test_command_line_collecting_does_not_wait_for_scoring(model, clock, monkeypatch):
     """命令行采集不打分。执行进程没启动时，排着的重新打分不会动，不能让它一直等。"""
     _add(["推荐星澜。"] * 2)
