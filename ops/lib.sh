@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 umask 077
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 ENV_FILE="$ROOT/.env"
 
 say() { printf '%s  %s\n' "$(date '+%F %T')" "$*"; }
@@ -39,8 +39,11 @@ if [[ -f "$ENV_FILE" ]]; then
   mkdir -p "$DATA_DIR"/{artifacts/screenshots,artifacts/reports,models,release} || true
 fi
 
+# 默认用正在运行那一版的 compose 文件：发版失败退回后，目录里的那份还是新版的
 dc() {
-  docker compose --project-directory "$ROOT" --env-file "$ENV_FILE" -f "${COMPOSE_YML:-$ROOT/docker-compose.yml}" "$@"
+  local yml; yml="$STATE_DIR/$(cfg GEO_VERSION).yml"
+  [[ -f "$yml" ]] || yml="$ROOT/docker-compose.yml"
+  docker compose --project-directory "$ROOT" --env-file "$ENV_FILE" -f "${COMPOSE_YML:-$yml}" "$@"
 }
 
 alert() { # 类别 标题 [详情]

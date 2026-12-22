@@ -142,6 +142,46 @@ def test_watch_is_quiet_when_all_is_well(installed):
     assert out.returncode == 0 and "service_down" not in installed.read("alerts")
 
 
+# ---- 发版 ----
+
+def test_first_install_can_be_retried_after_it_failed(box):
+    box.write("bad", "v1\n")
+    out = box.release("v1")
+    assert out.returncode != 0
+    log = next((box.root / "runtime" / "release").glob("failed-v1-*.log")).read_text(encoding="utf-8")
+    assert "mongo 的日志" in log, "数据库起不来时，日志里要能看到原因"
+    out = box.release("v2")
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert box.read("alerts") == ""
+
+
+def test_bad_release_goes_back_and_leaves_nothing_behind(installed):
+    installed.write("bad", "v2\n")
+    (installed.root / "docker-compose.yml").write_text(COMPOSE + "  extra:\n", encoding="utf-8")
+    assert installed.release("v2").returncode != 0
+    assert installed.read("version").startswith("v1-")
+    assert "extra" not in installed.read("running"), "坏版本多出来的服务还在跑"
+    installed.write("alerts")
+    installed.run("watch.sh")
+    assert "service_down" not in installed.read("alerts"), "退回以后，监控还在按坏版本的服务清单检查"
+
+
+def test_bad_release_after_an_interrupted_one_goes_back_to_the_last_good_one(installed):
+    # 上次发版切换到一半断了线：.env 里写着没有检查过的版本
+    installed.set_env("GEO_VERSION", "v2-1")
+    (installed.root / "runtime" / "release" / "v2-1.yml").write_text(COMPOSE, encoding="utf-8")
+    installed.write("bad", "v2\nv3\n")
+    installed.release("v3")
+    assert installed.read("version").startswith("v1-")
+
+
+def test_release_refuses_a_project_name_used_elsewhere(box):
+    box.write("owner", "/home/someone/geo\n")
+    out = box.release("v1")
+    assert out.returncode != 0 and "COMPOSE_PROJECT_NAME" in out.stdout + out.stderr
+    assert box.read("running") == ""
+
+
 # ---- 备份和恢复 ----
 
 def test_restoring_the_oldest_backup_does_not_delete_it(installed):

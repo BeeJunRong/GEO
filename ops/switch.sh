@@ -2,7 +2,7 @@
 
 switch_to() { # 版本。用那一版自己的 compose 文件，配置才对得上
   set_cfg GEO_VERSION "$1"
-  COMPOSE_YML="$STATE_DIR/$1.yml" dc up -d --no-build --wait --wait-timeout 150 || return 1
+  COMPOSE_YML="$STATE_DIR/$1.yml" dc up -d --no-build --remove-orphans --wait --wait-timeout 150 || return 1
   [[ "$(health)" == "$1" ]] || return 1
   echo "$1" >> "$STATE_DIR/history"  # 每次成功切换都记，退回时才知道上一版是哪个
 }

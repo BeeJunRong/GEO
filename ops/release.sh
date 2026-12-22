@@ -7,7 +7,15 @@ source "$(dirname "$0")/switch.sh"
 exec 9>"$STATE_DIR/lock"
 flock -n 9 || die "另一个发版正在进行"
 
-prev="$(cfg GEO_VERSION)"
+# 同名的项目会互相换掉容器、共用一个数据卷
+project="$(cfg COMPOSE_PROJECT_NAME geo)"
+owner="$(docker ps -a --filter "label=com.docker.compose.project=$project" \
+  --format '{{.Label "com.docker.compose.project.working_dir"}}' \
+  | xargs -r -d '\n' readlink -m -- | grep -vxF -- "$ROOT" | head -n 1 || true)"
+[[ -z "$owner" ]] || die "$owner 已经在用 $project 这个名字，在 .env 里换一个 COMPOSE_PROJECT_NAME"
+
+# 取最后一个检查通过的版本。.env 里的可能是上次装到一半、没有检查过的
+prev="$(tail -n 1 "$STATE_DIR/history" 2>/dev/null || true)"
 new="$(cat "$ROOT/ops/VERSION" 2>/dev/null || git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo local)-$(date +%m%d%H%M%S)"
 
 if [[ -n "$prev" && -z "${SKIP_BACKUP:-}" ]]; then
@@ -16,6 +24,7 @@ if [[ -n "$prev" && -z "${SKIP_BACKUP:-}" ]]; then
 fi
 
 say "构建 $new"
+export COMPOSE_YML="$ROOT/docker-compose.yml"
 GEO_VERSION="$new" dc build || { drop_images "$new"; die "构建失败，没有更新。现在的服务不受影响"; }
 
 say "试跑新镜像"
@@ -32,9 +41,9 @@ if switch_to "$new"; then
   exit 0
 fi
 
-dc logs --tail 300 backend web > "$STATE_DIR/failed-$new.log" 2>&1 || true
+COMPOSE_YML="$STATE_DIR/$new.yml" dc logs --tail 300 > "$STATE_DIR/failed-$new.log" 2>&1 || true
 say "新版不正常，日志在 $STATE_DIR/failed-$new.log"
-[[ -n "$prev" ]] || die "第一次安装没有成功，没有上一版可以退回"
+[[ -n "$prev" ]] || die "第一次安装没有成功。按日志改好后，再运行一次 ops/release.sh"
 if switch_to "$prev"; then
   drop_images "$new"
   alert service_down "GEO 发版失败，已退回上一版" "没有成功的版本：$new" || true
