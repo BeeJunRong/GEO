@@ -659,7 +659,7 @@ def judge_claim(claim: str, category: str, facts: list[dict[str, Any]], brand_wo
     known, past, coming = ([(f, t) for f, t, at in dated if at == when] for when in ("now", "past", "future"))
     # 有一项不在有效期内，或者要点等人重看，整条原文和产品清单都不能当依据
     off = {id(f) for f, _ in (*past, *coming)} | {id(f) for f in facts if f.get("triples_stale")}
-    set_aside = _plain(" ".join(f"{f.get('fact')} {f.get('products') or ''}" for f in facts if id(f) in off))
+    set_aside = _plain(" ".join([t.value for _, t in (*past, *coming)] + [f"{f.get('fact')} {f.get('products') or ''}" for f in facts if id(f) in off]))
     facts = [f for f in facts if id(f) not in off]
     lists = [(f, [_strip_brand(p, brand) for p in f["products"]]) for f in facts
              if isinstance(f.get("products"), list) and _key(normalize(str(f.get("entity") or "")) or brand[0], brand) == ""]
@@ -683,11 +683,10 @@ def judge_claim(claim: str, category: str, facts: list[dict[str, Any]], brand_wo
         elif rel == "different" and was:  # 清单里没有、但以前确实卖过的产品：不是编造；「2025 年推出」说的是当年，也不算过时
             launch = c.attribute == "产品" and any(t.attribute.endswith("年份") for t in parsed)
             rel, error = ("unsure", None) if launch else (rel, "outdated")
-        soon = any(r == "same" for *_, r in later)
-        if rel == "different" and soon:  # 说的是还没生效的新值，不算说错
+        if rel == "different" and any(r == "same" for *_, r in later):  # 说的是还没生效的新值，不算说错
             rel = "unsure"
         # 以前卖过、快要卖的，现在的清单里没有很正常；说「没有推出」的，清单里没有也不是说错
-        if c.attribute == "产品" and c.polarity == "+" and not was and not soon and _plain(_strip_brand(c.value, brand)) not in set_aside:
+        if c.attribute == "产品" and c.polarity == "+" and _plain(_strip_brand(c.value, brand)) not in set_aside:
             unsettled += [f for f, r in seen if r == "unsure" and f.get("product_list_complete") is True and f not in unsettled]
         results.append((c, rel, f, error))
 

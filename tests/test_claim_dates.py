@@ -238,6 +238,7 @@ def test_model_is_not_asked_about_a_product_sold_before_or_later(period):
     fact("f-1", "甲云朵面霜售价 99 元", T("99", subject="甲云朵面霜", valid_to="2026-05-31")),
     fact("f-1", "甲云朵面霜售价 99 元", T("99", subject="甲云朵面霜", valid_from="2026-08-01")),
     fact("f-1", "甲的老产品清单", T("老产品清单", "", "甲", "描述", valid_to="2026-05-31"), products=["甲 云朵面霜"], product_list_complete=True),
+    fact("f-1", "甲推出过一款云朵系列", T("云朵面霜", "", "甲", "产品", valid_to="2026-05-31"), triples_edited=True),
     fact("f-1", "甲推出了云朵面霜", T("云朵面霜", "", "甲", "产品"), triples_stale=True)])
 def test_a_product_named_in_an_unusable_fact_is_not_made_up(other):
     """过期、没生效、等人重看的资料不给模型看，但里面提到过的产品是有的，不能只拿现在的清单去问。"""
