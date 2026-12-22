@@ -7,6 +7,17 @@ on:
 jobs:
   backend:
     runs-on: ubuntu-latest
+    services:
+      mongo:
+        image: mongo:8.0  # 和 docker-compose.yml 一致
+        ports: ["27017:27017"]
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.version()'"
+          --health-interval 5s
+          --health-timeout 10s
+          --health-retries 12
+    env:
+      TEST_MONGO_URI: mongodb://127.0.0.1:27017  # 有它才跑 tests/test_jobs_mongo.py
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
