@@ -295,9 +295,11 @@ def _close(job_id: str, allowed: tuple[str, ...], status: str, **fields: Any) ->
     return job
 
 
-def _brief(job: dict[str, Any]) -> str:
+def _alert(job: dict[str, Any], what: str) -> None:
+    """告警按标题去重，标题里要有平台和任务编号，否则几个任务一起停时只发得出第一条。"""
     s = summary(job)
-    return f"{platform_label(job['platform'])} 任务 {job['job_id']}：已采到 {s['done']}/{job['total']}，失败 {s['failed']}"
+    send_alert("collect_failed", f"{platform_label(job['platform'])}任务 {job['job_id']} {what}",
+               f"已采到 {s['done']}/{job['total']}，失败 {s['failed']}")
 
 
 def pause(job_id: str, kind: str, actor: dict[str, Any] | None = None, detail: str = "") -> bool:
@@ -305,12 +307,13 @@ def pause(job_id: str, kind: str, actor: dict[str, Any] | None = None, detail: s
     job = get_job(job_id)
     if job.get("stage") == "report":
         raise JobError("采集已经结束，正在打分和出报表，不能暂停")
-    job = _close(job_id, ACTIVE, "paused", pause_kind=kind, pause_detail=detail, paused_at=_now())
+    job = _close(job_id, ACTIVE, "paused", pause_kind=kind, pause_detail=detail, paused_at=_now(),
+                 pauses=job.get("pauses", 0) + 1)
     if not job:
         return False
     audit("collect_pause", actor=actor, target=job_id, detail={"kind": kind, "detail": detail})
     if not actor:
-        send_alert("collect_failed", f"采集已暂停：{PAUSE_REASONS[kind]}", _brief(job))
+        _alert(job, f"第 {job['pauses']} 次暂停：{PAUSE_REASONS[kind]}")  # 带上次数，继续后又停也能发出去
     return True
 
 
@@ -345,4 +348,4 @@ def cancel(job_id: str, actor: dict[str, Any] | None, reason: str | None = None)
 def finish(job_id: str, error: str | None = None) -> None:
     job = _close(job_id, ACTIVE, "failed" if error else "done", error=error)
     if job and error:
-        send_alert("collect_failed", f"采集任务失败：{error}", _brief(job))
+        _alert(job, f"失败：{error}")

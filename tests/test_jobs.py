@@ -11,6 +11,7 @@ import mongomock.collection
 import pytest
 from pymongo.errors import AutoReconnect
 
+from geo import alerts
 from geo.collector import api_engines, assist, doubao
 from geo.collector.answers import Answer, CollectError
 from geo.db import col
@@ -221,7 +222,7 @@ def test_five_failures_in_a_row_pause_then_continue(env):
     _run()
     job = store.get_job(jid)
     assert (job["status"], job["pause_kind"], len(env.asked)) == ("paused", "failures", 5)
-    assert len(env.alerts) == 1 and env.alerts[0][0] == "collect_failed" and jid in env.alerts[0][2]
+    assert len(env.alerts) == 1 and env.alerts[0][0] == "collect_failed" and jid in env.alerts[0][1]
     assert "问1" not in str(env.alerts) and not env.pipeline
     _run()
     assert len(env.asked) == 5  # 没人点继续，就不会自己接着问
@@ -253,6 +254,39 @@ def test_pauses_at_once_when_asking_again_is_useless(env, kind):
     jid = _job()
     _run()
     assert (store.get_job(jid)["pause_kind"], len(env.asked), len(env.alerts)) == (kind, 1, 1)
+
+
+@pytest.fixture()
+def group(env, monkeypatch, tmp_path):
+    """真的告警去重，只换掉发送。返回发出去的标题。"""
+    titles = []
+    monkeypatch.setattr(alerts, "get_settings", lambda: SimpleNamespace(alert_webhook_url="https://x.invalid",
+                                                                        alert_state_dir=str(tmp_path)))
+    monkeypatch.setattr(alerts, "_post", lambda url, text: titles.append(text.splitlines()[1]))
+    monkeypatch.setattr(store, "send_alert", alerts.send_alert)
+    return titles
+
+
+def test_every_pause_is_alerted(env, monkeypatch, group):
+    """原因相同的两个任务，和继续后又暂停的同一个任务，都要发出去。"""
+    monkeypatch.delenv("DEEPSEEK_API_KEY")
+    monkeypatch.delenv("DASHSCOPE_API_KEY")
+    a, b = _job(), _job("qwen_api")
+    _run()
+    assert len(group) == 2
+    assert a in group[0] and "DeepSeek（官方 API）" in group[0] and b in group[1] and "通义千问（官方 API）" in group[1]
+    store.resume(a, None)
+    _run()
+    assert len(group) == 3 and a in group[2] and not env.asked
+
+
+def test_every_failed_job_is_alerted(env, group):
+    def on_ask(_):
+        raise CollectError("timeout")
+    env.on_ask = on_ask
+    a, b = _job(repeats=1), _job("qwen_api", repeats=1)
+    _run()
+    assert len(group) == 2 and a in group[0] and b in group[1]
 
 
 def test_missing_key_pauses_without_asking(env, monkeypatch):
