@@ -82,6 +82,7 @@ def post_fact(f: FactIn, product_id: str = Query(...),
         d = add_fact(ent, f.fact, f.fact_type, f.source_url, input_mode=f.input_mode, product_id=pid)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    audit("fact_added", actor=user, target=d["fact_id"], detail={"product_id": pid})
     d["_id"] = str(d["_id"])
     return d
 

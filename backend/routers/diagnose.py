@@ -42,6 +42,7 @@ def post_diagnose(version: str = "formal", platform: str = "doubao", entity: str
         finish_diagnose_run(run["diagnose_run_id"], {}, error=format_exc(exc))
         raise
     finish_diagnose_run(run["diagnose_run_id"], result)
+    audit("diagnose", actor=user, target=run["diagnose_run_id"], detail={"product_id": product_id, "platform": platform})
     return {"diagnose_run_id": run["diagnose_run_id"], "diagnose_number": run["diagnose_number"],
             **result}
 

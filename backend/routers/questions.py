@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from geo.utils.product_match import BASELINE_PRODUCT_ID
+from geo.utils.soft_delete import audit
 
 from .. import services
 from ..deps import ADMIN, ANNOTATOR, FACT_REVIEWER, OPERATOR, STAFF, check_product, require_role
@@ -26,7 +27,9 @@ def get_questions(version: str = Query("formal"), product_id: str = Query(...),
 def post_seed(user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
     """导入 data/questions/v1.yaml 基线题集（幂等，直接入 formal/frozen）。仅属基线产品。"""
     check_product(BASELINE_PRODUCT_ID, user)
-    return {**services.seed_questions(), "product_id": BASELINE_PRODUCT_ID}
+    res = services.seed_questions()
+    audit("seed_questions", actor=user, target=BASELINE_PRODUCT_ID, detail={k: res[k] for k in ("inserted", "updated")})
+    return {**res, "product_id": BASELINE_PRODUCT_ID}
 
 
 class GenIn(BaseModel):
@@ -57,6 +60,7 @@ def post_generate(g: GenIn, user: dict = Depends(require_role(ADMIN, OPERATOR)))
                        intent_layers=g.intent_layers, language=g.language, product_id=pid)
     except Exception as e:  # LLMError/httpx/解析错误统一 502，带明细
         raise HTTPException(status_code=502, detail=str(e)[:300])
+    audit("generate_questions", actor=user, target=pid, detail={k: res[k] for k in ("added", "skipped")})
     prod = matched or col("products").find_one({"product_id": pid}) or {}
     res["matched_product"] = {"product_id": pid, "name": prod.get("name")}
     return res
@@ -72,7 +76,9 @@ class BatchIn(BaseModel):
 def post_batch(b: BatchIn, user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
     check_product(b.product_id, user)
     from geo.questions.ai_gen import batch_add
-    return batch_add(b.version, b.items, product_id=b.product_id)
+    res = batch_add(b.version, b.items, product_id=b.product_id)
+    audit("add_questions", actor=user, target=b.product_id, detail=res)
+    return res
 
 
 class ConfirmIn(BaseModel):
@@ -85,7 +91,9 @@ class ConfirmIn(BaseModel):
 def post_confirm(c: ConfirmIn, user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
     check_product(c.product_id, user)
     from geo.questions.ai_gen import confirm
-    return {"confirmed": confirm(ids=c.ids, version=c.version, product_id=c.product_id)}
+    done = {"confirmed": confirm(ids=c.ids, version=c.version, product_id=c.product_id)}
+    audit("confirm_questions", actor=user, target=c.product_id, detail=done)
+    return done
 
 
 class BatchDelIn(BaseModel):

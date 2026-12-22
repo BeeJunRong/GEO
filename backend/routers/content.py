@@ -29,9 +29,11 @@ def post_generate(gap_id: str, entity: str = "", product_id: str = Query(...),
                   user: dict = Depends(_DRAFT)) -> dict[str, Any]:
     check_product(product_id, user)
     try:  # 实体缺省取产品名（产品即品牌）
-        return generate_for_gap(gap_id, entity=entity or None, product_id=product_id)
+        res = generate_for_gap(gap_id, entity=entity or None, product_id=product_id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    audit("content_generated", actor=user, target=gap_id, detail={"status": res["status"], "draft_id": res.get("draft_id")})
+    return res
 
 
 @router.post("/patch")
