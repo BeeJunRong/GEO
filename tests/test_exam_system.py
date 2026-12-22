@@ -92,6 +92,16 @@ def test_same_span_twice_points_to_both_places(scored):
     assert starts == [5, 18]
 
 
+def test_same_words_about_a_rival_are_not_taken_for_ours(scored):
+    """竞品和本品牌写了一模一样的几个字：抽取只给文字不给位置，要对到说本品牌的那一处。"""
+    scored(_doc(acc_items=[{"span": "一瓶 50ml", "verdict": "supported"}]))
+    for answer in ("霜耳朵面霜一瓶 50ml，质地厚。檬栗晨雾面霜一瓶 50ml，更轻薄。",
+                   "霜耳朵和檬栗比一比。霜耳朵面霜一瓶 50ml，檬栗晨雾面霜一瓶 50ml。",
+                   "檬栗晨雾面霜一瓶 50ml，更轻薄。霜耳朵面霜一瓶 50ml，质地厚。"):
+        fact = system.answer_item({**ITEM, "answer": answer}, [])["facts"][0]
+        assert fact["start"] == answer.index("檬栗晨雾面霜一瓶") + 6
+
+
 # ---- 接上真的打分程序 ----
 
 def test_any_channel_can_take_the_exam_and_nothing_is_stored(monkeypatch):

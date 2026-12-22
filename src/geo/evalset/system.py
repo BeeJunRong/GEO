@@ -1,11 +1,12 @@
 """考生：给一道题和一版事实库，用现行打分程序作答，换算成 K2 答案。不落库。"""
 from __future__ import annotations
 
-from collections import defaultdict
+import re
 from typing import Any, Callable
 
 from ..collector.platforms import WEB
 from ..scoring.r4 import _brand_in_order, _brand_variants, score_snapshot
+from ..utils.product_match import find_mentions
 from .metrics import K2, UNAVAILABLE
 
 try:  # 打分那一块的逐项比较（计划 4.1）；还没合进来时用现有的比对规则
@@ -32,9 +33,11 @@ def answer_item(item: dict[str, Any], facts: list[dict[str, Any]], llm: bool = T
     if not writeback["mentions_brand"]:
         return {"mentioned": False, "recommend": None, "rank": None, "facts": []}
     dims = doc["dimensions"]
-    rank = _rank(dims.get("rank_pr"), _brand_variants(item["brand"], match))
+    words = _brand_variants(item["brand"], match)
+    rank = _rank(dims.get("rank_pr"), words)
+    brand_at = [m["start"] for m in find_mentions(item["answer"], words, match.get("exclude"))]
     return {"mentioned": True, "recommend": RECOMMEND[dims["recommend"]["category"]] if "recommend" in dims else UNAVAILABLE,
-            "rank": rank, "facts": _facts(doc, rank, item["answer"])}
+            "rank": rank, "facts": _facts(doc, rank, item["answer"], brand_at)}
 
 
 def rule_only(claims: dict[str, list[dict[str, Any]]]) -> Callable[[dict[str, Any], list[dict[str, Any]]], K2]:
@@ -64,20 +67,28 @@ def _rank(dim: dict[str, Any] | None, words: list[str]) -> int | str | None:
     return None if alone else dim["rank"]
 
 
-def _facts(doc: dict[str, Any], rank: int | str | None, answer: str) -> list[dict[str, Any]] | str:
+def _facts(doc: dict[str, Any], rank: int | str | None, answer: str, brand_at: list[int]) -> list[dict[str, Any]] | str:
     items = doc["acc_items"]
     # r4.2 不记抽取有没有成功，只能从「没用模型」或「名单和说法都是空的」看出来
     failed = doc["llm_mode"] == "off" or (rank == UNAVAILABLE and not items)
     if doc.get("acc_status", "unavailable" if failed else "ok") == "unavailable":
         return UNAVAILABLE
-    after: dict[str, int] = defaultdict(int)
+    used: set[tuple[str, int]] = set()
     out = []
     for f in items:
-        start = answer.find(f["span"], after[f["span"]])  # 同一段文字出现几次，就依次往后对
-        start = start if start >= 0 else answer.find(f["span"])
-        after[f["span"]] = start + 1
+        start = _place(f["span"], answer, brand_at, used)
+        used.add((f["span"], start))
         out.append(_fact(f["span"], start, f))
     return out
+
+
+def _place(span: str, answer: str, brand_at: list[int], used: set[tuple[str, int]]) -> int:
+    """抽取只给文字不给位置。同一段文字出现几次时，竞品可能也这么写，取离前面的品牌名最近、还没用过的那一处。"""
+    spots = [m.start() for m in re.finditer(re.escape(span), answer)]
+
+    def gap(start: int) -> int:
+        return start - max((b for b in brand_at if b < start + len(span)), default=-len(answer))
+    return min([s for s in spots if (span, s) not in used] or spots, key=gap)
 
 
 def judge(claim: dict[str, Any], facts: list[dict[str, Any]], words: list[str],
