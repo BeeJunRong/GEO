@@ -282,6 +282,8 @@ def test_cancel_keeps_answers_and_frees_the_slot(env):
     _run()
     assert _status(jid) == "cancelled" and len(_answers()) == 2 and not env.pipeline
     assert _summary(jid)["queued"] == 0
+    log = store.get_job(jid)["log"]
+    assert (log["asked"], log["done"]) == (2, 2)  # 取消时正在问的那条，结果也要进日志
     assert col("eval_runs").find_one({})["status"] == "cancelled"
     with pytest.raises(JobError):
         store.resume(jid, None)

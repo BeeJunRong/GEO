@@ -180,6 +180,14 @@ def begin_ask(job_id: str, limit: int) -> bool:
         {"$inc": {"asked": 1}, "$set": {"status": "running"}, "$min": {"started_at": _now()}}).modified_count == 1
 
 
+def _count(job_id: str, change: dict[str, Any]) -> int:
+    """更新任务上的计数，返回连续失败了几次。"""
+    job = col("collect_jobs").find_one_and_update({"job_id": job_id}, change, return_document=ReturnDocument.AFTER)
+    if job["status"] not in ACTIVE:  # 正在问的时候被暂停或取消，这条的结果补进日志
+        col("collect_jobs").update_one({"job_id": job_id}, {"$set": {"log": summary(job)}})
+    return job["consecutive_failures"]
+
+
 def complete_task(task: dict[str, Any], snap: dict[str, Any], cost: float | None) -> None:
     """记完成。不看租约是谁的：回答已经存下了，这一条就是完成了。"""
     col("collect_tasks").update_one(
@@ -188,7 +196,7 @@ def complete_task(task: dict[str, Any], snap: dict[str, Any], cost: float | None
                   "finished_at": _now()},
          "$inc": {"elapsed_s": snap.get("latency_s") or 0},
          "$unset": {"lease_owner": "", "lease_until": "", "error": ""}})
-    col("collect_jobs").update_one({"job_id": task["job_id"]}, {"$set": {"consecutive_failures": 0}})
+    _count(task["job_id"], {"$set": {"consecutive_failures": 0}})
 
 
 def fail_task(task: dict[str, Any], worker: str, error: str, elapsed_s: float) -> int:
@@ -196,9 +204,7 @@ def fail_task(task: dict[str, Any], worker: str, error: str, elapsed_s: float) -
     col("collect_tasks").update_one(_mine(task, worker), {
         "$set": {"status": "failed", "error": error, "finished_at": _now()}, "$inc": {"elapsed_s": elapsed_s},
         "$unset": {"lease_owner": "", "lease_until": ""}})
-    return col("collect_jobs").find_one_and_update(
-        {"job_id": task["job_id"]}, {"$inc": {"failed_asks": 1, "consecutive_failures": 1}},
-        return_document=ReturnDocument.AFTER)["consecutive_failures"]
+    return _count(task["job_id"], {"$inc": {"failed_asks": 1, "consecutive_failures": 1}})
 
 
 def fail_rest(job_id: str, error: str) -> None:
