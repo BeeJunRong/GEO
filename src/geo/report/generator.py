@@ -2,25 +2,32 @@
 
 - 先输出 HTML（可本地验证）；PDF 用 playwright page.pdf()，浏览器未装则跳过并标「未验证」。
 - 仅消费 collect_path=c_web 且 scoring_eligible=true 的快照；默认排除示例数据（is_sample）。
+- 一份报表只看一轮采集（缺省取最新一轮），不同轮次不混在一起算。
+- 提及率同时给两个口径，都带 95% Wilson 区间：按回答数、按问句数（有提及的问句占比）。
 - 主指标只算不含品牌名的问句；含品牌名的问句单列。空回答和已删除问句不进报表。
 - 结论区 M1 用规则化摘要；LLM 结论撰写留接口（端点连通性未验证 R-05）。
 """
 from __future__ import annotations
 
 import html
+import math
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from ..config import get_settings
 from ..db import col
 from ..scoring.engine import RULE_VERSION
-from ..utils.snapshots import is_brand_question, valid_snapshots
+from ..utils.snapshots import is_brand_question, latest_round, round_filter, valid_snapshots
 from ..utils.soft_delete import live
 
 # generator.py 位于 src/geo/report/，parents[3] 到项目根 GEO/
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 REPORT_DIR = PROJECT_ROOT / "artifacts" / "reports"
+TOP_SITES = 15
+PLATFORM_HOSTS = ("doubao.com",)  # 平台自己的页面链接，不算引用来源
 
 LABELS: dict[str, dict[str, str]] = {
     "zh": {
@@ -33,6 +40,19 @@ LABELS: dict[str, dict[str, str]] = {
         "answered": "有效回答",
         "group_note": "含品牌名的问句，回答几乎都会提到品牌，所以单独统计，不计入主指标。有效回答不含未采到的回答。",
         "no_data": "无数据",
+        "reliability": "提及率与样本量",
+        "mr_answers": "提及率：提及回答/有效回答（95% 区间）",
+        "mr_questions": "有提及的问句占比：至少提及一次的问句/有回答的问句（95% 区间）",
+        "repeats": "每题有效回答次数",
+        "unstable": "多次回答不一致的问句",
+        "reliability_note": "区间为 95% Wilson 区间。同一问句的多次回答彼此相关，按回答数算的区间会偏窄，对外引用时请同时看按问句数的一列。",
+        "sites": "引用来源网站",
+        "site": "网站",
+        "sites_note": "数字为引用了该网站的回答数/有效回答数，同一回答引用同一网站多个页面只算一次。带引用链接的回答：{n}/{total}。",
+        "no_sites": "本轮没有抓到引用链接。",
+        "round": "采集轮次",
+        "collected": "采集日期",
+        "repeat_no": "第几次",
         "avg_score": "GEO综合分",
         "mr": "提及率 MR",
         "pr": "位次分 PR",
@@ -71,6 +91,19 @@ LABELS: dict[str, dict[str, str]] = {
         "answered": "Valid answers",
         "group_note": "Questions that already name the brand almost always get a mention, so they are reported separately and excluded from the primary metrics. Uncollected answers are not counted as valid.",
         "no_data": "no data",
+        "reliability": "Mention Rate and Sample Size",
+        "mr_answers": "Mention rate: mentioned / valid answers (95% CI)",
+        "mr_questions": "Questions with a mention: at least one mention / answered questions (95% CI)",
+        "repeats": "Valid answers per question",
+        "unstable": "Questions with inconsistent answers",
+        "reliability_note": "95% Wilson intervals. Repeated answers to one question are correlated, so the answer-level interval is too narrow; read it together with the question-level column.",
+        "sites": "Cited Websites",
+        "site": "Website",
+        "sites_note": "Answers citing the site / valid answers; several pages of one site in one answer count once. Answers with citations: {n}/{total}.",
+        "no_sites": "No citation links captured in this round.",
+        "round": "Round",
+        "collected": "Collected",
+        "repeat_no": "Repeat",
         "avg_score": "GEO Score",
         "mr": "MR Mention",
         "pr": "PR Rank",
@@ -103,11 +136,15 @@ LABELS: dict[str, dict[str, str]] = {
 
 
 def collect_run_data(question_set_version: str, platform: str, include_sample: bool = False,
-                     product_id: str = "p-huawei-phone") -> list[dict[str, Any]]:
-    """联查 questions + eval_snapshots + scores。默认排除示例数据、空回答和已删除问句。"""
+                     product_id: str = "p-huawei-phone",
+                     collect_round: int | None = None) -> list[dict[str, Any]]:
+    """联查一轮的 questions + eval_snapshots + scores。默认排除示例数据、空回答和已删除问句。"""
+    collect_round = (collect_round
+                     or latest_round(question_set_version, platform, product_id, include_sample) or 1)
     query: dict[str, Any] = {
         "question_set_version": question_set_version,
         "platform": platform,
+        "collect_round": round_filter(collect_round),
         "collect_path": "c_web",
         "scoring_eligible": True,
         "product_id": product_id,
@@ -166,8 +203,58 @@ def _stats(rows: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float] | None:
+    """比例 k/n 的 95% Wilson 区间；没有样本时返回 None。"""
+    if n <= 0:
+        return None
+    p = k / n
+    mid = p + z * z / (2 * n)
+    half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))
+    d = 1 + z * z / n
+    return max(0.0, (mid - half) / d), min(1.0, (mid + half) / d)
+
+
+def _reliability(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """提及率的样本量：按回答数和按问句数各算一次，另给重复次数和不一致的问句数。"""
+    by_q: dict[Any, list[bool]] = {}
+    for r in rows:
+        if r["score"]:
+            hit = bool((r["score"].get("dimensions", {}).get("mention") or {}).get("score"))
+            by_q.setdefault(r["snapshot"].get("question_id"), []).append(hit)
+    times = [len(v) for v in by_q.values()]
+    return {
+        "k": sum(sum(v) for v in by_q.values()), "n": sum(times),
+        "k_q": sum(any(v) for v in by_q.values()), "n_q": len(by_q),
+        "min_rep": min(times, default=0), "max_rep": max(times, default=0),
+        "unstable": sum(any(v) and not all(v) for v in by_q.values()),
+    }
+
+
+def _site(url: str) -> str | None:
+    """引用链接归到网站；平台自己的链接和无法解析的链接返回 None。"""
+    try:
+        host = (urlsplit(url).hostname or "").lower()
+    except ValueError:
+        return None
+    host = host.removeprefix("www.")
+    if not host or any(host == h or host.endswith("." + h) for h in PLATFORM_HOSTS):
+        return None
+    return host
+
+
+def _sites(rows: list[dict[str, Any]]) -> tuple[Counter, int]:
+    """(网站 -> 引用它的回答数, 带引用的回答数)。"""
+    count: Counter = Counter()
+    with_cite = 0
+    for r in rows:
+        hosts = {h for h in map(_site, r["snapshot"].get("cited_urls") or []) if h}
+        with_cite += bool(hosts)
+        count.update(hosts)
+    return count, with_cite
+
+
 def render_html(rows: list[dict[str, Any]], language: str, brand_name: str, include_sample: bool,
-                counts: dict[str, int]) -> str:
+                counts: dict[str, int], collect_round: int | None = None) -> str:
     L = LABELS.get(language, LABELS["zh"])
     natural = [r for r in rows if not is_brand_question(r["question"])]
     branded = [r for r in rows if is_brand_question(r["question"])]
@@ -186,11 +273,37 @@ def render_html(rows: list[dict[str, Any]], language: str, brand_name: str, incl
         for key, s in (("natural", st), ("branded", bst))
     )
 
+    def rate(k: int, n: int) -> str:
+        ci = wilson(k, n)
+        return f"{k}/{n} = {k / n:.1%}（{ci[0]:.1%}–{ci[1]:.1%}）" if ci else L["no_data"]
+
+    rel, brel = _reliability(natural), _reliability(branded)
+    rel_rows = "".join(
+        f"<tr><td>{e(L[key])}</td><td>{e(rate(x['k'], x['n']))}</td><td>{e(rate(x['k_q'], x['n_q']))}</td>"
+        f"<td>{x['min_rep'] if x['min_rep'] == x['max_rep'] else str(x['min_rep']) + '–' + str(x['max_rep'])}</td>"
+        f"<td>{x['unstable']}</td></tr>"
+        for key, x in (("natural", rel), ("branded", brel))
+    )
+
+    (site_n, cite_n), (site_b, cite_b) = _sites(natural), _sites(branded)
+    top = sorted(set(site_n) | set(site_b), key=lambda h: (-site_n[h], -site_b[h], h))[:TOP_SITES]
+    if top:
+        site_rows = "".join(f"<tr><td>{e(h)}</td><td>{site_n[h]}/{len(natural)}</td>"
+                            f"<td>{site_b[h]}/{len(branded)}</td></tr>" for h in top)
+        sites_html = (f"<table><tr><th>{e(L['site'])}</th><th>{e(L['natural'])}</th><th>{e(L['branded'])}</th></tr>"
+                      f"{site_rows}</table>"
+                      f"<p class=\"meta\">{e(L['sites_note'].format(n=cite_n + cite_b, total=len(rows)))}</p>")
+    else:
+        sites_html = f"<p class=\"meta\">{e(L['no_sites'])}</p>"
+
+    days = sorted(str(r["snapshot"]["collected_at"])[:10] for r in rows if r["snapshot"].get("collected_at"))
+    period = (days[0] if days[0] == days[-1] else f"{days[0]} – {days[-1]}") if days else "-"
+
     def acc_ev(s: dict[str, Any]) -> str:
-        return f"支持{s['n_sup']}/反驳{s['n_con']}/未核实{s['n_unv']}（{s['acc_qs']} 题）"
+        return f"支持{s['n_sup']}/反驳{s['n_con']}/未核实{s['n_unv']}（{s['acc_qs']} 条回答）"
 
     dim_defs = [
-        ("MR 提及率", "mr", 0.35, "提及品牌题数/有效回答数"),
+        ("MR 提及率", "mr", 0.35, "提及品牌的回答数/有效回答数"),
         ("PR 位次分", "pr", 0.25, "PR=1/log2(rank+1)，未提及=0"),
         ("RS 推荐强度", "rs", 0.25, "rubric rs1：首选1/一般推荐0.7/备选0.4/中性0.2/负面0；未提及=0"),
         ("ACC 准确率", "acc", 0.15, f"不含品牌名：{acc_ev(st)}；含品牌名：{acc_ev(bst)}"),
@@ -201,7 +314,10 @@ def render_html(rows: list[dict[str, Any]], language: str, brand_name: str, incl
     )
 
     q_rows = ""
-    for r in natural + branded:
+    def order(r: dict[str, Any]) -> tuple:
+        return str(r["snapshot"].get("question_id")), r["snapshot"].get("repeat_idx") or 1
+
+    for r in sorted(natural, key=order) + sorted(branded, key=order):
         q = r["question"] or {}
         s = r["snapshot"]
         sc = r["score"] or {}
@@ -218,6 +334,7 @@ def render_html(rows: list[dict[str, Any]], language: str, brand_name: str, incl
         q_rows += (
             f"<tr><td>{e(str(q.get('text') or s.get('question_id') or ''))}</td>"
             f"<td>{e(L['branded'] if is_brand_question(q) else L['natural'])}</td>"
+            f"<td>{s.get('repeat_idx') or 1}</td>"
             f"<td>{'✓' if mr_d.get('score') else '✗'}</td>"
             f"<td>{rank_txt}（{pr_d.get('score', 0)}）</td>"
             f"<td>{e(str(rs_d.get('category', '-')))}（{rs_d.get('score', 0)}）</td>"
@@ -243,6 +360,8 @@ th{{background:#f5f5f5}}
 <h1>{e(L['title'])} · {e(brand_name)}</h1>
 <div class="meta">{e(L['platform'])}: {e(str(rows[0]['snapshot'].get('platform','') if rows else ''))} |
 {e(L['version'])}: {e(str(rows[0]['snapshot'].get('question_set_version','') if rows else ''))} |
+{e(L['round'])}: {collect_round or '-'} |
+{e(L['collected'])}: {e(period)} |
 {e(L['generated_at'])}: {now}</div>
 <h2>{e(L['overview'])}</h2>
 <table><tr><th>{e(L['group'])}</th><th>{e(L['total_questions'])}</th><th>{e(L['answered'])}</th><th>{e(L['avg_score'])}</th><th>{e(L['mr'])}</th>
@@ -250,11 +369,17 @@ th{{background:#f5f5f5}}
 {overview_rows}</table>
 <p class="meta">{e(L['group_note'])}</p>
 <p class="meta">{e(L['formula'])}</p>
+<h2>{e(L['reliability'])}</h2>
+<table><tr><th>{e(L['group'])}</th><th>{e(L['mr_answers'])}</th><th>{e(L['mr_questions'])}</th><th>{e(L['repeats'])}</th><th>{e(L['unstable'])}</th></tr>
+{rel_rows}</table>
+<p class="meta">{e(L['reliability_note'])}</p>
+<h2>{e(L['sites'])}</h2>
+{sites_html}
 <h2>{e(L['dimensions'])}</h2>
 <table><tr><th>{e(L['dimension'])}</th><th>{e(L['score'])} · {e(L['natural'])}</th><th>{e(L['score'])} · {e(L['branded'])}</th><th>{e(L['weight'])}</th><th>{e(L['evidence'])}</th></tr>
 {dim_rows}</table>
 <h2>{e(L['per_question'])}</h2>
-<table><tr><th>{e(L['question'])}</th><th>{e(L['group'])}</th><th>{e(L['mentioned'])}</th><th>{e(L['rank'])}</th>
+<table><tr><th>{e(L['question'])}</th><th>{e(L['group'])}</th><th>{e(L['repeat_no'])}</th><th>{e(L['mentioned'])}</th><th>{e(L['rank'])}</th>
 <th>{e(L['recommend'])}</th><th>{e(L['acc_detail'])}</th><th>{e(L['total'])}</th><th>{e(L['traceability'])}</th></tr>
 {q_rows}</table>
 <h2>{e(L['conclusion'])}</h2>
@@ -289,13 +414,16 @@ def generate_report(
     include_sample: bool = False,
     make_pdf: bool = False,
     product_id: str = "p-huawei-phone",
+    collect_round: int | None = None,
 ) -> dict[str, Any]:
-    """生成报表：HTML 必出；PDF 可选（未验证则标注）。写 report_runs。"""
+    """生成一轮采集的报表：HTML 必出；PDF 可选（未验证则标注）。写 report_runs。"""
     lang = language or get_settings().report_language
+    collect_round = (collect_round
+                     or latest_round(question_set_version, platform, product_id, include_sample) or 1)
     rows = collect_run_data(question_set_version, platform, include_sample=include_sample,
-                            product_id=product_id)
+                            product_id=product_id, collect_round=collect_round)
     html_str = render_html(rows, lang, brand_name, include_sample,
-                           question_counts(question_set_version, product_id, rows))
+                           question_counts(question_set_version, product_id, rows), collect_round)
 
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
@@ -319,6 +447,7 @@ def generate_report(
         "pdf_path": str(pdf_path) if pdf_path else None,
         "pdf_note": pdf_note,
         "row_count": len(rows),
+        "collect_round": collect_round,
         "product_id": product_id,
         "created_at": datetime.now(timezone.utc),
     })

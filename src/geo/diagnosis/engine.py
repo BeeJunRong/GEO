@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from ..db import col
-from ..utils.snapshots import valid_snapshots
+from ..utils.snapshots import latest_round, round_filter, valid_snapshots
 from ..utils.soft_delete import live
 
 RANK_THRESHOLD = 3
@@ -43,36 +43,56 @@ def _gap(qid: str, gap_type: str, severity: str, evidence: str,
 def diagnose(version: str = "formal", platform: str = "doubao",
              entity: str = DEFAULT_ENTITY, product_id: str = "p-huawei-phone",
              diagnose_run_id: str | None = None,
-             diagnose_number: int | None = None) -> dict[str, Any]:
+             diagnose_number: int | None = None,
+             collect_round: int | None = None) -> dict[str, Any]:
+    """只诊断一轮采集的回答；不指定时取最新一轮。"""
+    collect_round = collect_round or latest_round(version, platform, product_id) or 1
     snaps = [s for s, _ in valid_snapshots({
         "question_set_version": version, "platform": platform,
-        "collect_path": "c_web", "scoring_eligible": True, "is_sample": {"$ne": True},
+        "collect_round": round_filter(collect_round), "collect_path": "c_web", "scoring_eligible": True, "is_sample": {"$ne": True},
         "product_id": product_id,
     })]
     facts = list(col("brand_facts").find(live({"entity": entity, "product_id": product_id})))
     fn = _fact_numbers(facts)
 
-    gaps: list[dict[str, Any]] = []
+    by_question: dict[str, list[dict[str, Any]]] = {}
     for s in snaps:
-        qid = s["question_id"]
-        sid = s["_id"]
-        base = f"snapshot {sid}"
+        by_question.setdefault(s["question_id"], []).append(s)
+
+    gaps: list[dict[str, Any]] = []
+    for qid, group in by_question.items():  # 同一问句问了多次，合并成一条缺口
+        n = len(group)
+        times = f"（{n} 次回答中 {{}} 次）" if n > 1 else ""
+        hit = [s for s in group if s.get("mentions_brand")]
+        miss = [s for s in group if not s.get("mentions_brand")]
         # visibility
-        if not s.get("mentions_brand"):
-            gaps.append(_gap(qid, "visibility", "high", f"{base}: 未提及品牌", sid))
-        else:
-            rank = s.get("brand_rank")
-            if rank is not None and rank > RANK_THRESHOLD:
-                gaps.append(_gap(qid, "visibility", "med", f"{base}: 位次 {rank} > {RANK_THRESHOLD}", sid))
-            if s.get("sentiment") == "negative":
-                gaps.append(_gap(qid, "visibility", "high", f"{base}: 负面情感", sid))
+        if miss:
+            sev = "med" if hit else "high"  # 有时提到、有时没提到，比完全没提到轻
+            gaps.append(_gap(qid, "visibility", sev,
+                             f"snapshot {miss[0]['_id']}: 未提及品牌{times.format(len(miss))}", miss[0]["_id"]))
+        low = [s for s in hit if s.get("brand_rank") is not None and s["brand_rank"] > RANK_THRESHOLD]
+        if low:
+            gaps.append(_gap(qid, "visibility", "med",
+                             f"snapshot {low[0]['_id']}: 位次 {low[0]['brand_rank']} > {RANK_THRESHOLD}"
+                             f"{times.format(len(low))}", low[0]["_id"]))
+        neg = [s for s in hit if s.get("sentiment") == "negative"]
+        if neg:
+            gaps.append(_gap(qid, "visibility", "high",
+                             f"snapshot {neg[0]['_id']}: 负面情感{times.format(len(neg))}", neg[0]["_id"]))
         # fact_support（M2 简单 token 规则；精确比对留 M3）
-        claims = _NUM_CLAIM.findall(s.get("raw_answer_full", "") or "")
-        missing = [c for c in claims if _NUM_PLAIN.search(c) and _NUM_PLAIN.search(c).group() not in fn]
-        if s.get("mentions_brand") and missing:
+        missing: list[str] = []
+        first = None
+        for s in hit:
+            for c in _NUM_CLAIM.findall(s.get("raw_answer_full", "") or ""):
+                m = _NUM_PLAIN.search(c)
+                if m and m.group() not in fn:
+                    first = first or s
+                    if n == 1 or c not in missing:
+                        missing.append(c)
+        if first:
             sev = "med" if len(missing) >= 2 else "low"
             gaps.append(_gap(qid, "fact_support", sev,
-                             f"{base}: 答案断言数字 {missing[:5]} 未在事实库命中", sid))
+                             f"snapshot {first['_id']}: 答案断言数字 {missing[:5]} 未在事实库命中", first["_id"]))
     # coverage
     if not facts:
         gaps.append(_gap("-", "coverage", "high", f"知识库无实体「{entity}」的事实", None))
@@ -102,5 +122,5 @@ def diagnose(version: str = "formal", platform: str = "doubao",
                     for k in ("report_id", "question_id", "gap_type", "severity",
                               "evidence", "snapshot_id", "missing_fact_ids")} for g in gaps]
     return {"version": version, "platform": platform, "entity": entity, "product_id": product_id,
-            "snapshots": len(snaps), "facts": len(facts), "gaps": len(gaps),
+            "collect_round": collect_round, "snapshots": len(snaps), "facts": len(facts), "gaps": len(gaps),
             "by_type": by_type, "gaps_detail": gaps_detail}

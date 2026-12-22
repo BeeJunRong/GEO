@@ -1,6 +1,7 @@
 """对比上期（M4）：delta 总分/提及率/位次。确定性规则，非模型。docs/09 §2。
 
 主指标只算不含品牌名的问句；含品牌名的问句单列在 base/cur 的 branded 里。
+只比两轮都采到的问句：某一轮只抽了部分题时，题目不同不能直接比。
 """
 from __future__ import annotations
 
@@ -10,15 +11,18 @@ from typing import Any
 
 from ..db import col
 from ..scoring.engine import RULE_VERSION
-from ..utils.snapshots import is_brand_question, valid_snapshots
+from ..utils.snapshots import is_brand_question, round_filter, valid_snapshots
 
 
-def _round_stats(version: str, platform: str, round_no: int, product_id: str) -> dict[str, Any]:
-    pairs = valid_snapshots({
-        "question_set_version": version, "platform": platform, "collect_round": round_no,
+def _round_pairs(version: str, platform: str, round_no: int, product_id: str) -> list[tuple]:
+    return valid_snapshots({
+        "question_set_version": version, "platform": platform, "collect_round": round_filter(round_no),
         "collect_path": "c_web", "scoring_eligible": True, "is_sample": {"$ne": True},
         "product_id": product_id,
     })
+
+
+def _round_stats(pairs: list[tuple], round_no: int, product_id: str) -> dict[str, Any]:
     sc = {s["snapshot_id"]: s for s in
           col("scores").find({"rule_version": RULE_VERSION, "product_id": product_id})}
     natural = [s for s, q in pairs if not is_brand_question(q)]
@@ -46,8 +50,11 @@ def _group_stats(snaps: list[dict[str, Any]], sc: dict[Any, dict[str, Any]]) -> 
 
 def compare_rounds(version: str, platform: str, cur_round: int, base_round: int,
                    save: bool = True, product_id: str = "p-huawei-phone") -> dict[str, Any]:
-    cur = _round_stats(version, platform, cur_round, product_id)
-    base = _round_stats(version, platform, base_round, product_id)
+    cur_pairs = _round_pairs(version, platform, cur_round, product_id)
+    base_pairs = _round_pairs(version, platform, base_round, product_id)
+    common = {s["question_id"] for s, _ in cur_pairs} & {s["question_id"] for s, _ in base_pairs}
+    cur = _round_stats([p for p in cur_pairs if p[0]["question_id"] in common], cur_round, product_id)
+    base = _round_stats([p for p in base_pairs if p[0]["question_id"] in common], base_round, product_id)
 
     def d(key: str):
         a, b = cur[key], base[key]
@@ -58,6 +65,7 @@ def compare_rounds(version: str, platform: str, cur_round: int, base_round: int,
         "base_round": base_round, "cur_round": cur_round,
         "rule_version": RULE_VERSION, "metric_scope": "non_brand_questions",
         "delta_total": d("avg_total"), "delta_mention": d("mention_rate"), "delta_rank": d("avg_rank"),
+        "common_questions": len(common),
         "base": base, "cur": cur, "created_at": datetime.now(timezone.utc),
     }
     if save:

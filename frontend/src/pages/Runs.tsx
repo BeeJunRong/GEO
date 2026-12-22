@@ -17,6 +17,7 @@ export default function Runs() {
   const [version, setVersion] = useState('formal');
   const [platform, setPlatform] = useState('doubao');
   const [scope, setScope] = useState('standard');
+  const [repeats, setRepeats] = useState(5);
   const [prodName, setProdName] = useState('');
   useEffect(() => {
     api.products().then((ps) => {
@@ -37,7 +38,7 @@ export default function Runs() {
 
   const run = async () => {
     setBusy(true); setErr('');
-    try { await api.triggerRun(version, platform, scope); }
+    try { await api.triggerRun(version, platform, scope, repeats); }
     catch (e) { setErr(String(e)); }
     finally { setBusy(false); }
   };
@@ -67,6 +68,11 @@ export default function Runs() {
           <option value="standard">标准（全量）</option>
           <option value="quick">快速（子集）</option>
         </select>
+        <select value={repeats} onChange={(e) => setRepeats(Number(e.target.value))} title="同一问句重复提问，用来看结果是否稳定；次数越多，采集时间越长">
+          <option value={5}>每题问 5 次</option>
+          <option value={3}>每题问 3 次</option>
+          <option value={1}>每题问 1 次</option>
+        </select>
         <button className="btn btn-primary" disabled={busy || running} onClick={run}>
           {running ? '运行中…' : '运行（采集→打分→诊断→报表）'}
         </button>
@@ -76,7 +82,7 @@ export default function Runs() {
         <div className="card" style={{ maxWidth: 860, marginBottom: 12 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <span className="k">第 {runInfo.eval_number ?? '-'} 次运行</span>
-            <span className="muted">{runInfo.eval_run_id} · {runInfo.version === 'formal' ? '标准库' : '备选库'} · {runInfo.scope === 'quick' ? '快速' : '标准'}</span>
+            <span className="muted">{runInfo.eval_run_id} · {runInfo.version === 'formal' ? '标准库' : '备选库'} · {runInfo.scope === 'quick' ? '快速' : '标准'} · 采集第 {runInfo.collect_round} 轮 · 每题 {runInfo.repeats ?? 1} 次</span>
             <span className="muted" style={{ marginLeft: 'auto' }}>
               {runInfo.status === 'running' ? '运行中' : runInfo.status === 'finished' ? '已完成' : '失败'}
               {runInfo.started_at && ` · 开始 ${runInfo.started_at.replace('T', ' ').slice(0, 19)}`}
@@ -112,7 +118,7 @@ export default function Runs() {
             </details>
           )}
           {runInfo.collect_failures > 0 && (
-            <div className="muted" style={{ marginTop: 6 }}>本轮采集失败 {runInfo.collect_failures} 题（详情见 eval_runs 记录）</div>
+            <div className="muted" style={{ marginTop: 6 }}>本轮采集失败 {runInfo.collect_failures} 次（详情见 eval_runs 记录）</div>
           )}
         </div>
       )}

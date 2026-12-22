@@ -21,10 +21,13 @@ from typing import Any
 
 from ..db import col
 from ..scoring.r1 import BRAND_BASELINE_WORD, dim_rank, dim_sentiment  # 采集期临时提示（r4 打分回写覆盖）
+from ..utils.snapshots import latest_round, next_repeat_idx, next_round
 from ..utils.soft_delete import live
 
 ENTRY_URL = "https://www.doubao.com/chat/"
 PLATFORM = "doubao"
+DEFAULT_REPEATS = 5          # 每轮同一问句问几次（工程取舍，论文没有给标准值）
+MAX_CONSECUTIVE_FAILS = 5    # 连续失败这么多次就停止本轮，多半是验证码没人处理
 
 # 选择器：输入框/用户角色已据 2026-12-18 --inspect 真实 DOM dump 校正；assistant 角色待最终确认。
 SELECTORS: dict[str, str] = {
@@ -288,12 +291,13 @@ def _brand_words(product_id: str) -> list[str]:
 
 
 def collect_one(question_text: str, question_id: str, question_set_version: str,
-                collect_round: int = 1, headless: bool = False,
+                collect_round: int | None = None, headless: bool = False,
                 interactive_login: bool = True,
                 product_id: str = "p-huawei-phone") -> dict[str, Any]:
-    """采集单条问句的豆包答案，落库 eval_snapshots。幂等键 (question_id, platform, collect_round)。"""
+    """采集单条问句，新增一条快照（不覆盖旧回答）。不指定轮次时补进最新一轮。"""
     from playwright.sync_api import sync_playwright
 
+    collect_round = collect_round or latest_round(question_set_version, PLATFORM, product_id) or 1
     SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as p:
         ctx, page = _open_page(p, headless)
@@ -322,41 +326,8 @@ def collect_one(question_text: str, question_id: str, question_set_version: str,
             shot_path = None  # type: ignore[assignment]
         ctx.close()
 
-    # 采集元数据（规则判定，与打分引擎一致；产品 match 优先，硬编码词退为兜底）
-    mentions_brand = any(w in raw_answer for w in _brand_words(product_id))
-    _, rank_ev = dim_rank(raw_answer)
-    _, senti_ev = dim_sentiment(raw_answer)
-    brand_rank = _parse_rank(rank_ev)
-    sentiment = _parse_sentiment(senti_ev)
-
-    snapshot = {
-        "collect_path": "c_web",
-        "scoring_eligible": True,
-        "platform": PLATFORM,
-        "model_or_product_version": "未验证",  # R-03：不可得则标注
-        "question_id": question_id,
-        "question_set_version": question_set_version,
-        "raw_answer_full": raw_answer,
-        "collected_at": datetime.now(timezone.utc),
-        "collect_method": "playwright_c_web",
-        "mentions_brand": mentions_brand,
-        "brand_rank": brand_rank,
-        "sentiment": sentiment,
-        "cited_urls": cited_urls,
-        "screenshot_path": str(shot_path) if shot_path else None,
-        "collect_round": collect_round,
-        "is_sample": False,
-        "product_id": product_id,
-    }
-    res = col("eval_snapshots").update_one(
-        {"question_id": question_id, "platform": PLATFORM, "collect_round": collect_round},
-        {"$set": snapshot},
-        upsert=True,
-    )
-    snapshot["_id"] = res.upserted_id or col("eval_snapshots").find_one(
-        {"question_id": question_id, "platform": PLATFORM, "collect_round": collect_round}
-    )["_id"]
-    return snapshot
+    return _build_and_save({"question_id": question_id, "question_set_version": question_set_version,
+                            "product_id": product_id}, raw_answer, cited_urls, collect_round, shot_path)
 
 
 def _parse_rank(evidence: str) -> int | None:
@@ -458,10 +429,11 @@ def _wait_captcha(page: Any, wait_s: int = 60) -> bool:
 
 def _build_and_save(q: dict[str, Any], raw: str, cited: list[str], collect_round: int,
                     shot_path: Any = None) -> dict[str, Any]:
-    """由问句+原始答案+引用构造快照并幂等落库，返回带 _id 的快照。空回答拒绝落库。"""
+    """由问句+原始答案+引用构造快照并新增一行，返回带 _id 的快照。空回答拒绝落库，旧回答不覆盖。"""
     if not (raw or "").strip():
         raise CollectError("empty_answer")
-    mentions = any(w in raw for w in _brand_words(q.get("product_id", "p-huawei-phone")))
+    product_id = q.get("product_id", "p-huawei-phone")
+    mentions = any(w in raw for w in _brand_words(product_id))
     _, rank_ev = dim_rank(raw)
     _, senti_ev = dim_sentiment(raw)
     snap = {
@@ -480,21 +452,26 @@ def _build_and_save(q: dict[str, Any], raw: str, cited: list[str], collect_round
         "cited_urls": cited,
         "screenshot_path": str(shot_path) if shot_path else None,
         "collect_round": collect_round,
+        "repeat_idx": next_repeat_idx(q["question_id"], q["question_set_version"], PLATFORM,
+                                      collect_round, product_id),
         "is_sample": False,
-        "product_id": q.get("product_id", "p-huawei-phone"),
+        "product_id": product_id,
     }
-    key = {"question_id": q["question_id"], "platform": PLATFORM, "collect_round": collect_round}
-    res = col("eval_snapshots").update_one(key, {"$set": snap}, upsert=True)
-    snap["_id"] = res.upserted_id or col("eval_snapshots").find_one(key)["_id"]
+    snap["_id"] = col("eval_snapshots").insert_one(snap).inserted_id
     return snap
 
 
-def collect_batch(question_set_version: str = "formal", collect_round: int = 1,
+def collect_batch(question_set_version: str = "formal", collect_round: int | None = None,
                   headless: bool = False, only_question_id: str | None = None,
                   captcha_grace_s: int = 120, no_tty: bool | None = None,
                   scope: str = "standard", quick_k: int = 2,
-                  product_id: str = "p-huawei-phone") -> list[dict[str, Any]]:
-    """批量采集：单一持久会话内逐题发送+提取+落库（登录/校验一次）。仅采集 frozen=true 版本。"""
+                  product_id: str = "p-huawei-phone",
+                  repeats: int = DEFAULT_REPEATS) -> list[dict[str, Any]]:
+    """批量采集：单一持久会话内逐题发送+提取+落库（登录/校验一次）。仅采集 frozen=true 版本。
+
+    每题问 repeats 次：先把所有题问一遍，再从头问第二遍，同一题的两次提问之间隔开时间。
+    不指定轮次时新开一轮；只采单题时补进最新一轮，避免一道题独占一轮。
+    """
     from playwright.sync_api import sync_playwright
 
     if no_tty is None:
@@ -520,7 +497,12 @@ def collect_batch(question_set_version: str = "formal", collect_round: int = 1,
             qs.extend(random.sample(items, min(quick_k, len(items))))
     if only_question_id:
         qs = [q for q in qs if q["question_id"] == only_question_id]
+    if collect_round is None:
+        latest = latest_round(question_set_version, PLATFORM, product_id) if only_question_id else None
+        collect_round = latest or next_round(question_set_version, PLATFORM, product_id)
+    todo = [(rep, q) for rep in range(1, max(1, repeats) + 1) for q in qs]
     results: list[dict[str, Any]] = []
+    fails = 0
     with sync_playwright() as p:
         ctx, page = _open_page(p, headless)
         page.goto(ENTRY_URL, wait_until="domcontentloaded")
@@ -538,7 +520,7 @@ def collect_batch(question_set_version: str = "formal", collect_round: int = 1,
             ctx.close()
             raise RuntimeError("未登录/校验未完成，采集中止")
 
-        for q in qs:
+        for i, (rep, q) in enumerate(todo):
             qid = q["question_id"]
             try:
                 _reset_conversation(page)  # 每题新建会话，避免上下文污染
@@ -558,13 +540,20 @@ def collect_batch(question_set_version: str = "formal", collect_round: int = 1,
                     shot_path = None
                 snap = _build_and_save(q, raw, cited, collect_round, shot_path)
                 results.append({
-                    "question_id": qid, "ok": True, "snapshot_id": snap["_id"],
+                    "question_id": qid, "repeat": rep, "ok": True, "snapshot_id": snap["_id"],
                     "mentions": snap["mentions_brand"], "rank": snap["brand_rank"], "cited": len(cited),
                 })
-                print(f"[OK] {qid}: mentions={snap['mentions_brand']} rank={snap['brand_rank']} cited={len(cited)}")
+                fails = 0
+                print(f"[OK] {qid} 第{rep}次: mentions={snap['mentions_brand']} rank={snap['brand_rank']} cited={len(cited)}")
             except Exception as exc:  # noqa: BLE001
-                results.append({"question_id": qid, "ok": False, "error": str(exc)})
-                print(f"[FAIL] {qid}: {exc}")
+                fails += 1
+                results.append({"question_id": qid, "repeat": rep, "ok": False, "error": str(exc)})
+                print(f"[FAIL] {qid} 第{rep}次: {exc}")
+                if fails >= MAX_CONSECUTIVE_FAILS:
+                    print(f"[STOP] 连续失败 {fails} 次，停止本轮采集")
+                    results += [{"question_id": rq["question_id"], "repeat": rr, "ok": False,
+                                 "error": "stopped_after_consecutive_failures"} for rr, rq in todo[i + 1:]]
+                    break
             _human_pause()  # 题间人类拟真随机间隔
         ctx.close()
     return results

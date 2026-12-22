@@ -10,11 +10,11 @@ from ..analysis.compare import compare_rounds
 from ..db import col
 from ..scoring.engine import RULE_VERSION, TraceabilityError
 from ..scoring.persist import load_scoring_inputs, score_and_store
-from ..utils.snapshots import valid_snapshots
+from ..utils.snapshots import round_filter, valid_snapshots
 
 
 def _rounds(version: str, platform: str, product_id: str) -> list[int]:
-    return sorted({d["collect_round"] for d in col("eval_snapshots").find(
+    return sorted({d.get("collect_round") or 1 for d in col("eval_snapshots").find(
         {"question_set_version": version, "platform": platform, "product_id": product_id},
         {"collect_round": 1})})
 
@@ -25,7 +25,7 @@ def _score_round(version: str, platform: str, round_no: int, product_id: str) ->
               col("scores").find({"rule_version": RULE_VERSION, "product_id": product_id})}
     done = 0
     for s, _ in valid_snapshots({
-        "question_set_version": version, "platform": platform, "collect_round": round_no,
+        "question_set_version": version, "platform": platform, "collect_round": round_filter(round_no),
         "is_sample": {"$ne": True}, "product_id": product_id,
     }):
         if s["_id"] in scored:
