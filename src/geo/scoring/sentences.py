@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass, replace
 from typing import Any
 
-from .quantities import Quantity, compare, normalize, quantities
+from .quantities import GRADES, Quantity, compare, normalize, quantities, spell_grades
 
 SPLIT = re.compile(r"[,;。!?]|(?<!不)但是?|不过|然而|而且|并且|同时|此外|另外|而(?=[不未无含])|也(?=不含|没有|未|含)")
 # 传闻、假设、将来、过去、比较、涨跌：说的不是现在的确定事实，整句不比
@@ -48,6 +48,7 @@ _OTHER = r"[a-z]+\d|[\u4e00-\u9fff]{1,4}(?:[版款型]|系列)"  # 开头说到�
 _LOOSE = re.compile(r"单次|连续")  # 资料说得更细：数字一样算对得上，数字不同可能是别的算法
 # 参数名常见的最后一个字。看不出主体到哪里为止时，靠它确认数字前面是参数名，而不是商品名：「数据线 2 米」是另一个规格
 _MEASURE = re.compile(r"[量度力率期数距速压幅值音]$|时长|时间|质保|保修|续航|噪声|寿命|起[售订购批]")
+_GRADE_WORDS = {**dict.fromkeys(("spf", "pa"), "防晒(?:系数|值|倍数|能力|力|等级)?$"), **dict.fromkeys(("ipx", "ip"), "(?:防[水尘护汗]|等级|级别|级|能力|性能)+$")}  # 单位已经说明了
 _TITLE_NOTE = re.compile(r"(?:价格|规格|参数|配置)+表?$|(?:分为?|有)[两三四五六\d][个种档级挡]$|如下$|分别$")
 _CODE = r"[a-z]*\d+[a-z]*(?: [a-z]+\d*)*"  # 「s3」「s3 pro」
 _MODEL = r"[\u4e00-\u9fff]{0,6}?" + _CODE    # 「云顶 2」
@@ -125,7 +126,7 @@ def _clean(text: str, unit: str | None = None) -> str:
     s = s.replace("保质期", "保鲜")  # 前后两截可以对调，别和「质保」混了
     s = re.sub(r"一(?=[\u4e00-\u9fff]$)", "每", s)  # 「一罐 85g」就是「每罐 85g」
     s = re.sub(r"重量|净重", "重", re.sub(r"容量|时长|时间|数量|期|[高可]?达到?|[为是有约在]", "", s))
-    return re.sub({"%": r"含量|占比?|比例|浓度", "元": r"售价|价格|定价|标价|卖价?"}.get(unit, "$^"), "", s)
+    return re.sub({"%": r"含量|占比?|比例|浓度", "元": r"售价|价格|定价|标价|卖价?", **_GRADE_WORDS}.get(unit, "$^"), "", s)
 
 
 def drop_kind(s: str, words: Words) -> str:
@@ -189,6 +190,7 @@ class _Reader:
         """没有动词、没有冒号时，开头哪一段是产品名：清单里有的、带型号的。end 是第一个数值的位置。"""
         listed = "|".join(map(re.escape, self.words.names)) or "$^"
         # 「团队版海外版」「K1 第二代」是另一款
+        clause = clause[:end] if re.match(r"\d+(?:spf|ipx?)", clause[end:]) else clause  # 「防晒乳 50spf」：型号的写法也像这样
         found = re.match(rf"(?:{listed}|{_MODEL}|\D*?(?:{self.words.kind})+)(?:[\u4e00-\u9fff ]{{0,6}}?[版款型代])?", clause)
         return found[0] if found and found.end() <= end else None
 
@@ -256,7 +258,7 @@ class _Reader:
         tail = _clean(part[q.end:], q.unit)
         full, head = self._full(base, before.removeprefix(base), q.unit), _clean(self.head or "", q.unit)
         label = full.removeprefix(head) + tail
-        named = bool(label) and not re.search(r"[到至]\s*$", before) and (self.head is not None or "的" in before) or bool(_MEASURE.search(_clean(before)) or _MEASURE.match(tail))
+        named = q.unit in GRADES or bool(label) and not re.search(r"[到至]\s*$", before) and (self.head is not None or "的" in before) or bool(_MEASURE.search(_clean(before)) or _MEASURE.match(tail))
         point = Point(clause, head if full.startswith(head) else "", label, number=q, tail=tail, named=named, past=past)
         old = quantities(note[0], more=True) if note else []
         return [point, *(replace(point, number=n, past=True) for n in old[-1:])]
@@ -289,7 +291,7 @@ def _tidy(clause: str, fact: bool, past: bool) -> str:
 
 def read(text: str, words: Words, year: int, fact: bool = False) -> list[Point]:
     """断句，每个分句读成一到几件事。读不懂的也留一条，head 是 None。"""
-    text = normalize(text)
+    text = spell_grades(normalize(text))
     reader = _Reader(words, year, fact)
     out = [p for i, s in enumerate(re.split(r"[。!?]", text)) for p in reader.sentence(s, not i)]
     return [replace(p, limited=True) for p in out] if CHARGING.search(text) else out
@@ -297,7 +299,7 @@ def read(text: str, words: Words, year: int, fact: bool = False) -> list[Point]:
 
 # ---------------------------------------------------------------- 比
 def _exact(q: Quantity) -> bool:
-    return q.lo == q.hi and not q.approx and not q.starts_from
+    return not q.approx and not q.starts_from and (q.lo == q.hi or q.unit in GRADES and q.lo > 0)  # 「SPF50+」也是确定的一级
 
 
 def _equal(c: Quantity | None, f: Quantity | None) -> bool:
@@ -308,6 +310,8 @@ def _equal(c: Quantity | None, f: Quantity | None) -> bool:
 
 def _alike(a: Point, b: Point) -> bool:
     """说的是同一项。带数字的，前后两截可以对调：「静音档噪音」就是「噪音：静音档」；「上海到北京」不是「北京到上海」。"""
+    if a.number and b.number and a.number.unit != b.number.unit and {a.number.unit, b.number.unit} & GRADES:  # 「SPF50、PA+++」是两项
+        return False
     x, y = a.about, b.about
     while x and y and x[0] == y[0]:
         x, y = x[1:], y[1:]
