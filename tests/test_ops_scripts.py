@@ -224,6 +224,19 @@ def test_restore_pauses_mongo_expiry_and_always_turns_it_back_on(installed, fail
     assert installed.read("ttl") == "on\n"
 
 
+def test_keeps_7_daily_4_weekly_and_3_before(installed):
+    backups = installed.root / "backups"
+    for kind, names in (("daily", [f"2026010{i}" for i in range(1, 10)]), ("weekly", [f"2026-W0{i}" for i in range(1, 7)]),
+                        ("before", [f"2026010{i}-000000" for i in range(1, 6)])):
+        (backups / kind).mkdir(parents=True)
+        for n in names:
+            (backups / kind / f"geo-{kind}-{n}.tar").touch()
+    assert installed.run("backup.sh").returncode == installed.run("backup.sh", "before").returncode == 0
+    left = {kind: sorted(p.name for p in (backups / kind).iterdir()) for kind in ("daily", "weekly", "before")}
+    assert {k: len(v) for k, v in left.items()} == {"daily": 7, "weekly": 4, "before": 3}
+    assert left["daily"][0] == "geo-daily-20260104.tar", "删的应该是最旧的"
+
+
 def test_half_copied_weekly_backup_is_not_kept(installed):
     installed.add_fake("cp", 'head -c 10 "$1" > "$2"; exit 1')
     assert installed.run("backup.sh").returncode != 0
