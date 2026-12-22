@@ -200,10 +200,10 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
                 if basis not in answer:
                     basis = brand_word
         except LLMError:
-            category, ev = recommend_by_lexicon(answer)
+            category, ev = recommend_by_lexicon(answer, variants, exclude_words)
             method, basis = "lexicon_fallback", ev
     else:
-        category, basis = recommend_by_lexicon(answer)
+        category, basis = recommend_by_lexicon(answer, variants, exclude_words)
     dims["recommend"] = {"score": RS_CATEGORY_SCORES.get(category, 0.0), "weight": WEIGHTS["recommend"],
                          "category": category, "method": method, "rubric_version": RUBRIC_VERSION,
                          "evidence": (f"rubric({RUBRIC_VERSION}) 判 {category}（依据「{basis}」）"
