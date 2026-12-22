@@ -8,7 +8,7 @@ export default function Questions() {
   const [err, setErr] = useState('');
   const [seeding, setSeeding] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [version, setVersion] = useState('v1');
+  const [version, setVersion] = useState('formal');
   const [gen, setGen] = useState({ brand: '华为手机', competitor: '', count: 10 });
   const [genRes, setGenRes] = useState<any>(null);
   const [batchText, setBatchText] = useState('');
@@ -23,15 +23,15 @@ export default function Questions() {
   const del = async (qid: string) => { setErr(''); try { await api.delQuestion(qid); load(); } catch (e) { setErr(String(e)); } };
   const doGen = async () => {
     setBusy(true); setErr('');
-    try { setGenRes(await api.genQuestions({ brand: gen.brand, competitor: gen.competitor || undefined, count: gen.count })); setVersion('v2'); }
+    try { setGenRes(await api.genQuestions({ brand: gen.brand, competitor: gen.competitor || undefined, count: gen.count })); setVersion('candidate'); }
     catch (e) { setErr(String(e)); } finally { setBusy(false); }
   };
   const doBatch = async () => {
     setBusy(true); setErr('');
     try {
       const items = batchText.split('\n').map((s) => s.trim()).filter(Boolean);
-      await api.batchAddQuestions('v2', items);
-      setBatchText(''); setVersion('v2');
+      await api.batchAddQuestions('candidate', items);
+      setBatchText(''); setVersion('candidate');
     } catch (e) { setErr(String(e)); } finally { setBusy(false); }
   };
   const confirmAll = async () => { setErr(''); try { await api.confirmQuestions(undefined, version); load(); } catch (e) { setErr(String(e)); } };
@@ -42,16 +42,16 @@ export default function Questions() {
   return (
     <div>
       <h1 className="page-title">问句集</h1>
-      <div className="page-sub">AI 生成基准问句 + 批量加入 · 快速(子集)/标准(全量) · 草稿需确认冻结</div>
+      <div className="page-sub">两版制：candidate 候选题确认后并入 formal 正式题库 · AI 生成/批量加入只进候选池</div>
       {err && <div className="error">{err}</div>}
 
       <div className="toolbar">
         <select value={version} onChange={(e) => setVersion(e.target.value)}>
-          <option value="v1">v1（frozen）</option>
-          <option value="v2">v2（draft）</option>
+          <option value="formal">formal（正式题库）</option>
+          <option value="candidate">candidate（候选题）</option>
         </select>
-        <button className="btn btn-primary" disabled={seeding} onClick={seed}>{seeding ? '入库中…' : '入库/刷新 v1'}</button>
-        {drafts > 0 && <button className="btn" onClick={confirmAll}>确认全部草稿（{drafts}）</button>}
+        <button className="btn btn-primary" disabled={seeding} onClick={seed}>{seeding ? '入库中…' : '入库/刷新正式题库'}</button>
+        {drafts > 0 && <button className="btn" onClick={confirmAll}>确认并入正式题库（{drafts}）</button>}
         <span className="badge badge-purple">{version}</span>
         <span className="muted">共 {list.length} 题</span>
       </div>
@@ -73,7 +73,7 @@ export default function Questions() {
       <h2 style={{ fontSize: 15 }}>批量加入</h2>
       <div className="toolbar">
         <textarea placeholder="每行一题" style={{ minWidth: 320, minHeight: 60 }} value={batchText} onChange={(e) => setBatchText(e.target.value)} />
-        <button className="btn" disabled={busy} onClick={doBatch}>加入 v2</button>
+        <button className="btn" disabled={busy} onClick={doBatch}>加入候选题</button>
       </div>
 
       {list.length === 0 ? <div className="empty">暂无问句</div> : (

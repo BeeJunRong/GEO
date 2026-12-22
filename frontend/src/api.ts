@@ -27,19 +27,19 @@ export interface RunSummary { [k: string]: unknown }
 
 export const api = {
   health: () => req<{ mongo: boolean }>('/health'),
-  questions: (version = 'v1') => req<Question[]>(withP(`/questions?version=${encodeURIComponent(version)}`)),
+  questions: (version = 'formal') => req<Question[]>(withP(`/questions?version=${encodeURIComponent(version)}`)),
   seedQuestions: () => req<Record<string, unknown>>('/questions/seed', { method: 'POST' }),
   reports: () => req<ReportRun[]>(withP('/reports')),
-  makeReport: (version = 'v1', platform = 'doubao', language = 'zh') =>
+  makeReport: (version = 'formal', platform = 'doubao', language = 'zh') =>
     req<Record<string, unknown>>(withP(`/reports?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}&language=${encodeURIComponent(language)}`), { method: 'POST' }),
-  triggerRun: (version = 'v1', platform = 'doubao') =>
+  triggerRun: (version = 'formal', platform = 'doubao') =>
     req<RunSummary>(withP(`/runs?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}`), { method: 'POST' }),
   reportUrl: (runId: string) => `${BASE}/reports/${encodeURIComponent(runId)}/download`,
   // ---- 全功能（docs/14） ----
   facts: (entity?: string) => req(withP(`/facts${entity ? `?entity=${encodeURIComponent(entity)}` : ''}`)),
   addFact: (b: { entity: string; fact: string; fact_type: string; source_url: string }) =>
     req('/facts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...b, product_id: curProduct }) }),
-  collectStart: (version = 'v1', round = 1, scope = 'standard') =>
+  collectStart: (version = 'formal', round = 1, scope = 'standard') =>
     req(withP(`/collect?version=${encodeURIComponent(version)}&collect_round=${round}&scope=${scope}`), { method: 'POST' }),
   genQuestions: (b: { brand?: string; competitor?: string; count?: number }) =>
     req('/questions/generate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...b, product_id: curProduct }) }),
@@ -47,11 +47,11 @@ export const api = {
     req('/questions/batch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ version, items, product_id: curProduct }) }),
   confirmQuestions: (ids?: string[], version?: string) =>
     req('/questions/confirm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids, version }) }),
-  collectStatus: (version = 'v1', round = 1) =>
+  collectStatus: (version = 'formal', round = 1) =>
     req(withP(`/collect/status?version=${encodeURIComponent(version)}&collect_round=${round}`)),
-  diagnose: (version = 'v1', platform = 'doubao') =>
+  diagnose: (version = 'formal', platform = 'doubao') =>
     req(withP(`/diagnose?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}`), { method: 'POST' }),
-  gaps: (version = 'v1', platform = 'doubao') =>
+  gaps: (version = 'formal', platform = 'doubao') =>
     req(withP(`/gaps?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}`)),
   genContent: (gapId: string, entity = '华为手机') =>
     req(withP(`/content/generate?gap_id=${encodeURIComponent(gapId)}&entity=${encodeURIComponent(entity)}`), { method: 'POST' }),
@@ -59,7 +59,7 @@ export const api = {
   pending: () => req('/content/pending'),
   publish: (b: { draft_id: string; channel: string; published_url: string; owner: string }) =>
     req('/publish', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }),
-  retest: (version = 'v1', platform = 'doubao', baseline = 'previous') =>
+  retest: (version = 'formal', platform = 'doubao', baseline = 'previous') =>
     req(`/retest?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}&baseline=${baseline}`, { method: 'POST' }),
   comparisons: () => req('/comparisons'),
   deploy: (draftId: string) => req(`/deploy?draft_id=${encodeURIComponent(draftId)}`, { method: 'POST' }),

@@ -7,7 +7,7 @@ export default function Runs() {
   const [status, setStatus] = useState<{ total: number; done: number; progress: number } | null>(null);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
-  const [version, setVersion] = useState('v1');
+  const [version, setVersion] = useState('formal');
   const [platform, setPlatform] = useState('doubao');
   const [scope, setScope] = useState('standard');
   const [prodName, setProdName] = useState('');

@@ -12,7 +12,7 @@ router = APIRouter(prefix="/questions", tags=["questions"])
 
 
 @router.get("")
-def get_questions(version: str = Query("v1"), product_id: str = "p-huawei-phone") -> list[dict[str, Any]]:
+def get_questions(version: str = Query("formal"), product_id: str = "p-huawei-phone") -> list[dict[str, Any]]:
     qs = services.list_questions(version)
     return [q for q in qs if q.get("product_id", "p-huawei-phone") == product_id]
 
@@ -42,7 +42,7 @@ def post_generate(g: GenIn) -> dict[str, Any]:
 
 
 class BatchIn(BaseModel):
-    version: str = "v2"
+    version: str = "candidate"
     items: list[str]
     product_id: str = "p-huawei-phone"
 
@@ -55,7 +55,7 @@ def post_batch(b: BatchIn) -> dict[str, Any]:
 
 class ConfirmIn(BaseModel):
     ids: list[str] | None = None
-    version: str | None = None
+    version: str = "candidate"
 
 
 @router.post("/confirm")

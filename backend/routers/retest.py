@@ -12,7 +12,7 @@ router = APIRouter(tags=["retest"])
 
 
 @router.post("/retest")
-def post_retest(version: str = "v1", platform: str = "doubao",
+def post_retest(version: str = "formal", platform: str = "doubao",
                 baseline: str = "previous", do_collect: bool = False,
                 product_id: str = "p-huawei-phone") -> dict[str, Any]:
     return run_retest(version, platform, baseline=baseline, do_collect=do_collect,

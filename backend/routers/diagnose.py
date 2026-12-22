@@ -13,7 +13,7 @@ router = APIRouter(tags=["diagnose"])
 
 
 @router.post("/diagnose")
-def post_diagnose(version: str = "v1", platform: str = "doubao", entity: str = "华为手机",
+def post_diagnose(version: str = "formal", platform: str = "doubao", entity: str = "华为手机",
                   product_id: str = "p-huawei-phone") -> dict[str, Any]:
     run = start_diagnose_run(product_id, version, platform, entity)
     try:
@@ -27,7 +27,7 @@ def post_diagnose(version: str = "v1", platform: str = "doubao", entity: str = "
 
 
 @router.get("/gaps")
-def get_gaps(version: str = "v1", platform: str = "doubao",
+def get_gaps(version: str = "formal", platform: str = "doubao",
              product_id: str = "p-huawei-phone") -> list[dict[str, Any]]:
     gs = list(col("gap_reports").find({"question_set_version": version, "platform": platform,
                                        "product_id": product_id}))

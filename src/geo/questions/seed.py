@@ -38,8 +38,9 @@ def _validate(data: dict[str, Any]) -> None:
             raise ValueError(f"非G层不得含品牌名: {q['question_id']}")
 
 
-def seed_question_set(yaml_path: str | Path | None = None, dry_run: bool = False) -> dict[str, Any]:
-    """入库问句集。幂等：同 (version, question_id) 覆盖；冻结后置 frozen=True。"""
+def seed_question_set(yaml_path: str | Path | None = None, dry_run: bool = False,
+                      product_id: str = "p-huawei-phone") -> dict[str, Any]:
+    """入库问句集（正式池 formal）。幂等：同 (version, question_id) 覆盖；冻结后置 frozen=True。"""
     path = Path(yaml_path) if yaml_path else DEFAULT_V1
     data: dict[str, Any] = yaml.safe_load(path.read_text(encoding="utf-8"))
     _validate(data)
@@ -62,6 +63,7 @@ def seed_question_set(yaml_path: str | Path | None = None, dry_run: bool = False
             "is_time_sensitive": bool(q["is_time_sensitive"]),
             "brand_baseline": brand_baseline,
             "frozen": True,  # 跑过的版本永久留存、冻结
+            "product_id": product_id,
             "updated_at": now,
         }
         if dry_run:

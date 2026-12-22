@@ -38,7 +38,7 @@ def _gap(qid: str, gap_type: str, severity: str, evidence: str,
     }
 
 
-def diagnose(version: str = "v1", platform: str = "doubao",
+def diagnose(version: str = "formal", platform: str = "doubao",
              entity: str = DEFAULT_ENTITY, product_id: str = "p-huawei-phone") -> dict[str, Any]:
     snaps = list(col("eval_snapshots").find({
         "question_set_version": version, "platform": platform,

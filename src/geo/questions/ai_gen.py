@@ -1,7 +1,8 @@
 """AI 生成基准问句 + 批量加入 + 确认（docs/18）。
 
-LLM 单次生成候选（draft，source=ai）；批量加入（source=manual）；确认→frozen。
-校验：去重、品牌词≤20%、意图层覆盖（生成时提示）。新增入新版本 v2，不改 frozen v1。
+两版制：formal=正式题库（冻结）/candidate=候选题（draft）。
+LLM 生成与批量加入只进 candidate；确认=并入 formal（frozen=true）。
+校验：去重、品牌词≤20%、意图层覆盖（生成时提示）。
 """
 from __future__ import annotations
 
@@ -14,7 +15,8 @@ from ..db import col
 from ..llm.client import LLMError, complete_json
 
 BRAND = "华为手机"
-NEW_VERSION = "v2"
+FORMAL_VERSION = "formal"
+CANDIDATE_VERSION = "candidate"
 DUP_THRESHOLD = 0.8  # 相似度阈值：与已有问句 ratio>=0.8 视为重复
 
 
@@ -49,7 +51,7 @@ def generate(brand: str = BRAND, competitor: str | None = None, count: int = 10,
         existing.append(text)
         cb = bool(q.get("contains_brand_word"))
         col("questions").insert_one({
-            "question_id": f"q-{uuid.uuid4().hex[:8]}", "question_set_version": NEW_VERSION,
+            "question_id": f"q-{uuid.uuid4().hex[:8]}", "question_set_version": CANDIDATE_VERSION,
             "text": text, "intent_layer": q.get("intent_layer") or "A",
             "contains_brand_word": cb, "is_time_sensitive": bool(q.get("is_time_sensitive")),
             "status": "draft", "source": "ai", "frozen": False, "product_id": product_id,
@@ -65,11 +67,13 @@ def generate(brand: str = BRAND, competitor: str | None = None, count: int = 10,
     missing = [l for l in layers if l not in layers_got]
     if missing:
         warnings.append(f"意图层未覆盖: {missing}")
-    return {"version": NEW_VERSION, "added": added, "skipped": skipped,
+    return {"version": CANDIDATE_VERSION, "added": added, "skipped": skipped,
             "brand_ratio": round(brand_n / added, 3) if added else 0, "warnings": warnings}
 
 
-def batch_add(version: str, items: list[str], product_id: str = "p-huawei-phone") -> dict[str, Any]:
+def batch_add(version: str = CANDIDATE_VERSION, items: list[str] | None = None,
+              product_id: str = "p-huawei-phone") -> dict[str, Any]:
+    items = items or []
     existing = [q["text"] for q in col("questions").find({"product_id": product_id})]
     added = skipped = 0
     for text in items:
@@ -89,10 +93,11 @@ def batch_add(version: str, items: list[str], product_id: str = "p-huawei-phone"
     return {"version": version, "added": added, "skipped": skipped}
 
 
-def confirm(ids: list[str] | None = None, version: str | None = None) -> int:
-    q: dict[str, Any] = {"status": "draft"}
+def confirm(ids: list[str] | None = None, version: str = CANDIDATE_VERSION) -> int:
+    """确认=候选题并入正式池 formal（frozen=true）。"""
+    q: dict[str, Any] = {"status": "draft", "question_set_version": version}
     if ids:
         q["question_id"] = {"$in": ids}
-    if version:
-        q["question_set_version"] = version
-    return col("questions").update_many(q, {"$set": {"status": "frozen", "frozen": True}}).modified_count
+    return col("questions").update_many(
+        q, {"$set": {"question_set_version": FORMAL_VERSION, "status": "frozen", "frozen": True}}
+    ).modified_count

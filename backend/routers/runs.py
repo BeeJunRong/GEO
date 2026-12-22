@@ -13,7 +13,7 @@ router = APIRouter(prefix="/runs", tags=["runs"])
 
 
 @router.post("")
-def post_run(version: str = "v1", platform: str = "doubao", brand: str = "华为手机",
+def post_run(version: str = "formal", platform: str = "doubao", brand: str = "华为手机",
              product_id: str = "p-huawei-phone") -> dict[str, Any]:
     return services.trigger_run(version, platform=platform, brand=brand, product_id=product_id)
 

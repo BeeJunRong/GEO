@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 @router.post("")
-def post_collect(version: str = "v1", collect_round: int = 1, scope: str = "standard",
+def post_collect(version: str = "formal", collect_round: int = 1, scope: str = "standard",
                  product_id: str = "p-huawei-phone") -> dict[str, Any]:
     script = ROOT / "scripts" / "run_collect_web.py"
     subprocess.Popen(
@@ -28,7 +28,7 @@ def post_collect(version: str = "v1", collect_round: int = 1, scope: str = "stan
 
 
 @router.get("/status")
-def get_status(version: str = "v1", collect_round: int = 1,
+def get_status(version: str = "formal", collect_round: int = 1,
                product_id: str = "p-huawei-phone") -> dict[str, Any]:
     total = col("questions").count_documents({"question_set_version": version, "frozen": True,
                                               "product_id": product_id})

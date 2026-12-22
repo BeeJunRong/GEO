@@ -43,7 +43,7 @@ def _score_step(version: str | None, platform: str,
     return {"scored": done, "trace_invalid": trace_bad, "path_rejected": path_bad}
 
 
-def run_pipeline(version: str = "v1", platform: str = "doubao",
+def run_pipeline(version: str = "formal", platform: str = "doubao",
                  do_collect: bool = True, do_score: bool = True, do_diagnose: bool = True,
                  do_report: bool = True, headless: bool = False, make_pdf: bool = False,
                  include_sample: bool = False, brand: str = "华为手机",

@@ -411,7 +411,7 @@ def _build_and_save(q: dict[str, Any], raw: str, cited: list[str], collect_round
     return snap
 
 
-def collect_batch(question_set_version: str = "v1", collect_round: int = 1,
+def collect_batch(question_set_version: str = "formal", collect_round: int = 1,
                   headless: bool = False, only_question_id: str | None = None,
                   captcha_grace_s: int = 120, no_tty: bool = False,
                   scope: str = "standard", quick_k: int = 2,

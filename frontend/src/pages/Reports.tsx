@@ -6,7 +6,7 @@ export default function Reports() {
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const [lang, setLang] = useState('zh');
-  const [version, setVersion] = useState('v1');
+  const [version, setVersion] = useState('formal');
 
   const load = () => {
     api.reports().then(setList).catch((e) => setErr(String(e)));

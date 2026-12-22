@@ -37,7 +37,7 @@ def _score_round(version: str, platform: str, round_no: int, product_id: str) ->
     return done
 
 
-def run_retest(version: str = "v1", platform: str = "doubao",
+def run_retest(version: str = "formal", platform: str = "doubao",
                baseline: str = "previous", do_collect: bool = False,
                collect_round: int | None = None,
                product_id: str = "p-huawei-phone") -> dict[str, Any]:

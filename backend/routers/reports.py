@@ -19,7 +19,7 @@ def get_reports(product_id: str = "p-huawei-phone") -> list[dict[str, Any]]:
 
 
 @router.post("")
-def post_report(version: str = "v1", platform: str = "doubao", language: str = "zh",
+def post_report(version: str = "formal", platform: str = "doubao", language: str = "zh",
                 brand: str = "华为手机", include_sample: bool = False,
                 product_id: str = "p-huawei-phone") -> dict[str, Any]:
     return services.make_report(version, platform=platform, language=language,
