@@ -11,10 +11,12 @@ from geo.auth.passwords import hash_password
 from geo.db import col
 from geo.facts.store import add_fact, update_fact, update_triples, usable_facts
 from geo.facts.versions import fact_marks
+from geo.llm import client as llm_client
 from geo.llm.client import LLMError
 from geo.pipeline.run import _score_step
 from geo.report.mistakes import client_html
 from geo.scoring import extract
+from geo.scoring.claims import _JUDGE_SYSTEM
 from geo.scoring.persist import load_scoring_inputs, score_and_store
 from geo.verify import queue
 
@@ -63,13 +65,19 @@ def said(monkeypatch):
 
 @pytest.fixture
 def model(monkeypatch):
-    """从模型的原始输出走起：抽取回什么，测试里直接指定。"""
-    box = {"brands": ["星澜"], "facts": []}
+    """从模型的原始输出走起：抽取回什么、对照资料时回什么，测试里直接指定。judge 是 None 表示那一步超时。"""
+    box = {"brands": ["星澜"], "facts": [], "judge": {}}
 
     def ask(system, user, **kw):
         if system == extract._SYSTEM:
             return {"brands": box["brands"], "facts": [dict(f) for f in box["facts"]]}
+        if system == _JUDGE_SYSTEM:
+            if box["judge"] is None:
+                llm_client._count_failure(slow=True)
+                raise LLMError("超时")
+            return box["judge"]
         return {"category": "neutral", "basis": "星澜"}
+    monkeypatch.delenv("GEO_CLAIM_LLM", raising=False)
     monkeypatch.setattr("geo.scoring.r4.llm_conf", lambda: ("http://127.0.0.1/v1", "m", ""))
     monkeypatch.setattr(extract, "ask_json", ask)
     return box
@@ -203,6 +211,93 @@ def test_result_is_kept_when_the_model_drops_markdown(model, facts):
     assert (_only()["status"], _only()["current"]) == ("done", True)
     model["facts"] = [{**WRONG, "span": "价格是 399"}]            # 一条都对不上原文：没有测到，不等于没说错
     assert _score()["acc_status"] == "unavailable"
+    assert (_only()["status"], _only()["current"]) == ("done", True)
+
+
+KITCHEN = "可以看看星澜。星澜咖啡机适合小户型厨房。"
+
+
+@pytest.fixture
+def kitchen(model):
+    """一条由模型判出来的矛盾，人工已经确认说错了。返回加别名触发重新打分的函数。"""
+    fact = add_fact("星澜", "星澜咖啡机机身很宽，只推荐大户型厨房使用", "feature", "https://example.com/size", product_id=PID)
+    model["facts"] = [{"category": "功效宣称", "claim": "星澜咖啡机适合小户型厨房", "span": "适合小户型厨房"}]
+    model["judge"] = {"basis": "只推荐大户型厨房使用", "verdict": "contradicted", "error_type": "factual"}
+    model["fact_id"] = fact["fact_id"]
+    _snap(answer=KITCHEN)
+    _score()
+    assert _only()["method"] == "llm"
+    queue.decide(_only()["review_id"], "said_wrong", ME)
+
+    def rescore(**match):
+        col("products").update_one({"product_id": PID}, {"$set": {"match": {"names": ["星澜"], "aliases": ["XINGLAN"], **match}}})
+        assert _score_step("formal", "doubao", PID)["scored"] == 1
+        return col("scores").find_one({"snapshot_id": "s-1"})
+    return rescore
+
+
+@pytest.mark.parametrize("why", ["没交给模型", "模型超时", "模型回的不能用"])
+def test_confirmed_mistake_stays_when_it_was_not_judged_again(model, kitchen, monkeypatch, why):
+    """重新打分时这条说法没有真正判过：人工确认过的不能关掉，客户版也不能写成「没有」。"""
+    if why == "没交给模型":
+        monkeypatch.setenv("GEO_CLAIM_LLM", "off")
+    model["judge"] = None if why == "模型超时" else {"verdict": "说不好"}
+    doc = kitchen()
+    assert doc["acc_status"] == ("unavailable" if why == "模型超时" else "ok")
+    assert (_only()["status"], _only()["current"]) == ("done", True)
+    page = client_html(queue.entries({"product_id": PID}), True)
+    assert "星澜咖啡机适合小户型厨房。" in page and "没有人工确认说错的内容" not in page
+
+
+def test_pending_mistake_stays_when_it_was_not_judged_again(kitchen, monkeypatch):
+    col("review_queue").update_one({}, {"$set": {"decision": None}})
+    monkeypatch.setenv("GEO_CLAIM_LLM", "off")
+    kitchen()
+    assert _only()["status"] == "pending"
+
+
+def test_confirmed_mistake_stays_when_the_model_did_not_list_it(said, facts):
+    """抽取每次不完全一样，这次漏列了：回答和事实都没变，人确认过说错的照旧算数。没复核过的照旧关掉。"""
+    for result, current in (("said_wrong", True), ("not_wrong", False)):
+        _snap()
+        _score()
+        queue.decide(_only()["review_id"], result, ME)
+        said["facts"] = [RIGHT]
+        _score()
+        assert (_only()["status"], _only()["current"]) == ("done", current)
+        said["facts"] = [WRONG, RIGHT]
+
+
+def test_closed_when_the_model_did_judge_it_again(model, kitchen):
+    model["judge"] = {"basis": "", "verdict": "unverified", "error_type": None}
+    kitchen()
+    assert (_only()["status"], _only()["current"]) == ("done", False)
+
+
+def test_kept_mistake_is_dropped_once_its_fact_changes(kitchen, monkeypatch, model):
+    """没重新判的那条还开着，它对的事实改了也要触发重新打分，不能一直停在「等重新打分」。"""
+    monkeypatch.setenv("GEO_CLAIM_LLM", "off")
+    kitchen()
+    update_fact(model["fact_id"], {"fact": "星澜咖啡机适合所有户型"}, ME)
+    assert _score_step("formal", "doubao", PID)["scored"] == 1
+    assert (_only()["status"], _only()["current"]) == ("done", False)
+
+
+def test_kept_mistake_is_dropped_when_it_is_not_about_us(kitchen, monkeypatch):
+    """加了剔除词以后，这个回答说的已经不是我们。"""
+    monkeypatch.setenv("GEO_CLAIM_LLM", "off")
+    kitchen(exclude=["看看星澜", "星澜咖啡机"])
+    assert _only()["current"] is False
+
+
+def test_confirmed_mistake_stays_when_the_fragment_names_nobody(model, facts):
+    """模型这次把数字写错，只能退回「售价 399 元」，没说是谁就没有判：确认过的那条要留着。"""
+    _snap()
+    model["facts"] = [WRONG]
+    _score()
+    queue.decide(_only()["review_id"], "said_wrong", ME)
+    model["facts"] = [{**WRONG, "claim": "星澜精华售价 398 元"}]
+    assert [i["verdict"] for i in _score()["acc_items"]] == ["unverified"]
     assert (_only()["status"], _only()["current"]) == ("done", True)
 
 

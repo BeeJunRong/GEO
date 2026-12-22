@@ -30,7 +30,7 @@ class NotReviewable(ValueError):
 
 
 def sync(snapshot: dict[str, Any], doc: dict[str, Any], facts: list[dict[str, Any]]) -> None:
-    """一个回答打完分后更新队列：判出来的矛盾进来，这次没有的关掉。给 acc_items 补上 review_id 和原文位置 start。
+    """一个回答打完分后更新队列：判出来的矛盾进来，这次判下来不是矛盾的关掉。给 acc_items 补上 review_id 和原文位置 start。
 
     snapshot 要带上这次打分找到的 mention_spans：同样的话竞品也说过时，靠它认出哪一处说的是我们。
     """
@@ -58,8 +58,24 @@ def sync(snapshot: dict[str, Any], doc: dict[str, Any], facts: list[dict[str, An
                      "fact": fact.get("fact"), "source_url": fact.get("source_url"),
                      **{k: item[k] for k in ("category", "claim", "span", "start", "error_type", "method", "basis", "fact_id")}},
             "$setOnInsert": {"decision": None, "created_at": now()}}, upsert=True)
-    col("review_queue").update_many({"snapshot_id": snapshot["_id"], "_id": {"$nin": seen}, "open": True},
-                                    {"$set": {"open": False, "updated_at": now()}})
+    gone = [e["_id"] for e in col("review_queue").find({"snapshot_id": snapshot["_id"], "_id": {"$nin": seen}, "open": True})
+            if not (ours and e["span"] in answer and fingerprint(by_id.get(e["fact_id"])) == e["fact_mark"] and _not_judged(e, doc))]
+    col("review_queue").update_many({"_id": {"$in": gone}}, {"$set": {"open": False, "updated_at": now()}})
+
+
+def _not_judged(entry: dict[str, Any], doc: dict[str, Any]) -> bool:
+    """以前判为矛盾的这一条，这次其实没有判，不能当成「没说错」关掉：没交给模型，模型回的不能用，退回的片段没说是谁，
+    或者抽取时漏列了。漏列的只留人确认过说错的，其余的照旧关掉，不然队列里全是找不回来的旧说法。"""
+    def meaning(x: dict[str, Any]) -> list[list[Any]]:
+        return _meaning(x["claim"], doc["brand_word"])
+    here = [i for i in doc["acc_items"] if i["category"] == entry["category"] and normalize(i["span"]) == normalize(entry["span"])]
+    same = [i for i in here if meaning(i) == meaning(entry)]
+    by_model = entry["method"] == "llm"
+    if not here:
+        return (entry["decision"] or {}).get("result") == "said_wrong" or by_model and doc.get("claim_llm") == "off"
+    if by_model:
+        return all(i["method"] == "none" for i in same or here)
+    return not same and any(i["method"] == "none" and i["claim"] == i["span"] for i in here)  # 规则每次都会判，除非只剩一段没说是谁的原文
 
 
 def _meaning(claim: str, brand: str) -> list[list[Any]]:
@@ -75,7 +91,7 @@ def _find(answer: str, span: str, start: int) -> int:
 def entries(query: dict[str, Any]) -> list[dict[str, Any]]:
     """队列里的条目，带上问题、回答和现在的状态。回答或问题已经删掉的不列。
 
-    current：最近一次打分还判为矛盾，事实没改过，那句话也还在回答里。人工结论只有这时才能给客户看。
+    current：最近一次打分没有改判，事实没改过，那句话也还在回答里。人工结论只有这时才能给客户看。
     """
     docs = list(col("review_queue").find(live(query)).sort([("collect_round", -1), ("created_at", 1), ("_id", 1)]))
     snaps = {s["_id"]: (s, q) for s, q in valid_snapshots({"_id": {"$in": [d["snapshot_id"] for d in docs]}})}

@@ -67,9 +67,11 @@ def score_and_store(snapshot: dict[str, Any], brand_word: str,
     doc, acc_pending, writeback = score_snapshot(snapshot, brand_word,
                                                  fact_entries=fact_entries, llm_enabled=llm_enabled,
                                                  brand_match=brand_match)
-    marks = fact_marks(fact_entries)
-    doc["cited_facts"] = [[fid, marks[fid]] for fid in sorted({i["fact_id"] for i in doc["acc_items"]} & marks.keys())]
     queue.sync({**snapshot, **writeback}, doc, fact_entries)
+    marks = fact_marks(fact_entries)
+    # 复核队列里还开着的也算：有的这次没有重新判，它对的事实改了，同样要重新打分
+    cited = {i["fact_id"] for i in doc["acc_items"]} | set(col("review_queue").distinct("fact_id", {"snapshot_id": snapshot["_id"], "open": True}))
+    doc["cited_facts"] = [[fid, marks[fid]] for fid in sorted(cited & marks.keys())]
     col("scores").update_one({"snapshot_id": snapshot["_id"], "rule_version": doc["rule_version"]},
                              {"$set": doc, "$inc": {"tries": 0 if doc["llm_down"] or doc["llm_mode"] == "off" else 1}}, upsert=True)
     if writeback:
