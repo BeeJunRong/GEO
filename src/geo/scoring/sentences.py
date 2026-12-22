@@ -136,8 +136,9 @@ def _drop_kind(s: str, words: Words) -> str:
     m = re.match(_CALLED.format(model=_MODEL, kind=words.kind), s)
     if not m:
         return s
-    called = {k for code, k in words.called if m[1].endswith(code)}
-    same = next(iter(called)).endswith(m[2]) if len(called) == 1 else not called and re.fullmatch(words.kind, m[2])
+    called = [k for code, k in words.called if m[1].endswith(code)]
+    full = max(called, key=len, default=m[2] if re.fullmatch(words.kind, m[2]) else "")
+    same = full.endswith(m[2]) and all(map(full.endswith, called))
     return m[1] + s[m.end():] if same else s
 
 

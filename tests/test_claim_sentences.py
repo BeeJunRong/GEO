@@ -311,6 +311,12 @@ def test_kind_comes_from_several_titles():
     assert judge("沐野 K5 水压 15 帕", "线", ovens[0]).verdict == UNK
 
 
+def test_the_library_may_shorten_the_kind():
+    """资料有时写「K1 家用洗地机」，有时写「K1 洗地机」，是同一个；「K1 商用洗地机」不是。"""
+    facts = ("沐野 K1 家用洗地机：重量 4 千克。", "沐野 K1 洗地机支持自清洁。", "沐野的产品包括 K1、K2 等洗地机。")
+    assert [judge(f"沐野 K1{kind}重 5 千克", "线", *facts).verdict for kind in ("", "洗地机", "家用洗地机", "商用洗地机")] == [CON, CON, CON, UNK]
+
+
 def test_accessories_in_the_list_are_not_a_kind():
     listed = {"products": ["K1 洗地机", "电动滚刷", "清洁液"], "product_list_complete": True}
     washer = "沐野 K1 洗地机：重 4 千克。"
