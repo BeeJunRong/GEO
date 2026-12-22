@@ -61,6 +61,20 @@ def said(monkeypatch):
 
 
 @pytest.fixture
+def model(monkeypatch):
+    """从模型的原始输出走起：抽取回什么，测试里直接指定。"""
+    box = {"brands": ["星澜"], "facts": []}
+
+    def ask(system, user, **kw):
+        if system == extract._SYSTEM:
+            return {"brands": box["brands"], "facts": [dict(f) for f in box["facts"]]}
+        return {"category": "neutral", "basis": "星澜"}
+    monkeypatch.setattr("geo.scoring.r4.llm_conf", lambda: ("http://127.0.0.1/v1", "m", ""))
+    monkeypatch.setattr(extract, "ask_json", ask)
+    return box
+
+
+@pytest.fixture
 def facts():
     return [add_fact("星澜", t, k, "https://example.com/price", product_id=PID)["fact_id"]
             for t, k in (("星澜精华售价 299 元", "price"), ("星澜精华含 5% 烟酰胺", "spec"))]
@@ -154,6 +168,20 @@ def test_failed_extraction_does_not_close_anything(said, facts):
     said["facts"] = None                                      # 模型超时：没测到，不等于没有矛盾
     assert _score()["acc_status"] == "unavailable"
     assert _status() == [("售价 399 元", "pending")]
+
+
+def test_result_is_kept_when_the_model_drops_markdown(model, facts):
+    """回答是表格。第二次打分时模型抄片段丢了 ** 和 |：还是那一条，人工结论照旧算数。"""
+    _snap(answer="星澜精华怎么样：\n| **售价** | **399 元** |\n| **成分** | **5% 烟酰胺** |")
+    model["facts"] = [{**WRONG, "span": "**售价** | **399 元**"}]
+    _score()
+    queue.decide(_only()["review_id"], "said_wrong", ME)
+    model["facts"] = [{**WRONG, "span": "售价 399 元"}]
+    assert _score()["acc_status"] == "ok"
+    assert (_only()["status"], _only()["current"]) == ("done", True)
+    model["facts"] = [{**WRONG, "span": "价格是 399"}]            # 一条都对不上原文：没有测到，不等于没说错
+    assert _score()["acc_status"] == "unavailable"
+    assert (_only()["status"], _only()["current"]) == ("done", True)
 
 
 def test_human_result_is_kept_when_nothing_changed(said, facts):
