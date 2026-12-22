@@ -648,7 +648,8 @@ def test_command_line_needs_confirmation(env):
 @pytest.fixture()
 def browser(env, monkeypatch):
     """替掉浏览器，记录打开和关闭的次数。"""
-    st = SimpleNamespace(opened=0, closed=0, logged_in=True, answer=lambda: "甲品牌可以看看这一款产品，适合新手。")
+    st = SimpleNamespace(opened=0, closed=0, logged_in=True, captcha=0,
+                         answer=lambda: "甲品牌可以看看这一款产品，适合新手。")
 
     @contextmanager
     def fake_playwright():
@@ -665,7 +666,7 @@ def browser(env, monkeypatch):
     monkeypatch.setattr(doubao, "_reset_conversation", lambda p: None)
     monkeypatch.setattr(doubao, "_send_question", lambda p, text: env.asked.append(text))
     monkeypatch.setattr(doubao, "_extract_cited", lambda p: ["https://a.example.com/1"])
-    monkeypatch.setattr(doubao, "_extract_answer", lambda p: st.answer())
+    monkeypatch.setattr(doubao, "_extract_answer", lambda p: (st.answer(), st.captcha))
     monkeypatch.setattr(doubao, "SCREENSHOT_DIR", SimpleNamespace(
         mkdir=lambda **k: None, __truediv__=lambda *a: "x"))
     monkeypatch.setattr(doubao, "_screenshot", lambda *a: "shot.png")
@@ -723,6 +724,26 @@ def test_rate_limit_notice_is_not_an_answer(env, browser):
     jid = _job("doubao")
     _run()
     assert store.get_job(jid)["pause_kind"] == "rate_limited" and not _answers()
+
+
+def test_captchas_are_counted_in_the_log(env, browser):
+    """人工过掉的、没人处理的、过掉后又提示太频繁的，都要数进去。"""
+    browser.captcha = 1
+
+    def answer():
+        if len(env.asked) == 2:
+            raise CollectError("captcha_unresolved_skipped", pause="captcha", usage={"captcha": 2})
+        return "您的操作过于频繁，请稍后再试" if len(env.asked) == 3 else "甲品牌可以看看这一款产品，适合新手。"
+    browser.answer = answer
+    jid = _job("doubao", repeats=1)
+    _run()
+    assert (store.get_job(jid)["pause_kind"], store.get_job(jid)["log"]["captcha"]) == ("captcha", 3)
+    store.resume(jid, None)
+    _run()
+    assert (store.get_job(jid)["pause_kind"], store.get_job(jid)["log"]["captcha"]) == ("rate_limited", 4)
+    store.resume(jid, None)
+    _run()
+    assert _status(jid) == "done" and store.get_job(jid)["log"]["captcha"] == 5
 
 
 def test_one_browser_at_a_time(env, browser):

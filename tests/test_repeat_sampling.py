@@ -75,7 +75,7 @@ def browser(monkeypatch):
     def answer(_page):
         if st.fail(st.asked[-1]):
             raise doubao.CollectError("captcha_unresolved_skipped")
-        return f"{BRAND}可以看看"
+        return f"{BRAND}可以看看", 0
 
     monkeypatch.setattr(doubao, "_extract_answer", answer)
     return st

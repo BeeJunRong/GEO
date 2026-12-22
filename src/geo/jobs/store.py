@@ -26,6 +26,7 @@ from ..utils.snapshots import is_brand_question, next_repeat_idx, next_round
 from ..utils.soft_delete import audit, live
 from . import quota
 
+USAGE = ("input_tokens", "output_tokens", "search_count", "captcha")
 ACTIVE = ("queued", "running")  # 执行进程会去做的
 OPEN = (*ACTIVE, "paused")      # 还没结束的，同一品牌同一平台只能有一个
 LEASE = timedelta(minutes=2)
@@ -264,16 +265,16 @@ def claim_finish(job_id: str, worker: str) -> dict[str, Any] | None:
 
 # ---- 状态变化 ----
 def summary(job: dict[str, Any]) -> dict[str, Any]:
-    """进度和采集日志：实际次数、失败数、耗时、用量、费用。"""
+    """进度和采集日志：实际次数、失败数、耗时、用量、验证码次数、费用。"""
     count: dict[str, int] = defaultdict(int)
     out: dict[str, Any] = {"asked": job["asked"], "failed_asks": job["failed_asks"], "elapsed_s": 0.0,
-                           "input_tokens": 0, "output_tokens": 0, "search_count": 0}
+                           **dict.fromkeys(USAGE, 0)}
     costs = []
     for t in col("collect_tasks").find({"job_id": job["job_id"]},
                                        {"status": 1, "usage": 1, "cost": 1, "elapsed_s": 1}):
         count[t["status"]] += 1
         out["elapsed_s"] += t.get("elapsed_s") or 0
-        for k in ("input_tokens", "output_tokens", "search_count"):
+        for k in USAGE:
             out[k] += (t.get("usage") or {}).get(k) or 0
         if t["status"] == "done" or t.get("cost") is not None:
             costs.append(t.get("cost"))

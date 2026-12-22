@@ -63,11 +63,11 @@ def clock(monkeypatch):
 
 def test_extract_answer_ok(clock):
     text = "这是一段已经输出完成的回答，长度超过二十个字，可以返回。"
-    assert doubao._extract_answer(FakePage(["", "这是", text])) == text
+    assert doubao._extract_answer(FakePage(["", "这是", text])) == (text, 0)
 
 
 def test_extract_short_stable_answer_ok(clock):
-    assert doubao._extract_answer(FakePage(["适合。"])) == "适合。"
+    assert doubao._extract_answer(FakePage(["适合。"])) == ("适合。", 0)
 
 
 def test_extract_no_answer_fails(clock):
@@ -82,14 +82,23 @@ def test_extract_still_streaming_fails(clock):
 
 def test_late_captcha_fails(clock):
     """验证码在发送几秒后才弹出，且一直没人处理。"""
-    with pytest.raises(doubao.CollectError, match="captcha_unresolved"):
+    with pytest.raises(doubao.CollectError, match="captcha_unresolved") as e:
         doubao._extract_answer(FakePage([""], captcha=lambda: clock.now >= 6))
+    assert e.value.usage == {"captcha": 1}
 
 
 def test_captcha_solved_then_answer(clock):
     text = "人工过了验证码之后，正常拿到的一段完整回答内容。"
     page = FakePage([text], captcha=lambda: clock.now < 30)
-    assert doubao._extract_answer(page) == text
+    assert doubao._extract_answer(page) == (text, 1)
+
+
+def test_every_captcha_counts_even_without_an_answer(clock):
+    """弹两次、都过掉了，最后还是没等到回答。"""
+    page = FakePage([""], captcha=lambda: 6 <= clock.now < 10 or 20 <= clock.now < 30)
+    with pytest.raises(doubao.CollectError, match="no_answer_timeout") as e:
+        doubao._extract_answer(page)
+    assert e.value.usage == {"captcha": 2}
 
 
 def test_empty_answer_never_saved():

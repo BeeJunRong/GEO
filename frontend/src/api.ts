@@ -159,7 +159,7 @@ export interface RunEstimate {
 export interface RunJob {
   job_id: string; eval_run_id: string | null; status: string; stage: string | null; platform: string; platform_label: string;
   collect_round: number; total: number; done: number; failed: number; asked: number; failed_asks: number;
-  elapsed_s: number; input_tokens: number; output_tokens: number; search_count: number; cost: number | null;
+  elapsed_s: number; input_tokens: number; output_tokens: number; search_count: number; captcha?: number; cost: number | null;
   pause_reason: string | null; error: string | null; confirmed_at: string | null; confirmed_by: string | null;
 }
 export interface RunCurrent {
