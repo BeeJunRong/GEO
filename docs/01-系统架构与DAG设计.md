@@ -9,6 +9,7 @@
 - **打分铁律（r4 起，见 [ADR-001](adr/001-打分铁律修订.md)）**：最终分值与数值判定恒为规则计算、可追溯；RS 推荐分档与受控抽取调用（回答品牌出现名单 + 8 类事实点）允许使用**固定 rubric / 固定 prompt 的 LLM**，且必须带词表兜底、失败退化路径与人工抽检。规则与 rubric 写进文档，逐条可追溯到原始 answer。
 - **LLM 调用点白名单（登记于 [ADR-002](adr/002-打分侧LLM调用点登记.md)）**：① 内容生成；② 报表结论撰写；③ 知识库问答（生成式，需批准）；④ 问句 AI 生成；⑤ 打分侧受控抽取与 RS 分档（r4 新增，见 §6）。prompt 固定、输入输出结构化、无循环。
 - **三条采集路径分开存储、分开标注、禁止混算**（见 §4）。
+- **指标口径以 [docs/22](22-指标与测评方法规范(PRD对齐).md)（PRD 03）为权威**：对外主指标=分层率+Wilson 区间，总分仅作诊断指数；打分侧 LLM 触及 PRD ADR-002 L1 层，属负责人已拍板的偏离（`adr/001`/`adr/002`，编号对照与更正见 `adr/README`），一致率达标前模型辅助分值仅内部诊断、对外标注「模型辅助」。
 
 ## 2. DAG 节点总览（业务闭环）
 
@@ -43,7 +44,7 @@
 
 | 节点 | 读 | 写 | 幂等键 | 失败重跑 |
 |---|---|---|---|---|
-| C 采集 | `questions`(冻结版本) | `eval_snapshots` | (question_id, platform, collect_round) | 可重跑，覆盖同键 |
+| C 采集 | `questions`(冻结版本) | `eval_snapshots` | 现行 (question_id, platform, collect_round)——**有覆盖缺陷**；PRD 目标键含 product + repeat_idx（`22` §3、`12` R-19） | 可重跑，覆盖同键 |
 | S 打分 | `eval_snapshots` | `scores` | (snapshot_id, rule_version) | 可重跑 |
 | R 报表 | `scores`(+ `questions`) | 报表文件 + `report_runs` | (run_id) | 可重跑 |
 | K 事实库 | 人工录入 | `brand_facts` | fact_id | 可重跑 |
