@@ -10,7 +10,6 @@
 from __future__ import annotations
 
 import html
-import math
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
@@ -24,6 +23,7 @@ from ..scoring.engine import RULE_VERSION
 from ..utils.product_match import product_name
 from ..utils.snapshots import is_brand_question, latest_round, round_filter, valid_snapshots
 from ..utils.soft_delete import live
+from ..utils.stats import wilson
 
 # generator.py 位于 src/geo/report/，parents[3] 到项目根 GEO/
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -203,17 +203,6 @@ def _stats(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "mr": mr, "pr": pr, "rs": rs, "acc": acc,
         "acc_qs": acc_qs, "n_sup": n_sup, "n_con": n_con, "n_unv": n_unv,
     }
-
-
-def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float] | None:
-    """比例 k/n 的 95% Wilson 区间；没有样本时返回 None。"""
-    if n <= 0:
-        return None
-    p = k / n
-    mid = p + z * z / (2 * n)
-    half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))
-    d = 1 + z * z / n
-    return max(0.0, (mid - half) / d), min(1.0, (mid + half) / d)
 
 
 def _reliability(rows: list[dict[str, Any]]) -> dict[str, Any]:
