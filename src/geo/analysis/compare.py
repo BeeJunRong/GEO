@@ -49,14 +49,28 @@ def is_control(question: dict[str, Any] | None) -> bool:
 def _group_stats(snaps: list[dict[str, Any]], sc: dict[Any, dict[str, Any]], mentions: list[bool]) -> dict[str, Any]:
     scores = [sc[s["_id"]] for s in snaps if s["_id"] in sc]
     ranks = [s["brand_rank"] for s in snaps if s.get("brand_rank") is not None]
+    # 只看真正用来算平均的：没提到品牌的没有说法可核对，怎么打都一样
+    ways = {(x.get("claim_mode"), x.get("claim_llm")) for x in scores if x["dimensions"]["mention"]["score"] and not unmeasured(x)}
     return {
         "n": len(snaps), "k": sum(mentions), "ci": wilson(sum(mentions), len(snaps)),
         "avg_total": mean_score([(bool(x["dimensions"]["mention"]["score"]), None if unmeasured(x) else x["total_score"])
                                  for x in scores]),
         "unmeasured": sum(map(unmeasured, scores)),
+        "claim_ways": [list(w) for w in sorted(ways, key=str)],
         "mention_rate": round(sum(mentions) / len(snaps), 4) if snaps else None,
         "avg_rank": round(sum(ranks) / len(ranks), 3) if ranks else None,
     }
+
+
+def _not_comparable(base: dict[str, Any], cur: dict[str, Any]) -> str | None:
+    """两轮的综合分为什么不能相减。考试那边（evalset/gate.py）遇到同样的情况也不比。"""
+    both = {tuple(w) for g in (base, cur) for w in g["claim_ways"]}
+    if len(both) < 2:
+        return None
+    names = ("抽取说法的方式（GEO_CLAIM_MODE）", "文字类说法有没有交给模型核对（GEO_CLAIM_LLM）")
+    what = "、".join(name for name, kinds in zip(names, zip(*both)) if len(set(kinds)) > 1)
+    mixed = any(len(g["claim_ways"]) > 1 for g in (base, cur))
+    return f"打分方式变过，综合分不能比：{what}，{'同一轮里就不一样' if mixed else '两轮不一样'}"
 
 
 def _moved(base: dict[str, Any], cur: dict[str, Any]) -> bool:
@@ -103,11 +117,12 @@ def compare_rounds(version: str, platform: str, cur_round: int, base_round: int,
         a, b = cur[key], base[key]
         return None if (a is None or b is None) else round(a - b, 4)
 
+    reason = _not_comparable(base, cur)
     comp = {
         "version": version, "platform": platform, "product_id": product_id,
         "base_round": base_round, "cur_round": cur_round,
         "rule_version": RULE_VERSION, "metric_scope": "non_brand_questions",
-        "delta_total": d("avg_total"), "delta_mention": d("mention_rate"), "delta_rank": d("avg_rank"),
+        "delta_total": None if reason else d("avg_total"), "total_reason": reason, "delta_mention": d("mention_rate"), "delta_rank": d("avg_rank"),
         "common_questions": len(common),
         "base": base, "cur": cur, "control": control, "conclusion": conclude(base, cur, control),
         "review": {"status": "draft", "by": None, "at": None, "note": ""},

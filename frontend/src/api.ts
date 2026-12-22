@@ -71,7 +71,7 @@ export const PLATFORMS = [['doubao', '豆包（网页）'], ['deepseek_api', 'De
 export interface Comparison {
   comparison_id?: string; platform_label: string; base_round: number; cur_round: number; created_at: string;
   common_questions?: number | null; base: Rate; cur: Rate; control?: null | { base: Rate; cur: Rate }; conclusion?: { status: string; text: string };
-  delta_total?: number | null; review?: { status: ReviewStatus };
+  delta_total?: number | null; total_reason?: string | null; review?: { status: ReviewStatus };
 }
 // 取整后变成 0% 或 100% 而实际不是的，留一位小数。算法和后端 utils/stats.py 的 percent 一样，两边要一起改
 export const percent = ({ k, n }: { k: number; n: number }) => {

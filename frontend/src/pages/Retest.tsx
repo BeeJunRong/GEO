@@ -111,7 +111,8 @@ export default function Retest() {
               </td>
               {!isClient && (
                 <>
-                  <td>{c.delta_total != null ? (c.delta_total >= 0 ? '+' : '') + c.delta_total : missed(c) ? '没有测到' : '—'}
+                  <td>{c.delta_total != null ? (c.delta_total >= 0 ? '+' : '') + c.delta_total : c.total_reason ? '不能比' : missed(c) ? '没有测到' : '—'}
+                    {c.total_reason && <div className="muted">{c.total_reason}</div>}
                     {missed(c) > 0 && <div className="muted">{missed(c)} 条回答有没测到的项，没有用来算</div>}</td>
                   <td>{c.review ? STATUS[c.review.status] : '仅内部'}</td>
                   <td><div className="row-acts">
