@@ -213,6 +213,7 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
     acc_risk: list[dict[str, str]] = []
     n_sup = n_con = 0
     asked_on = to_day(snapshot["collected_at"])
+    failed_before = service_failures()
     for f in facts:
         if f.get("fallback") and not find_mentions(f["claim"], variants + products, exclude_words):
             # 「两百元」没说是谁的价格，拿去判会当成品牌的
@@ -220,6 +221,11 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
         else:
             verdict = judge_claim(f["claim"], f["category"], fact_entries, variants,
                                   llm=extract.ask_json if claim_llm else None, day=asked_on)
+        if service_failures() != failed_before:
+            # 判到一半模型服务断了：判过的也不能单独出分，整条算没测到，恢复后重打
+            facts_ok = False
+            acc_items, acc_pending, acc_risk, n_sup, n_con = [], [], [], 0, 0
+            break
         acc_items.append({**{k: f[k] for k in ("category", "claim", "span")}, **asdict(verdict)})
         if verdict.verdict == "supported":
             n_sup += 1
@@ -252,7 +258,7 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
         # 三个状态和 acc_risk 每次都写：重新打分是覆盖更新，只在有的时候写会留下旧标记
         "rank_status": "ok" if "rank_pr" in dims else "unavailable",
         "recommend_status": "ok" if "recommend" in dims else "unavailable",
-        "acc_status": "ok" if facts_ok else "unavailable",
+        "acc_status": "ok" if facts_ok else "unavailable",  # 没测到时 acc_items 一定是空的
         "llm_down": service_failures()[0] > down_before,
         "acc_items": acc_items,
         "acc_risk": acc_risk,

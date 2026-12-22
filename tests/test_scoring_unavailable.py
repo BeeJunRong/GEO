@@ -30,16 +30,20 @@ def _snap(answer: str = ANSWER, sid: str = "s1", **kw) -> dict:
 
 @pytest.fixture()
 def reply(monkeypatch):
-    """换掉网络层，走真实的解析代码。值是模型返回的原文；给异常就抛出。"""
+    """换掉网络层，走真实的解析代码。值是模型返回的原文；给异常就抛出，给数字就返回这个 HTTP 状态。"""
     for module in (llm_client, r4):  # 打分看有没有配模型，发请求看地址
         monkeypatch.setattr(module, "llm_conf", lambda: ("http://127.0.0.1/v1", "m", ""))
-    box = {"extract": "{}", "rubric": json.dumps(RUBRIC)}
+    box = {"extract": "{}", "rubric": json.dumps(RUBRIC), "judge": "{}", "asked": []}
 
     def handler(request: httpx.Request) -> httpx.Response:
         system = json.loads(request.content)["messages"][0]["content"]
-        out = box["rubric" if "分档器" in system else "extract"]
+        step = "rubric" if "分档器" in system else "judge" if "事实核对员" in system else "extract"
+        box["asked"].append(step)
+        out = box[step]
         if isinstance(out, Exception):
             raise out
+        if isinstance(out, int):
+            return httpx.Response(out, text="坏了")
         return httpx.Response(200, json={"choices": [{"message": {"content": out}}]})
 
     real = httpx.Client
@@ -131,6 +135,51 @@ def test_service_outage_does_not_use_up_tries(reply):
     reply["extract"] = '{"brands": ["星澜"], "facts": []}'
     doc = score_and_store(snap, BRAND, [])
     assert doc["llm_down"] is False and doc["rank_status"] == "ok"
+
+
+WIDE = [{"fact_id": "f-1", "entity": "星澜", "fact": "星澜咖啡机机身很宽，只推荐大户型厨房使用"},
+        {"fact_id": "f-2", "entity": "星澜", "fact": "星澜咖啡机售价 299 元"}]
+SMALL = "推荐星澜。星澜咖啡机售价 399 元，适合小户型厨房，放在小户型厨房不占地方。"
+CLAIMS = json.dumps({"brands": ["星澜"], "facts": [
+    {"category": "价格区间", "claim": "星澜咖啡机售价 399 元", "span": "售价 399 元"},
+    {"category": "功效宣称", "claim": "星澜咖啡机适合小户型厨房", "span": "适合小户型厨房"},
+    {"category": "功效宣称", "claim": "星澜咖啡机放在小户型厨房不占地方", "span": "放在小户型厨房不占地方"}]})
+WRONG_SIZE = json.dumps({"basis": "只推荐大户型厨房使用", "verdict": "contradicted", "error_type": "factual"})
+
+
+@pytest.mark.parametrize("broken", [httpx.ReadTimeout("超时"), httpx.ConnectError("拒绝连接"), 502])
+def test_service_failure_while_judging_is_unmeasured(reply, broken):
+    """对照资料时模型服务断了：不能算「查不到」照样出分，那样少算一条错误，分数反而更高。"""
+    reply |= {"extract": CLAIMS, "judge": broken}
+    doc, pending, _ = score_snapshot(_snap(SMALL), BRAND, WIDE)
+    assert doc["acc_status"] == "unavailable" and "acc" not in doc["dimensions"]
+    assert (doc["acc_items"], doc["acc_risk"], pending) == ([], [], [])  # 只判了一半的不拿出来用
+    assert reply["asked"].count("judge") == 1                            # 已经不算数了，不用再等下一条
+    assert (doc["rank_status"], doc["recommend_status"]) == ("ok", "ok")
+    reply["judge"] = WRONG_SIZE
+    doc = score_snapshot(_snap(SMALL), BRAND, WIDE)[0]
+    assert doc["acc_status"] == "ok" and len(doc["acc_risk"]) == 3 and doc["dimensions"]["acc"]["score"] == 0
+
+
+@pytest.mark.parametrize("bad", ["{}", "不是 JSON", '{"basis": "资料里没有的话", "verdict": "contradicted"}'])
+def test_unusable_judgement_is_not_a_service_failure(reply, bad):
+    """模型有回应、只是内容不能用：这一条记查不到，别的照算。"""
+    reply |= {"extract": CLAIMS, "judge": bad}
+    doc = score_snapshot(_snap(SMALL), BRAND, WIDE)[0]
+    assert doc["acc_status"] == "ok" and [i["verdict"] for i in doc["acc_items"]] == ["contradicted", "unverified", "unverified"]
+
+
+@pytest.mark.parametrize("broken,tries", [(httpx.ReadTimeout("超时"), 1), (httpx.ConnectError("拒绝连接"), 0)])
+def test_failed_judgement_is_filled_in_later(reply, broken, tries):
+    col("products").insert_one({"product_id": PID, "name": BRAND})
+    col("eval_snapshots").insert_one(_snap(SMALL))
+    snap = col("eval_snapshots").find_one({"_id": "s1"})
+    reply |= {"extract": CLAIMS, "judge": broken}
+    score_and_store(snap, BRAND, WIDE)
+    prev = col("scores").find_one({"snapshot_id": "s1"})
+    assert (prev["tries"], prev["acc_status"]) == (tries, "unavailable") and needs_scoring(snap, prev, prev["match_key"])
+    reply["judge"] = WRONG_SIZE
+    assert score_and_store(snap, BRAND, WIDE)["dimensions"]["acc"]["score"] == 0
 
 
 def test_unmeasured_is_retried_three_times_at_most(reply):

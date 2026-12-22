@@ -128,7 +128,7 @@ def test_acc_without_product_name_is_not_compared(monkeypatch):
 
 
 def test_acc_wording_goes_to_the_model(monkeypatch):
-    """文字类说法由模型对照资料；模型坏了记查不到，不影响其他维度。"""
+    """文字类说法由模型对照资料；模型回的内容不能用时记查不到，不影响其他维度。"""
     fact = {"fact_id": "f-2", "entity": "甲", "fact": "甲眼线液笔笔尖纤细，适合新手描画"}
     claim = {"category": "功效宣称", "claim": "甲眼线液笔新手容易上手", "span": "新手容易上手"}
 
@@ -144,7 +144,7 @@ def test_acc_wording_goes_to_the_model(monkeypatch):
     assert doc["dimensions"]["acc"]["score"] == 1.0
 
     def broken():
-        raise llm_client.LLMError("超时")
+        raise llm_client.LLMError("输出非 JSON")
     doc = run(broken)
     assert (doc["acc_items"][0]["verdict"], doc["acc_items"][0]["method"]) == ("unverified", "none")
     assert "acc" not in doc["dimensions"] and doc["dimensions"]["recommend"]["method"] == "llm_rubric"
