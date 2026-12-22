@@ -126,7 +126,7 @@ def _clean(text: str, unit: str | None = None) -> str:
     s = s.replace("保质期", "保鲜")  # 前后两截可以对调，别和「质保」混了
     s = re.sub(r"一(?=[\u4e00-\u9fff]$)", "每", s)  # 「一罐 85g」就是「每罐 85g」
     s = re.sub(r"重量|净重", "重", re.sub(r"容量|时长|时间|数量|期|[高可]?达到?|[为是有约在]", "", s))
-    return re.sub({"%": r"含量|占比?|比例|浓度", "元": r"售价|价格|定价|标价|卖价?", **_GRADE_WORDS}.get(unit, "$^"), "", s)
+    return re.sub({"%": r"含量|占比?|比例|浓度", "元": r"售价|价格|定价|标价|卖价?", "人": "人数|门槛", **_GRADE_WORDS}.get(unit, "$^"), "", s)
 
 
 def drop_kind(s: str, words: Words) -> str:
