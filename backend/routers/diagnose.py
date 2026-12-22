@@ -38,8 +38,9 @@ def get_gaps(version: str = "formal", platform: str = "doubao",
              product_id: str = "p-huawei-phone",
              user: dict = Depends(require_role(ADMIN, OPERATOR))) -> list[dict[str, Any]]:
     check_product(product_id, user)
-    gs = list(col("gap_reports").find({"question_set_version": version, "platform": platform,
-                                       "product_id": product_id}))
+    from geo.utils.soft_delete import live
+    gs = list(col("gap_reports").find(live({"question_set_version": version, "platform": platform,
+                                            "product_id": product_id})))
     for g in gs:
         g["_id"] = str(g["_id"])
         if g.get("snapshot_id") is not None:

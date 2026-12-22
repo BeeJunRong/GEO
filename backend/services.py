@@ -10,7 +10,8 @@ from geo.report.generator import generate_report
 
 
 def list_questions(version: str) -> list[dict[str, Any]]:
-    docs = list(col("questions").find({"question_set_version": version}, {"_id": 0}))
+    from geo.utils.soft_delete import live
+    docs = list(col("questions").find(live({"question_set_version": version}), {"_id": 0}))
     for d in docs:
         d["_id"] = str(d.get("_id"))
     return docs
@@ -29,7 +30,8 @@ def trigger_run(version: str, platform: str = "doubao", do_score: bool = True,
 
 
 def list_reports(product_id: str = "p-huawei-phone") -> list[dict[str, Any]]:
-    docs = list(col("report_runs").find({"product_id": product_id}, {"_id": 0})
+    from geo.utils.soft_delete import live
+    docs = list(col("report_runs").find(live({"product_id": product_id}), {"_id": 0})
                 .sort("created_at", -1).limit(50))
     for d in docs:
         d["_id"] = str(d.get("_id"))

@@ -19,14 +19,15 @@ def _rounds(version: str, platform: str, product_id: str) -> list[int]:
 
 
 def _score_round(version: str, platform: str, round_no: int, product_id: str) -> int:
+    from ..utils.soft_delete import live
     brand_word, fact_entries, brand_match = load_scoring_inputs(product_id)
     scored = {s["snapshot_id"] for s in
               col("scores").find({"rule_version": RULE_VERSION, "product_id": product_id})}
     done = 0
-    for s in col("eval_snapshots").find({
+    for s in col("eval_snapshots").find(live({
         "question_set_version": version, "platform": platform, "collect_round": round_no,
         "is_sample": {"$ne": True}, "product_id": product_id,
-    }):
+    })):
         if s["_id"] in scored:
             continue
         try:

@@ -27,8 +27,9 @@ def post_retest(version: str = "formal", platform: str = "doubao",
 def get_comparisons(product_id: str = "p-huawei-phone",
                     user: dict = Depends(require_role(ADMIN, OPERATOR, CLIENT))) -> list[dict[str, Any]]:
     check_product(product_id, user)
-    cs = list(col("retest_comparisons").find(
-        {"product_id": {"$in": [product_id, None]}}).sort("created_at", -1))
+    from geo.utils.soft_delete import live
+    cs = list(col("retest_comparisons").find(live(
+        {"product_id": {"$in": [product_id, None]}})).sort("created_at", -1))
     for c in cs:
         c["_id"] = str(c["_id"])
     return cs
@@ -36,5 +37,7 @@ def get_comparisons(product_id: str = "p-huawei-phone",
 
 @router.delete("/{comparison_id}")
 def delete_comparison(comparison_id: str, user: dict = Depends(require_role(ADMIN))) -> dict:
-    col("retest_comparisons").delete_one({"comparison_id": comparison_id})
-    return {"ok": True}
+    from geo.utils.soft_delete import soft_delete
+    marked = soft_delete("retest_comparisons", {"comparison_id": comparison_id},
+                         actor=user, action="delete_comparison", target=comparison_id)
+    return {"ok": marked > 0}

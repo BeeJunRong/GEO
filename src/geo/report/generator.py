@@ -14,6 +14,7 @@ from typing import Any
 from ..config import get_settings
 from ..db import col
 from ..scoring.engine import RULE_VERSION
+from ..utils.soft_delete import live
 
 # generator.py 位于 src/geo/report/，parents[3] 到项目根 GEO/
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -95,11 +96,12 @@ def collect_run_data(question_set_version: str, platform: str, include_sample: b
     }
     if not include_sample:
         query["is_sample"] = {"$ne": True}
-    snaps = list(col("eval_snapshots").find(query))
+    snaps = list(col("eval_snapshots").find(live(query)))
     qcoll, scoll = col("questions"), col("scores")
     rows: list[dict[str, Any]] = []
     for s in snaps:
-        q = qcoll.find_one({"question_set_version": question_set_version, "question_id": s.get("question_id")})
+        q = qcoll.find_one(live({"question_set_version": question_set_version,
+                                 "question_id": s.get("question_id")}))
         sc = scoll.find_one({"snapshot_id": s.get("_id"), "rule_version": RULE_VERSION})
         rows.append({"question": q, "snapshot": s, "score": sc})
     return rows

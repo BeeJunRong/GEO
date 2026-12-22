@@ -20,6 +20,7 @@ from ..scoring.persist import load_scoring_inputs, score_and_store
 
 def _score_step(version: str | None, platform: str,
                 product_id: str = "p-huawei-phone") -> dict[str, int]:
+    from ..utils.soft_delete import live
     query: dict[str, Any] = {"collect_path": "c_web", "scoring_eligible": True,
                              "platform": platform, "is_sample": {"$ne": True},
                              "product_id": product_id}
@@ -29,7 +30,7 @@ def _score_step(version: str | None, platform: str,
     scored_at = {s["snapshot_id"]: s.get("computed_at") for s in
                  col("scores").find({"rule_version": RULE_VERSION, "product_id": product_id})}
     done = trace_bad = path_bad = 0
-    for snap in col("eval_snapshots").find(query):
+    for snap in col("eval_snapshots").find(live(query)):
         prev = scored_at.get(snap["_id"])
         if prev is not None and prev >= snap.get("collected_at"):
             continue

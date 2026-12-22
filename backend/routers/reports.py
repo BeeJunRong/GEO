@@ -46,15 +46,8 @@ def download_report(run_id: str, user: dict = Depends(current_user)):
 
 @router.delete("/{run_id}")
 def delete_report(run_id: str, user: dict = Depends(require_role(ADMIN))) -> dict:
-    from geo.db import col
-    rec = col("report_runs").find_one({"run_id": run_id})
-    col("report_runs").delete_one({"run_id": run_id})
-    if rec:
-        for key in ("html_path", "pdf_path"):
-            p = rec.get(key)
-            if p:
-                try:
-                    Path(p).unlink(missing_ok=True)
-                except Exception:  # noqa: BLE001
-                    pass
-    return {"ok": True}
+    """软删报表记录（文件保留，可恢复 deleted_at）。"""
+    from geo.utils.soft_delete import soft_delete
+    marked = soft_delete("report_runs", {"run_id": run_id}, actor=user,
+                         action="delete_report", target=run_id)
+    return {"ok": marked > 0}

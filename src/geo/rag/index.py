@@ -6,6 +6,7 @@ import re
 from typing import Any
 
 from ..db import col
+from ..utils.soft_delete import live
 
 
 def _tokens(text: str) -> list[str]:
@@ -61,7 +62,7 @@ def retrieve(query: str, top_k: int = 5, entity: str | None = None,
     q: dict[str, Any] = {"confirmed": {"$ne": False}, "product_id": product_id}
     if entity:
         q["entity"] = entity
-    facts = list(col("brand_facts").find(q))
+    facts = list(col("brand_facts").find(live(q)))
     if not facts:
         return []
     docs_tokens = [_tokens(f.get("entity", "") + " " + f.get("fact", "")) for f in facts]

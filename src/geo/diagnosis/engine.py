@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from ..db import col
+from ..utils.soft_delete import live
 
 RANK_THRESHOLD = 3
 DEFAULT_ENTITY = "华为手机"
@@ -40,12 +41,12 @@ def _gap(qid: str, gap_type: str, severity: str, evidence: str,
 
 def diagnose(version: str = "formal", platform: str = "doubao",
              entity: str = DEFAULT_ENTITY, product_id: str = "p-huawei-phone") -> dict[str, Any]:
-    snaps = list(col("eval_snapshots").find({
+    snaps = list(col("eval_snapshots").find(live({
         "question_set_version": version, "platform": platform,
         "collect_path": "c_web", "scoring_eligible": True, "is_sample": {"$ne": True},
         "product_id": product_id,
-    }))
-    facts = list(col("brand_facts").find({"entity": entity, "product_id": product_id}))
+    })))
+    facts = list(col("brand_facts").find(live({"entity": entity, "product_id": product_id})))
     fn = _fact_numbers(facts)
 
     gaps: list[dict[str, Any]] = []

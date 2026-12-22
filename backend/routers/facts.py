@@ -13,6 +13,7 @@ from geo.db import col
 from geo.facts.store import add_fact, list_facts, mark_conflict, resolve_conflict
 from geo.ingest.store import import_document
 from geo.rag.qa import answer_question
+from geo.utils.soft_delete import audit, live
 
 from ..deps import ADMIN, ANNOTATOR, FACT_REVIEWER, OPERATOR, STAFF, check_product, require_role
 
@@ -61,7 +62,11 @@ async def post_import(file: UploadFile = File(...), entity: str = "华为手机"
         tmp.write(await file.read())
         tmp_path = tmp.name
     try:
-        return import_document(tmp_path, entity=entity, product_id=product_id)
+        res = import_document(tmp_path, entity=entity, product_id=product_id)
+        audit("document_imported", actor=user, target=file.filename,
+              detail={"entity": entity, "product_id": product_id,
+                      "facts": res.get("facts"), "chunks": res.get("chunks")})
+        return res
     finally:
         os.unlink(tmp_path)
 
@@ -70,7 +75,7 @@ async def post_import(file: UploadFile = File(...), entity: str = "华为手机"
 def get_documents(product_id: str = "p-huawei-phone",
                   user: dict = Depends(_READ)) -> list[dict[str, Any]]:
     check_product(product_id, user)
-    ds = list(col("documents").find({"product_id": product_id}))
+    ds = list(col("documents").find(live({"product_id": product_id})))
     for d in ds:
         d["_id"] = str(d["_id"])
     return ds
@@ -79,7 +84,7 @@ def get_documents(product_id: str = "p-huawei-phone",
 @router.get("/chunks")
 def get_chunks(doc_id: str | None = None, user: dict = Depends(_READ)) -> list[dict[str, Any]]:
     q = {"doc_id": doc_id} if doc_id else {}
-    cs = list(col("doc_chunks").find(q).limit(200))
+    cs = list(col("doc_chunks").find(live(q)).limit(200))
     for c in cs:
         c["_id"] = str(c["_id"])
     return cs
@@ -88,18 +93,21 @@ def get_chunks(doc_id: str | None = None, user: dict = Depends(_READ)) -> list[d
 @router.post("/conflict")
 def post_conflict(fact_id: str, user: dict = Depends(_REVIEW)) -> dict:
     mark_conflict(fact_id)
+    audit("fact_conflict_marked", actor=user, target=fact_id)
     return {"ok": True}
 
 
 @router.post("/resolve")
 def post_resolve(fact_id: str, keep_id: str, user: dict = Depends(_REVIEW)) -> dict:
     resolve_conflict(fact_id, keep_id)
+    audit("fact_conflict_resolved", actor=user, target=fact_id, detail={"keep_id": keep_id})
     return {"ok": True}
 
 
 @router.post("/{fact_id}/confirm")
 def post_confirm(fact_id: str, user: dict = Depends(_REVIEW)) -> dict:
     col("brand_facts").update_one({"fact_id": fact_id}, {"$set": {"confirmed": True}})
+    audit("fact_confirmed", actor=user, target=fact_id)
     return {"ok": True}
 
 
@@ -117,16 +125,20 @@ def post_ask(a: AskIn, user: dict = Depends(_READ)) -> dict[str, Any]:
 
 @router.delete("/documents/{doc_id}")
 def delete_document(doc_id: str, user: dict = Depends(_REVIEW)) -> dict:
-    col("doc_chunks").delete_many({"doc_id": doc_id})
-    col("brand_facts").delete_many({"doc_id": doc_id, "source_type": "doc"})
-    col("documents").delete_one({"doc_id": doc_id})
-    return {"ok": True}
+    """软删文档 + 其块 + 由文档产生的事实（级联软删，可恢复）。"""
+    from geo.utils.soft_delete import soft_delete, soft_delete_many
+    counts = soft_delete_many(["documents", "doc_chunks", "brand_facts"],
+                              {"doc_id": doc_id}, actor=user,
+                              action="delete_document", target=doc_id)
+    return {"ok": counts["documents"] > 0, "cascaded": counts}
 
 
 @router.delete("/{fact_id}")
 def delete_fact(fact_id: str, user: dict = Depends(_REVIEW)) -> dict:
-    col("brand_facts").delete_one({"fact_id": fact_id})
-    return {"ok": True}
+    from geo.utils.soft_delete import soft_delete
+    marked = soft_delete("brand_facts", {"fact_id": fact_id}, actor=user,
+                         action="delete_fact", target=fact_id)
+    return {"ok": marked > 0}
 
 
 @router.post("/ask/stream")

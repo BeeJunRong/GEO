@@ -58,7 +58,12 @@ def add_fact(entity: str, fact: str, fact_type: str, source_url: str,
 
 def list_facts(entity: str | None = None) -> list[dict[str, Any]]:
     q = {"entity": entity} if entity else {}
-    return list(col("brand_facts").find(q))
+    return list(col("brand_facts").find(live(q)))  # B5：软删事实不出库
+
+
+def live(query: dict[str, Any]) -> dict[str, Any]:
+    from ..utils.soft_delete import live as _live
+    return _live(query)
 
 
 def mark_conflict(fact_id: str) -> None:

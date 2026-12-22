@@ -31,9 +31,11 @@ def delete_publish(record_id: str, product_id: str = "p-huawei-phone",
                    user: dict = Depends(_PUB)) -> dict:
     from geo.db import col
     check_product(product_id, user)
-    res = col("publish_records").delete_one(
-        {"record_id": record_id, "product_id": {"$in": [product_id, None]}})
-    return {"ok": res.deleted_count > 0}
+    from geo.utils.soft_delete import soft_delete
+    marked = soft_delete("publish_records", {"record_id": record_id,
+                                             "product_id": {"$in": [product_id, None]}},
+                         actor=user, action="delete_publish", target=record_id)
+    return {"ok": marked > 0}
 
 
 @router.get("")

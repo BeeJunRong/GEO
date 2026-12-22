@@ -10,6 +10,7 @@ from typing import Any
 
 from ..config import get_settings
 from ..db import col
+from ..utils.soft_delete import live
 from ..llm.client import LLMError, complete_json
 from .index import _bm25, _tokens
 
@@ -26,12 +27,12 @@ CHITCHAT_ANSWER = ("我是 GEO 知识库助手。我可以回答知识库内**�
 def _collect_items(product_id: str = "p-huawei-phone") -> list[tuple[str, dict]]:
     """合并召回源：导入文档块 + 已确认事实（按 product_id 隔离）。返回 [(text, source)]。"""
     items: list[tuple[str, dict]] = []
-    docs = {d["doc_id"]: d for d in col("documents").find()}
-    for c in col("doc_chunks").find({"product_id": product_id}):
+    docs = {d["doc_id"]: d for d in col("documents").find(live({}))}
+    for c in col("doc_chunks").find(live({"product_id": product_id})):
         items.append((c["text"], {"doc_id": c["doc_id"],
                                   "filename": docs.get(c["doc_id"], {}).get("filename"),
                                   "locator": c["locator"], "excerpt": c["text"][:200]}))
-    for f in col("brand_facts").find({"confirmed": {"$ne": False}, "product_id": product_id}):
+    for f in col("brand_facts").find(live({"confirmed": {"$ne": False}, "product_id": product_id})):
         items.append((f["fact"], {"doc_id": None, "filename": "事实条目",
                                   "locator": f["fact_id"], "excerpt": f["fact"][:200],
                                   "source_url": f.get("source_url")}))

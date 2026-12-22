@@ -51,15 +51,19 @@ def get_pending(product_id: str = "p-huawei-phone",
 def delete_draft(draft_id: str, product_id: str = "p-huawei-phone",
                  user: dict = Depends(_DRAFT)) -> dict:
     check_product(product_id, user)
-    res = col("content_drafts").delete_one(
-        {"draft_id": draft_id, "product_id": {"$in": [product_id, None]}})
-    return {"ok": res.deleted_count > 0}
+    from geo.utils.soft_delete import soft_delete
+    marked = soft_delete("content_drafts", {"draft_id": draft_id,
+                                            "product_id": {"$in": [product_id, None]}},
+                         actor=user, action="delete_draft", target=draft_id)
+    return {"ok": marked > 0}
 
 
 @router.delete("/pending/{pending_id}")
 def delete_pending(pending_id: str, product_id: str = "p-huawei-phone",
                    user: dict = Depends(_PENDING)) -> dict:
     check_product(product_id, user)
-    res = col("pending_facts").delete_one(
-        {"pending_id": pending_id, "product_id": {"$in": [product_id, None]}})
-    return {"ok": res.deleted_count > 0}
+    from geo.utils.soft_delete import soft_delete
+    marked = soft_delete("pending_facts", {"pending_id": pending_id,
+                                           "product_id": {"$in": [product_id, None]}},
+                         actor=user, action="delete_pending_fact", target=pending_id)
+    return {"ok": marked > 0}

@@ -20,7 +20,8 @@ def load_scoring_inputs(product_id: str) -> tuple[str, list[dict[str, Any]], dic
                    "aliases": match.get("aliases") or [],
                    "exclude": match.get("exclude") or [],
                    "competitors": prod.get("competitors") or []}
-    fact_entries = list(col("brand_facts").find({"product_id": product_id, "confirmed": True}))
+    from ..utils.soft_delete import live
+    fact_entries = list(col("brand_facts").find(live({"product_id": product_id, "confirmed": True})))
     return brand_word, fact_entries, brand_match
 
 

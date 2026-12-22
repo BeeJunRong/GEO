@@ -11,6 +11,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from ..utils.soft_delete import live
+
 from ..db import col
 from .parsers import parse_file
 
@@ -29,7 +31,7 @@ def import_document(path: str | Path, entity: str = "华为手机",
     p = Path(path)
     fh = _file_hash(p)
     docs = col("documents")
-    existing = docs.find_one({"file_hash": fh})
+    existing = docs.find_one(live({"file_hash": fh}))
     if existing:
         return {"doc_id": existing["doc_id"], "reused": True, "chunks": 0, "candidate_facts": 0}
 
@@ -50,7 +52,7 @@ def import_document(path: str | Path, entity: str = "华为手机",
         if not _NUM.findall(text):
             continue  # 无数字的不作候选事实
         fact = text[:160]
-        if facts.find_one({"entity": entity, "fact": fact}):
+        if facts.find_one(live({"entity": entity, "fact": fact})):
             continue
         facts.insert_one({
             "fact_id": f"f-{uuid.uuid4().hex[:8]}", "entity": entity, "fact": fact,

@@ -71,6 +71,7 @@ def post_confirm(c: ConfirmIn, user: dict = Depends(require_role(ADMIN, OPERATOR
 
 @router.delete("/{question_id}")
 def delete_question(question_id: str, user: dict = Depends(require_role(ADMIN))) -> dict:
-    from geo.db import col
-    col("questions").delete_one({"question_id": question_id})
-    return {"ok": True}
+    from geo.utils.soft_delete import soft_delete
+    marked = soft_delete("questions", {"question_id": question_id}, actor=user,
+                         action="delete_question", target=question_id)
+    return {"ok": marked > 0}

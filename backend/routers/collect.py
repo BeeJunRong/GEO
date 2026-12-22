@@ -36,11 +36,12 @@ def get_status(version: str = "formal", collect_round: int = 1,
                product_id: str = "p-huawei-phone",
                user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
     check_product(product_id, user)
-    total = col("questions").count_documents({"question_set_version": version, "frozen": True,
-                                              "product_id": product_id})
-    done = col("eval_snapshots").count_documents({
+    from geo.utils.soft_delete import live
+    total = col("questions").count_documents(live({"question_set_version": version, "frozen": True,
+                                                    "product_id": product_id}))
+    done = col("eval_snapshots").count_documents(live({
         "question_set_version": version, "platform": "doubao", "collect_round": collect_round,
         "collect_path": "c_web", "is_sample": {"$ne": True}, "product_id": product_id,
-    })
+    }))
     return {"version": version, "round": collect_round, "total": total, "done": done,
             "progress": round(done / total, 3) if total else 0}

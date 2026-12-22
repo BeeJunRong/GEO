@@ -42,6 +42,8 @@ def post_login(body: LoginIn, request: Request) -> dict[str, Any]:
     ip = request.client.host if request.client else "?"
     key = f"{ip}:{body.username}"
     if _limited(key):
+        from geo.utils.soft_delete import audit
+        audit("login_rate_limited", target=body.username, detail={"ip": ip})
         raise HTTPException(status_code=429, detail="失败次数过多，请稍后再试")
     user = col("users").find_one({"username": body.username})
     if not user or not verify_password(body.password, user.get("password_hash", "")):
