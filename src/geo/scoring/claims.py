@@ -91,7 +91,7 @@ _SINCE = re.compile(r"[从自]?(?P<y>20\d{2})年(?:(?P<m>\d{1,2})月(?:(?P<d>\d{
 _WHEN = re.compile(rf"^\D*{WHEN}")  # 「节能模式下，不支持远程控制」：管着后面的话，直到句号
 _LEAD = re.compile(r"^(?:[:、()/ -]|的|其中|首先|其次|目前|现在|如今|据了解|\d+[.)])+")
 _TRAIL = re.compile(
-    r"(?:[:、()/ -]|的|是|为|有|了|在|仅|只|才|需|要|卖|高达|达到?|共计?|拥有|设有|开设|目前|现在|如今|官方|完全|绝对|真正|全部|并|均|都|既|就|"
+    r"(?:[:、()/ -]|的|是|为|有|了|在|仅|只|才|需|要|卖|高达|达到?|共计?|拥有|设有|提供|享受|享有|开设|目前|现在|如今|官方|完全|绝对|真正|全部|并|均|都|既|就|"
     r"已经?|一直|本身|整体|通常|一般|大多|普遍|主要|核心|其实|确实|不仅|不但|不只|任何|[每单一][瓶支件个])+$")  # 不删「还有」：说的是另一款
 _PRONOUN = re.compile(r"(?:它|其|她家?|他家|该|这|此|本)(?:个|款|支|瓶|家)?(?:品牌|牌子|公司|产品|单品|品|款)?")
 
@@ -661,6 +661,8 @@ def judge_claim(claim: str, category: str, facts: list[dict[str, Any]], brand_wo
     today = (day or to_day(datetime.now(timezone.utc))).isoformat()
     names = naming.learn(facts, brand, _MAIN_KINDS)
     claim, asked = names.full(claim), claim
+    if category:  # 事实之间查冲突时不带类别：品牌质保 2 年、某款质保 5 年可以同时成立
+        claim = _brand_promise(claim, facts, brand, names)
     parsed = [_unknown(t.value) if _when(t, today) == "future" else t for t in parse_triples(claim, brand[0])]
     mine = [t for t in parsed if _category(t) == category]
     focus = [(replace(t, subject=_who(t.subject, brand, names)), _in_full_line(t.subject, brand)) for t in mine or parsed]
@@ -723,6 +725,37 @@ def judge_claim(claim: str, category: str, facts: list[dict[str, Any]], brand_wo
     if llm is None or category in _RULE_ONLY or any(c.quantity for c, _ in focus):
         return Verdict(UNVERIFIED, basis="资料里没有能直接对照的内容", time_sensitive=timely)
     return replace(_ask(asked, claim, category, facts, unsettled, brand, names, {c.subject for c, _ in focus} - {None}, llm), time_sensitive=timely)
+
+
+# 品牌对所有产品的承诺，按种类分。「起售价」「试用装」不是
+_PROMISES = [re.compile(p) for p in ("质保|保修|包修", "发货|出货", "试用(?![装品价])", "起[售订](?!价)", "退货|退换|换货")]
+# 资料写了只管一部分产品、一部分情况
+_PARTLY = re.compile(r"仅|只|限|除|部分|某些|个别|指定|以外|不包括|不含|其他|其余|现货|预售|定制|会员|新客|新用户|首次|首单|订单|活动|大促|注册|延长|延保|加购|[商家]用|(?<!付)款|型|版|系列|"
+                     rf"渠道|线[上下]|门店|旗舰店|专柜|{_PLATFORM}")
+
+
+def _brand_promise(claim: str, facts: list[dict[str, Any]], brand: list[str], names: Names) -> str:
+    """「K1 质保 5 年」要能和「沐野质保 2 年」比：没有哪个产品另有规定时，把产品名去掉，当成品牌的承诺。
+
+    只管质保、发货、试用、起售、退换；价格、参数、成分每款都不同，不能这样推。
+    """
+    said = names.about(claim)
+    kinds = [rx for rx in _PROMISES if rx.search(claim)]
+    if not said or len(kinds) != 1 or SPLIT.search(claim.rstrip("。!;")) or any(q.unit in ("元", "%") for q in quantities(claim)):
+        return claim
+    general = ""
+    for f in facts:
+        text = normalize(str(f.get("fact") or ""))
+        if not kinds[0].search(text):
+            continue
+        if names.find(text) or _PARTLY.search(text) or _conditional(text):  # 别的产品有自己的规定，这个产品可能也有，只是没录
+            return claim
+        for owner in {t.subject for t in _fact_triples(f, brand, names)} - {None}:
+            if names.covers(owner, said):
+                general = owner
+            elif re.search(rf"(?:{names.words.kind})$", owner):  # 说的是另一类产品
+                return claim
+    return names.instead(claim, general)
 
 
 def _only(claim: str, fact: dict[str, Any]) -> bool:

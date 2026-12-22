@@ -18,7 +18,7 @@ from .sentences import Words
 _TIER = "pro|max|plus|lite|ultra|mini|air|se"
 # 名字后面跟着这些，说的是另一款：「S3 Pro」「S3+」「冻干双拼二代」「S3 旅行版」
 _ANOTHER = re.compile(r"[ ·]*[a-z+/*~-]|[的 ·]*(?:第?[一二三四五六七八九十\d]+代|"
-                      r"[^\W\da-z_有是为在用不没无和与及可能会支含]{0,6}?(?:版(?![本面])|款|型(?!号)|装(?![有了在载备配上])|系列|套装|套盒|礼盒|组合|小样|联名|限定|"
+                      r"[^\W\da-z_有是为在用不没无和与及可能会支含]{0,6}?(?:版(?![本面])|(?<!付)款|型(?!号)|装(?![有了在载备配上])|系列|套装|套盒|礼盒|组合|小样|联名|限定|"
                       r"平替|替代|竞品|对手|兄弟|姐妹|配件|周边))")
 # 名字前面跟着这些，也是另一款
 _ANOTHER_BEFORE = re.compile(r"(?:[新老旧]|上一|下一|升级|迷你|早期|初代|[一二三四五六七八九十\d]代)[\u4e00-\u9fff]?款?的?$|(?:和|与|跟)[^,;。@]{0,8}(?:同款|类似)的?$")
@@ -35,6 +35,7 @@ _LEAD_IN = r"(?:的|家的?|旗下的?|这款|该款?|此款|正品)*"
 # 名字前面除了介绍品牌的话，只能是「谁用」：「有湿疹的人坚持使用甲面霜」
 _USERS = r"(?:[^,;。@]{0,12}(?:的人|人群|用户|朋友|宝宝|孩子|小猫|猫咪|肌肤?))?(?:坚持|长期|每天|天天|平时|可以|能|适合|放心|直接|先)*(?:使用|用|涂|擦|吃|喝|喂|穿|戴|坐|买|选)"
 _HOW = re.compile(r"长期|坚持|每天|每日|天天|经常|日常|平时|连续|单次|直接|一直|全程|本身|整体|其实|主要|[也都还就很更]|非常|比较|特别")
+_SERVICE = re.compile(r"整机|享[受有]|免费|质保|保修|包修|发货|出货|起[售订]|退货|退换|(?:付款|下单|拍下)后")  # 直接跟在名字后面，说的还是这个产品：「K1 质保 2 年」
 # 从「品牌 + 名字」里认型号时，这些不是型号
 _NOT_CODE = re.compile(r"spf|pa|ipx?|iso|usb|hdmi|wifi|type|app|cad|pdf|mp|cat|ph|pm|bt|h\d{3}|v\d")
 _NOT_NAME = re.compile(r"[全所各每任旗只仅主推卖做新旧老两几多第]|目前|现在|除|对|从|由")
@@ -117,6 +118,12 @@ class Names:
             return any(w != general and w.endswith(general) for w in titles[name])
         return bool(re.search(f"(?:全部|所有|全系列?|全线){re.escape(general)}", self.whole)) and {max(ws, key=len)[-1] for ws in titles.values()} == {general[0]}
 
+    def instead(self, claim: str, general: str) -> str:
+        """说法里的产品名换成管得到它的统称，没有统称就去掉，只剩品牌。"""
+        for start, end, _ in reversed(self.find(claim)):
+            claim = claim[:start] + general + claim[end:]
+        return claim
+
     def strip(self, text: str) -> str:
         """去掉品牌名和产品名：「云脊 2」里的 2 不是说法的数字。"""
         names = _any((name for _, name in self.titles), _spell)
@@ -133,7 +140,7 @@ class Names:
     def _fits(self, after: str, name: str) -> bool:
         """名字后面接得上：标点、动词、数字，或者这个产品的资料里写过的部位（「机身」）。"""
         after = after.lstrip()
-        return (not after or bool(re.match(r"[的\W\d]", after) or _HOW.match(after) or sentences.is_predicate(after))
+        return (not after or bool(re.match(r"[的\W\d]", after) or _HOW.match(after) or _SERVICE.match(after) or sentences.is_predicate(after))
                 or after[:2] in self.said.get(name, ""))
 
 
