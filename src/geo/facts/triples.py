@@ -53,7 +53,7 @@ def check(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if t["polarity"] not in ("+", "-"):
             raise ValueError(f"第 {i} 条：只能选「是」或「不是」")
         if _NUMBER.search(t["attribute"]) and not read_quantity(t["attribute"], t["value"], t["unit"]):
-            raise ValueError(f"第 {i} 条：「{t['attribute']}」要写清数字和单位，例如 299 元")
+            raise ValueError(f"第 {i} 条：「{t['attribute']}」要写清数字和单位，例如 299 元、50ml")
         for k in ("valid_from", "valid_to"):
             try:
                 t[k] = date.fromisoformat(str(r[k])).isoformat() if r.get(k) else None

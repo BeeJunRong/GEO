@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, FACT_TYPE, fmtTime, getUser } from '../api';
+import { api, FACT_TYPE, fmtTime, getUser, pointText, type FactPoint } from '../api';
+import FactPoints, { DuePoints } from '../components/FactPoints';
 import FactVersions from '../components/FactVersions';
 
 interface Fact {
   fact_id: string; entity: string; fact: string; fact_type: string; source_url: string; conflict_flag: boolean; confirmed?: boolean;
   reviewed?: { by: string; at: string; kind: string; decision: string }; products?: string[]; product_list_complete?: boolean;
+  resolved_by?: string | null; triples?: FactPoint[]; triples_edited?: { by: string; at: string } | null; triples_stale?: boolean;
+  due: (FactPoint & { expired: boolean })[];
 }
 interface Doc { doc_id: string; filename: string; filetype: string; status: string }
 interface Src { filename?: string; locator: string; excerpt: string }
@@ -20,6 +23,7 @@ export default function Facts({ product = '' }: { product?: string }) {
   const [edit, setEdit] = useState<(Fact & { productText: string }) | null>(null);
   const [editErr, setEditErr] = useState('');
   const [history, setHistory] = useState<any[] | null>(null);
+  const [points, setPoints] = useState<Fact | null>(null);
   const canReview = ['admin', 'fact_reviewer'].includes(getUser()?.role || '');
 
   const [msgs, setMsgs] = useState<Msg[]>([]);
@@ -68,6 +72,10 @@ export default function Facts({ product = '' }: { product?: string }) {
   const keep = async (id: string) => { setErr(''); try { await api.keepFact(id); load(); } catch (e) { setErr(String(e)); } };
   const showHistory = async (id: string) => { setErr(''); try { setHistory(await api.factHistory(id)); } catch (e) { setErr(String(e)); } };
   const openEdit = (f: Fact) => { setEditErr(''); setEdit({ ...f, productText: (f.products || []).join('、') }); };
+  const saved = (labels: number) => {
+    setMsg(labels ? `已保存。评测集里有 ${labels} 题的答案引用了改过的事实，需要重看；存一个新的固定版本后，它们会回到待标。` : '已保存');
+    load();
+  };
   const saveEdit = async () => {
     if (!edit) return;
     try {
@@ -75,8 +83,8 @@ export default function Facts({ product = '' }: { product?: string }) {
         fact: edit.fact, fact_type: edit.fact_type, source_url: edit.source_url,
         products: edit.productText.split(/[、,，]/), product_list_complete: !!edit.product_list_complete,
       });
-      setMsg(r.labels_to_review ? `已保存。评测集里有 ${r.labels_to_review} 题的答案引用了改过的事实，需要重看；存一个新的固定版本后，它们会回到待标。` : '已保存');
-      setEdit(null); load();
+      saved(r.labels_to_review);
+      setEdit(null);
     } catch (e) { setEditErr((e as Error).message); }
   };
   const send = async () => {
@@ -131,6 +139,7 @@ export default function Facts({ product = '' }: { product?: string }) {
               <button className="btn btn-primary" onClick={confirmAll}>全部确认</button>
             </div>
           )}
+          <DuePoints facts={list} onOpen={(id) => setPoints(list.find((f) => f.fact_id === id)!)} />
           <div className="toolbar kb-form">
             <input placeholder="实体"
                    value={form.entity} onChange={(e) => setForm({ ...form, entity: e.target.value })} />
@@ -151,15 +160,20 @@ export default function Facts({ product = '' }: { product?: string }) {
                   <td>{FACT_TYPE[f.fact_type] || f.fact_type}</td>
                   <td>{f.conflict_flag ? <span className="badge badge-gray">冲突</span>
                     : f.confirmed === false ? <span className="badge badge-gray">待确认</span>
+                    : f.resolved_by ? <span className="badge badge-gray" title="和另一条冲突，裁决时留了那一条。点「已审，保留」可以重新用">裁决后不用</span>
                     : <span className="badge badge-blue">已确认</span>}
+                    {f.triples_stale && <div><span className="badge badge-amber" title="原文改过了，人工改的要点还是旧的">要点需要重看</span></div>}
+                    {f.due.length > 0 && <div><span className={`badge ${f.due.some((p) => p.expired) ? 'badge-red' : 'badge-amber'}`}>
+                      {f.due.some((p) => p.expired) ? '有内容过期' : '快到期'}</span></div>}
                     {f.reviewed && <div><span className="badge badge-green" title={`${f.reviewed.by}，${fmtTime(f.reviewed.at)}`}>
                       {f.reviewed.kind === 'ai' ? 'AI 已审' : '已审'}{f.reviewed.decision === 'edited' && '，改过'}</span></div>}</td>
                   <td className="fact-ops">
                     {f.confirmed === false && <button className="btn" onClick={() => confirm(f.fact_id)}>确认</button>}
-                    {canReview && !f.reviewed && <button className="btn" title="内容没有问题，留着用" onClick={() => keep(f.fact_id)}>已审，保留</button>}
+                    {canReview && (!f.reviewed || f.resolved_by) && <button className="btn" title="内容没有问题，留着用" onClick={() => keep(f.fact_id)}>已审，保留</button>}
                     {canReview && <button className="btn" onClick={() => openEdit(f)}>修改</button>}
+                    {f.triples && <button className="btn" title="拆出来核对 AI 说法的要点，可以改、可以填有效期" onClick={() => setPoints(f)}>核对要点</button>}
                     <button className="btn" onClick={() => delFact(f.fact_id)}>删除</button>
-                    {f.reviewed?.decision === 'edited' && <button className="src-toggle" onClick={() => showHistory(f.fact_id)}>改之前的内容</button>}
+                    {(f.reviewed?.decision === 'edited' || f.triples_edited) && <button className="src-toggle" onClick={() => showHistory(f.fact_id)}>改之前的内容</button>}
                   </td>
                 </tr>))}
               </tbody>
@@ -190,12 +204,16 @@ export default function Facts({ product = '' }: { product?: string }) {
             </div>
           </div>
         )}
+        {points && <FactPoints fact={points} canEdit={canReview} onClose={() => setPoints(null)}
+          onSaved={(labels) => { setPoints(null); saved(labels); }} />}
         {history && (
           <div className="modal-mask" onClick={() => setHistory(null)}>
             <div className="modal" onClick={(e) => e.stopPropagation()}>
               <div className="modal-head">改之前的内容</div>
               <div className="fact-list">{history.map((h) => (
                 <div key={h.history_id} className="gold-claim"><span>{h.fact.fact}</span>
+                  {h.fact.triples?.length > 0 && <span className="muted">当时的要点：{h.fact.triples.filter((p: FactPoint) => p.subject).map((p: FactPoint) =>
+                    `${pointText(p)}${p.polarity === '-' ? '（没有）' : ''}${p.valid_to ? `，到 ${p.valid_to}` : ''}`).join('；')}</span>}
                   <span className="muted">{fmtTime(h.at)} 由 {h.by} 改掉；来源：{h.fact.source_url}</span></div>
               ))}</div>
               <div style={{ marginTop: 16, textAlign: 'right' }}><button className="btn" onClick={() => setHistory(null)}>关闭</button></div>

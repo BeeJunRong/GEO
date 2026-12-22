@@ -13,6 +13,7 @@ export default function Reports() {
   const [list, setList] = useState<ReportRun[] | null>(null);
   const [err, setErr] = useState('');
   const [msg, setMsg] = useState('');
+  const [warn, setWarn] = useState('');
   const [busy, setBusy] = useState(false);
   const [view, setView] = useState<ReportRun | null>(null);
 
@@ -27,9 +28,13 @@ export default function Reports() {
   useEffect(() => { load(); const t = setInterval(load, 5000); return () => clearInterval(t); }, []);
 
   const act = async (fn: () => Promise<unknown>, done = '') => {
-    setErr(''); setMsg(''); setBusy(true);
+    setErr(''); setMsg(''); setWarn(''); setBusy(true);
     try { await fn(); setMsg(done); load(); } catch (e) { setErr(String(e)); } finally { setBusy(false); }
   };
+  const makeClient = (r: ReportRun) => act(async () => {
+    const { unreviewed } = await api.makeClientReport(version(r), r.platform, r.collect_round);
+    if (unreviewed) setWarn(`这一轮还有 ${unreviewed} 条系统觉得说错了、但没有人复核的话，没有写进这份客户版。请事实审核员或管理员到「矛盾复核」看完，再重新生成一份。客户看不到这个提醒。`);
+  }, '客户版已生成，等管理员审核');
   const approve = (r: ReportRun) => {
     if (window.confirm('通过后，客户马上就能看到这份报表。数字、日期和说明都核对过了吗？'))
       act(() => api.reviewReport(r.run_id, 'approved'), '已通过，客户现在能看到这份报表');
@@ -52,6 +57,7 @@ export default function Reports() {
       </div>
       {err && <div className="error">{err}</div>}
       {msg && <div className="ok">{msg}</div>}
+      {warn && <div className="warn">{warn}</div>}
       {list === null ? null : list.length === 0 ? (
         <div className="empty">{isClient ? '还没有可以查看的报告' : '还没有报表，请到「评测运行」跑一次'}</div>
       ) : isClient ? (
@@ -88,7 +94,7 @@ export default function Reports() {
                     <div className="row-acts">
                       {open(r)}{save(r)}
                       {!forClient && canMake && <button className="btn" disabled={busy}
-                        onClick={() => act(() => api.makeClientReport(version(r), r.platform, r.collect_round), '客户版已生成，等管理员审核')}>生成客户版</button>}
+                        onClick={() => makeClient(r)}>生成客户版</button>}
                       {!forClient && canMake && <button className="btn" title="这一轮的全部原始回答，可以用来独立复算"
                         onClick={() => act(() => api.exportRaw(version(r), r.platform, r.collect_round))}>导出原始回答</button>}
                       {forClient && role === 'admin' && (status === 'approved'
