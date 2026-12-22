@@ -17,6 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from geo.db import col  # noqa: E402
+from geo.facts.store import usable_facts  # noqa: E402
 from geo.scoring.lexicon import RS_CATEGORY_SCORES, RS_NOT_MENTIONED  # noqa: E402
 from geo.scoring.r4 import RULE_VERSION, WEIGHTS, _pr, _sample_flag, score_snapshot  # noqa: E402
 
@@ -84,7 +85,7 @@ def main() -> None:
     if args.llm:
         prod = col("products").find_one({"product_id": args.product}) or {}
         brand = prod.get("name", "")
-        facts = list(col("brand_facts").find({"product_id": args.product, "confirmed": True}))
+        facts = usable_facts(args.product, expired=True)
         same_rank = same_rec = n = 0
         for d in docs:
             snap = snaps.get(d["snapshot_id"])

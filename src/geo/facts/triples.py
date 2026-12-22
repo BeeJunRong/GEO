@@ -38,8 +38,8 @@ def _row(t: Triple, entity: str) -> dict[str, Any]:
 def fill(product_id: str) -> None:
     """已确认、没人改过三元组的事实，按原文补上或重拆。"""
     for f in col("brand_facts").find(live({"product_id": product_id, "confirmed": {"$ne": False}, "triples_edited": None})):
-        if f.get("triples") != (rows := split(f)):
-            col("brand_facts").update_one({"_id": f["_id"]}, {"$set": {"triples": rows}})
+        if f.get("triples") != (rows := split(f)):  # 拆的时候可能正好有人在改，改过的不覆盖
+            col("brand_facts").update_one({"_id": f["_id"], "fact": f["fact"], "triples_edited": None}, {"$set": {"triples": rows}})
 
 
 def check(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -74,10 +74,9 @@ def _term(text: str) -> str:
 
 
 def in_force(fact: dict[str, Any], day: date | None = None) -> bool:
-    """这一天能不能用整条原文：里面每一项都在有效期内才行。等人重看的旧三元组不算数。"""
+    """这一天能不能用整条原文：里面每一项都在有效期内才行。原文改过、要点还没重看的，先按旧的日期算。"""
     on = (day or today()).isoformat()
-    return bool(fact.get("triples_stale")) or all(
-        (t.get("valid_from") or "") <= on <= (t.get("valid_to") or "9999") for t in fact.get("triples") or [])
+    return all((t.get("valid_from") or "") <= on <= (t.get("valid_to") or "9999") for t in fact.get("triples") or [])
 
 
 def due(fact: dict[str, Any]) -> list[dict[str, Any]]:

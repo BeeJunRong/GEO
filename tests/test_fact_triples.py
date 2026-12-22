@@ -11,7 +11,7 @@ from geo.auth.passwords import hash_password
 from geo.db import COLLECTIONS, col
 from geo.evalset import system
 from geo.facts import triples
-from geo.facts.store import add_fact, usable_facts
+from geo.facts.store import add_fact, update_triples, usable_facts
 from geo.facts.versions import content, create_version
 from geo.scoring.persist import load_scoring_inputs
 
@@ -136,6 +136,20 @@ def test_text_change_marks_edited_ones_for_review(client):
     assert _get(fid)["triples_stale"] is False
 
 
+def test_manual_change_made_during_scoring_is_kept(client, monkeypatch):
+    """打分前补拆时，正好有人保存了要点：不能用自动拆的盖掉。"""
+    fid, split = _fact(), triples.split
+    col("brand_facts").update_one({"fact_id": fid}, {"$unset": {"triples": 1}})
+
+    def slow(f):
+        monkeypatch.setattr(triples, "split", split)
+        update_triples(fid, [_row(value="1")], ME)
+        return split(f)
+    monkeypatch.setattr(triples, "split", slow)
+    triples.fill(PID)
+    assert _get(fid)["triples"] == [_row(value="1")] and _get(fid)["triples_edited"]["by"] == "u-1"
+
+
 def test_split_again_drops_manual_changes(client):
     fid, h = _fact(), _h(client)
     _put(client, h, fid, [_row(value="1", unit="元")])
@@ -190,6 +204,16 @@ def test_version_keeps_triples_and_date(client):
 
 # ---- 有效期 ----
 
+def test_fixing_a_typo_does_not_bring_an_expired_fact_back(client):
+    """过期的价格改了个错字，要点等人重看；重看之前不能又拿去写内容。"""
+    fid, h = _fact(), _h(client)
+    _put(client, h, fid, [_row(valid_to="2020-01-01")])
+    client.put(f"/api/facts/{fid}", headers=h, json={"fact": "星澜精华官方售价 299 元"})
+    assert _get(fid)["triples_stale"] and usable_facts(PID) == []
+    _put(client, h, fid, [_row()])
+    assert [f["fact_id"] for f in usable_facts(PID)] == [fid]
+
+
 def test_page_lists_expired_and_soon(client):
     today = triples.today()
     day = {k: (today + timedelta(days=n)).isoformat() for k, n in (("past", -1), ("now", 0), ("soon", 30), ("later", 31))}
@@ -219,6 +243,19 @@ def test_usable_facts(client):
     assert sorted(f["fact_id"] for f in load_scoring_inputs(PID)[1]) == sorted([keep, old])
     create_version(PID, ME)
     assert sorted(f["fact_id"] for f in col("fact_versions").find_one()["facts"]) == sorted([keep, old])
+
+
+def test_diagnosis_does_not_count_unusable_facts(client):
+    """回答说了裁决为不对的价格，缺口诊断不能当成「事实库里有」。"""
+    from geo.diagnosis.engine import diagnose
+    keep, wrong = _fact("星澜精华售价 299 元"), _fact("星澜精华售价 399 元")
+    client.post("/api/facts/resolve", headers=_h(client), params={"fact_id": wrong, "keep_id": keep})
+    col("questions").insert_one({"question_id": "q-1", "text": "精华多少钱", "question_set_version": "formal", "product_id": PID})
+    col("eval_snapshots").insert_one({
+        "question_id": "q-1", "question_set_version": "formal", "product_id": PID, "platform": "doubao", "collect_round": 1,
+        "collect_path": "c_web", "scoring_eligible": True, "raw_answer_full": "星澜精华售价 399 元", "mentions_brand": True, "brand_rank": 1})
+    diagnose("formal", "doubao", product_id=PID)
+    assert "399" in col("gap_reports").find_one({"gap_type": "fact_support"})["evidence"]
 
 
 @pytest.mark.parametrize("act", ["keep", "edit", "win"])
