@@ -283,14 +283,14 @@ def test_overruled_fact_can_come_back(client, act):
 
 
 def test_question_answering_and_writing_skip_unusable_facts(client, monkeypatch):
-    from geo.rag import index, qa
+    from geo.rag import embed, index, qa
     monkeypatch.setattr(embed, "encode", lambda texts: (_ for _ in ()).throw(RuntimeError))
     h = _h(client)
     keep, wrong, old = (_fact(f"星澜精华售价 {n} 元") for n in (299, 399, 499))
     client.post("/api/facts/resolve", headers=h, params={"fact_id": wrong, "keep_id": keep})
     _put(client, h, old, [_row(value="499", valid_to="2020-01-01")])
     assert [s["locator"] for _, s in qa._collect_items(PID)] == [keep]
-    assert [f["fact_id"] for f in index.retrieve("星澜精华售价", min_score=0, product_id=PID)] == [keep]
+    assert [f["fact_id"] for f in index.retrieve("星澜精华售价", product_id=PID)] == [keep]
 
 
 def test_editing_a_draft_cannot_use_an_overruled_fact(client):

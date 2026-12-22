@@ -2,6 +2,8 @@
 FROM python:3.11-slim
 WORKDIR /app
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 HOME=/tmp HF_HOME=/app/models GEO_NO_ASSIST=1
+# 运行时不自己联网下载模型，要下载时由人运行 docs/28 第 2 节的命令
+ENV HF_HUB_OFFLINE=1
 
 ARG PIP_INDEX_URL=https://pypi.org/simple
 ARG TORCH_INDEX_URL=https://download.pytorch.org/whl/cpu

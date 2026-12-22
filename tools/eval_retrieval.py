@@ -1,13 +1,15 @@
 """比较几种检索做法：30 个虚构问题，正确答案排进前 1、前 3、前 5 的各有几个；
 另有 18 个资料里没有答案的问题，看会不会硬凑资料出来。
 
-用法（在装了 sentence-transformers 的机器上，第一次会下载模型）：
+用法（在装了 sentence-transformers 的机器上）：
     python -X utf8 tools/eval_retrieval.py
+只用机器上已有的模型。重排模型约 1.1 GB，确定要下载时先设环境变量 HF_HUB_OFFLINE=0。
 混合检索比另外两种做法都好，才能设 GEO_RETRIEVAL=hybrid；把结果记进 docs/15 §4.1。
 """
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -15,6 +17,7 @@ from typing import Callable
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
+os.environ.setdefault("HF_HUB_OFFLINE", "1")  # 要在引入模型库之前设
 
 from geo.rag import embed, hybrid  # noqa: E402
 from geo.rag.index import _bm25, _tokens, vector_first  # noqa: E402
