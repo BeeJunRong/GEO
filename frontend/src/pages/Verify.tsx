@@ -66,7 +66,7 @@ function Item({ item, onDecide, onFacts }: {
       <div className="gold-claim-head"><b>{item.question || '（问题已找不到）'}</b>
         <span className="muted">{item.platform_label} · 第 {item.collect_round} 轮 · {item.category}</span></div>
       <div className="verify-pair">
-        <div><div className="muted">AI 的回答</div><Answer answer={item.answer} span={item.span} /></div>
+        <div><div className="muted">AI 的回答</div><Answer answer={item.answer} span={item.span} start={item.start} /></div>
         <div><div className="muted">品牌资料里写的</div>
           <div className="verify-fact">{item.fact}</div>
           <div className="muted">来源：{/^https?:/.test(item.source_url || '')
@@ -100,9 +100,9 @@ function Item({ item, onDecide, onFacts }: {
   );
 }
 
-function Answer({ answer, span }: { answer: string; span: string }) {
+function Answer({ answer, span, start }: { answer: string; span: string; start: number }) {
   const [all, setAll] = useState(false);
-  const at = answer.indexOf(span);
+  const at = start < 0 ? -1 : Array.from(answer).slice(0, start).join('').length;  // 后端按字数，表情符号在这里算两个
   if (at < 0) return <div className="gold-answer">{span}<div className="muted">（现在的回答里已经没有这句话）</div></div>;
   const from = all ? 0 : Math.max(0, at - AROUND);
   const to = all ? answer.length : Math.min(answer.length, at + span.length + AROUND);

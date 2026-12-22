@@ -1,7 +1,7 @@
 """矛盾复核队列：打分判出的每条「矛盾」等人看过，客户版报表才写（docs/23）。
 
-一条是「某个回答里的一句话」对「某条事实当时的内容」，编号由这些算出来。所以重新打分不会重复进，
-说法和事实都没变时人工结论还在；事实改过之后再判出来的，是新的一条。
+一条是「某个回答里的一条说法」对「某条事实当时的内容」，编号由这些算出来。所以重新打分不会重复进，
+说法和事实都没变时人工结论还在；说法换了意思，或事实改过之后再判出来的，是新的一条。
 """
 from __future__ import annotations
 
@@ -11,9 +11,10 @@ import re
 from typing import Any
 
 from ..db import col
+from ..evalset.system import _place
 from ..facts.store import usable
 from ..facts.versions import fingerprint
-from ..scoring.claims import CONTRADICTED, ERROR_TYPES
+from ..scoring.claims import CONTRADICTED, ERROR_TYPES, parse_triples
 from ..scoring.quantities import normalize
 from ..utils.snapshots import valid_snapshots
 from ..utils.soft_delete import audit, live, now
@@ -29,17 +30,23 @@ class NotReviewable(ValueError):
 
 
 def sync(snapshot: dict[str, Any], doc: dict[str, Any], facts: list[dict[str, Any]]) -> None:
-    """一个回答打完分后更新队列：判出来的矛盾进来，这次没有的关掉。给 acc_items 补上 review_id。"""
+    """一个回答打完分后更新队列：判出来的矛盾进来，这次没有的关掉。给 acc_items 补上 review_id 和原文位置 start。
+
+    snapshot 要带上这次打分找到的 mention_spans：同样的话竞品也说过时，靠它认出哪一处说的是我们。
+    """
     if doc["acc_status"] != "ok":  # 没抽出说法，不等于没有矛盾
         return
     by_id = {f.get("fact_id"): f for f in facts}
-    seen = []
+    answer, brand_at = snapshot["raw_answer_full"], [m["start"] for m in snapshot.get("mention_spans") or []]
+    seen, used = [], set()
     for item in doc["acc_items"]:
+        item["start"] = _place(item["span"], answer, brand_at, used) if item["span"] in answer else -1
+        used.add((item["span"], item["start"]))
         if item["verdict"] != CONTRADICTED:
             continue
         fact = by_id.get(item["fact_id"]) or {}
         mark = fingerprint(fact)
-        key = [str(snapshot["_id"]), item["category"], normalize(item["span"]), item["fact_id"], mark]
+        key = [str(snapshot["_id"]), item["category"], normalize(item["span"]), _meaning(item["claim"], doc["brand_word"]), item["fact_id"], mark]
         rid = "rq-" + hashlib.sha1(json.dumps(key, ensure_ascii=False).encode()).hexdigest()[:16]
         item["review_id"] = rid
         seen.append(rid)
@@ -48,10 +55,20 @@ def sync(snapshot: dict[str, Any], doc: dict[str, Any], facts: list[dict[str, An
                      "question_set_version": snapshot.get("question_set_version"), "platform": snapshot.get("platform"),
                      "collect_round": snapshot.get("collect_round") or 1, "fact_mark": mark,
                      "fact": fact.get("fact"), "source_url": fact.get("source_url"),
-                     **{k: item[k] for k in ("category", "claim", "span", "error_type", "method", "basis", "fact_id")}},
+                     **{k: item[k] for k in ("category", "claim", "span", "start", "error_type", "method", "basis", "fact_id")}},
             "$setOnInsert": {"decision": None, "created_at": now()}}, upsert=True)
     col("review_queue").update_many({"snapshot_id": snapshot["_id"], "_id": {"$nin": seen}, "open": True},
                                     {"$set": {"open": False, "updated_at": now()}})
+
+
+def _meaning(claim: str, brand: str) -> list[list[Any]]:
+    """说的是谁、哪方面、是什么。同一段原文可以拆出几条说法；模型换个说法，意思没变就还是同一条。"""
+    return [[t.subject, t.attribute, t.value, t.unit, t.polarity, sorted(t.scope), t.rest] for t in parse_triples(claim, brand)]
+
+
+def _find(answer: str, span: str, start: int) -> int:
+    """那句话在哪里。回答重新采集过，原来的位置可能不对了；整句都没有时是 -1。"""
+    return start if answer.startswith(span, start) else answer.find(span)
 
 
 def entries(query: dict[str, Any]) -> list[dict[str, Any]]:
@@ -68,10 +85,10 @@ def entries(query: dict[str, Any]) -> list[dict[str, Any]]:
         if d["snapshot_id"] not in snaps:
             continue
         snap, question = snaps[d["snapshot_id"]]
-        fact = facts.get(d["fact_id"])
-        same = bool(fact) and usable(fact) and fingerprint(fact) == d["fact_mark"] and d["span"] in snap["raw_answer_full"]
+        fact, at = facts.get(d["fact_id"]), _find(snap["raw_answer_full"], d["span"], d["start"])
+        same = bool(fact) and usable(fact) and fingerprint(fact) == d["fact_mark"] and at >= 0
         status = "done" if d["decision"] else "closed" if not d["open"] else "pending" if same else "waiting"
-        out.append({**d, "review_id": rid, "status": status, "current": d["open"] and same,
+        out.append({**d, "review_id": rid, "start": at, "status": status, "current": d["open"] and same,
                     "question_id": snap.get("question_id"), "question": (question or {}).get("text") or "",
                     "answer": snap["raw_answer_full"]})
     return out
@@ -98,9 +115,9 @@ def decisions(review_ids: list[str]) -> dict[str, dict[str, Any]]:
     return {d["_id"]: d["decision"] for d in found}
 
 
-def sentence(answer: str, span: str) -> str:
+def sentence(answer: str, span: str, start: int) -> str:
     """那句话所在的整句原文，去掉加粗、标题这些排版符号。太长时只留前后一段。"""
-    at = answer.find(span)
+    at = _find(answer, span, start)
     if at < 0:
         return span
     ends = "。！？!?\n"

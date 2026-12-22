@@ -142,7 +142,7 @@ export type ReviewResult = 'said_wrong' | 'not_wrong' | 'fact_wrong';
 export type ReviewStatusKey = 'pending' | 'waiting' | 'done' | 'closed';
 export interface ReviewItem {
   review_id: string; status: ReviewStatusKey; current: boolean; platform_label: string; collect_round: number;
-  question: string; answer: string; span: string; claim: string; category: string; error_type: string; method: string;
+  question: string; answer: string; span: string; start: number; claim: string; category: string; error_type: string; method: string;
   fact_id: string; fact: string; source_url: string | null;
   decision: { result: ReviewResult; error_type: string | null; note: string; by: string; at: string } | null;
 }

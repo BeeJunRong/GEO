@@ -115,6 +115,27 @@ def test_same_words_in_another_answer_are_another_item(said, facts):
     assert len(queue.entries({"product_id": PID})) == 2
 
 
+def test_two_claims_quoting_the_same_words_are_two_items(said, facts):
+    """「售价都是 399 元」拆成两条说法，引用的原文一样：要分开看，不能一个结论管两条。"""
+    update_fact(facts[0], {"fact": "星澜精华售价 299 元，星澜面霜售价 199 元"}, ME)
+    said["facts"] = [{**WRONG, "claim": f"星澜{x}售价 399 元", "span": "售价都是 399 元"} for x in ("精华", "面霜")]
+    _snap(answer="星澜精华和星澜面霜售价都是 399 元。")
+    _score()
+    rows = queue.entries({"product_id": PID})
+    assert sorted(e["claim"] for e in rows) == ["星澜精华售价 399 元", "星澜面霜售价 399 元"]
+    queue.decide(rows[0]["review_id"], "not_wrong", ME)
+    assert sorted(e["status"] for e in queue.entries({"product_id": PID})) == ["done", "pending"]
+    assert [bool(i["review_id"]) for i in _score()["acc_items"]] == [True, True]
+
+
+def test_points_at_the_right_place_when_a_rival_says_the_same(said, facts):
+    """竞品也写着「售价 399 元」时，要标出说我们的那一句。"""
+    text = "云杉精华的售价 399 元。星澜精华售价 399 元，含烟酰胺。"
+    _snap(answer=text)
+    doc = _score()
+    assert _only()["start"] == text.rindex("售价 399 元") == doc["acc_items"][0]["start"]
+
+
 # ---- 重新打分 ----
 
 def test_closed_when_the_contradiction_is_gone(said, facts):
@@ -143,6 +164,21 @@ def test_human_result_is_kept_when_nothing_changed(said, facts):
     _score()
     e = _only()
     assert (e["status"], e["decision"]["result"], e["decision"]["by"], e["decision"]["note"]) == ("done", "not_wrong", "u-1", "活动套装价")
+
+
+def test_result_is_not_carried_over_to_a_different_claim(said, facts):
+    """原文是同一段，抽出来的说法换了产品，旧结论不能沿用；只是换了个说法的，沿用。"""
+    update_fact(facts[0], {"fact": "星澜精华售价 299 元，星澜面霜售价 199 元"}, ME)
+    _snap()
+    _score()
+    queue.decide(_only()["review_id"], "not_wrong", ME)
+    said["facts"] = [{**WRONG, "claim": "星澜精华的价格是 399 元"}]
+    _score()
+    assert _status() == [("售价 399 元", "done")]
+    said["facts"] = [{**WRONG, "claim": "星澜面霜售价 399 元"}]
+    _score()
+    now = {e["claim"]: (e["status"], e["current"]) for e in queue.entries({"product_id": PID})}
+    assert now["星澜面霜售价 399 元"] == ("pending", True) and ("done", False) in now.values()
 
 
 def test_changed_fact_needs_a_new_look(said, facts):
@@ -267,3 +303,16 @@ def test_deleting_the_product_takes_the_queue_along(client, said, facts):
     client.delete(f"/api/products/{PID}?confirm=true", headers=admin)
     assert col("review_queue").count_documents({}) == 0
 
+
+def test_restoring_the_product_brings_the_results_back(client, said, facts):
+    _snap()
+    _snap("s-2")
+    for sid in ("s-1", "s-2"):
+        _score(sid)
+    queue.decide(queue.entries({"product_id": PID})[0]["review_id"], "said_wrong", ME)
+    admin = _h(client, "admin")
+    client.delete(f"/api/products/{PID}", headers=admin)
+    assert client.get("/api/verify", headers=admin, params=P).json()["items"] == []
+    r = client.post("/api/trash/restore", headers=admin, json={"kind": "product", "id": PID, "product_id": PID})
+    assert r.status_code == 200, r.text
+    assert sorted(e["status"] for e in queue.entries({"product_id": PID})) == ["done", "pending"]

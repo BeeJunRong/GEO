@@ -58,7 +58,7 @@ def score_and_store(snapshot: dict[str, Any], brand_word: str,
                                                  brand_match=brand_match)
     marks = fact_marks(fact_entries)
     doc["cited_facts"] = [[fid, marks[fid]] for fid in sorted({i["fact_id"] for i in doc["acc_items"]} & marks.keys())]
-    queue.sync(snapshot, doc, fact_entries)
+    queue.sync({**snapshot, **writeback}, doc, fact_entries)
     col("scores").update_one({"snapshot_id": snapshot["_id"], "rule_version": doc["rule_version"]},
                              {"$set": doc, "$inc": {"tries": 1}}, upsert=True)
     if writeback:

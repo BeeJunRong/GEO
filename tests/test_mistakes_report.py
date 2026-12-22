@@ -47,7 +47,7 @@ def answer(sid, *wrong, qid="q1", platform="doubao", rnd=1, error="factual", tai
     items.append({"category": "成分", "claim": "星澜精华含烟酰胺", "span": "可以看看", "verdict": "supported", "fact_id": fact["fact_id"],
                   "error_type": None, "time_sensitive": False, "method": "rule", "basis": ""})
     n = len(wrong)
-    doc = {"snapshot_id": sid, "product_id": PID, "rule_version": RULE_VERSION, "acc_status": acc, "acc_items": items,
+    doc = {"snapshot_id": sid, "product_id": PID, "brand_word": BRAND, "rule_version": RULE_VERSION, "acc_status": acc, "acc_items": items,
            "total_score": 0.5, "computed_at": datetime(2026, 12, 20, 5),
            "dimensions": {"mention": {"score": 1.0}, "acc": {"score": 1 / (1 + n)}}}
     col("eval_snapshots").insert_one(snap)
@@ -88,6 +88,20 @@ def test_client_sees_only_confirmed_ones(price):
     assert not any(x in t for x in ("499", "599", "699"))
 
 
+def test_quotes_our_sentence_not_a_rivals(price):
+    """竞品那句也有「售价 399 元」，客户版和内部版引用的都得是说我们的那一句。"""
+    [rid] = answer("s1", "售价 399 元")
+    col("review_queue").delete_many({})
+    text_ = "云杉精华的售价 399 元，偏贵。星澜精华售价 399 元，也不便宜。"
+    col("eval_snapshots").update_one({"_id": "s1"}, {"$set": {"raw_answer_full": text_, "mention_spans": [{"text": BRAND, "start": text_.index(BRAND)}]}})
+    doc = col("scores").find_one({"snapshot_id": "s1"})
+    queue.sync(col("eval_snapshots").find_one({"_id": "s1"}), doc, [price])
+    col("scores").replace_one({"_id": doc["_id"]}, doc)
+    queue.decide(rid, "said_wrong", ME)
+    for t in (text(client_page()[0]), inner()):
+        assert "星澜精华售价 399 元，也不便宜。" in t and "云杉" not in t
+
+
 def test_same_mistake_is_listed_once_with_a_count(price):
     for i in range(3):
         queue.decide(answer(f"s{i}", "售价 399 元")[0], "said_wrong", ME)
@@ -108,7 +122,7 @@ def test_client_cannot_tell_that_something_is_waiting(price):
     col("scores").delete_many({})
     answer("s1", tail="星澜精华售价 399 元。")
     snap = col("eval_snapshots").find_one({"_id": "s1"})
-    doc = {"acc_status": "ok", "product_id": PID, "acc_items": [{
+    doc = {"acc_status": "ok", "product_id": PID, "brand_word": BRAND, "acc_items": [{
         "category": "价格区间", "claim": "x", "span": "售价 399 元", "verdict": "contradicted", "fact_id": price["fact_id"],
         "error_type": "factual", "method": "rule", "basis": price["fact"]}]}
     queue.sync(snap, doc, [price])

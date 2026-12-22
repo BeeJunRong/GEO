@@ -66,7 +66,7 @@ def internal_html(platforms: list[tuple[str, int, list[dict[str, Any]]]], langua
             if shown[kind] < EXAMPLES and (key := (question, normalize(item["span"]))) not in quoted:
                 quoted.add(key)
                 shown[kind] += 1
-                examples.append((kind, platform_label(platform), question, sentence(r["snapshot"].get("raw_answer_full") or "", item["span"]),
+                examples.append((kind, platform_label(platform), question, sentence(r["snapshot"]["raw_answer_full"], item["span"], item["start"]),
                                  item.get("basis") or "", L["said_wrong"] if decided else L["waiting"]))
         measured = any(r["score"] and r["score"].get("acc_status", "ok") == "ok" for r in rows)
         columns.append((f"{platform_label(platform)} {L['round'].format(n=rnd)}", n, measured))
@@ -96,7 +96,7 @@ def client_html(entries: list[dict[str, Any]], answered: bool) -> str:
         if x["current"] and (x["decision"] or {}).get("result") == "said_wrong":
             groups.setdefault((x["question"], normalize(x["span"]), x["fact_id"], x["decision"]["error_type"]), []).append(x)
     rows = "".join(
-        f"<tr><td>{e(question)}</td><td>{e(sentence(same[0]['answer'], same[0]['span']))}"
+        f"<tr><td>{e(question)}</td><td>{e(sentence(same[0]['answer'], same[0]['span'], same[0]['start']))}"
         + (f"<div class='note'>{len(same)} 个回答这么说</div>" if len(same) > 1 else "")
         + f"</td><td>{e(same[0]['fact'])}</td><td>{e(ERROR_NAMES[error])}</td></tr>"
         for (question, _, _, error), same in sorted(groups.items(), key=lambda g: g[0][0]))
