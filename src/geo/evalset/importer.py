@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import random
+import re
 import unicodedata
 from collections import defaultdict
 from pathlib import Path
@@ -11,6 +12,7 @@ from typing import Any
 
 from ..db import col
 from ..facts.versions import list_versions
+from ..scoring.claims import to_day
 from ..utils.product_match import product_name
 from ..utils.soft_delete import live
 
@@ -19,6 +21,7 @@ SPLITS = ("practice", "sealed")
 FIELDS = ("question", "answer", "engine", "channel", "date", "model", "mentioned")
 OPTIONAL = ("date", "model")  # 没有就记「未知」
 _YES, _NO = {"true", "1", "是", "yes"}, {"false", "0", "否", "no"}
+_DATE = re.compile(r"(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?((?:T|\s+)\d{1,2}:.*)?")
 
 
 def _flag(value: Any) -> bool:
@@ -26,6 +29,18 @@ def _flag(value: Any) -> bool:
     if text in _YES or text in _NO:
         return text in _YES
     raise ValueError("看不懂「是否提到品牌」这一项，只能是 是/否、true/false、1/0")
+
+
+def _date(value: Any) -> str:
+    """统一写成 2026-12-05。没有日期是「未知」；写了却认不出的要报错，不然考试会悄悄改用事实版本的日期。"""
+    text = "" if value is None else str(value).strip()
+    if text in ("", "未知"):
+        return "未知"
+    m = _DATE.fullmatch(text)
+    day = to_day(f"{m[1]}-{m[2]:0>2}-{m[3]:0>2}{m[4] or ''}") if m else None
+    if not day:
+        raise ValueError(f"看不懂日期「{text[:25]}」，请写成 2026-12-05、2026/12/5 或 2026年12月5日")
+    return day.isoformat()
 
 
 def read_rows(path: str | Path, mapping: dict[str, Any] | None = None) -> list[dict[str, Any]]:
@@ -44,7 +59,7 @@ def read_rows(path: str | Path, mapping: dict[str, Any] | None = None) -> list[d
                 if v is None and f not in OPTIONAL:
                     raise ValueError(f"缺少「{mapping.get(f, f)}」")
                 row[f] = values.get(f, {}).get(str(v), v)
-            row["mentioned"] = _flag(row["mentioned"])
+            row["mentioned"], row["date"] = _flag(row["mentioned"]), _date(row["date"])
         except (ValueError, AttributeError) as exc:
             what = "不是完整的 JSON" if isinstance(exc, json.JSONDecodeError) else exc
             raise ValueError(f"第 {no} 行：{what}") from exc

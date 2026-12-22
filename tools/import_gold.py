@@ -6,6 +6,7 @@
 
 输入一行一个 JSON。只取七项：问题 question、回答 answer、引擎 engine、通道 channel、日期 date、
 模型 model、是否提到品牌 mentioned（只用来抽样，不存）。文件里的其他内容不读进系统。
+日期认 2026-12-05、2026/12/5、2026年12月5日；没有就空着，写了却认不出的会报错。
 字段名不一样时写一个对照文件，values 里可以换掉取值的叫法：
 
     {"question": "q", "answer": "text", "values": {"channel": {"API": "official_api", "客户端": "desktop"}}}
