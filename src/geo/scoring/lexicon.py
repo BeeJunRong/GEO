@@ -13,6 +13,8 @@ RS_CATEGORY_SCORES: dict[str, float] = {
     "neutral": 0.2,     # 中性提及
     "negative": 0.0,    # 负面/劝退
 }
+# 未提及目标品牌：没有推荐可言，记 0 分且不调 LLM。不属于 rubric 五档，模型不可返回。
+RS_NOT_MENTIONED = "not_mentioned"
 RS_CATEGORY_LABELS: dict[str, str] = {
     "first": "首选", "recommend": "一般推荐", "backup": "备选",
     "neutral": "中性", "negative": "负面",

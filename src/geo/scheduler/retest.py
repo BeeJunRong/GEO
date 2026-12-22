@@ -10,6 +10,7 @@ from ..analysis.compare import compare_rounds
 from ..db import col
 from ..scoring.engine import RULE_VERSION, TraceabilityError
 from ..scoring.persist import load_scoring_inputs, score_and_store
+from ..utils.snapshots import valid_snapshots
 
 
 def _rounds(version: str, platform: str, product_id: str) -> list[int]:
@@ -19,15 +20,14 @@ def _rounds(version: str, platform: str, product_id: str) -> list[int]:
 
 
 def _score_round(version: str, platform: str, round_no: int, product_id: str) -> int:
-    from ..utils.soft_delete import live
     brand_word, fact_entries, brand_match = load_scoring_inputs(product_id)
     scored = {s["snapshot_id"] for s in
               col("scores").find({"rule_version": RULE_VERSION, "product_id": product_id})}
     done = 0
-    for s in col("eval_snapshots").find(live({
+    for s, _ in valid_snapshots({
         "question_set_version": version, "platform": platform, "collect_round": round_no,
         "is_sample": {"$ne": True}, "product_id": product_id,
-    })):
+    }):
         if s["_id"] in scored:
             continue
         try:
@@ -52,5 +52,6 @@ def run_retest(version: str = "formal", platform: str = "doubao",
         raise ValueError("no collect rounds")
     cur = collect_round or rounds[-1]
     base = rounds[0] if baseline == "first" else (rounds[-2] if len(rounds) >= 2 else rounds[-1])
-    _score_round(version, platform, cur, product_id)
+    for r in {base, cur}:  # 基线轮也补打：规则升版后旧分数不消费，否则对比缺基线
+        _score_round(version, platform, r, product_id)
     return compare_rounds(version, platform, cur, base, product_id=product_id)

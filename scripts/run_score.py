@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from geo.db import col  # noqa: E402
 from geo.scoring.engine import RULE_VERSION, TraceabilityError  # noqa: E402
 from geo.scoring.persist import load_scoring_inputs, score_and_store  # noqa: E402
+from geo.utils.snapshots import valid_snapshots  # noqa: E402
 
 
 def main() -> None:
@@ -32,7 +33,7 @@ def main() -> None:
                  col("scores").find({"rule_version": RULE_VERSION, "product_id": args.product})}
 
     done = skipped_trace = skipped_path = 0
-    for snap in col("eval_snapshots").find(query):
+    for snap, _ in valid_snapshots(query):
         prev = scored_at.get(snap["_id"])
         if prev is not None and prev >= snap.get("collected_at"):
             continue

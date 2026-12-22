@@ -17,8 +17,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from geo.db import col  # noqa: E402
-from geo.scoring.lexicon import RS_CATEGORY_SCORES  # noqa: E402
-from geo.scoring.r4 import WEIGHTS, _pr, _sample_flag, score_snapshot  # noqa: E402
+from geo.scoring.lexicon import RS_CATEGORY_SCORES, RS_NOT_MENTIONED  # noqa: E402
+from geo.scoring.r4 import RULE_VERSION, WEIGHTS, _pr, _sample_flag, score_snapshot  # noqa: E402
 
 
 def check_doc(doc: dict) -> list[str]:
@@ -36,7 +36,10 @@ def check_doc(doc: dict) -> list[str]:
         errs.append(f"rank_pr score {rp.get('score')} != PR({rank})={want}")
     rec = dims.get("recommend") or {}
     cat = rec.get("category")
-    if cat not in RS_CATEGORY_SCORES:
+    if dims.get("mention", {}).get("score") == 0.0:
+        if cat != RS_NOT_MENTIONED or rec.get("score") != 0.0:
+            errs.append(f"未提及但 recommend={cat}/{rec.get('score')}，应为 {RS_NOT_MENTIONED}/0")
+    elif cat not in RS_CATEGORY_SCORES:
         errs.append(f"recommend 档位非法: {cat}")
     elif rec.get("score") != RS_CATEGORY_SCORES[cat]:
         errs.append(f"recommend score {rec.get('score')} != {RS_CATEGORY_SCORES[cat]}")
@@ -57,9 +60,9 @@ def main() -> None:
     ap.add_argument("--llm", action="store_true", help="重跑抽取+rubric 对照（每快照 2 次 LLM，允许抖动差异）")
     args = ap.parse_args()
 
-    docs = list(col("scores").find({"rule_version": "r4", "product_id": args.product}))
+    docs = list(col("scores").find({"rule_version": RULE_VERSION, "product_id": args.product}))
     snaps = {s["_id"]: s for s in col("eval_snapshots").find({"product_id": args.product})}
-    print(f"r4 分数 {len(docs)} 条 / 快照 {len(snaps)} 条（product={args.product}）")
+    print(f"{RULE_VERSION} 分数 {len(docs)} 条 / 快照 {len(snaps)} 条（product={args.product}）")
 
     scored = {d["snapshot_id"] for d in docs}
     missing = [str(sid) for sid in snaps if sid not in scored]

@@ -21,7 +21,7 @@ export default function Retest() {
   return (
     <div>
       <h1 className="page-title">复测对比</h1>
-      <div className="page-sub">同版本问句新 round · 对比上期 delta（提升/回退）</div>
+      <div className="page-sub">同版本问句新 round · 对比上期 delta（提升/回退）· 只统计不含品牌名的问句</div>
       {err && <div className="error">{err}</div>}
       {msg && <div className="card">{msg}</div>}
       <div className="toolbar"><button className="btn btn-primary" onClick={run}>运行复测对比</button></div>
