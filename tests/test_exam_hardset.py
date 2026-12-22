@@ -290,3 +290,9 @@ def test_no_labelled_items_is_reported_not_scored(monkeypatch, capsys):
 def test_product_is_required_for_real_sets():
     with pytest.raises(SystemExit):
         _cli("--set", "sealed", "--llm", "off")
+
+
+def test_deployed_version_is_recorded(monkeypatch):
+    """部署后的镜像里没有 git，成绩上要写发版时的版本，不然不知道是哪一版考的。"""
+    monkeypatch.setattr(tool.get_settings(), "version", "abc1234-1222")
+    assert tool._code_version() == "abc1234-1222"

@@ -67,6 +67,8 @@ def exam(set_name: str, items: list[dict], golds: dict[str, dict], facts: dict[s
 
 
 def _code_version() -> str:
+    if version := get_settings().version:  # 部署后的镜像里没有 git，用发版时写入的版本
+        return version
     try:
         return subprocess.run(["git", "describe", "--always", "--dirty"], cwd=ROOT, capture_output=True, text=True,
                               check=True).stdout.strip()
