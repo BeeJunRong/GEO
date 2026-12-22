@@ -31,6 +31,11 @@ export default function Reports() {
     try { await api.delReport(runId); load(); } catch (e) { setErr(String(e)); }
   };
 
+  const download = async (runId: string) => {
+    setErr('');
+    try { await api.downloadReport(runId); } catch (e) { setErr(String(e)); }
+  };
+
   return (
     <div>
       <h1 className="page-title">报表</h1>
@@ -38,7 +43,8 @@ export default function Reports() {
       {err && <div className="error">{err}</div>}
       <div className="toolbar">
         <select value={version} onChange={(e) => setVersion(e.target.value)}>
-          <option value="v1">v1</option>
+          <option value="formal">formal 正式题</option>
+          <option value="candidate">candidate 候选题</option>
         </select>
         <select value={lang} onChange={(e) => setLang(e.target.value)}>
           <option value="zh">中文</option>
@@ -65,9 +71,7 @@ export default function Reports() {
                 <td>{r.row_count}</td>
                 <td className="muted">{r.created_at}</td>
                 <td>
-                  <a className="btn" href={api.reportUrl(r.run_id)} target="_blank" rel="noreferrer">
-                    下载 HTML
-                  </a>{' '}
+                  <button className="btn" onClick={() => download(r.run_id)}>下载 HTML</button>{' '}
                   <button className="btn" onClick={() => del(r.run_id)}>删除</button>
                 </td>
               </tr>

@@ -1,7 +1,8 @@
-import { useState } from 'react';
-import { setProduct as setApiProduct } from './api';
+import { useEffect, useState } from 'react';
+import { api, getProduct, getToken, getUser, setProduct as setApiProduct, type AuthUser } from './api';
 import Sidebar from './components/Sidebar';
 import Topbar from './components/Topbar';
+import Login from './pages/Login';
 import Dashboard from './pages/Dashboard';
 import Questions from './pages/Questions';
 import Runs from './pages/Runs';
@@ -25,16 +26,63 @@ export const PAGE_LABEL: Record<PageKey, string> = {
   publish: '投放登记', retest: '复测对比', deploy: '官网部署', inspection: '打分抽检',
 };
 
+export const ROLE_LABEL: Record<string, string> = {
+  admin: '管理员', operator: '运营', fact_reviewer: '审核员',
+  annotator: '标注员', editor: '编辑', client: '客户',
+};
+
+// 与 docs/21 §2 权限矩阵一致（后端 require_role 的前端镜像，仅用于菜单可见性）
+const ALL = ['admin', 'operator', 'fact_reviewer', 'annotator', 'editor', 'client'];
+const STAFF = ['admin', 'operator', 'fact_reviewer', 'annotator', 'editor'];
+export const PAGE_ROLES: Record<PageKey, string[]> = {
+  dashboard: ALL,
+  questions: STAFF,
+  runs: ['admin', 'operator'],
+  reports: ALL,
+  facts: STAFF,
+  diagnose: ['admin', 'operator'],
+  content: ['admin', 'operator', 'fact_reviewer', 'annotator', 'editor'],
+  publish: ['admin', 'editor'],
+  retest: ['admin', 'operator', 'client'],
+  deploy: ['admin', 'editor'],
+  inspection: ['admin', 'fact_reviewer', 'annotator'],
+};
+
 export default function App() {
+  const [user, setUser] = useState<AuthUser | null>(getUser());
   const [page, setPage] = useState<PageKey>('dashboard');
-  const [product, setProductState] = useState('p-huawei-phone');
+  const [product, setProductState] = useState(getProduct());
   const setProduct = (id: string) => { setProductState(id); setApiProduct(id); };
+
+  useEffect(() => {
+    const onLogout = () => setUser(null);
+    window.addEventListener('geo-logout', onLogout);
+    if (!user && getToken()) api.me().then((u) => setUser({ username: u.username, role: u.role })).catch(() => {});
+    return () => window.removeEventListener('geo-logout', onLogout);
+  }, []);
+
+  // 登录后只见授权产品：当前产品不在列表时自动切到第一个
+  useEffect(() => {
+    if (!user) return;
+    api.products().then((ps) => {
+      if (ps.length && !ps.some((p: any) => p.product_id === getProduct())) setProduct(ps[0].product_id);
+    }).catch(() => {});
+  }, [user]);
+
+  // 角色无权访问当前页时回仪表盘
+  useEffect(() => {
+    if (user && !PAGE_ROLES[page].includes(user.role)) setPage('dashboard');
+  }, [user, page]);
+
+  if (!user) return <Login onAuthed={setUser} />;
+
+  const logout = () => { api.logout().catch(() => {}); setUser(null); };
 
   return (
     <div className="app">
-      <Sidebar page={page} onNavigate={setPage} product={product} onProduct={setProduct} />
+      <Sidebar page={page} onNavigate={setPage} product={product} onProduct={setProduct} role={user.role} />
       <div className="main">
-        <Topbar page={page} />
+        <Topbar page={page} user={user} onLogout={logout} />
         <div className="content">
           {page === 'dashboard' && <Dashboard key={product} onNavigate={setPage} />}
           {page === 'questions' && <Questions key={product} />}

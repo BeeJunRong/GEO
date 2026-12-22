@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
-import type { PageKey } from '../App';
+import { PAGE_ROLES, type PageKey } from '../App';
 
 interface NavItem { key: PageKey; label: string; icon: string }
 const SECTIONS: { title: string; items: NavItem[] }[] = [
@@ -32,9 +32,12 @@ const SECTIONS: { title: string; items: NavItem[] }[] = [
   },
 ];
 
-export default function Sidebar({ page, onNavigate, product, onProduct }: {
+export default function Sidebar({ page, onNavigate, product, onProduct, role }: {
   page: PageKey; onNavigate: (p: PageKey) => void; product: string; onProduct: (id: string) => void;
+  role: string;
 }) {
+  const isAdmin = role === 'admin';
+  const canSettings = ['admin', 'operator', 'fact_reviewer', 'annotator', 'editor'].includes(role);
   const [showSet, setShowSet] = useState(false);
   const [cfg, setCfg] = useState<any>(null);
   const [prods, setProds] = useState<any[]>([]);
@@ -100,7 +103,7 @@ export default function Sidebar({ page, onNavigate, product, onProduct }: {
         <span className="brand-badge">GEO</span>
       </div>
 
-      <button className="new-btn" onClick={() => setShowProd(true)}>＋ 新建产品</button>
+      {isAdmin && <button className="new-btn" onClick={() => setShowProd(true)}>＋ 新建产品</button>}
 
       <div className="wb-card">
         <div className="section-label" style={{ padding: '0 0 4px' }}><span>工作台</span></div>
@@ -112,10 +115,10 @@ export default function Sidebar({ page, onNavigate, product, onProduct }: {
                 <div key={p.product_id} className={`tree-item${product === p.product_id ? ' active' : ''}`}
                      onClick={() => onProduct(p.product_id)}>
                   <span className="t"> {p.name}</span>
-                  <button className="tree-del" title="品牌配置"
-                          onClick={(e) => { e.stopPropagation(); openEdit(p); }}>✎</button>
-                  <button className="tree-del" title="删除产品"
-                          onClick={(e) => { e.stopPropagation(); delProd(p.product_id); }}>×</button>
+                  {isAdmin && <button className="tree-del" title="品牌配置"
+                          onClick={(e) => { e.stopPropagation(); openEdit(p); }}>✎</button>}
+                  {isAdmin && <button className="tree-del" title="删除产品"
+                          onClick={(e) => { e.stopPropagation(); delProd(p.product_id); }}>×</button>}
                 </div>
               ))}
             </div>
@@ -124,26 +127,32 @@ export default function Sidebar({ page, onNavigate, product, onProduct }: {
       </div>
 
       <div className="nav-scroll">
-        {SECTIONS.map((sec) => (
-          <div key={sec.title}>
-            <div className="section-label"><span>{sec.title}</span></div>
-            {sec.items.map((n) => (
-              <div
-                key={n.key}
-                className={`nav-item${page === n.key ? ' active' : ''}`}
-                onClick={() => onNavigate(n.key)}
-              >
-                <span>{n.icon}</span>
-                <span>{n.label}</span>
-              </div>
-            ))}
-          </div>
-        ))}
+        {SECTIONS.map((sec) => {
+          const items = sec.items.filter((n) => PAGE_ROLES[n.key].includes(role));
+          if (!items.length) return null;
+          return (
+            <div key={sec.title}>
+              <div className="section-label"><span>{sec.title}</span></div>
+              {items.map((n) => (
+                <div
+                  key={n.key}
+                  className={`nav-item${page === n.key ? ' active' : ''}`}
+                  onClick={() => onNavigate(n.key)}
+                >
+                  <span>{n.icon}</span>
+                  <span>{n.label}</span>
+                </div>
+              ))}
+            </div>
+          );
+        })}
       </div>
 
-      <div className="sidebar-foot">
-        <div className="nav-item" onClick={openSettings}><span>⚙</span><span>设置</span></div>
-      </div>
+      {canSettings && (
+        <div className="sidebar-foot">
+          <div className="nav-item" onClick={openSettings}><span>⚙</span><span>设置</span></div>
+        </div>
+      )}
       {showProd && (
         <div className="modal-mask" onClick={() => setShowProd(false)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>

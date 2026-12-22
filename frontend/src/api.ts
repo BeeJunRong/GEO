@@ -1,9 +1,32 @@
 // 后端 API 客户端（FastAPI /api）。POST 用 query 参数（与后端路由一致）。
 const BASE = '/api';
 
+export interface AuthUser { username: string; role: string }
+let token: string | null = localStorage.getItem('geo_token');
+let user: AuthUser | null = (() => {
+  try { return JSON.parse(localStorage.getItem('geo_user') || 'null'); } catch { return null; }
+})();
+export const getToken = () => token;
+export const getUser = () => user;
+function setAuth(t: string | null, u: AuthUser | null) {
+  token = t; user = u;
+  if (t) { localStorage.setItem('geo_token', t); localStorage.setItem('geo_user', JSON.stringify(u)); }
+  else { localStorage.removeItem('geo_token'); localStorage.removeItem('geo_user'); }
+}
+export const authHeaders = (extra: Record<string, string> = {}): Record<string, string> =>
+  token ? { Authorization: `Bearer ${token}`, ...extra } : extra;
+
 async function req<T = any>(path: string, opts: RequestInit = {}): Promise<T> {
-  const r = await fetch(BASE + path, opts);
-  if (!r.ok) throw new Error(`${r.status} ${path}`);
+  const r = await fetch(BASE + path, { ...opts, headers: authHeaders(opts.headers as Record<string, string>) });
+  if (r.status === 401) {
+    if (token) { setAuth(null, null); window.dispatchEvent(new Event('geo-logout')); }
+    const body = await r.json().catch(() => null);
+    throw new Error(body?.detail || '401 未登录或会话过期');
+  }
+  if (!r.ok) {
+    const body = await r.json().catch(() => null);
+    throw new Error(body?.detail || `${r.status} ${path}`);
+  }
   return (await r.json()) as T;
 }
 
@@ -27,6 +50,15 @@ export interface RunSummary { [k: string]: unknown }
 
 export const api = {
   health: () => req<{ mongo: boolean }>('/health'),
+  login: async (username: string, password: string): Promise<AuthUser> => {
+    const r = await req<{ token: string; username: string; role: string }>(
+      '/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password }) });
+    setAuth(r.token, { username: r.username, role: r.role });
+    return { username: r.username, role: r.role };
+  },
+  logout: () => req('/auth/logout', { method: 'POST' }).finally(() => setAuth(null, null)),
+  me: () => req<AuthUser & { products?: string[] }>('/auth/me'),
   questions: (version = 'formal') => req<Question[]>(withP(`/questions?version=${encodeURIComponent(version)}`)),
   seedQuestions: () => req<Record<string, unknown>>('/questions/seed', { method: 'POST' }),
   reports: () => req<ReportRun[]>(withP('/reports')),
@@ -34,7 +66,14 @@ export const api = {
     req<Record<string, unknown>>(withP(`/reports?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}&language=${encodeURIComponent(language)}`), { method: 'POST' }),
   triggerRun: (version = 'formal', platform = 'doubao') =>
     req<RunSummary>(withP(`/runs?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}`), { method: 'POST' }),
-  reportUrl: (runId: string) => `${BASE}/reports/${encodeURIComponent(runId)}/download`,
+  downloadReport: async (runId: string) => {
+    const r = await fetch(`${BASE}/reports/${encodeURIComponent(runId)}/download`, { headers: authHeaders() });
+    if (!r.ok) throw new Error(`${r.status} 下载失败`);
+    const url = URL.createObjectURL(await r.blob());
+    const a = document.createElement('a');
+    a.href = url; a.download = `${runId}.html`; a.click();
+    URL.revokeObjectURL(url);
+  },
   // ---- 全功能（docs/14） ----
   facts: (entity?: string) => req(withP(`/facts${entity ? `?entity=${encodeURIComponent(entity)}` : ''}`)),
   addFact: (b: { entity: string; fact: string; fact_type: string; source_url: string }) =>
@@ -102,7 +141,8 @@ export const api = {
   // ---- 流式问答（SSE） ----
   askStream: (question: string, onDelta: (t: string) => void, onSources: (s: any[]) => void) =>
     fetch(`${BASE}/facts/ask/stream`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question, product_id: curProduct }),
+      method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ question, product_id: curProduct }),
     }).then(async (resp) => {
       const reader = resp.body!.getReader();
       const dec = new TextDecoder();
