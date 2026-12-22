@@ -42,6 +42,11 @@ def parse_xlsx(path: Path) -> list[tuple[str, str]]:
     return chunks
 
 
+def _near_white(rgb: str) -> bool:
+    """FFFFFF 或只差一点的颜色，例如 FEFEFE。"""
+    return all(int(rgb[i:i + 2], 16) >= 0xF0 for i in (0, 2, 4))
+
+
 def _hidden_docx(path: Path) -> list[tuple[str, str]]:
     """Word 里读者看不见的字：设了「隐藏」、字号不超过 2 磅、白字白底。
 
@@ -49,7 +54,7 @@ def _hidden_docx(path: Path) -> list[tuple[str, str]]:
     """
     import docx
     from docx.oxml.ns import qn
-    from docx.shared import Pt, RGBColor
+    from docx.shared import Pt
 
     found: list[tuple[str, str]] = []
     d = docx.Document(str(path))
@@ -57,10 +62,13 @@ def _hidden_docx(path: Path) -> list[tuple[str, str]]:
              for ri, row in enumerate(t.rows, 1) for c in row.cells for p in c.paragraphs]
     for where, p in [(f"para{i}", p) for i, p in enumerate(d.paragraphs, 1)] + cells:
         shaded = where.startswith("table") or next(p._p.iter(qn("w:shd"), qn("w:highlight")), None) is not None
-        for run in p.runs:
-            f = run.font
-            white = f.color.rgb == RGBColor(255, 255, 255) and not shaded
-            if run.text.strip() and (f.hidden or white or (f.size is not None and f.size <= Pt(2))):
+        for run in (r for x in p.iter_inner_content() for r in getattr(x, "runs", [x])):  # 链接里的字不在 p.runs 里
+            fonts = [run.font, run.style.font, p.style.font]  # 自己没设的，看字符样式和段落样式
+            hidden = next((f.hidden for f in fonts if f.hidden is not None), False)
+            size = next((f.size for f in fonts if f.size is not None), None)
+            rgb = run.font.color.rgb
+            white = rgb is not None and _near_white(str(rgb)) and not shaded
+            if run.text.strip() and (hidden or white or (size is not None and size <= Pt(2))):
                 found.append((where, run.text.strip()))
     return found
 
@@ -70,7 +78,9 @@ def _hidden_xlsx(path: Path) -> list[tuple[str, str]]:
     import openpyxl
 
     def white(color) -> bool:  # 从调色板选的白色存成 theme 0，不是色值
-        return color is not None and (color.theme == 0 if color.type == "theme" else color.rgb == "FFFFFFFF")
+        if color is None or color.type not in ("theme", "rgb"):
+            return False
+        return color.theme == 0 if color.type == "theme" else _near_white(color.rgb[-6:])
 
     wb = openpyxl.load_workbook(str(path), read_only=True, data_only=True)
     return [(f"{ws.title}!row{ri}", c.value.strip())
