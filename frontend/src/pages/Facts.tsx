@@ -76,7 +76,7 @@ export default function Facts({ product = '' }: { product?: string }) {
   const toggleDetail = (i: number, j: number) => setMsgs((m) => { const c = [...m]; c[i] = { ...c[i], srcOpen: c[i].srcOpen === j ? null : j }; return c; });
 
   return (
-    <div>
+    <div className="kb-page">
       <h1 className="page-title">知识库</h1>
       <div className="page-sub">左：导入资料 / 查看事实；右：问答对话框（验证导入 · 带回溯）</div>
       {err && <div className="error">{err}</div>}
@@ -92,11 +92,13 @@ export default function Facts({ product = '' }: { product?: string }) {
           </div>
           <h2>已导入文档</h2>
           {docs.length === 0 ? <div className="empty">暂无文档</div> : (
-            <table><thead><tr><th>文件名</th><th>类型</th><th>状态</th><th>操作</th></tr></thead>
-              <tbody>{docs.map((d) => (
-                <tr key={d.doc_id}><td>{d.filename}</td><td>{d.filetype}</td><td>{d.status}</td>
-                  <td><button className="btn" onClick={() => delDoc(d.doc_id)}>删除</button></td></tr>))}
-              </tbody></table>
+            <div className="kb-pane kb-docs">
+              <table><thead><tr><th>文件名</th><th>类型</th><th>状态</th><th>操作</th></tr></thead>
+                <tbody>{docs.map((d) => (
+                  <tr key={d.doc_id}><td>{d.filename}</td><td>{d.filetype}</td><td>{d.status}</td>
+                    <td><button className="btn" onClick={() => delDoc(d.doc_id)}>删除</button></td></tr>))}
+                </tbody></table>
+            </div>
           )}
           <h2>事实条目</h2>
           {list.some((f) => f.confirmed === false) && (
@@ -116,6 +118,7 @@ export default function Facts({ product = '' }: { product?: string }) {
             <button className="btn btn-primary" onClick={submit}>录入</button>
           </div>
           {list.length === 0 ? <div className="empty">暂无事实</div> : (
+            <div className="kb-pane kb-factlist">
             <table>
               <thead><tr><th>事实</th><th>类型</th><th>确认</th><th /></tr></thead>
               <tbody>{list.map((f) => (
@@ -131,6 +134,7 @@ export default function Facts({ product = '' }: { product?: string }) {
                 </tr>))}
               </tbody>
             </table>
+            </div>
           )}
         </div>
 

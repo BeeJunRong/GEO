@@ -98,7 +98,7 @@ export default function App() {
       <Nav page={page} onNavigate={setPage} product={product} onProduct={setProduct}
            role={user.role} company={company} user={user} onCompany={setCompany}
            onLogout={logout} theme={theme} onTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')} />
-      <div className="content">
+      <div className={page === 'facts' ? 'content content-fit' : 'content'}>
         {page === 'dashboard' && <Dashboard key={product} onNavigate={setPage} />}
           {page === 'questions' && <Questions key={product} role={user.role} product={product} />}
           {page === 'runs' && <Runs key={product} />}

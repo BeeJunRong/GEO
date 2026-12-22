@@ -133,6 +133,7 @@ html[data-theme="dark"] .gnav-logo { background: #f5f5f7; }
 
 /* ===== 内容区 ===== */
 .content { flex: 1; overflow: auto; padding: 30px 34px 56px; background: var(--bg); }
+.content.content-fit { overflow: hidden; padding-bottom: 26px; }
 
 h1.page-title { font-size: 32px; font-weight: 600; letter-spacing: -0.026em; margin: 0 0 6px; line-height: 1.12; }
 .page-sub { color: var(--muted); font-size: 15px; margin-bottom: 24px; letter-spacing: -0.012em; }
@@ -201,8 +202,16 @@ code { background: var(--hover); padding: 2px 7px; border-radius: 6px; font-size
 a { color: var(--accent); }
 
 /* ===== 知识库左右分栏 + 聊天 ===== */
-.kb-split { display: flex; gap: 18px; height: calc(100vh - 170px); }
-.kb-left { flex: 1 1 52%; min-width: 0; overflow-y: auto; padding-right: 10px; }
+/* 知识库固定一屏：页面不整体滚动，文档/事实列表在各自面板内滚 */
+.kb-page { height: 100%; display: flex; flex-direction: column; }
+.kb-page .page-sub { margin-bottom: 18px; }
+.kb-split { display: flex; gap: 18px; flex: 1; min-height: 0; }
+.kb-left { flex: 1 1 52%; min-width: 0; display: flex; flex-direction: column; min-height: 0; padding-right: 10px; }
+.kb-left h2, .kb-left .toolbar, .kb-left .empty { flex-shrink: 0; }
+.kb-pane { overflow-y: auto; min-height: 0; }
+.kb-docs { flex: 0 0 auto; max-height: 32%; }
+.kb-factlist { flex: 1 1 0; }
+.kb-pane thead th { position: sticky; top: 0; background: var(--bg); z-index: 1; }
 .kb-right {
   flex: 1 1 48%; min-width: 0; display: flex; flex-direction: column;
   border: 1px solid var(--hairline); border-radius: 18px; background: var(--surface); overflow: hidden;
