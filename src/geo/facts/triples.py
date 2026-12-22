@@ -44,9 +44,10 @@ def fill(product_id: str) -> None:
 
 def check(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """检查人填的三元组，写法统一后返回；填错了说明是第几条、怎么改。"""
-    out = []
-    for i, r in enumerate(rows, 1):
+    out, i = [], 0
+    for r in rows:
         t = {k: str(r.get(k) or "").strip() for k in ("subject", "attribute", "value", "unit", "rest")}
+        i += bool(t["subject"] or t["attribute"] != "描述")  # 没读懂的分句在页面上不占行
         t["polarity"] = r.get("polarity") or "+"
         if not t["attribute"] or not t["value"] or not t["subject"] and t["attribute"] != "描述":
             raise ValueError(f"第 {i} 条：说的是谁、哪方面、是什么，都要填")

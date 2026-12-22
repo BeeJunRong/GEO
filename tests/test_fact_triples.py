@@ -150,6 +150,13 @@ def test_manual_change_made_during_scoring_is_kept(client, monkeypatch):
     assert _get(fid)["triples"] == [_row(value="1")] and _get(fid)["triples_edited"]["by"] == "u-1"
 
 
+def test_error_counts_only_the_rows_on_the_page():
+    """没读懂的分句在页面上不占行，报错里的「第几条」不能把它算进去。"""
+    unread = _row(subject="", attribute="描述", value="拍一发三", unit="")
+    with pytest.raises(ValueError, match="第 2 条"):
+        triples.check([unread, _row(), unread, _row(valid_from="2026-02-01", valid_to="2026-01-01")])
+
+
 def test_split_again_drops_manual_changes(client):
     fid, h = _fact(), _h(client)
     _put(client, h, fid, [_row(value="1", unit="元")])

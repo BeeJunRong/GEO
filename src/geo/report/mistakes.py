@@ -97,7 +97,7 @@ def client_html(entries: list[dict[str, Any]], answered: bool) -> str:
             groups.setdefault((x["question"], normalize(x["span"]), x["fact_id"], x["decision"]["error_type"]), []).append(x)
     rows = "".join(
         f"<tr><td>{e(question)}</td><td>{e(sentence(same[0]['answer'], same[0]['span'], same[0]['start']))}"
-        + (f"<div class='note'>{len(same)} 个回答这么说</div>" if len(same) > 1 else "")
+        + (f"<div class='note'>{n} 个回答这么说</div>" if (n := len({x["snapshot_id"] for x in same})) > 1 else "")
         + f"</td><td>{e(same[0]['fact'])}</td><td>{e(ERROR_NAMES[error])}</td></tr>"
         for (question, _, _, error), same in sorted(groups.items(), key=lambda g: g[0][0]))
     table = (f"<table><tr><th>问题</th><th>AI 的原话</th><th>正确说法</th><th>错在哪里</th></tr>{rows}</table>" if rows

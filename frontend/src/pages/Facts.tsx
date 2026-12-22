@@ -213,7 +213,7 @@ export default function Facts({ product = '' }: { product?: string }) {
               <div className="fact-list">{history.map((h) => (
                 <div key={h.history_id} className="gold-claim"><span>{h.fact.fact}</span>
                   {h.fact.triples?.length > 0 && <span className="muted">当时的要点：{h.fact.triples.filter((p: FactPoint) => p.subject).map((p: FactPoint) =>
-                    `${pointText(p)}${p.polarity === '-' ? '（没有）' : ''}${p.valid_to ? `，到 ${p.valid_to}` : ''}`).join('；')}</span>}
+                    `${pointText(p)}${p.polarity === '-' ? '（没有）' : ''}${p.valid_from ? `，从 ${p.valid_from}` : ''}${p.valid_to ? `，到 ${p.valid_to}` : ''}`).join('；')}</span>}
                   <span className="muted">{fmtTime(h.at)} 由 {h.by} 改掉；来源：{h.fact.source_url}</span></div>
               ))}</div>
               <div style={{ marginTop: 16, textAlign: 'right' }}><button className="btn" onClick={() => setHistory(null)}>关闭</button></div>

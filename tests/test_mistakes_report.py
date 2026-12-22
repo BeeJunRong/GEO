@@ -102,6 +102,20 @@ def test_quotes_our_sentence_not_a_rivals(price):
         assert "星澜精华售价 399 元，也不便宜。" in t and "云杉" not in t
 
 
+def test_two_claims_in_one_answer_are_not_two_answers(price):
+    """「都是 399 元」拆成两条、对的是同一条事实：还是一个回答说的。"""
+    update_fact(price["fact_id"], {"fact": "星澜精华售价 299 元，星澜面霜售价 199 元"}, ME)
+    fact = col("brand_facts").find_one({})
+    for sid in ("s1", "s2"):
+        for rid in answer(sid, "都是 399 元", fact=fact):
+            queue.decide(rid, "said_wrong", ME)
+        doc = col("scores").find_one({"snapshot_id": sid})
+        doc["acc_items"].insert(0, {**doc["acc_items"][0], "claim": "星澜面霜都是 399 元"})
+        queue.sync(col("eval_snapshots").find_one({"_id": sid}), doc, [fact])
+        queue.decide(doc["acc_items"][0]["review_id"], "said_wrong", ME)
+    assert len(queue.entries({"product_id": PID})) == 4 and "2 个回答这么说" in text(client_page()[0])
+
+
 def test_same_mistake_is_listed_once_with_a_count(price):
     for i in range(3):
         queue.decide(answer(f"s{i}", "售价 399 元")[0], "said_wrong", ME)
@@ -140,7 +154,8 @@ def test_confirmed_mistake_disappears_when_the_fact_changed(price):
     update_fact(price["fact_id"], {"fact": "星澜精华售价 199 元"}, ME)
     html, r = client_page()
     assert "399" not in html and "199" not in html
-    assert r["unreviewed"] == 0                               # 已经有人工结论，等重新打分
+    assert r["unreviewed"] == 1                               # 告诉操作的人，不能悄悄少一条
+    assert queue.entries({"product_id": PID})[0]["status"] == "waiting"
 
 
 def test_only_this_round_and_platform(price):

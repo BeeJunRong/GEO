@@ -238,7 +238,7 @@ def generate_client_report(version: str, platform: str, *, product_id: str, coll
                            actor: dict[str, Any] | None = None) -> dict[str, Any]:
     """为一个平台的一轮采集生成客户版，状态是草稿。示例数据一律不进客户版。
 
-    unreviewed：这一轮还有几条判为矛盾、没人复核。只在这里告诉操作的人，不写进报表和记录。
+    unreviewed：这一轮还有几条判为矛盾、没人复核或在等重新打分。只在这里告诉操作的人，不写进报表和记录。
     """
     brand = product_name(product_id)
     words, exclude = brand_config(product_id)

@@ -87,7 +87,7 @@ def entries(query: dict[str, Any]) -> list[dict[str, Any]]:
         snap, question = snaps[d["snapshot_id"]]
         fact, at = facts.get(d["fact_id"]), _find(snap["raw_answer_full"], d["span"], d["start"])
         same = bool(fact) and usable(fact) and fingerprint(fact) == d["fact_mark"] and at >= 0
-        status = "done" if d["decision"] else "closed" if not d["open"] else "pending" if same else "waiting"
+        status = "waiting" if d["open"] and not same else "done" if d["decision"] else "pending" if d["open"] else "closed"
         out.append({**d, "review_id": rid, "start": at, "status": status, "current": d["open"] and same,
                     "question_id": snap.get("question_id"), "question": (question or {}).get("text") or "",
                     "answer": snap["raw_answer_full"]})

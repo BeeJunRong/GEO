@@ -33,7 +33,7 @@ export default function Reports() {
   };
   const makeClient = (r: ReportRun) => act(async () => {
     const { unreviewed } = await api.makeClientReport(version(r), r.platform, r.collect_round);
-    if (unreviewed) setWarn(`这一轮还有 ${unreviewed} 条系统觉得说错了、但没有人复核的话，没有写进这份客户版。请事实审核员或管理员到「矛盾复核」看完，再重新生成一份。客户看不到这个提醒。`);
+    if (unreviewed) setWarn(`这一轮还有 ${unreviewed} 条系统觉得说错了的话没有写进这份客户版：还没有人复核，或者对应的事实改过、在等重新打分。请事实审核员或管理员到「矛盾复核」处理完，再重新生成一份。客户看不到这个提醒。`);
   }, '客户版已生成，等管理员审核');
   const approve = (r: ReportRun) => {
     if (window.confirm('通过后，客户马上就能看到这份报表。数字、日期和说明都核对过了吗？'))
