@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from fastapi import HTTPException
 
+from backend import deps
 from backend.routers import auth as auth_mod
 from backend.routers.auth import LoginIn, get_me, post_login, post_logout
 from geo.auth import sessions
@@ -73,11 +74,12 @@ def test_login_me_logout_flow() -> None:
     sessions.ensure_admin("carol", "pw-carol")
     r = post_login(LoginIn(username="carol", password="pw-carol"), _Req())
     assert set(r) == {"token", "username", "role"}
-    me = get_me(_Req(r["token"]))
+    me = get_me(sessions.get_session(r["token"]))
     assert me["username"] == "carol"
     post_logout(_Req(r["token"]))
+    assert sessions.get_session(r["token"]) is None
     with pytest.raises(HTTPException) as ei:
-        get_me(_Req(r["token"]))
+        deps.current_user(_Req(r["token"]))
     assert ei.value.status_code == 401
 
 

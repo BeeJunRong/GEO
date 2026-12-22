@@ -6,9 +6,11 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
 from geo.db import col
+
+from ..deps import ADMIN, OPERATOR, check_product, require_role
 
 router = APIRouter(prefix="/collect", tags=["collect"])
 ROOT = Path(__file__).resolve().parents[2]
@@ -16,7 +18,9 @@ ROOT = Path(__file__).resolve().parents[2]
 
 @router.post("")
 def post_collect(version: str = "formal", collect_round: int = 1, scope: str = "standard",
-                 product_id: str = "p-huawei-phone") -> dict[str, Any]:
+                 product_id: str = "p-huawei-phone",
+                 user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
+    check_product(product_id, user)
     script = ROOT / "scripts" / "run_collect_web.py"
     subprocess.Popen(
         [sys.executable, str(script), "--version", version, "--round", str(collect_round),
@@ -29,7 +33,9 @@ def post_collect(version: str = "formal", collect_round: int = 1, scope: str = "
 
 @router.get("/status")
 def get_status(version: str = "formal", collect_round: int = 1,
-               product_id: str = "p-huawei-phone") -> dict[str, Any]:
+               product_id: str = "p-huawei-phone",
+               user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
+    check_product(product_id, user)
     total = col("questions").count_documents({"question_set_version": version, "frozen": True,
                                               "product_id": product_id})
     done = col("eval_snapshots").count_documents({

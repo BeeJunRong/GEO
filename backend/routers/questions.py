@@ -3,22 +3,25 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from .. import services
+from ..deps import ADMIN, ANNOTATOR, FACT_REVIEWER, OPERATOR, STAFF, check_product, require_role
 
 router = APIRouter(prefix="/questions", tags=["questions"])
 
 
 @router.get("")
-def get_questions(version: str = Query("formal"), product_id: str = "p-huawei-phone") -> list[dict[str, Any]]:
+def get_questions(version: str = Query("formal"), product_id: str = "p-huawei-phone",
+                  user: dict = Depends(require_role(*STAFF))) -> list[dict[str, Any]]:
+    check_product(product_id, user)
     qs = services.list_questions(version)
     return [q for q in qs if q.get("product_id", "p-huawei-phone") == product_id]
 
 
 @router.post("/seed")
-def post_seed() -> dict[str, Any]:
+def post_seed(user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
     return services.seed_questions()
 
 
@@ -32,7 +35,8 @@ class GenIn(BaseModel):
 
 
 @router.post("/generate")
-def post_generate(g: GenIn) -> dict[str, Any]:
+def post_generate(g: GenIn, user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
+    check_product(g.product_id, user)
     from geo.questions.ai_gen import generate
     try:
         return generate(brand=g.brand, competitor=g.competitor, count=g.count,
@@ -48,7 +52,8 @@ class BatchIn(BaseModel):
 
 
 @router.post("/batch")
-def post_batch(b: BatchIn) -> dict[str, Any]:
+def post_batch(b: BatchIn, user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
+    check_product(b.product_id, user)
     from geo.questions.ai_gen import batch_add
     return batch_add(b.version, b.items, product_id=b.product_id)
 
@@ -59,13 +64,13 @@ class ConfirmIn(BaseModel):
 
 
 @router.post("/confirm")
-def post_confirm(c: ConfirmIn) -> dict[str, Any]:
+def post_confirm(c: ConfirmIn, user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
     from geo.questions.ai_gen import confirm
     return {"confirmed": confirm(ids=c.ids, version=c.version)}
 
 
 @router.delete("/{question_id}")
-def delete_question(question_id: str) -> dict:
+def delete_question(question_id: str, user: dict = Depends(require_role(ADMIN))) -> dict:
     from geo.db import col
     col("questions").delete_one({"question_id": question_id})
     return {"ok": True}

@@ -9,13 +9,16 @@ from typing import Any
 
 from bson import ObjectId
 from bson.errors import InvalidId
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
 from geo.db import col
 from geo.scoring.engine import RULE_VERSION
 
+from ..deps import ADMIN, ANNOTATOR, FACT_REVIEWER, check_product, require_role
+
 router = APIRouter(prefix="/inspection", tags=["inspection"])
+_REVIEW = require_role(ADMIN, FACT_REVIEWER, ANNOTATOR)
 
 
 def _score_query(product_id: str) -> dict[str, Any]:
@@ -23,7 +26,9 @@ def _score_query(product_id: str) -> dict[str, Any]:
 
 
 @router.get("")
-def get_sampled(product_id: str = "p-huawei-phone") -> list[dict[str, Any]]:
+def get_sampled(product_id: str = "p-huawei-phone",
+                user: dict = Depends(_REVIEW)) -> list[dict[str, Any]]:
+    check_product(product_id, user)
     out = []
     for s in col("scores").find(_score_query(product_id)).sort("computed_at", -1):
         snap = col("eval_snapshots").find_one({"_id": s.get("snapshot_id")}) or {}
@@ -50,7 +55,8 @@ class ReviewIn(BaseModel):
 
 
 @router.post("/{snapshot_id}")
-def post_review(snapshot_id: str, r: ReviewIn) -> dict[str, Any]:
+def post_review(snapshot_id: str, r: ReviewIn,
+                user: dict = Depends(_REVIEW)) -> dict[str, Any]:
     review = {"agree": r.agree, "note": (r.note or "")[:500],
               "reviewed_at": datetime.now(timezone.utc)}
     if r.category:
@@ -67,7 +73,9 @@ def post_review(snapshot_id: str, r: ReviewIn) -> dict[str, Any]:
 
 
 @router.get("/stats")
-def get_stats(product_id: str = "p-huawei-phone") -> dict[str, Any]:
+def get_stats(product_id: str = "p-huawei-phone",
+              user: dict = Depends(_REVIEW)) -> dict[str, Any]:
+    check_product(product_id, user)
     docs = list(col("scores").find(_score_query(product_id),
                                    {"manual_review.agree": 1}))
     sampled = len(docs)

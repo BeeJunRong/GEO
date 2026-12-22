@@ -3,18 +3,22 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
 from geo.db import col
 from geo.diagnosis.engine import diagnose
 from geo.runs.trace import finish_diagnose_run, format_exc, start_diagnose_run
+
+from ..deps import ADMIN, OPERATOR, check_product, require_role
 
 router = APIRouter(tags=["diagnose"])
 
 
 @router.post("/diagnose")
 def post_diagnose(version: str = "formal", platform: str = "doubao", entity: str = "华为手机",
-                  product_id: str = "p-huawei-phone") -> dict[str, Any]:
+                  product_id: str = "p-huawei-phone",
+                  user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
+    check_product(product_id, user)
     run = start_diagnose_run(product_id, version, platform, entity)
     try:
         result = diagnose(version, platform, entity, product_id=product_id)
@@ -28,7 +32,9 @@ def post_diagnose(version: str = "formal", platform: str = "doubao", entity: str
 
 @router.get("/gaps")
 def get_gaps(version: str = "formal", platform: str = "doubao",
-             product_id: str = "p-huawei-phone") -> list[dict[str, Any]]:
+             product_id: str = "p-huawei-phone",
+             user: dict = Depends(require_role(ADMIN, OPERATOR))) -> list[dict[str, Any]]:
+    check_product(product_id, user)
     gs = list(col("gap_reports").find({"question_set_version": version, "platform": platform,
                                        "product_id": product_id}))
     for g in gs:

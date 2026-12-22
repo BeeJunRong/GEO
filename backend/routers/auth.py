@@ -1,15 +1,18 @@
-"""认证路由：登录（失败限速）/登出/me。docs/21 §3。"""
+"""认证路由：登录（失败限速）/登出/me + 用户管理（admin）。docs/21 §3。"""
 from __future__ import annotations
 
+import secrets
 import time
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
-from geo.auth.passwords import verify_password
-from geo.auth.sessions import create_session, delete_session, get_session
+from geo.auth.passwords import hash_password, verify_password
+from geo.auth.sessions import _now, create_session, delete_session
 from geo.db import col
+
+from ..deps import ADMIN, ALL_ROLES, current_user, require_role
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -27,12 +30,6 @@ def _limited(key: str) -> bool:
 
 def _record_fail(key: str) -> None:
     _fail_counts.setdefault(key, []).append(time.time())
-
-
-def current_user(request: Request) -> dict[str, Any] | None:
-    header = request.headers.get("Authorization", "")
-    token = header[7:] if header.startswith("Bearer ") else ""
-    return get_session(token)
 
 
 class LoginIn(BaseModel):
@@ -64,8 +61,37 @@ def post_logout(request: Request) -> dict[str, Any]:
 
 
 @router.get("/me")
-def get_me(request: Request) -> dict[str, Any]:
-    user = current_user(request)
-    if not user:
-        raise HTTPException(status_code=401, detail="未登录或会话过期")
+def get_me(user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
     return user
+
+
+class UserIn(BaseModel):
+    username: str
+    password: str
+    role: str = "client"
+    products: list[str] | None = None
+
+
+@router.get("/users")
+def list_users(user: dict[str, Any] = Depends(require_role(ADMIN))) -> list[dict[str, Any]]:
+    out = []
+    for u in col("users").find({}, {"_id": 0}):
+        u.pop("password_hash", None)
+        out.append(u)
+    return out
+
+
+@router.post("/users")
+def create_user(body: UserIn, user: dict[str, Any] = Depends(require_role(ADMIN))) -> dict[str, Any]:
+    if body.role not in ALL_ROLES:
+        raise HTTPException(status_code=422, detail=f"role 需为 {'/'.join(ALL_ROLES)}")
+    if col("users").find_one({"username": body.username}):
+        raise HTTPException(status_code=409, detail="用户名已存在")
+    doc = {"user_id": f"u-{secrets.token_hex(4)}", "username": body.username,
+           "password_hash": hash_password(body.password), "role": body.role,
+           "products": body.products or [], "created_at": _now()}
+    col("users").insert_one(doc)
+    doc.pop("password_hash")
+    doc.pop("_id", None)
+    doc["created_at"] = str(doc["created_at"])
+    return doc

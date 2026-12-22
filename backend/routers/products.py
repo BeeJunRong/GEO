@@ -5,26 +5,30 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
 from geo.db import col
+
+from ..deps import ADMIN, current_user, require_role
 
 router = APIRouter(prefix="/products", tags=["products"])
 
 
 @router.get("")
-def list_products() -> list[dict[str, Any]]:
+def list_products(user: dict = Depends(current_user)) -> list[dict[str, Any]]:
     ps = list(col("products").find())
     comps = {c["company_id"]: c for c in col("companies").find()}
     for p in ps:
         p["_id"] = str(p["_id"])
         p["company_name"] = comps.get(p.get("company_id"), {}).get("name")
+    if user["role"] != ADMIN:  # 非 admin 只见授权产品
+        ps = [p for p in ps if p["product_id"] in (user.get("products") or [])]
     return ps
 
 
 @router.get("/companies")
-def list_companies() -> list[dict[str, Any]]:
+def list_companies(user: dict = Depends(current_user)) -> list[dict[str, Any]]:
     cs = list(col("companies").find())
     for c in cs:
         c["_id"] = str(c["_id"])
@@ -32,7 +36,8 @@ def list_companies() -> list[dict[str, Any]]:
 
 
 @router.delete("/{product_id}")
-def delete_product(product_id: str) -> dict[str, Any]:
+def delete_product(product_id: str,
+                   user: dict = Depends(require_role(ADMIN))) -> dict[str, Any]:
     """删除产品 + 级联删除该产品的业务数据（域隔离）。"""
     col("products").delete_one({"product_id": product_id})
     colls = ["questions", "brand_facts", "doc_chunks", "documents", "eval_snapshots",
@@ -50,7 +55,7 @@ class ProdIn(BaseModel):
 
 
 @router.post("")
-def create_product(p: ProdIn) -> dict[str, Any]:
+def create_product(p: ProdIn, user: dict = Depends(require_role(ADMIN))) -> dict[str, Any]:
     cid = p.company_id
     if not cid:
         c = col("companies").find_one() or {}

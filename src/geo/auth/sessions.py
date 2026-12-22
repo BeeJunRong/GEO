@@ -42,7 +42,8 @@ def get_session(token: str) -> dict[str, Any] | None:
     if not user:
         return None
     return {"user_id": user["user_id"], "username": user.get("username"),
-            "role": doc["role"], "session_id": str(doc["_id"])}
+            "role": doc["role"], "products": user.get("products") or [],
+            "session_id": str(doc["_id"])}
 
 
 def delete_session(token: str) -> None:

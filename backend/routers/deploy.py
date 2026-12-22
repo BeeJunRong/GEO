@@ -3,13 +3,16 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
 from geo.deploy.site import deploy_draft
+
+from ..deps import ADMIN, EDITOR, require_role
 
 router = APIRouter(prefix="/deploy", tags=["deploy"])
 
 
 @router.post("")
-def post_deploy(draft_id: str) -> dict[str, Any]:
+def post_deploy(draft_id: str,
+                user: dict = Depends(require_role(ADMIN, EDITOR))) -> dict[str, Any]:
     return deploy_draft(draft_id)
