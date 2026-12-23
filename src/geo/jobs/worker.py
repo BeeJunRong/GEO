@@ -20,7 +20,7 @@ from pymongo.errors import PyMongoError
 from ..collector import api_engines, doubao, manual
 from ..collector.answers import save_answer
 from ..collector.platforms import PLATFORMS, WEB, channel_of
-from .. import replies
+from .. import notify, replies
 from ..content import generator as drafts
 from ..db import col
 from ..publish import sender
@@ -212,6 +212,8 @@ def _finish(job_id: str, worker: str) -> bool:
             store.finish(job_id, error=f"{what}（{type(exc).__name__}）")
             return True
     store.finish(job_id)
+    if job["pipeline"] and not kind:
+        notify.after_round(job)
     return True
 
 

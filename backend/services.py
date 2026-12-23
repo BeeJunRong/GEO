@@ -61,7 +61,7 @@ def list_jobs(product_id: str, limit: int = 8) -> list[dict[str, Any]]:
 
 def list_reports(product_id: str) -> list[dict[str, Any]]:
     from geo.utils.soft_delete import live
-    docs = list(col("report_runs").find(live({"product_id": product_id}), {"_id": 0})
+    docs = list(col("report_runs").find(live({"product_id": product_id, "period": None}), {"_id": 0})
                 .sort("created_at", -1))
     for d in docs:
         d["_id"] = str(d.get("_id"))

@@ -90,6 +90,18 @@ export interface ReportRun {
   // 以下只有内部账号能拿到；旧报表没有 audience 和 review，按内部版处理
   question_set_version?: string; audience?: 'internal' | 'client'; review?: { status: ReviewStatus; note?: string };
 }
+export type PeriodKind = 'day' | 'week' | 'month';
+export interface PeriodReport {
+  run_id: string; title: string; kind: PeriodKind; headline: string; days: string; created_at: string;
+  created_by?: string; review?: { status: ReviewStatus; note?: string };  // 客户拿不到这两项
+}
+export interface PeriodStart { title: string; days: string; plan: string; platforms: number; posts: number; headline: string }
+export interface ShareLink { share_id: string; created_by: string; created_at: string; expires_at: string; views: number; last_view_at: string | null; state: 'open' | 'expired' | 'revoked' }
+export interface AuditPage {
+  groups: string[]; people: string[]; more: boolean;
+  rows: { at: string; who: string; what: string; target: string | null; detail: Record<string, string> }[];
+}
+export interface NotifyView { group: string | null; fixed: boolean; always: string[]; kinds: { key: string; label: string; when: string; on: boolean }[] }
 export interface Rate { k: number; n: number; ci: [number, number] | null; unmeasured?: number }
 
 /** 有回答的平台，和后端 collector/platforms.py 一致。 */
@@ -637,6 +649,28 @@ export const api = {
   delQuestions: (ids: string[]) =>
     req<{ ok: boolean; marked: number }>('/questions/batch_delete', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids, product_id: curProduct }) }),
+  // ---- 日周月报、分享链接（docs/31 §4） ----
+  periods: () => req<PeriodReport[]>(withP('/reports/period')),
+  periodStart: (kind: PeriodKind, day: string) => req<PeriodStart>(withP(`/reports/period/start?kind=${kind}&day=${day}`)),
+  makePeriod: (b: { kind: PeriodKind; day: string; note: string; plan: string }) =>
+    req<{ run_id: string }>('/reports/period', jsonBody('POST', { product_id: curProduct, kind: b.kind, day: b.day, note: b.note, plan: b.plan })),
+  shares: (runId: string) => req<ShareLink[]>(`/reports/${encodeURIComponent(runId)}/shares`),
+  addShare: (runId: string, days: number) => req<{ share_id: string; token: string }>(`/reports/${encodeURIComponent(runId)}/shares`, jsonBody('POST', { days })),
+  delShare: (shareId: string) => req(`/reports/shares/${encodeURIComponent(shareId)}`, { method: 'DELETE' }),
+  shareUrl: (token: string) => `${window.location.origin}${BASE}/share?t=${token}`,
+  // ---- 操作日志、通知（仅管理员） ----
+  audit: (f: { who: string; group: string; since: string; until: string; page: number }) => {
+    const q = new URLSearchParams({ page: String(f.page) });
+    if (f.who) q.set('user_name', f.who);
+    if (f.group) q.set('group', f.group);
+    if (f.since) q.set('since', f.since);
+    if (f.until) q.set('until', f.until);
+    return req<AuditPage>(`/audit?${q}`);
+  },
+  notify: () => req<NotifyView>('/settings/notify'),
+  saveNotify: (b: { webhook_url?: string; on?: Record<string, boolean> }) =>
+    req<NotifyView>('/settings/notify', jsonBody('PUT', { webhook_url: b.webhook_url, on: b.on })),
+  testNotify: () => req<{ ok: boolean }>('/settings/notify/test', { method: 'POST' }),
   delReport: (runId: string) => req(`/reports/${encodeURIComponent(runId)}`, { method: 'DELETE' }),
   delDraft: (draftId: string) => req(withP(`/content/${encodeURIComponent(draftId)}`), { method: 'DELETE' }),
   delPending: (pid: string) => req(withP(`/content/pending/${encodeURIComponent(pid)}`), { method: 'DELETE' }),

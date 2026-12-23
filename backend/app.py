@@ -16,8 +16,8 @@ from geo.publish.accounts import BadInput, PublishError
 from geo.utils.product_match import ProductNotFound
 
 from .routers import (auth, collect, content, deploy, diagnose, export, facts, goldset, health,
-                      imports, insights, inspection, products, publish, questions, replies, reports,
-                      retest, runs, settings, trash, verify, where, work)
+                      history, imports, insights, inspection, products, publish, questions, replies, reports,
+                      retest, runs, settings, share, trash, verify, where, work)
 
 app = FastAPI(title="GEO Platform API", version="0.1.0")
 
@@ -76,6 +76,8 @@ app.include_router(settings.router, prefix="/api")
 app.include_router(products.router, prefix="/api")
 app.include_router(inspection.router, prefix="/api")
 app.include_router(trash.router, prefix="/api")
+app.include_router(share.router, prefix="/api")
+app.include_router(history.router, prefix="/api")
 app.include_router(goldset.router, prefix="/api")
 app.include_router(verify.router, prefix="/api")
 app.include_router(where.router, prefix="/api")

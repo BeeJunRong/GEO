@@ -6,10 +6,10 @@ import { PAGE_ROLES, type PageKey } from '../App';
 
 export interface Pending {
   writing: number | null; toReview: number | null; toPublish: number | null;
-  comments: number | null; conflicts: number | null; tasks: number | null;
+  comments: number | null; conflicts: number | null; tasks: number | null; periods: number | null;
 }
 
-const NONE: Pending = { writing: null, toReview: null, toPublish: null, comments: null, conflicts: null, tasks: null };
+const NONE: Pending = { writing: null, toReview: null, toPublish: null, comments: null, conflicts: null, tasks: null, periods: null };
 
 /** 没权限或取不到的项保持 null，界面上就不显示。换页面时重新取一次，免得数字过时。 */
 export function usePending(role: string, product: string, page: PageKey): Pending {
@@ -32,6 +32,7 @@ export function usePending(role: string, product: string, page: PageKey): Pendin
       toPublish: b.tasks.filter((t) => ['waiting', 'draft_box', 'unknown', 'failed'].includes(t.status)).length,
     })));
     if (can('replies')) put(api.replyBoard('now').then((b) => ({ comments: b.counts.now })));
+    if (role === 'admin') put(api.periods().then((l) => ({ periods: l.filter((r) => r.review?.status === 'draft').length })));
     if (can('verify')) put(api.reviewQueue('pending').then((q) => ({ conflicts: q.counts.pending })));
     return () => { live = false; };
   }, [role, product, page]);
@@ -40,5 +41,5 @@ export function usePending(role: string, product: string, page: PageKey): Pendin
 
 /** 菜单上每个页面旁边的数字。 */
 export const badges = (p: Pending): Partial<Record<PageKey, number>> => ({
-  content: p.toReview ?? 0, publish: p.toPublish ?? 0, replies: p.comments ?? 0, verify: p.conflicts ?? 0, tasks: p.tasks ?? 0,
+  content: p.toReview ?? 0, publish: p.toPublish ?? 0, replies: p.comments ?? 0, verify: p.conflicts ?? 0, tasks: p.tasks ?? 0, period: p.periods ?? 0,
 });

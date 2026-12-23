@@ -35,6 +35,7 @@ NO_LOG = {
     "POST /api/facts/ask": "只问答，不写数据",
     "POST /api/facts/ask/stream": "只问答，不写数据",
     "POST /api/content/check": "只检查别人写的稿，不写数据",
+    "POST /api/settings/notify/test": "只发一条测试消息，不写数据",
     "POST /api/settings/llm/probe": "只测模型通不通，不写数据",
 }
 
@@ -56,7 +57,7 @@ def form() -> bytes:
 IDS = {"question_id": "q1", "job_id": "", "action": "cancel", "run_id": "r1", "fact_id": "", "doc_id": "d1",
        "report_id": "g1", "draft_id": "dr1", "pending_id": "pf1", "record_id": "pub1", "comparison_id": "c1",
        "user_id": "u1", "product_id": PID, "item_id": "i1", "review_id": "v1", "snapshot_id": str(SNAP), "account_id": "ca1", "task_id": "pt1", "site_id": "zhihu", "import_id": "",
-       "comment_id": "cm1", "work_id": "t1", "answer_id": "ra1", "post_id": "cp1"}
+       "comment_id": "cm1", "work_id": "t1", "answer_id": "ra1", "share_id": "sh1", "post_id": "cp1"}
 
 # 接口 -> 请求内容。product_id 每次都带
 CALLS: dict[str, dict] = {
@@ -73,6 +74,10 @@ CALLS: dict[str, dict] = {
     "POST /api/reports": {},
     "POST /api/reports/client": {},
     "POST /api/reports/{run_id}/review": {"json": {"status": "approved"}},
+    "POST /api/reports/period": {"json": {"product_id": PID, "kind": "week", "day": "2026-12-20"}},
+    "POST /api/reports/{run_id}/shares": {"ids": {"run_id": "r2"}, "json": {"days": 7}},
+    "DELETE /api/reports/shares/{share_id}": {},
+    "PUT /api/settings/notify": {"json": {"on": {"round_done": False}}},
     "DELETE /api/reports/{run_id}": {},
     "POST /api/facts": {"json": {**FACT, "fact": "星澜咖啡机保修 2 年"}},
     "POST /api/inspection/{snapshot_id}": {"json": {"agree": True}},
@@ -206,10 +211,12 @@ def library():
         **mine, **DRAFT, "draft_id": "dr1", "status": "approved", "used_fact_ids": [], "publish_info": INFO,
         "reviews": {"editor": {**done, "by": "乙"}, "fact": {**done, "by": "丙", "fact_marks": {}}}})
     col("report_runs").insert_one({**mine, "run_id": "r1", "audience": "client", "review": {"status": "draft"}})
+    col("report_runs").insert_one({**mine, "run_id": "r2", "audience": "client", "review": {"status": "approved"}})
+    col("report_shares").insert_one({**mine, "share_id": "sh1", "run_id": "r2", "revoked_at": None})
     col("retest_comparisons").insert_one({**mine, "comparison_id": "c1", "review": {"status": "draft"}})
     col("documents").insert_one({**mine, "doc_id": "d1", "filename": "说明.docx"})
     col("pending_facts").insert_one({**mine, "pending_id": "pf1", "status": "pending"})
-    col("scores").insert_one({**mine, "snapshot_id": SNAP, "rule_version": RULE_VERSION})
+    col("scores").insert_one({**mine, "snapshot_id": SNAP, "rule_version": RULE_VERSION, "dimensions": {}, "total_score": None})
     col("publish_records").insert_one({**mine, "record_id": "pub1", "draft_id": "dr0"})
     col("channel_accounts").insert_one({**mine, "account_id": "ca1", "platform": "zhihu", "name": "星澜", "enabled": True, "auto": False,
                                           "replies": {"limits": {"end_hour": 24}}})
@@ -261,7 +268,8 @@ def test_write_leaves_a_log(route, client, library):
     if "used_fact_ids" in (body := call.get("json") or {}):
         call["json"] = {**body, "used_fact_ids": [library["fact_id"]]}
     params = {"product_id": PID, **{k: library.get(k) or v for k, v in call.pop("params", {}).items()}}
-    r = client.request(method, path.format(**{k: v or library[k] for k, v in IDS.items()}), params=params, **call)
+    ids = {**IDS, **call.pop("ids", {})}
+    r = client.request(method, path.format(**{k: v or library[k] for k, v in ids.items()}), params=params, **call)
     assert r.status_code == 200, r.text
     logs = list(col("audit_logs").find({"actor.username": "admin"}))
     assert logs, "没有留操作日志"

@@ -31,6 +31,9 @@ const PATHS: Record<PageKey | MenuKey, string> = {
   members: 'M9 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM2 21c0-4 3-6 7-6s7 2 7 6M17 5a3.5 3.5 0 0 1 0 6.5M22 21c0-3-1.5-5-4-5.7',
   system: 'M4 5h16v6H4zM4 13h16v6H4zM8 8h.01M8 16h.01',
   trash: 'M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6',
+  period: 'M4 6h16v15H4zM4 10h16M8 3v4M16 3v4M8 17v-3M12 17v-5M16 17v-2',
+  notify: 'M6 17V11a6 6 0 0 1 12 0v6l2 2H4zM10 21h4',
+  history: 'M12 4a8 8 0 1 1-7.5 5.2M4 4v5h5M12 8v4.5l3 2',
   retest: 'M4 8h13l-3-3M20 16H7l3 3',
 };
 
