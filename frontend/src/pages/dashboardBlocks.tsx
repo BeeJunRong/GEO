@@ -1,29 +1,23 @@
 // 仪表盘和客户首页上的几个区块。数据都由页面传进来，这里不发请求。
 import type { ReactNode } from 'react';
 import { percent, type Comparison, type PublishedCited, type PublishedItem, type ReviewItem } from '../api';
+import mention from '../assets/art/mention.webp';
+import cite from '../assets/art/cite.webp';
+import article from '../assets/art/article.webp';
+import todo from '../assets/art/todo.webp';
 import { short, whole, type Series } from './dashboardData';
 
 // ---- 指标卡：图标是个立体小方块 ----
-const TONES = {
-  blue: ['#bcd6ff', '#3d7bff', '#2150d4', 'M10 36l5-5 5 4'],
-  teal: ['#c4f2f4', '#26b5d6', '#137fa8', 'M33 37l4 3 8-12'],
-  violet: ['#ddd6ff', '#7b69ee', '#4f3fc0', 'M10 27l12 6M10 34l8 4'],
-  orange: ['#ffe0c9', '#ff8a4c', '#d95d1e', 'M38 27v9M38 42v.5'],
-};
+const TONES = { blue: mention, teal: cite, violet: article, orange: todo };
 
 export function KpiCard({ tone, value, label, children }: {
   tone: keyof typeof TONES; value: ReactNode; label: string; children?: ReactNode;
 }) {
-  const [top, left, right, mark] = TONES[tone];
+
   return (
     <li>
       <div className="kpi-head">
-        <svg viewBox="0 0 54 54" aria-hidden="true">
-          <polygon points="27,3 50,15 27,27 4,15" fill={top} />
-          <polygon points="4,15 27,27 27,52 4,40" fill={left} />
-          <polygon points="50,15 27,27 27,52 50,40" fill={right} />
-          <path d={mark} fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
+        <img src={TONES[tone]} alt="" width="56" height="56" />
         <div><b>{value}</b><span>{label}</span></div>
       </div>
       <div className="kpi-foot">{children}</div>

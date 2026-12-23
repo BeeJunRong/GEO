@@ -19,6 +19,10 @@ PLATFORMS: dict[str, dict[str, Any]] = {
     "qwen_api": {"name": "通义千问", "collect_path": API, "sources": "searched"},
     "deepseek_web": {"name": "DeepSeek", "collect_path": WEB, "sources": "cited", "manual": True},
     "qwen_web": {"name": "通义千问", "collect_path": WEB, "sources": "searched", "manual": True},
+    # 下面三家页面上列出的网页是不是正文引用的，还没有在真页面上核对过，先按「搜到」记，不说成引用
+    "wenxin_web": {"name": "文心一言", "collect_path": WEB, "sources": "searched", "manual": True},
+    "yuanbao_web": {"name": "元宝", "collect_path": WEB, "sources": "searched", "manual": True},
+    "kimi_web": {"name": "Kimi", "collect_path": WEB, "sources": "searched", "manual": True},
 }
 AUTO = tuple(p for p, x in PLATFORMS.items() if not x.get("manual"))  # 能自动采集的
 BY_HAND = tuple(p for p, x in PLATFORMS.items() if x["collect_path"] == WEB)  # 能手动导入的：人只能在网页上问

@@ -14,8 +14,7 @@
   --card-bg: linear-gradient(160deg, #fff, #fbfdff);
   --card-edge: #fff;
   --card-shadow: 0 18px 40px -26px rgba(52, 88, 184, .65);
-  --plate: #fff; --plate-side: #cfdcff;
-  --c1: #2f62f0; --c2: #0e9f8e; --c3: #9a4fe0; --c4: #d9631e; --c5: #c93d78;
+  --c1: #2f62f0; --c2: #0e9f8e; --c3: #9a4fe0; --c4: #d9631e; --c5: #c93d78; --c6: #6b8e23; --c7: #0f86c0; --c8: #b0483f;
   --hot: #c2410c; --hot-bg: #fff0e8;
   --wash: radial-gradient(60vw 420px at 85% -80px, #cfe0ff 0, transparent 70%), radial-gradient(48vw 380px at 15% 260px, #d9f3ff 0, transparent 70%);
   --hover: rgba(0, 0, 0, .045);
@@ -40,8 +39,7 @@ html[data-theme="dark"] {
   --card-bg: linear-gradient(160deg, #18213a, #141b30);
   --card-edge: #263255;
   --card-shadow: 0 18px 40px -26px #000;
-  --plate: #223061; --plate-side: #182248;
-  --c1: #5b8cff; --c2: #14a896; --c3: #b072f5; --c4: #f08a4b; --c5: #e86aa0;
+  --c1: #5b8cff; --c2: #14a896; --c3: #b072f5; --c4: #f08a4b; --c5: #e86aa0; --c6: #86a93a; --c7: #2b9fd6; --c8: #d66b62;
   --hot: #ff9a6b; --hot-bg: #3a2119;
   --wash: radial-gradient(60vw 420px at 85% -80px, #1b2a63 0, transparent 70%), radial-gradient(48vw 380px at 15% 260px, #0f2f52 0, transparent 70%);
   --hover: rgba(255, 255, 255, .07);
@@ -121,6 +119,9 @@ button, input, select, textarea { font-family: inherit; }
 .content > div > .grid,
 .content > div > .card { margin-left: auto; margin-right: auto; }
 
+h1.page-title::before { content: ''; display: inline-block; width: 54px; height: 54px; margin: -8px 12px -6px -6px; vertical-align: middle; background: var(--page-art) center / contain no-repeat; }
+.content > div > .empty::before { content: ''; display: block; width: 190px; height: 154px; margin: 0 auto 10px; background: url('./assets/art/empty.webp') center / contain no-repeat; }
+.page-sub { color: var(--muted); margin: -8px 0 18px; line-height: 1.6; }
 h1.page-title { font-size: 32px; font-weight: 600; letter-spacing: -0.026em; margin: 0 0 20px; line-height: 1.12; }
 
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 16px; margin-bottom: 26px; }
@@ -179,10 +180,12 @@ h2 { font-size: 19px; font-weight: 600; letter-spacing: -0.018em; margin: 26px 0
 .bars3d { width: 100%; height: auto; }
 .bar-num { font-size: 21px; font-weight: 700; fill: var(--text); }
 .bar-name { font-size: 17px; font-weight: 600; fill: var(--text); }
+.bars3d.many .bar-num { font-size: 17px; }
+.bars3d.many .bar-name { font-size: 13px; }
 .dash-kpi { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px; margin: 0; padding: 0; list-style: none; }
 .dash-kpi li { display: flex; flex-direction: column; gap: 12px; background: var(--card-bg); border: 1px solid var(--card-edge); border-radius: 20px; box-shadow: var(--card-shadow); padding: 18px 20px; }
 .kpi-head { display: flex; align-items: center; gap: 12px; }
-.kpi-head svg { width: 48px; height: 48px; flex: none; }
+.kpi-head img { width: 56px; height: 56px; flex: none; margin: -4px; }
 .dash-kpi b { display: block; font-size: 30px; line-height: 1.15; }
 .kpi-head span { color: var(--muted); font-size: 13px; line-height: 1.35; display: block; }
 .kpi-foot { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; min-height: 34px; color: var(--muted); font-size: 13px; }
@@ -247,6 +250,7 @@ h2 { font-size: 19px; font-weight: 600; letter-spacing: -0.018em; margin: 26px 0
 /* 立体图里的装饰：浮动卡片和小球 */
 .b3-window rect { fill: var(--surface); opacity: .55; }
 .b3-window circle { opacity: .9; }
+html[data-theme="dark"] .b3-plinth { filter: brightness(.42) sepia(1) hue-rotate(190deg) saturate(2.6); }
 .b3-chip { fill: var(--surface); opacity: .96; }
 .b3-cite-name { font-size: 13px; font-weight: 600; fill: var(--muted); }
 .b3-cite-num { font-size: 22px; font-weight: 700; fill: var(--text); }
@@ -320,6 +324,7 @@ h2 { font-size: 19px; font-weight: 600; letter-spacing: -0.018em; margin: 26px 0
   .dash-todo .tile { display: none; }
   .dash .dash-sites li, .dash .dash-sites li.with-tag { grid-template-columns: 28px minmax(0, 6em) minmax(0, 1fr) 2.4em; }
   .site-tag, .b3-cite { display: none; }
+  .bars3d.many { display: none; }  /* 手机上挤不下，下面的卡片逐个列着 */
   .dash-gaps th:last-child, .dash-gaps td:last-child { display: none; }  /* 手机上放不下“去补”，从菜单进 */
   .dash-gaps th, .dash-gaps td { padding: 8px 3px; }
   .dash-gaps td:first-child { min-width: 9em; }
@@ -433,12 +438,21 @@ html[data-theme="dark"] .kb-msg.user { color: #0b1020; }
 .tree-del:hover { color: var(--num-red); }
 
 /* ===== 登录 ===== */
-.login-wrap { height: 100vh; display: grid; place-items: center; background: var(--wash), var(--bg); }
+.login-wrap { min-height: 100vh; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 24px 56px; padding: 24px; background: var(--wash), var(--bg); }
+.login-side { width: min(600px, 48vw); text-align: center; }
+.login-side h1 { margin: 0; font-size: 34px; line-height: 1.3; letter-spacing: -0.02em; }
+.login-side p { margin: 10px 0 0; color: var(--muted); }
+.login-side img { display: block; width: 100%; height: auto; animation: float 7s ease-in-out infinite; }
+@keyframes float { 50% { transform: translateY(-10px); } }
+@media (max-width: 860px) { .login-side { display: none; } }
+@media (prefers-reduced-motion: reduce) { .login-side img { animation: none; } }
 .login-card {
   width: 360px; background: var(--surface); border: none; border-radius: 18px;
   padding: 34px 30px; display: flex; flex-direction: column; gap: 13px;
 }
 .login-brand { display: flex; align-items: center; gap: 8px; justify-content: center; margin-bottom: 4px; }
+.login-brand .brand-logo { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; color: #fff; font-weight: 700; background: linear-gradient(135deg, #3f7bff, #6a4df0); }
+.login-brand .brand-badge { font-weight: 700; font-size: 18px; }
 .login-title { text-align: center; font-weight: 600; font-size: 21px; letter-spacing: -0.02em; }
 .login-card input { border-radius: 12px; padding: 11px 15px; }
 .login-card input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--wash-blue); }

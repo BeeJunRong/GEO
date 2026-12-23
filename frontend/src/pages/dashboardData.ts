@@ -4,8 +4,8 @@ import type { ReportRun } from '../api';
 export interface Point { round: number; k: number; n: number }
 export interface Series { platform: string; label: string; color: string; points: Point[] }
 
-const COLORS = ['var(--c1)', 'var(--c2)', 'var(--c3)', 'var(--c4)', 'var(--c5)'];
-const ORDER = ['doubao', 'deepseek', 'qwen'];
+const COLORS = ['var(--c1)', 'var(--c2)', 'var(--c3)', 'var(--c4)', 'var(--c5)', 'var(--c6)', 'var(--c7)', 'var(--c8)'];
+const ORDER = ['doubao', 'deepseek', 'qwen', 'wenxin', 'yuanbao', 'kimi'];
 const rank = (p: string) => { const i = ORDER.findIndex((x) => p.startsWith(x)); return i < 0 ? ORDER.length : i; };
 
 /** 每个平台每一轮取最新的一份正式题报表。颜色跟着平台走，不跟着名次走。 */
@@ -26,8 +26,13 @@ export function seriesOf(reports: ReportRun[]): Series[] {
   }));
 }
 
-/** 图里用的平台短名：去掉括号里的接入方式。 */
-export const short = (label: string) => label.replace(/（.*）/, '');
+const company = (label: string) => label.replace(/（.*）/, '');
+
+/** 图里用的平台短名。DeepSeek、通义有网页和 API 两条通道，网页那条带上「网页」，免得重名。 */
+export const short = (label: string) => company(label.replace(/^(DeepSeek|通义千问)（网页）$/, '$1 网页'));
+
+/** 有几家：同一家的网页和 API 算一家。 */
+export const companies = (series: Series[]) => new Set(series.map((s) => company(s.label))).size;
 
 export const first = (s: Series) => s.points[0];
 export const last = (s: Series) => s.points[s.points.length - 1];
