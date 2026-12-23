@@ -45,6 +45,8 @@ COLLECTIONS = {
     "publish_records": "publish_records",
     "report_runs": "report_runs",
     "report_shares": "report_shares",
+    "schedules": "schedules",
+    "machines": "machines",
     "collect_sessions": "collect_sessions",
     "pending_facts": "pending_facts",
     "retest_comparisons": "retest_comparisons",

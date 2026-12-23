@@ -6,7 +6,7 @@ from typing import Any
 from ..collector import api_engines, doubao
 from ..collector.platforms import API, AUTO, CHANNEL_LABELS, PLATFORMS, WEB, channel_of, platform_label
 from ..db import col
-from . import cost, quota
+from . import cost, machines, quota
 from .store import PAUSE_REASONS, open_job
 
 GUESS_S = {WEB: 60.0, API: 30.0}  # 还没有实测记录时，每次提问按这么久粗算
@@ -38,8 +38,11 @@ def estimate(job: dict[str, Any]) -> dict[str, Any]:
     problems, notes = [], []
     if platform not in AUTO:
         problems.append(f"{label}没有自动采集，请用「手动导入」")
+    elif channel_of(platform) == WEB and (helpers := machines.serving(platform)):
+        if not any(map(machines.online, helpers)):
+            notes.append("采集机现在没有连上。可以先开始，任务会排队，等它连上就去问")
     elif channel_of(platform) == WEB and not doubao.has_browser():
-        problems.append("这台机器不能采豆包：没有可用的浏览器")
+        problems.append("这台机器不能采豆包：没有可用的浏览器。请管理员到「设置 › 公司和接口」登记一台采集机")
     if channel_of(platform) == API and not api_engines.has_key(platform):
         problems.append(f"没有填「{PLATFORMS[platform]['name']}」的接口密钥，不能开始。请管理员填到 .env 的 {api_engines.ENGINES[platform].key_env} 里，再重启服务")
     if not total:

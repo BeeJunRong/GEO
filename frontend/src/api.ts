@@ -96,6 +96,11 @@ export interface PeriodReport {
   created_by?: string; review?: { status: ReviewStatus; note?: string };  // 客户拿不到这两项
 }
 export interface PeriodStart { title: string; days: string; plan: string; platforms: number; posts: number; headline: string }
+/** 能自动采集的平台。why 不是空的，就是现在还不能用的原因。 */
+export interface AutoPlatform { id: string; label: string; why: string }
+export type PlanKind = 'collect' | 'report';
+export interface Plan { schedule_id: string; kind: PlanKind; on: boolean; title: string; when: string; repeats: number | null; next_at: string | null; last: { at: string; ok: boolean; text: string } | null }
+export interface Machine { machine_id: string; name: string; online: boolean; last_seen: string | null; created_by: string }
 export interface ShareLink { share_id: string; created_by: string; created_at: string; expires_at: string; views: number; last_view_at: string | null; state: 'open' | 'expired' | 'revoked' }
 export interface AuditPage {
   groups: string[]; people: string[]; more: boolean;
@@ -106,6 +111,7 @@ export interface Rate { k: number; n: number; ci: [number, number] | null; unmea
 
 /** 有回答的平台，和后端 collector/platforms.py 一致。 */
 export const PLATFORMS = [['doubao', '豆包（网页）'], ['deepseek_api', 'DeepSeek（官方 API）'], ['qwen_api', '通义千问（官方 API）'],
+  ['doubao_api', '豆包（官方 API）'], ['kimi_api', 'Kimi（官方 API）'], ['hunyuan_api', '腾讯混元（官方 API）'], ['ernie_api', '文心一言（官方 API）'],
   ['deepseek_web', 'DeepSeek（网页）'], ['qwen_web', '通义千问（网页）'],
   ['wenxin_web', '文心一言（网页）'], ['yuanbao_web', '元宝（网页）'], ['kimi_web', 'Kimi（网页）']];
 /** 能手动导入的：人只能在网页上问。 */
@@ -658,6 +664,16 @@ export const api = {
   addShare: (runId: string, days: number) => req<{ share_id: string; token: string }>(`/reports/${encodeURIComponent(runId)}/shares`, jsonBody('POST', { days })),
   delShare: (shareId: string) => req(`/reports/shares/${encodeURIComponent(shareId)}`, { method: 'DELETE' }),
   shareUrl: (token: string) => `${window.location.origin}${BASE}/share?t=${token}`,
+  // ---- 定时计划、采集机 ----
+  autoPlatforms: () => req<AutoPlatform[]>('/runs/platforms'),
+  plans: (kind: PlanKind) => req<{ worker_alive: boolean; plans: Plan[] }>(withP(`/schedules?kind=${kind}`)),
+  addPlan: (b: { kind: PlanKind; every: string; at_day: number; hour: number; platform: string; scope: string; repeats: number }) =>
+    req<Plan>('/schedules', jsonBody('POST', { product_id: curProduct, kind: b.kind, every: b.every, at_day: b.at_day, hour: b.hour, platform: b.platform || null, scope: b.scope, repeats: b.repeats })),
+  switchPlan: (id: string, on: boolean) => req<Plan>(`/schedules/${encodeURIComponent(id)}`, jsonBody('PUT', { on })),
+  delPlan: (id: string) => req(`/schedules/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  machines: () => req<Machine[]>('/machines'),
+  addMachine: (name: string) => req<{ machine_id: string; token: string }>('/machines', jsonBody('POST', { name })),
+  stopMachine: (id: string) => req(`/machines/${encodeURIComponent(id)}/stop`, { method: 'POST' }),
   // ---- 操作日志、通知（仅管理员） ----
   audit: (f: { who: string; group: string; since: string; until: string; page: number }) => {
     const q = new URLSearchParams({ page: String(f.page) });

@@ -30,6 +30,19 @@ def estimate_run(version: str, platform: str, *, product_id: str, scope: str, re
     return estimate(store.create_draft(version, platform, product_id=product_id, scope=scope, repeats=repeats))
 
 
+def auto_platforms() -> list[dict[str, Any]]:
+    """能自动采集的平台，和现在能不能用。只说缺什么，不说密钥的内容。"""
+    from geo.collector import api_engines, doubao
+    from geo.collector.platforms import API, AUTO, channel_of
+    from geo.jobs import machines
+
+    def why(p: str) -> str:
+        if channel_of(p) == API:
+            return "" if api_engines.has_key(p) else "没有填密钥"
+        return "" if machines.serving(p) or doubao.has_browser() else "没有采集机"
+    return [{"id": p, "label": platform_label(p), "why": why(p)} for p in AUTO]
+
+
 def start_run(job_id: str, user: dict[str, Any]) -> dict[str, Any]:
     """确认后排队，由执行进程（tools/run_worker.py）去采集、打分、诊断、出报表。"""
     if problems := estimate(store.get_job(job_id))["problems"]:  # 看完预估之后，次数可能已经被别人用掉

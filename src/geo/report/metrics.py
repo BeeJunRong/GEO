@@ -11,7 +11,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from typing import Any
 
-from ..collector.platforms import PLATFORMS, channel_of, platform_label
+from ..collector.platforms import PLATFORMS, channel_of, hide_when_empty, platform_label
 from ..db import col
 from ..scoring.engine import RULE_VERSION
 from ..scoring.persist import unmeasured
@@ -95,12 +95,12 @@ def round_metrics(version: str, platform: str, collect_round: int, product_id: s
 
 
 def visibility(version: str, product_id: str) -> dict[str, Any]:
-    """每家 AI 采完的各轮，从早到晚。没有数据的平台也列出来，写明是没采过还是没采完；只能手动导入的没导过就不列。"""
+    """每家 AI 采完的各轮，从早到晚。没有数据的平台也列出来，写明是没采过还是没采完；手动导入的、接口还没用过的，没有数据就不列。"""
     out = []
-    for p, info in PLATFORMS.items():
+    for p in PLATFORMS:
         rounds = [round_metrics(version, p, r, product_id) for r in finished_rounds(version, p, product_id)]
         state = "ok" if rounds else "partial" if latest_round(version, p, product_id) else "none"
-        if info.get("manual") and state == "none":
+        if hide_when_empty(p) and state == "none":
             continue
         out.append({"platform": p, "label": platform_label(p), "state": state,
                     "rounds": [{k: v for k, v in r.items() if k not in ("questions", "product_id", "question_set_version", "platform")} for r in rounds]})

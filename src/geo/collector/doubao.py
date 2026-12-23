@@ -16,6 +16,7 @@ from __future__ import annotations
 import os
 import random
 import re
+import sys
 import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -46,6 +47,8 @@ ASSISTANT_ROLE_SELS = [
     "[data-message-role='ai']",
     "[data-message-role='bot']",
 ]
+
+OFFLINE = False  # 采集机上为真：那台电脑连不到数据库，次数和间隔由服务器记，人就坐在浏览器前面
 
 INSPECT_DIR = Path(__file__).resolve().parents[3] / "artifacts" / "inspect"
 SCREENSHOT_DIR = Path(__file__).resolve().parents[3] / "artifacts" / "screenshots"
@@ -89,7 +92,7 @@ def _open_page(p: Any, headless: bool):
     - 持久化 user_data_dir：登录+校验会话跨运行复用，减少验证码触发。
     """
     BROWSER_PROFILE_DIR.mkdir(parents=True, exist_ok=True)
-    if not headless and not os.environ.get("DISPLAY"):
+    if not headless and sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
         from .assist import ensure_assist
         if not ensure_assist():
             headless = True  # 无虚拟屏可用则回退无头，避免 500
@@ -107,6 +110,8 @@ def _open_page(p: Any, headless: bool):
 
 def _save_session(page: Any) -> None:
     """只记 Cookie 条数和时间，不存内容。登录状态在 BROWSER_PROFILE_DIR，是浏览器自己的文件。"""
+    if OFFLINE:
+        return
     try:
         cookies = page.context.cookies()
         col("collect_sessions").update_one(
@@ -160,19 +165,25 @@ def ensure_login(page: Any, interactive: bool = True, timeout_s: int = 180) -> b
     return False
 
 
+def _pump(page: Any) -> None:
+    """把网页上「远程输入」的字送进浏览器。采集机前面坐着人，直接用键盘。"""
+    if not OFFLINE:
+        from .assist import pump
+        pump(page)
+
+
 def ensure_login_web(page: Any, timeout_s: int = 480) -> bool:
     """无 TTY 登录模式（Web 触发采集用）：等待输入框出现=登录+校验完成，不依赖按回车。
 
     等待期间 pump 远程输入队列（noVNC 键盘不可用，用户在 Web「远程输入」框打字）。
     """
-    from .assist import pump
     deadline = time.time() + timeout_s
     while time.time() < deadline:
         try:
             page.wait_for_selector(SELECTORS["input_box"], timeout=3000)
             return True
         except Exception:  # noqa: BLE001
-            pump(page)
+            _pump(page)
     return False
 
 
@@ -383,11 +394,10 @@ def _captcha_present(page: Any) -> bool:
 
 def _wait_captcha(page: Any, wait_s: int = 60) -> bool:
     """等待人工处理验证码；返回是否已通过。"""
-    from .assist import pump
     print(f"[captcha] 出现拖拽验证码，等待人工处理（{wait_s}s）…")
     deadline = time.time() + wait_s
     while time.time() < deadline and _captcha_present(page):
-        pump(page)  # 文字型验证码可用远程输入；拖滑块用 noVNC 鼠标
+        _pump(page)  # 文字型验证码可用远程输入；拖滑块用 noVNC 鼠标
         time.sleep(2)
     return not _captcha_present(page)
 
@@ -420,7 +430,9 @@ def _ask(page: Any, task: dict[str, Any]) -> Answer:
     t0 = time.monotonic()
     _reset_conversation(page)  # 每题新建会话，避免上下文污染
     _send_question(page, task["text"])
-    quota.mark_sent(PLATFORM)
+    task["sent_at"] = time.monotonic()
+    if not OFFLINE:
+        quota.mark_sent(PLATFORM)
     usage = {"captcha": 0}
     try:
         raw = _extract_answer(page, usage)

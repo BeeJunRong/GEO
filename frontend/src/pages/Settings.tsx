@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { api, fmtTime, type TrashItem } from '../api';
 import { ROLE_LABEL } from '../App';
+import Machines from '../components/Machines';
 
 const KIND_LABEL: Record<string, string> = {
   product: '产品', document: '文档', question: '问句', fact: '事实', report: '报表',
@@ -158,6 +159,7 @@ export function System({ role, company, onCompany }: { role: string; company: an
       </div>
         {msg && <div className="muted" style={{ marginTop: 10 }}>{msg}</div>}
       </div>
+      {isAdmin && <Machines />}
     </div>
   );
 }

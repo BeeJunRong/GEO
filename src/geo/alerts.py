@@ -21,7 +21,7 @@ from .config import get_settings
 log = logging.getLogger(__name__)
 
 WINDOW_S = 30 * 60
-KIND_LABELS = {"service_down": "服务不通", "backup_failed": "备份失败", "collect_failed": "采集失败",
+KIND_LABELS = {"service_down": "服务不通", "backup_failed": "备份失败", "report_failed": "定时出报告失败", "collect_failed": "采集失败",
                "publish_failed": "发布出问题", "comment_urgent": "评论要处理"}
 
 

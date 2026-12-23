@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from typing import Any
 
-from ..collector.platforms import PLATFORMS, channel_of, platform_label
+from ..collector.platforms import PLATFORMS, channel_of, hide_when_empty, platform_label
 from ..db import col
 from ..publish import sites
 from ..runs.trace import diagnose_runs
@@ -54,7 +54,7 @@ def where_to_publish(version: str, *, product_id: str) -> dict[str, Any]:
         mine = {**scope, "platform": p}
         done = finished_rounds(version, p, product_id)
         latest = latest_round(version, p, product_id)
-        if PLATFORMS[p].get("manual") and not latest:  # 只能手动导入的，没导过就不列
+        if hide_when_empty(p) and not latest:
             continue
         rows = _rows(mine, done[-1]) if done else []
         cited = cited_by_question(rows, site_of)

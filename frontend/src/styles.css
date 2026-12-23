@@ -487,6 +487,7 @@ html[data-theme="dark"] .kb-msg.user { color: #0b1020; }
 
 /* ===== 设置 ===== */
 .set-form { max-width: 640px; }
+.set-form input { width: 100%; padding: 9px 14px; border: 1px solid var(--hairline-strong); border-radius: 999px; background: var(--surface); color: var(--text); font: inherit; font-size: 14px; }
 .set-form h2 { margin: 0 0 10px; }
 .set-row { display: flex; gap: 8px; margin-bottom: 24px; }
 .set-row input { flex: 1; min-width: 0; }
@@ -743,3 +744,18 @@ button.badge { border: none; cursor: pointer; font-family: inherit; }
 .audit-detail div { display: flex; gap: 8px; }
 .audit-detail dt { color: var(--muted); }
 .audit-detail dd { margin: 0; word-break: break-all; }
+
+/* ===== 定时计划、采集机 ===== */
+.plans { margin-top: 18px; }
+.plans ul, .machines ul { list-style: none; margin: 0; padding: 0; }
+.plans li, .machines li { display: grid; grid-template-columns: minmax(130px, auto) minmax(0, 1fr) minmax(0, 1.6fr) auto; gap: 6px 16px; align-items: center; padding: 10px 0; border-top: 1px solid var(--hairline); font-size: 14px; }
+.content > div > .machines { max-width: 640px; margin: 18px auto 0; }
+.machines li { grid-template-columns: minmax(0, 1fr) auto auto auto; }
+.machines .note-box { margin: 12px 0; }
+.machines .note-box textarea { width: 100%; padding: 10px 12px; border: 1px solid var(--hairline-strong); border-radius: 10px; background: var(--surface); color: var(--text); font: 12px/1.5 ui-monospace, monospace; word-break: break-all; }
+.machines .set-row input { padding: 9px 14px; border: 1px solid var(--hairline-strong); border-radius: 999px; background: var(--surface); color: var(--text); font: inherit; font-size: 14px; }
+.plan-on { display: flex; gap: 8px; align-items: center; cursor: pointer; }
+.plan-bad { color: var(--num-red); }
+.plan-form { margin: 0; padding-top: 14px; border-top: 1px solid var(--hairline); }
+.plan-form .error { flex-basis: 100%; margin: 0; }
+@media (max-width: 760px) { .plans li, .machines li { grid-template-columns: 1fr auto; } .plans li small { grid-column: 1 / -1; } }

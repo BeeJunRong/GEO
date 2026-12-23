@@ -1,4 +1,4 @@
-"""官方 API 通道：DeepSeek、通义千问（阿里云百炼）。每次只问一句，不带历史，不加系统提示。
+"""官方 API 通道：DeepSeek、通义千问、豆包、Kimi、腾讯混元、文心一言。每次只问一句，不带历史，不加系统提示。
 
 接口细节、官方文档链接和查询日期见 docs/27。没有密钥，还没有真实调用过。
 """
@@ -60,6 +60,61 @@ def _qwen_parse(model: str, data: dict[str, Any]) -> tuple[Answer, str | None]:
                "search_count": ((usage.get("plugins") or {}).get("search") or {}).get("count", 0)}), choice.get("finish_reason")
 
 
+def _chat_body(**search: Any) -> Callable[[str, str], dict[str, Any]]:
+    """豆包、混元、文心的对话接口长得一样，只有联网搜索的开关不同。思考都关掉。"""
+    def body(model: str, question: str) -> dict[str, Any]:
+        return {"model": model, "messages": [{"role": "user", "content": question}], "stream": False,
+                "thinking": {"type": "disabled"}, "web_search_options": search}
+    return body
+
+
+def _chat(model: str, data: dict[str, Any], urls: list[str], searched: int, status: str) -> tuple[Answer, str | None]:
+    choice, usage = data["choices"][0], data.get("usage") or {}
+    return Answer(
+        text=choice["message"].get("content") or "", model=data.get("model") or model, cited_urls=urls, cited_urls_status=status,
+        usage={"input_tokens": usage.get("prompt_tokens"), "output_tokens": usage.get("completion_tokens"),
+               "search_count": searched}), choice.get("finish_reason")
+
+
+def _doubao_parse(model: str, data: dict[str, Any]) -> tuple[Answer, str | None]:
+    """annotations 只在正文引用了网页时才有，没有就是没引用。"""
+    urls = [a["url_citation"]["url"] for a in data["choices"][0]["message"].get("annotations") or [] if a.get("type") == "url_citation"]
+    searched = ((data.get("usage") or {}).get("tool_usage") or {}).get("web_search", 0)
+    return _chat(model, data, urls, searched, "ok")
+
+
+def _hunyuan_parse(model: str, data: dict[str, Any]) -> tuple[Answer, str | None]:
+    """两份官方文档写的位置不一样：先看 message 里的，没有再看最外层的。模型没去搜时，两处都没有。"""
+    found = data["choices"][0]["message"].get("search_results") or (data.get("search_info") or {}).get("search_results") or []
+    searched = ((data.get("usage") or {}).get("tool_usage") or {}).get("web_search_call", 0)
+    return _chat(model, data, [r["url"] for r in found], searched, "ok" if found or not searched else "unavailable")
+
+
+def _ernie_parse(model: str, data: dict[str, Any]) -> tuple[Answer, str | None]:
+    """这里强制搜索，没有结果就是没搜成。"""
+    found = data["choices"][0]["message"].get("search_results") or []
+    searched = ((data.get("usage") or {}).get("prompt_tokens_details") or {}).get("web_search", 0)
+    return _chat(model, data, [r["url"] for r in found], searched, "ok" if found else "unavailable")
+
+
+def _kimi_body(model: str, question: str) -> dict[str, Any]:
+    """思考关不掉，用最低一档。不带 include 就不返回来源。"""
+    return {"model": model, "input": question, "stream": False, "reasoning": {"effort": "low"},
+            "tools": [{"type": "web_search"}], "include": ["web_search_call.action.sources"]}
+
+
+def _kimi_parse(model: str, data: dict[str, Any]) -> tuple[Answer, str | None]:
+    out, usage = data["output"], data.get("usage") or {}
+    calls = [x for x in out if x.get("type") == "web_search_call"]
+    urls = [s["url"] for x in calls for s in (x.get("action") or {}).get("sources") or []]
+    text = "".join(c.get("text") or "" for x in out if x.get("type") == "message" for c in x["content"] if c.get("type") == "output_text")
+    status, why = data["status"], (data.get("incomplete_details") or {}).get("reason")
+    return Answer(
+        text=text, model=data.get("model") or model, cited_urls=urls, cited_urls_status="ok" if urls or not calls else "unavailable",
+        usage={"input_tokens": usage.get("input_tokens"), "output_tokens": usage.get("output_tokens"),
+               "search_count": len(calls)}), "stop" if status == "completed" else why or status
+
+
 class Engine(NamedTuple):
     url: str
     key_env: str
@@ -74,6 +129,13 @@ ENGINES = {
     # 来源只有 DashScope 协议会返回，OpenAI 兼容接口拿不到，所以不用兼容接口
     "qwen_api": Engine("https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation",
                        "DASHSCOPE_API_KEY", "qwen3.7-plus", _qwen_body, _qwen_parse),
+    "doubao_api": Engine("https://ark.cn-beijing.volces.com/api/v3/chat/completions", "ARK_API_KEY",
+                         "doubao-seed-2-2-turbo-261215", _chat_body(), _doubao_parse),
+    "kimi_api": Engine("https://api.moonshot.cn/v1/responses", "MOONSHOT_API_KEY", "kimi-k3.1-pro", _kimi_body, _kimi_parse),
+    "hunyuan_api": Engine("https://tokenhub.tencentmaas.com/v1/chat/completions", "TOKENHUB_API_KEY",
+                          "hy4", _chat_body(enable=True), _hunyuan_parse),
+    "ernie_api": Engine("https://qianfan.baidubce.com/v2/chat/completions", "QIANFAN_API_KEY",
+                        "ernie-5.5-flash-preview", _chat_body(search_mode="required"), _ernie_parse),
 }
 
 
@@ -116,10 +178,13 @@ def _raise_api_error(status: int, data: Any) -> None:
     err = data.get("error")
     code = str((err.get("code") if isinstance(err, dict) else data.get("code")) or "")
     code = code if re.fullmatch(r"[A-Za-z_.\-]{1,60}", code) else ""
+    broke = code == "Arrearage" or isinstance(err, dict) and err.get("type") == "exceeded_current_quota_error"  # 百炼欠费返回 400，Kimi 欠费返回 429
     pause = None
-    if status == 429:
+    if broke:
+        pause = "auth"
+    elif status == 429:
         pause = "rate_limited"
-    elif status in (401, 402, 403) or code == "Arrearage":  # 百炼欠费返回 400
+    elif status in (401, 402, 403):
         pause = "auth"
     raise CollectError(f"http_{status}" + (f":{code}" if code else ""), pause=pause)
 

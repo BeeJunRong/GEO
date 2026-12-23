@@ -35,6 +35,10 @@ NO_LOG = {
     "POST /api/facts/ask": "只问答，不写数据",
     "POST /api/facts/ask/stream": "只问答，不写数据",
     "POST /api/content/check": "只检查别人写的稿，不写数据",
+    "POST /api/machine/poll": "采集机领问题，不是人的操作；任务开始和暂停另有 collect_start、collect_pause",
+    "POST /api/machine/alive": "采集机报告自己还在",
+    "POST /api/machine/result": "采集机交回答，存在 eval_snapshots",
+    "POST /api/machine/stuck": "采集机说浏览器打不开；任务暂停时另记 collect_pause",
     "POST /api/settings/notify/test": "只发一条测试消息，不写数据",
     "POST /api/settings/llm/probe": "只测模型通不通，不写数据",
 }
@@ -57,7 +61,7 @@ def form() -> bytes:
 IDS = {"question_id": "q1", "job_id": "", "action": "cancel", "run_id": "r1", "fact_id": "", "doc_id": "d1",
        "report_id": "g1", "draft_id": "dr1", "pending_id": "pf1", "record_id": "pub1", "comparison_id": "c1",
        "user_id": "u1", "product_id": PID, "item_id": "i1", "review_id": "v1", "snapshot_id": str(SNAP), "account_id": "ca1", "task_id": "pt1", "site_id": "zhihu", "import_id": "",
-       "comment_id": "cm1", "work_id": "t1", "answer_id": "ra1", "share_id": "sh1", "post_id": "cp1"}
+       "comment_id": "cm1", "work_id": "t1", "answer_id": "ra1", "share_id": "sh1", "schedule_id": "sc1", "machine_id": "mc1", "post_id": "cp1"}
 
 # 接口 -> 请求内容。product_id 每次都带
 CALLS: dict[str, dict] = {
@@ -77,6 +81,11 @@ CALLS: dict[str, dict] = {
     "POST /api/reports/period": {"json": {"product_id": PID, "kind": "week", "day": "2026-12-20"}},
     "POST /api/reports/{run_id}/shares": {"ids": {"run_id": "r2"}, "json": {"days": 7}},
     "DELETE /api/reports/shares/{share_id}": {},
+    "POST /api/schedules": {"json": {"product_id": PID, "kind": "report", "every": "week", "hour": 8}},
+    "PUT /api/schedules/{schedule_id}": {"json": {"on": False}},
+    "DELETE /api/schedules/{schedule_id}": {},
+    "POST /api/machines": {"json": {"name": "前台那台"}},
+    "POST /api/machines/{machine_id}/stop": {},
     "PUT /api/settings/notify": {"json": {"on": {"round_done": False}}},
     "DELETE /api/reports/{run_id}": {},
     "POST /api/facts": {"json": {**FACT, "fact": "星澜咖啡机保修 2 年"}},
@@ -212,6 +221,8 @@ def library():
         "reviews": {"editor": {**done, "by": "乙"}, "fact": {**done, "by": "丙", "fact_marks": {}}}})
     col("report_runs").insert_one({**mine, "run_id": "r1", "audience": "client", "review": {"status": "draft"}})
     col("report_runs").insert_one({**mine, "run_id": "r2", "audience": "client", "review": {"status": "approved"}})
+    col("schedules").insert_one({**mine, "schedule_id": "sc1", "kind": "report", "every": "day", "at_day": 0, "hour": 8, "on": True, "next_at": AT})
+    col("machines").insert_one({"machine_id": "mc1", "name": "旧的", "stopped_at": None})
     col("report_shares").insert_one({**mine, "share_id": "sh1", "run_id": "r2", "revoked_at": None})
     col("retest_comparisons").insert_one({**mine, "comparison_id": "c1", "review": {"status": "draft"}})
     col("documents").insert_one({**mine, "doc_id": "d1", "filename": "说明.docx"})

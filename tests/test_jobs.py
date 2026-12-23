@@ -581,7 +581,7 @@ def test_estimate_blocks_what_cannot_start(env, monkeypatch):
 def test_no_browser_means_no_doubao(env, monkeypatch):
     monkeypatch.setattr(doubao, "has_browser", lambda: False)
     e = estimate(store.create_draft("formal", "doubao", product_id=PID))
-    assert e["problems"] == ["这台机器不能采豆包：没有可用的浏览器"]
+    assert len(e["problems"]) == 1 and "没有可用的浏览器" in e["problems"][0]
     with pytest.raises(JobError, match="不能采豆包"):
         worker.collect_now("formal", "doubao", product_id=PID, confirmed=True)
     assert not estimate(store.create_draft("formal", API, product_id=PID))["problems"]  # 接口不受影响

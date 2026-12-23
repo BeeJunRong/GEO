@@ -28,7 +28,8 @@ from ..publish import tasks as publish_tasks
 from ..runs.trace import finish_eval_run
 from ..utils.product_match import ProductNotFound, brand_config
 from ..utils.snapshots import latest_round
-from . import cost, quota, store
+from ..utils.soft_delete import live
+from . import cost, machines, quota, schedule, store
 from .estimate import estimate
 from .store import ACTIVE, JobError, JobStopped
 
@@ -62,12 +63,12 @@ def heartbeat() -> Iterator[str]:
 
 @contextmanager
 def _replies_beside() -> Iterator[None]:
-    """读留言、分类、自动回复单独一条线：打一轮分要几十分钟，有安全问题的评论不能跟着等。"""
+    """读留言、分类、自动回复和定时计划单独一条线：打一轮分要几十分钟，有安全问题的评论不能跟着等。"""
     stop = threading.Event()
 
     def go() -> None:
         while not stop.wait(0 if replies.work_once() else IDLE_S):
-            pass
+            schedule.tick()
 
     t = threading.Thread(target=go, daemon=True)
     t.start()
@@ -102,48 +103,70 @@ def _reserve(job: dict[str, Any]) -> str | None:
     return "round" if store.get_job(job_id)["status"] in ACTIVE else "stopped"
 
 
+def saved_before(job: dict[str, Any], task: dict[str, Any]) -> bool:
+    """上次回答已经存下，只差记完成：记上，不再问一遍。"""
+    saved = col("eval_snapshots").find_one({"task_id": task["task_id"]})
+    if saved:
+        store.complete_task(task, saved, cost.cost_of(job["platform"], saved.get("usage") or {}))
+    return bool(saved)
+
+
+def reserve_or_stop(job: dict[str, Any], task: dict[str, Any], worker: str) -> bool:
+    """占一次提问。占不到就把这一条放回去，任务该停的停。"""
+    if not (stop := _reserve(job)):
+        return True
+    store.release_task(task, worker)
+    if stop == "round":
+        store.fail_rest(job["job_id"], "round_limit")
+    elif stop != "stopped":
+        store.pause(job["job_id"], stop)
+    return False
+
+
+def keep(job: dict[str, Any], task: dict[str, Any], ans: Any) -> None:
+    """存下回答，记完成。"""
+    platform = job["platform"]
+    snap = save_answer(task, ans, platform, task["collect_round"], task["repeat_idx"], task["task_id"])
+    if ans.raw and snap["raw_answer_full"] == ans.text:  # 别的进程先存了回答时，原始返回也以它的为准
+        col("collect_raw").update_one({"_id": task["task_id"]}, {"$set": {
+            "product_id": job["product_id"], "raw": json.dumps(ans.raw, ensure_ascii=False)}}, upsert=True)
+    store.complete_task(task, snap, cost.cost_of(platform, ans.usage))
+    print(f"[OK] {task['task_id']}")
+
+
+def not_asked(job: dict[str, Any], task: dict[str, Any], worker: str, exc: Exception, elapsed_s: float) -> bool:
+    """没采到。返回 False 表示整个任务先停下。"""
+    print(f"[FAIL] {task['task_id']}: {exc}")
+    usage = getattr(exc, "usage", {})
+    fails = store.fail_task(task, worker, str(exc)[:200], elapsed_s, usage, cost.cost_of(job["platform"], usage))
+    if job.get("manual"):  # 存不下的这一条记成没采到，接着存别的
+        return True
+    kind = getattr(exc, "pause", None) or ("failures" if fails >= doubao.MAX_CONSECUTIVE_FAILS else None)
+    if kind:
+        store.pause(job["job_id"], kind, detail=str(exc)[:200])
+    return kind is None
+
+
 def _do_task(job: dict[str, Any], task: dict[str, Any], ask: Any, worker: str) -> bool:
     """问一条。返回 False 表示这个任务先停下。"""
-    job_id, platform = job["job_id"], job["platform"]
-    saved = col("eval_snapshots").find_one({"task_id": task["task_id"]})
-    if saved:  # 上次回答已经存下，只差记完成，不再问一遍
-        store.complete_task(task, saved, cost.cost_of(platform, saved.get("usage") or {}))
+    platform = job["platform"]
+    if saved_before(job, task):
         return True
     if channel_of(platform) == WEB and not job.get("manual"):
         gap = max(4.0, quota.web_gap(platform))
         doubao._human_pause(gap, gap + 5)
-    if stop := _reserve(job):
-        store.release_task(task, worker)
-        if stop == "round":
-            store.fail_rest(job_id, "round_limit")
-        elif stop != "stopped":
-            store.pause(job_id, stop)
+    if not reserve_or_stop(job, task, worker):
         return False
     t0 = time.monotonic()
     try:
-        ans = ask(task)
-        snap = save_answer(task, ans, platform, task["collect_round"], task["repeat_idx"], task["task_id"])
+        keep(job, task, ask(task))
     except ProductNotFound:  # 品牌删了，不是这道题的问题：放回去，跟着整个任务一起取消
         store.release_task(task, worker)
         raise
     except PyMongoError:
         raise  # 数据库断了，等租约过期，重新问
     except Exception as exc:  # noqa: BLE001
-        print(f"[FAIL] {task['task_id']}: {exc}")
-        usage = getattr(exc, "usage", {})
-        fails = store.fail_task(task, worker, str(exc)[:200], round(time.monotonic() - t0, 2), usage,
-                                cost.cost_of(platform, usage))
-        if job.get("manual"):  # 存不下的这一条记成没采到，接着存别的
-            return True
-        kind = getattr(exc, "pause", None) or ("failures" if fails >= doubao.MAX_CONSECUTIVE_FAILS else None)
-        if kind:
-            store.pause(job_id, kind, detail=str(exc)[:200])
-        return kind is None
-    if ans.raw and snap["raw_answer_full"] == ans.text:  # 别的进程先存了回答时，原始返回也以它的为准
-        col("collect_raw").update_one({"_id": task["task_id"]}, {"$set": {
-            "product_id": job["product_id"], "raw": json.dumps(ans.raw, ensure_ascii=False)}}, upsert=True)
-    store.complete_task(task, snap, cost.cost_of(platform, ans.usage))
-    print(f"[OK] {task['task_id']}")
+        return not_asked(job, task, worker, exc, round(time.monotonic() - t0, 2))
     return True
 
 
@@ -223,6 +246,8 @@ def run_job(job: dict[str, Any], worker: str, no_tty: bool = True) -> bool:
     worked = False
     if store.has_claimable(job_id):
         web = channel_of(platform) == WEB and not job.get("manual")
+        if web and machines.serving(platform) and col("products").find_one(live({"product_id": job["product_id"]})):
+            return False  # 由采集机去问（remote.py），问完了再来打分
         if web and not store.hold_browser(platform, worker):
             return False  # 浏览器正在被另一个进程用
         try:

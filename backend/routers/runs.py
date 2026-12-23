@@ -25,6 +25,11 @@ Platform = Literal[AUTO]  # type: ignore[valid-type]  # 不认识的、不能自
 Scope = Literal[store.SCOPES]  # type: ignore[valid-type]
 
 
+@router.get("/platforms")
+def get_platforms(user: dict = Depends(require_role(ADMIN, OPERATOR))) -> list[dict[str, Any]]:
+    return services.auto_platforms()
+
+
 @router.post("/estimate")
 def post_estimate(version: str = "formal", platform: Platform = "doubao",
                   scope: Scope = "standard",

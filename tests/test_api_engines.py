@@ -35,7 +35,25 @@ QWEN_OK = {
     "usage": {"input_tokens": 1200, "output_tokens": 300, "plugins": {"search": {"count": 1}}},
 }
 OK = {"deepseek_api": DEEPSEEK_OK, "qwen_api": QWEN_OK}
-KEYS = {"deepseek_api": "DEEPSEEK_API_KEY", "qwen_api": "DASHSCOPE_API_KEY"}
+
+
+def _chat_ok(message, usage):
+    return {"model": "m", "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "甲品牌的眼线笔可以看看[1]。", **message}}],
+            "usage": {"prompt_tokens": 1200, "completion_tokens": 300, **usage}}
+
+
+FOUND = [{"index": 1, "url": "https://a.example.com/1", "title": "甲"}, {"index": 2, "url": "https://b.example.com/2", "title": "乙"}]
+NEW = {
+    "doubao_api": _chat_ok({"annotations": [{"type": "url_citation", "url_citation": {"title": "x", "url": r["url"]}} for r in FOUND]}, {"tool_usage": {"web_search": 1}}),
+    "hunyuan_api": _chat_ok({"search_results": FOUND}, {"tool_usage": {"web_search_call": 1}}),
+    "ernie_api": _chat_ok({"search_results": FOUND}, {"prompt_tokens_details": {"web_search": 1}}),
+    "kimi_api": {"model": "m", "status": "completed", "error": None, "incomplete_details": None, "output": [
+        {"type": "web_search_call", "status": "completed", "action": {"type": "search", "sources": [{"type": "url", **r} for r in FOUND]}},
+        {"type": "message", "content": [{"type": "output_text", "text": "甲品牌的眼线笔可以看看[1]。", "annotations": []}]}],
+        "usage": {"input_tokens": 1200, "output_tokens": 300}},
+}
+FOUR = pytest.mark.parametrize("platform", list(NEW))
+KEYS = {p: e.key_env for p, e in api_engines.ENGINES.items()}
 BOTH = pytest.mark.parametrize("platform", ["deepseek_api", "qwen_api"])
 
 
@@ -267,6 +285,72 @@ def test_missing_key_never_sends(server, platform, monkeypatch):
     monkeypatch.delenv(KEYS[platform])
     err = _fails(platform)
     assert (str(err), err.pause, server.seen) == ("no_api_key", "auth", [])
+
+
+# ---- 后加的四家：照官方文档写的，样例按文档里的字段拼 ----
+@FOUR
+def test_new_engines_read_answer_sources_and_usage(server, platform):
+    server.reply = _json(200, NEW[platform])
+    a = api_engines.ask(platform, "眼线笔怎么选")
+    assert a.text == "甲品牌的眼线笔可以看看[1]。" and a.cited_urls == ["https://a.example.com/1", "https://b.example.com/2"] and a.cited_urls_status == "ok"
+    assert a.usage == {"input_tokens": 1200, "output_tokens": 300, "search_count": 1}
+    auth, body = server.seen[0]
+    assert auth == "Bearer test-key" and body["stream"] is False
+    if platform == "kimi_api":
+        assert body["input"] == "眼线笔怎么选" and body["include"] == ["web_search_call.action.sources"] and body["tools"] == [{"type": "web_search"}]
+    else:
+        assert body["messages"] == [{"role": "user", "content": "眼线笔怎么选"}] and body["thinking"] == {"type": "disabled"} and "tools" not in body
+        assert body["web_search_options"] == {"doubao_api": {}, "hunyuan_api": {"enable": True}, "ernie_api": {"search_mode": "required"}}[platform]
+
+
+@FOUR
+@pytest.mark.parametrize("data", [{}, [], {"choices": []}, {"choices": [None]}, {"output": [None], "status": "completed"}])
+def test_new_engines_unexpected_shape(server, platform, data):
+    server.reply = _json(200, data)
+    assert str(_fails(platform)) == "bad_response"
+
+
+@FOUR
+def test_new_engines_cut_off_answer_is_not_kept(server, platform):
+    data = json.loads(json.dumps(NEW[platform]))
+    if platform == "kimi_api":
+        data.update(status="incomplete", incomplete_details={"reason": "max_output_tokens"})
+    else:
+        data["choices"][0]["finish_reason"] = "length"
+    server.reply = _json(200, data)
+    err = _fails(platform)
+    assert str(err).startswith("unfinished_") and err.usage["output_tokens"] == 300
+
+
+def test_searched_or_not_is_told_apart(server):
+    """模型自己决定不搜，是没有来源；搜了却没给来源，是没拿到。文心强制搜索，没有就是没拿到。"""
+    def status(platform, change):
+        data = json.loads(json.dumps(NEW[platform]))
+        change(data)
+        server.reply = _json(200, data)
+        return api_engines.ask(platform, "问").cited_urls_status
+
+    def drop(d):
+        d["choices"][0]["message"].pop("search_results")
+    assert status("hunyuan_api", drop) == "unavailable"
+    assert status("hunyuan_api", lambda d: (drop(d), d["usage"].pop("tool_usage"))) == "ok"
+    assert status("ernie_api", drop) == "unavailable"
+    assert status("kimi_api", lambda d: d["output"][0]["action"].pop("sources")) == "unavailable"
+    assert status("kimi_api", lambda d: d["output"].pop(0)) == "ok"
+
+
+def test_hunyuan_sources_in_the_other_place(server):
+    data = json.loads(json.dumps(NEW["hunyuan_api"]))
+    data["search_info"] = {"search_results": data["choices"][0]["message"].pop("search_results")}
+    server.reply = _json(200, data)
+    assert len(api_engines.ask("hunyuan_api", "问").cited_urls) == 2
+
+
+def test_kimi_out_of_money_is_not_a_rate_limit(server):
+    server.reply = _json(429, {"error": {"type": "exceeded_current_quota_error", "message": "…"}})
+    assert _fails("kimi_api").pause == "auth"
+    server.reply = _json(429, {"error": {"type": "rate_limit_reached_error", "message": "…"}})
+    assert _fails("kimi_api").pause == "rate_limited"
 
 
 # ---- 落库 ----

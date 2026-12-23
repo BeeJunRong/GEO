@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, fmtTime, type PeriodKind, type PeriodReport, type PeriodStart } from '../api';
+import Plans from '../components/Plans';
 import ReportView from '../components/ReportView';
 import Share from '../components/Share';
 import { errText, Seg } from '../components/ui';
@@ -97,6 +98,7 @@ export default function Period({ role }: { role: string }) {
             </div>
           </li>);
       })}</ul>
+      {canMake && <Plans kind="report" />}
       {making && <Make onClose={() => setMaking(false)} onMade={() => { setMaking(false); setMsg('草稿出好了，先打开看一遍，再由管理员审核'); load(); }} />}
       {view && <ReportView runId={view.run_id} title={`${view.title} · ${view.days}`} onClose={() => setView(null)} />}
       {share && <Share runId={share.run_id} title={`${share.title} · ${share.days}`} onClose={() => setShare(null)} />}
