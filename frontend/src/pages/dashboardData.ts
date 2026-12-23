@@ -8,6 +8,10 @@ const COLORS = ['var(--c1)', 'var(--c2)', 'var(--c3)', 'var(--c4)', 'var(--c5)',
 const ORDER = ['doubao', 'deepseek', 'qwen', 'wenxin', 'yuanbao', 'kimi'];
 const rank = (p: string) => { const i = ORDER.findIndex((x) => p.startsWith(x)); return i < 0 ? ORDER.length : i; };
 
+/** 一家 AI 一种颜色，每一页都一样。 */
+const FIXED = ['doubao', 'deepseek_api', 'qwen_api', 'deepseek_web', 'qwen_web', 'wenxin_web', 'yuanbao_web', 'kimi_web'];
+export const colorOf = (platform: string) => COLORS[Math.max(0, FIXED.indexOf(platform)) % COLORS.length];
+
 /** 每个平台每一轮取最新的一份正式题报表。颜色跟着平台走，不跟着名次走。 */
 export function seriesOf(reports: ReportRun[]): Series[] {
   const newest = [...reports]
@@ -20,8 +24,8 @@ export function seriesOf(reports: ReportRun[]): Series[] {
     if (!s.rounds.has(round)) s.rounds.set(round, { round, k: r.summary!.k, n: r.summary!.n });
     by.set(r.platform, s);
   }
-  return [...by.keys()].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b)).map((platform, i) => ({
-    platform, label: by.get(platform)!.label, color: COLORS[i % COLORS.length],
+  return [...by.keys()].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b)).map((platform) => ({
+    platform, label: by.get(platform)!.label, color: colorOf(platform),
     points: [...by.get(platform)!.rounds.values()].sort((a, b) => a.round - b.round),
   }));
 }
@@ -36,7 +40,7 @@ export const companies = (series: Series[]) => new Set(series.map((s) => company
 
 export const first = (s: Series) => s.points[0];
 export const last = (s: Series) => s.points[s.points.length - 1];
-export const whole = (p: { k: number; n: number }) => Math.round((p.k / p.n) * 100);
+export const whole = (p: { k: number; n: number }) => Math.floor((200 * p.k + p.n) / (2 * p.n));  // 和 api.ts 的 percent 同样取整
 
 /** 95% 的可能范围（Wilson），返回百分数。 */
 export function range({ k, n }: { k: number; n: number }): [number, number] {

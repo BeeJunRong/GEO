@@ -107,7 +107,7 @@ export default function Diagnose({ onNavigate }: { onNavigate: (page: PageKey, f
 
   return (
     <div>
-      <h1 className="page-title">缺口诊断</h1>
+      <h1 className="page-title">哪些问题该补内容？</h1>
       <div className="page-sub">哪些问题大模型没有提到我们。点「查看」填上自己的页面，查一查为什么没被引用。</div>
       {err && <div className="error">{err}</div>}
 

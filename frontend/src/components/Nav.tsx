@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, type AuthUser } from '../api';
-import { NAV_GROUPS, PAGE_LABEL, PAGE_ROLES, type PageKey } from '../App';
+import { MENU, PAGE_LABEL, QUALITY, tabsOf, type PageKey } from '../App';
 import UserMenu from './UserMenu';
 import Icon from './icons';
 
@@ -17,14 +17,38 @@ function SettingsIcon() {
   );
 }
 
-// 外框：左侧分组菜单 + 顶栏（产品、主题、用户）
+type Badges = Partial<Record<PageKey, number>>;
+
+/** 页面顶上的标签：同一个菜单里的几个页面。只有一个能看时不显示。 */
+export function PageTabs({ page, role, badges, onNavigate }: {
+  page: PageKey; role: string; badges: Badges; onNavigate: (p: PageKey) => void;
+}) {
+  const tabs = tabsOf(MENU.find((m) => m.pages.includes(page))!, role);
+  const quality = tabs.filter((k) => QUALITY.includes(k));
+  const top = tabs.filter((k) => !QUALITY.includes(k) || k === quality[0]);
+  const row = (keys: PageKey[], name: string, cls: string, merged: boolean) => keys.length > 1 && (
+    <nav className={cls} aria-label={name}>
+      {keys.map((k) => {
+        const group = merged && QUALITY.includes(k);
+        return (
+          <button key={k} aria-current={k === page || (group && QUALITY.includes(page)) ? 'page' : undefined} onClick={() => onNavigate(k)}>
+            {group ? '质量把关' : PAGE_LABEL[k]}{!!badges[k] && <i className="side-n" aria-label={`${badges[k]} 件等处理`}>{badges[k]}</i>}
+          </button>
+        );
+      })}
+    </nav>
+  );
+  return <>{row(top, '这一项里的页面', 'ptabs', true)}{QUALITY.includes(page) && row(quality, '质量把关', 'ptabs ptabs-sub', false)}</>;
+}
+
+// 外框：左侧菜单 + 顶栏（产品、主题、用户）
 export default function Nav({ page, onNavigate, product, onProduct, role, company,
-                              user, onCompany, onLogout, theme, onTheme, rev, onRestored, badges }: {
+                              user, onLogout, theme, onTheme, rev, badges }: {
   page: PageKey; onNavigate: (p: PageKey) => void; product: string; onProduct: (id: string) => void;
   role: string; company: any | null; user: AuthUser;
-  onCompany: (c: any | null) => void; onLogout: () => void;
-  theme: string; onTheme: () => void; rev: number; onRestored: () => void;
-  badges: Partial<Record<PageKey, number>>;
+  onLogout: () => void;
+  theme: string; onTheme: () => void; rev: number;
+  badges: Badges;
 }) {
   const isAdmin = role === 'admin';
   const [prods, setProds] = useState<any[]>([]);
@@ -77,26 +101,23 @@ export default function Nav({ page, onNavigate, product, onProduct, role, compan
     } catch { /* noop */ }
   };
 
-  // 角色可见页面 → 组内可见页；组无可见页则整组隐藏
-  const groupPages = (pages: PageKey[]) => pages.filter((k) => PAGE_ROLES[k].includes(role));
-  const groups = NAV_GROUPS.map((g) => ({ ...g, pages: groupPages(g.pages) })).filter((g) => g.pages.length > 0);
+  const menu = MENU.map((m) => ({ ...m, pages: tabsOf(m, role) })).filter((m) => m.pages.length > 0);
 
   return (
     <>
       <aside className="side">
         <button className="side-brand" onClick={() => onNavigate('dashboard')}><span className="side-logo" aria-hidden="true">G</span>GEO</button>
         <nav aria-label="页面">
-          {groups.map((g) => (
-            <div className="side-group" key={g.key}>
-              <div className="side-head">{g.label}</div>
-              {g.pages.map((k) => (
-                <button key={k} className="side-item" aria-current={page === k ? 'page' : undefined} onClick={() => onNavigate(k)}>
-                  <Icon name={k} />{PAGE_LABEL[k]}
-                  {!!badges[k] && <i className="side-n" aria-label={`${badges[k]} 件等处理`}>{badges[k]}</i>}
-                </button>
-              ))}
-            </div>
-          ))}
+          {menu.map((m) => {
+            const waiting = m.pages.reduce((n, k) => n + (badges[k] ?? 0), 0);
+            return (
+              <button key={m.key} className={`side-item${m.key === 'setup' ? ' side-setup' : ''}`} aria-current={m.pages.includes(page) ? 'page' : undefined}
+                      onClick={() => onNavigate(m.pages[0])}>
+                <Icon name={m.key} />{m.label}
+                {!!waiting && <i className="side-n" aria-label={`${waiting} 件等处理`}>{waiting}</i>}
+              </button>
+            );
+          })}
         </nav>
       </aside>
 
@@ -119,8 +140,7 @@ export default function Nav({ page, onNavigate, product, onProduct, role, compan
           <button className="snav-icon" title={theme === 'dark' ? '切到浅色' : '切到深色'} onClick={onTheme}>
             {theme === 'dark' ? '☀' : '☾'}
           </button>
-          <UserMenu user={user} company={company} onCompany={onCompany} onLogout={onLogout}
-                    product={product} onRestored={onRestored} />
+          <UserMenu user={user} onLogout={onLogout} />
         </div>
       </div>
 

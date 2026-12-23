@@ -40,7 +40,7 @@ export default function Evidence({ refresh, onRewrite }: { refresh: number; onRe
   const confirm = () => act(async () => {
     const r = await api.importEvidence(preview!.file, true);
     setPreview(null);
-    setMsg(r.added ? `导入了 ${r.added} 条，现在是「待确认」。审核员在「知识库」确认后才能用。` : '没有新的内容要导入。');
+    setMsg(r.added ? `导入了 ${r.added} 条，现在是「待确认」。审核员在「品牌资料 › 知识库」确认后才能用。` : '没有新的内容要导入。');
     await load();
   });
   const rewrite = (keys: string[]) => act(async () => {

@@ -76,7 +76,7 @@ def make_report(version: str, platform: str = "doubao", language: str | None = N
     """用已经采到的回答重新打分、诊断、出内部报表，不再提问。看最近采完的一轮。这里只排队，由执行进程去做。"""
     rounds = finished_rounds(version, platform, product_id)
     if not rounds:
-        raise store.JobError("这个平台还没有采完的一轮，请先到「评测运行」采集")
+        raise store.JobError("这个平台还没有采完的一轮，请先到「监测 › 采集」采集")
     return job_view(store.queue_scoring("rescore", version, platform, user, product_id=product_id, collect_round=rounds[-1],
                                         language=language, brand=brand, include_sample=include_sample))
 

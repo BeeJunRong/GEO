@@ -145,7 +145,7 @@ export default function Where({ focus, onNavigate }: { focus: Focus | null; onNa
   const [data, setData] = useState<WhereData | null>(null);
   const [err, setErr] = useState('');
   const [all, setAll] = useState(false);
-  const [open, setOpen] = useState<string[]>(focus ? [focus.question_id] : []);
+  const [open, setOpen] = useState<string[]>(focus?.question_id ? [focus.question_id] : []);
   const [editing, setEditing] = useState<WhereSite | 'new' | null>(null);
 
   const load = () => { api.where().then(setData).catch((e) => setErr(errText(e))); };
@@ -154,7 +154,7 @@ export default function Where({ focus, onNavigate }: { focus: Focus | null; onNa
   useEffect(() => { if (loaded && focus) document.getElementById(`where-${focus.question_id}`)?.scrollIntoView({ block: 'start' }); }, [loaded]);
 
   const head = <>
-    <h1 className="page-title">去哪发</h1>
+    <h1 className="page-title">AI 看了哪些网站？</h1>
     <div className="page-sub">AI 回答问题时引用或搜到了哪些网站和文章。先看哪里能发，再去写稿。</div>
     {err && <div className="error">{err}</div>}
   </>;
@@ -181,11 +181,11 @@ export default function Where({ focus, onNavigate }: { focus: Focus | null; onNa
     <div>
       {head}
       <div className="card where-status">
-        {platforms.map((p) => <div key={p.platform}><b>{p.label}</b>　{noData(p) || `第 ${p.round} 轮，${p.asked} 条回答，${p.known} 条有来源信息`}</div>)}
+        {platforms.map((p) => <div key={p.platform}><b>{p.label}</b>　{noData(p) || `第 ${p.round} 轮，${p.asked} 条回答，${p.known} 条有来源信息`}{!!p.whose && !!(p.whose.own + p.whose.article + p.whose.rival) && <span className="muted">。其中 {p.whose.own} 条{VERB[p.sources]}了我们官网，{p.whose.article} 条{VERB[p.sources]}了我们发的文章，{p.whose.rival} 条{VERB[p.sources]}了竞品官网</span>}</div>)}
         <div className="muted">每家 AI 各看自己最近采完的一轮，不同 AI 的数不能比较，也不能相加。{searched && `${searched}只给搜到的网页，搜到不等于回答引用了它。`}</div>
       </div>
       {undiagnosed.length > 0 && <div className="warn">
-        {undiagnosed.map((p) => `${p.label}第 ${p.round} 轮`).join('、')}还没有诊断，查不出缺口就不能写稿。请运营或管理员到「报表」选这个平台，点「重新打分并出报表」，会一起做诊断。
+        {undiagnosed.map((p) => `${p.label}第 ${p.round} 轮`).join('、')}还没有诊断，查不出缺口就不能写稿。请运营或管理员到「报告 › 诊断报告」选这个平台，点「重新打分并出报表」，会一起做诊断。
       </div>}
 
       <h2>来源网站</h2>
@@ -194,7 +194,7 @@ export default function Where({ focus, onNavigate }: { focus: Focus | null; onNa
         <thead><tr><th>网站</th>{platforms.map((p) => <th key={p.platform}>{p.label}<div>{VERB[p.sources]}过</div></th>)}<th>能不能发</th><th>适合的稿型</th><th /></tr></thead>
         <tbody>{data.sites.slice(0, all ? undefined : TOP).map((s) => (
           <tr key={s.site}>
-            <td>{s.name}{s.profile && <div className="muted">{s.profile.domains.join('、')}</div>}</td>
+            <td>{s.name}{s.owner && <span className={`badge ${s.owner.kind === 'rival' ? 'badge-amber' : 'badge-green'}`} style={{ marginLeft: 6 }}>{s.owner.name}</span>}{s.profile && <div className="muted">{s.profile.domains.join('、')}</div>}</td>
             {platforms.map((p) => <td key={p.platform} className="where-num">{p.known ? `${s.times[p.platform] || 0} / ${p.known}` : '—'}</td>)}
             <td><CanPublish profile={s.profile} /></td>
             <td><Formats profile={s.profile} /></td>
@@ -210,7 +210,7 @@ export default function Where({ focus, onNavigate }: { focus: Focus | null; onNa
 
       <h2>按问题看</h2>
       <div className="muted" style={{ marginBottom: 12 }}>没有提到我们的排在前面。同一个问题只问过一两次的，只能参考。{!canWrite && '写稿由编辑或管理员来做。'}</div>
-      {!questions.length && <div className="empty">正式题库里还没有问题，先到「问句集」加题。</div>}
+      {!questions.length && <div className="empty">正式题库里还没有问题，先到「监测 › 问题」加题。</div>}
       {questions.map((q) => {
         const cells = platforms.map((p) => q.platforms[p.platform]);
         const asked = cells.some((c) => c.asked), hit = cells.some((c) => c.mentioned);

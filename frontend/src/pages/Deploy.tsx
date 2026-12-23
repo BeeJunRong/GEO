@@ -19,7 +19,7 @@ export default function Deploy() {
 
   return (
     <div>
-      <h1 className="page-title">官网部署</h1>
+      <h1 className="page-title">哪些内容能放到官网？</h1>
       <div className="page-sub">只能部署内容和事实两项都审核通过的内容。现在只检查审核，还不会真的发到官网</div>
       {err && <div className="error">{err}</div>}
       {msg && <div className="card">{msg}</div>}
@@ -30,7 +30,7 @@ export default function Deploy() {
         </select>
         <button className="btn btn-primary">部署</button>
       </form>
-      <p className="muted">拿到官网后台的发布权限后，再接上真实发布。自己发到官网的，到「发布」页底部登记网址。</p>
+      <p className="muted">拿到官网后台的发布权限后，再接上真实发布。自己发到官网的，到「优化 › 发布」底部登记网址。</p>
     </div>
   );
 }

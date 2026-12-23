@@ -225,7 +225,7 @@ def test_page_fixes_are_sent_back_to_the_diagnosis_page(api):
     send(api, filled(api, {NOISE: ("58 分贝", "")}), confirm=True)
     _confirm_all()
     r = api("POST", "/rewrite", "editor", json={"keys": [rows(api)[0]["key"]]}).json()
-    assert r["queued"] == 0 and "缺口诊断" in r["skipped"][0]["why"]
+    assert r["queued"] == 0 and "优化 › 选题" in r["skipped"][0]["why"]
 
 
 def test_needs_found_while_scoring_leave_the_list_once_confirmed(api):

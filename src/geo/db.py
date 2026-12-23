@@ -81,6 +81,8 @@ COLLECTIONS = {
     "review_queue": "review_queue",
     # 网站资料表：哪些网站能发、怎么发，所有品牌共用
     "site_profiles": "site_profiles",
+    # 每家 AI 每一轮的汇总数，能从回答和打分重算出来
+    "metric_snapshots": "metric_snapshots",
 }
 
 

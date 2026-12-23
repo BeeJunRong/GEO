@@ -26,7 +26,7 @@ const reviewBadge = (d: Draft, k: ReviewKind) => {
 };
 const side = (pieces: Pieces, Mark: 'del' | 'ins') => pieces.map(([t, changed], i) => (changed ? <Mark key={i}>{t}</Mark> : <span key={i}>{t}</span>));
 
-/** 选稿型和要发的网站。从「去哪发」带过来的先选好。 */
+/** 选稿型和要发的网站。从「分析 › 来源」带过来的先选好。 */
 function WriteModal({ start, options, onClose, onQueued }: { start: Writing; options: ContentFormats; onClose: () => void; onQueued: (r: GenResult) => void }) {
   const [w, setW] = useState(start);
   const [err, setErr] = useState('');
@@ -185,7 +185,7 @@ function DraftModal({ id, onClose, onChanged }: { id: string; onClose: () => voi
             })}
           </div>
           <div className={d.publishable ? 'ok' : 'muted'} style={{ marginTop: 12 }}>
-            {d.publishable ? '两项审核都通过了，可以去「发布」。' : `还不能投放：${d.block}。`}
+            {d.publishable ? '两项审核都通过了，可以去「优化 › 发布」。' : `还不能投放：${d.block}。`}
           </div>
           </>}
         </>}
@@ -212,7 +212,7 @@ export default function Content({ focus, role: roleProp }: { focus: Focus | null
   const [openId, setOpenId] = useState('');
   const [all, setAll] = useState(false);
 
-  const mine = (g: Gap) => g.question_id === focus?.question_id; // 从「去哪发」带来的问题，排到最前
+  const mine = (g: Gap) => g.question_id === focus?.question_id; // 从「分析 › 来源」带来的问题，排到最前
   const shown = useRef('');
   shown.current = platform;
   const load = () => {
@@ -257,7 +257,7 @@ export default function Content({ focus, role: roleProp }: { focus: Focus | null
 
   return (
     <div>
-      <h1 className="page-title">内容生成</h1>
+      <h1 className="page-title">稿子写到哪一步了？</h1>
       <div className="page-sub">只写资料里有的内容。写好后由两个人分别审内容和事实，都通过才能投放。</div>
       {err && <div className="error">{err}</div>}
       {msg && <div className="card" style={{ marginBottom: 14 }}>{msg}</div>}
@@ -271,7 +271,7 @@ export default function Content({ focus, role: roleProp }: { focus: Focus | null
         </div>
         {options && !options.worker_alive && <div className="warn">执行进程没有在运行，写稿会一直排队，请找技术同事启动。</div>}
         {focus && gaps.length > 0 && <div className={gaps.some(mine) ? 'ok' : 'warn'}>{gaps.some(mine)
-          ? '从「去哪发」带来的问题排在最前，点「写一篇新的」开始写。' : '从「去哪发」带来的问题，在这个平台最近一次诊断里没有缺口。换一个平台看，或者先重新诊断。'}</div>}
+          ? '从「分析 › 来源」带来的问题排在最前，点「写一篇新的」开始写。' : '从「分析 › 来源」带来的问题，在这个平台最近一次诊断里没有缺口。换一个平台看，或者先重新诊断。'}</div>}
         {gaps.length === 0 ? <div className="empty">这个平台还没有诊断过，或者最近一次没有缺口</div> : (
           <table><thead><tr><th>问题</th><th>没被引用的原因</th><th>怎么办</th><th /></tr></thead>
             <tbody>{gaps.slice(0, all ? undefined : 20).map((g) => (

@@ -111,7 +111,7 @@ export default function Facts({ product = '' }: { product?: string }) {
 
   return (
     <div className="kb-page">
-      <h1 className="page-title">知识库</h1>
+      <h1 className="page-title">哪些说法有依据？</h1>
       <div className="page-sub">左：导入资料 / 查看事实；右：问答对话框（验证导入 · 带回溯）</div>
       {err && <div className="error">{err}</div>}
       {msg && <div className="card">{msg}</div>}

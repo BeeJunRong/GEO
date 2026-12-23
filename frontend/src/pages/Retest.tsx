@@ -56,7 +56,7 @@ export default function Retest({ role: roleProp }: { role?: string } = {}) {
 
   return (
     <div>
-      <h1 className="page-title">复测对比</h1>
+      <h1 className="page-title">做完以后，有没有变好？</h1>
       <div className="page-sub">
         用同一批问题隔一段时间再问一遍。两次的范围不重叠，而且对照题没有跟着变，才算「有变化」。
         只比两轮都问过的问题，对照题单独算，所以和报告里的数字会不同

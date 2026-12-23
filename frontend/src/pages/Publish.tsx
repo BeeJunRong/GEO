@@ -213,13 +213,13 @@ export default function Publish() {
 
   return (
     <div>
-      <h1 className="page-title">发布</h1>
+      <h1 className="page-title">发到哪里，发了没有？</h1>
       <div className="page-sub">两项审核都通过的稿才能发，发的就是审过的那一版。发出去以后填上网址，才算已发布。</div>
       {err && <div className="error">{err}</div>}
       {!board ? !err && <div className="muted">正在读取…</div> : <>
         {running && !board.worker_alive && <div className="warn">执行进程没有在运行，要系统发的会一直排队。请管理员启动它。</div>}
         <h2>稿件</h2>
-        {board.drafts.length === 0 ? <div className="empty">还没有写好的稿，到「内容生成」里写</div> : (
+        {board.drafts.length === 0 ? <div className="empty">还没有写好的稿，到「优化 › 稿件」里写</div> : (
           <div className="table-scroll"><table><thead><tr><th>内容</th><th>现在</th>{canSend && <th />}</tr></thead>
             <tbody>{board.drafts.map((d) => (
               <tr key={d.draft_id}>

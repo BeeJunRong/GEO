@@ -201,7 +201,7 @@ def _finish(job_id: str, worker: str) -> bool:
         except JobStopped:
             return True
         except ModelDown as exc:
-            again = "再点一次「对比最近两轮」" if kind == "retest" else "到「报表」页点「重新打分并出报表」"
+            again = "再点一次「对比最近两轮」" if kind == "retest" else "到「报告 › 诊断报告」点「重新打分并出报表」"
             store.finish(job_id, error=f"{exc}，打分停在半路。回答和打好的分都留着，模型恢复后{again}")
             return True
         except Exception as exc:  # noqa: BLE001  # 详情已写 eval_runs.error
@@ -300,7 +300,7 @@ def collect_now(version: str, platform: str, *, product_id: str, collect_round: 
             if not run_job(job, worker, no_tty=not interactive):
                 time.sleep(IDLE_S)
     if job["status"] == "paused":
-        print(f"已暂停：{store.PAUSE_REASONS[job['pause_kind']]}。可以在「评测运行」页点继续")
+        print(f"已暂停：{store.PAUSE_REASONS[job['pause_kind']]}。可以在「监测 › 采集」点继续")
     return [{"question_id": t["question_id"], "repeat": t["repeat_idx"], "ok": t["status"] == "done",
              "snapshot_id": t.get("snapshot_id"), "error": t.get("error") or "not_asked"}
             for t in col("collect_tasks").find({"job_id": job_id}).sort("seq", 1)]

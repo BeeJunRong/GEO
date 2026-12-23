@@ -25,7 +25,7 @@ export default function Verify({ onNavigate }: { onNavigate: (page: 'facts') => 
     try {
       await api.decideReview(item.review_id, { result, error_type, note });
       setMsg(result === 'said_wrong' ? '已记下。以后生成的客户版报表会写上这一条。'
-        : result === 'not_wrong' ? '已记下，不算说错。' : '已记下。请到「知识库」把这条事实改对，改完后下次打分会重新核对。');
+        : result === 'not_wrong' ? '已记下，不算说错。' : '已记下。请到「品牌资料 › 知识库」把这条事实改对，改完后下次打分会重新核对。');
     } catch (e) { setErr((e as Error).message); }
     load();
   };
@@ -33,7 +33,7 @@ export default function Verify({ onNavigate }: { onNavigate: (page: 'facts') => 
   const total = data?.counts[tab] ?? 0;
   return (
     <div>
-      <h1 className="page-title">矛盾复核</h1>
+      <h1 className="page-title">AI 说错了我们什么？</h1>
       <div className="page-sub">系统觉得 AI 说错了的话，请逐条看一遍。确认说错了的，才会写进客户版报表。</div>
       {err && <div className="error">{err}</div>}
       {msg && <div className="ok">{msg}</div>}
@@ -43,7 +43,7 @@ export default function Verify({ onNavigate }: { onNavigate: (page: 'facts') => 
             {label}{data ? ` ${data.counts[key]}` : ''}</button>
         ))}
       </div>
-      {tab === 'waiting' && <div className="muted verify-tip">对应的事实改过，或者回答重新采集过。下次评测、或在「复测对比」里做一次对比时，会重新打分，再决定要不要复核。</div>}
+      {tab === 'waiting' && <div className="muted verify-tip">对应的事实改过，或者回答重新采集过。下次评测、或在「报告 › 优化效果」里做一次对比时，会重新打分，再决定要不要复核。</div>}
       {tab === 'closed' && <div className="muted verify-tip">重新打分后，系统不再认为这些话说错了，没有人复核过，也不会写进报表。</div>}
       {data && !data.items.length && <div className="empty">{TABS.find(([key]) => key === tab)![2]}</div>}
       {data?.items.map((item) => <Item key={item.review_id} item={item} onDecide={decide} onFacts={() => onNavigate('facts')} />)}

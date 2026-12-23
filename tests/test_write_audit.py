@@ -136,6 +136,7 @@ CALLS: dict[str, dict] = {
     "POST /api/goldset/labels": {"json": {"item_id": "i1", "answer": {"mentioned": False}}},
     "POST /api/goldset/items/{item_id}/open": {"params": {"confirm": True}},
     "POST /api/verify/{review_id}": {"json": {"result": "not_wrong"}},
+    "PUT /api/rivals": {"json": {"product_id": PID, "domains": ["xinglan.example"], "rivals": [{"name": "云杉"}]}},
     "POST /api/where/sites": {"json": {"name": "甲社区", "domains": ["a.example"]}},
     "PUT /api/where/sites/{site_id}": {"json": {"name": "知乎", "domains": ["zhihu.com"], "publish": "limited", "rev": 0}},
 }

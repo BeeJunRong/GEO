@@ -197,7 +197,7 @@ def rewrite(product_id: str, keys: list[str], actor: dict[str, Any]) -> dict[str
         seen.add((d["question_id"] or d["gap_id"], fmt))
         which = {"question_id": d["question_id"]} if d["question_id"] else {"report_id": d["gap_id"]}
         gap = col("gap_reports").find_one(live({"product_id": own(product_id), **which}), sort=[("created_at", DESCENDING)])
-        why = ("改页面缺的资料已经有了，到「缺口诊断」再点一次「改有问题的一段」" if not fmt
+        why = ("改页面缺的资料已经有了，到「优化 › 选题」再点一次「改有问题的一段」" if not fmt
                else "对应的缺口已经删掉了，重新诊断后再写" if not gap else "")
         if not why:
             try:

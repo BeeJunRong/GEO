@@ -172,19 +172,52 @@ export interface SiteProfile extends SiteForm { site_id: string; rev: number; up
 /** known 是有来源信息的回答数；times 是有几条回答引用（或搜到）过，不是链接数。 */
 export interface WhereCell {
   asked: number; known: number; mentioned: number; gap: boolean;
-  sites: { site: string; times: number; pages: { url: string; times: number }[] }[];
+  sites: { site: string; times: number; pages: { url: string; times: number; owner?: Owner | null }[] }[];
 }
 /** sources：cited 是回答引用的网页，searched 只是搜到的网页，两种数不能放在一起比。 */
 export interface WherePlatform {
   sources: 'cited' | 'searched';
   platform: string; label: string; state: 'ok' | 'partial' | 'none'; round: number | null; asked: number; known: number;
   diagnosed_round: number | null;
+  whose?: { own: number; article: number; rival: number };  // 几条回答引用了我们官网、我们发的文章、竞品官网
 }
 /** site 是登记过的网站编号，没登记过的是域名。 */
-export interface WhereSite { site: string; name: string; times: Record<string, number>; profile: SiteProfile | null }
+export interface WhereSite { site: string; name: string; times: Record<string, number>; profile: SiteProfile | null; owner?: Owner | null }
 export interface WhereData {
   platforms: WherePlatform[]; sites: WhereSite[];
   questions: { question_id: string; text: string; platforms: Record<string, WhereCell> }[];
+}
+// ---- 看结果：回答、可见度、竞品（docs/31 §2） ----
+export type AnswerShow = 'all' | 'hit' | 'miss' | 'bad' | 'wrong';
+export interface Owner { kind: 'own' | 'article' | 'rival'; name: string }
+/** sources 是有几个来源，null 是没拿到来源信息。 */
+export interface AnswerRow {
+  snapshot_id: string; question_id: string; question: string; branded: boolean; repeat_idx: number; collected_at: string | null;
+  hit: boolean; rank: number | null; category: string | null; wrong: number; scored: boolean; rivals: string[]; sources: number | null; snippet: string;
+}
+export interface AnswerPage {
+  platforms: { platform: string; label: string; rounds: number[] }[]; platform: string | null; round: number | null;
+  counts: Record<AnswerShow, number>; questions: { question_id: string; text: string }[]; items: AnswerRow[]; pages: number; page: number;
+}
+export interface AnswerDetail extends AnswerRow {
+  text: string; marks: { kind: 'own' | 'rival' | 'wrong'; start: number; end: number; name: string }[];
+  platform: string; platform_label: string; round: number; model: string | null; manual: boolean;
+  claims: { category: string; claim: string; span: string | null; basis: string | null; verdict: string }[];
+  urls: { url: string; site: string | null; owner: Owner | null }[];
+  score: null | { total: number; rule_version: string; parts: { key: string; label: string; weight: number | null; score: number | null; why: string }[] };
+}
+export interface RoundMetrics {
+  collect_round: number; answers: number; manual: boolean; started_at: string | null; ended_at: string | null;
+  mention: Rate; first: Rate; recommend: Rate; tone: { good: number; neutral: number; bad: number };
+  score: number | null; unmeasured: number; layers: Record<string, Rate>;
+}
+export interface VisibilityPlatform { platform: string; label: string; state: 'ok' | 'partial' | 'none'; rounds: RoundMetrics[] }
+export interface Rival { name: string; aliases: string[]; domains: string[] }
+/** hits 和 first 里，空的名字是我们自己。 */
+export interface RivalsData {
+  brand: string; domains: string[]; rivals: Rival[]; suggestions: { name: string; times: number }[];
+  platforms: { platform: string; label: string; round: number; asked: number; hits: Record<string, number>; first: Record<string, number> }[];
+  questions: { question_id: string; text: string; asked: number; hits: Record<string, number> }[];
 }
 // ---- 发布（docs/29） ----
 export type PublishResult = 'published' | 'not_sent' | 'rejected' | 'cancelled';
@@ -524,6 +557,18 @@ export const api = {
     req<{ version_id: string; count: number; reused: boolean; goldset_items: number }>(withP('/facts/versions'), { method: 'POST' }),
   // ---- 去哪发 ----
   where: () => req<WhereData>(withP('/where')),
+  answers: (w: { platform: string; round: number; question_id: string; show: AnswerShow; text: string; page: number }) => {
+    const q = new URLSearchParams({ show: w.show, page: String(w.page), text: w.text });
+    if (w.platform) q.set('platform', w.platform);
+    if (w.round) q.set('collect_round', String(w.round));
+    if (w.question_id) q.set('question_id', w.question_id);
+    return req<AnswerPage>(withP(`/answers?${q}`));
+  },
+  answer: (id: string) => req<AnswerDetail>(`/answers/${id}`),
+  visibility: () => req<{ platforms: VisibilityPlatform[] }>(withP('/visibility')),
+  rivals: () => req<RivalsData>(withP('/rivals')),
+  saveRivals: (domains: string[], rivals: { name: string; aliases: string[]; domains: string[] }[]) =>
+    req('/rivals', jsonBody('PUT', { product_id: curProduct, domains, rivals })),
   addSite: (b: { name: string; domains: string[]; publish: PublishKey; how: string; formats: string[]; ad_label: string; rule_url: string; rule_checked_on: string | null; owner: string }) =>
     req<SiteProfile>('/where/sites', jsonBody('POST', b)),
   updSite: (id: string, b: { rev: number; name: string; domains: string[]; publish: PublishKey; how: string; formats: string[]; ad_label: string; rule_url: string; rule_checked_on: string | null; owner: string }) =>

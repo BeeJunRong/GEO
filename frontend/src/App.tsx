@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useState } from 'react';
-import { api, getProduct, getToken, getUser, setProduct as setApiProduct, type AuthUser } from './api';
-import Nav from './components/Nav';
+import { api, getProduct, getToken, getUser, setProduct as setApiProduct, type AnswerShow, type AuthUser } from './api';
+import Nav, { PageTabs } from './components/Nav';
 import { badges, usePending } from './pages/pending';
 import Login from './pages/Login';
 import Dashboard from './pages/Dashboard';
@@ -19,30 +19,44 @@ import Inspection from './pages/Inspection';
 import GoldSet from './pages/GoldSet';
 import GoldRuns from './pages/GoldRuns';
 import Verify from './pages/Verify';
+import Answers from './pages/Answers';
+import Visibility from './pages/Visibility';
+import Rivals from './pages/Rivals';
+import { Members, System, Trash } from './pages/Settings';
 
 const PAGE_ART = import.meta.glob<string>('./assets/art/page-*.webp', { eager: true, query: '?url', import: 'default' });
 
 export type PageKey =
   | 'dashboard' | 'questions' | 'runs' | 'reports'
   | 'facts' | 'diagnose' | 'where' | 'content'
-  | 'publish' | 'replies' | 'retest' | 'deploy' | 'inspection' | 'verify' | 'goldset' | 'goldruns';
+  | 'publish' | 'replies' | 'retest' | 'deploy' | 'inspection' | 'verify' | 'goldset' | 'goldruns'
+  | 'answers' | 'visibility' | 'rivals' | 'members' | 'system' | 'trash';
 /** 跳到别的页面时带着哪个问题，写稿时还带着稿型和要发的网站。 */
-export interface Focus { question_id: string; platform?: string; format?: string; site?: string }
+export interface Focus { question_id?: string; platform?: string; show?: AnswerShow; format?: string; site?: string }
 
 export const PAGE_LABEL: Record<PageKey, string> = {
-  dashboard: '仪表盘', questions: '问句集', runs: '评测运行', reports: '报表',
-  facts: '知识库', diagnose: '缺口诊断', where: '去哪发', content: '内容生成',
-  publish: '发布', replies: '评论', retest: '复测对比', deploy: '官网部署', inspection: '打分抽检',
-  verify: '矛盾复核', goldset: '评测集', goldruns: '考试成绩',
+  dashboard: '首页', questions: '问题', runs: '采集', reports: '诊断报告',
+  facts: '知识库', diagnose: '选题', where: '来源', content: '稿件',
+  publish: '发布', replies: '评论', retest: '优化效果', deploy: '官网', inspection: '打分抽检',
+  verify: '说错的', goldset: '评测集', goldruns: '考试成绩',
+  answers: '回答', visibility: '可见度', rivals: '竞品', members: '成员', system: '公司和接口', trash: '回收站',
 };
 
-// 主导航四组：主栏显组名，子导航显组内页面（角色过滤后无可见页的组整组隐藏）
-export const NAV_GROUPS: { key: string; label: string; pages: PageKey[] }[] = [
-  { key: 'overview', label: '概览', pages: ['dashboard'] },
-  { key: 'data', label: '数据', pages: ['questions', 'facts'] },
-  { key: 'eval', label: '评测', pages: ['runs', 'reports', 'verify', 'inspection', 'goldset', 'goldruns'] },
-  { key: 'loop', label: '优化', pages: ['diagnose', 'where', 'content', 'publish', 'replies', 'deploy', 'retest'] },
+/** 左侧菜单：最多 7 项、只有一层；每项里最多 6 个标签，一个标签只回答一个问题（docs/31 §1）。 */
+export type MenuKey = 'home' | 'watch' | 'analyze' | 'improve' | 'report' | 'brand' | 'setup';
+export const MENU: { key: MenuKey; label: string; pages: PageKey[] }[] = [
+  { key: 'home', label: '首页', pages: ['dashboard'] },
+  { key: 'watch', label: '监测', pages: ['answers', 'questions', 'runs'] },
+  { key: 'analyze', label: '分析', pages: ['visibility', 'rivals', 'where', 'verify'] },
+  { key: 'improve', label: '优化', pages: ['diagnose', 'content', 'publish', 'replies', 'deploy'] },
+  { key: 'report', label: '报告', pages: ['reports', 'retest'] },
+  { key: 'brand', label: '品牌资料', pages: ['facts'] },
+  { key: 'setup', label: '设置', pages: ['members', 'system', 'inspection', 'goldset', 'goldruns', 'trash'] },
 ];
+/** 合成一个标签的几页，点进去再选。 */
+export const QUALITY: PageKey[] = ['inspection', 'goldset', 'goldruns'];
+/** 这个角色在这一项里能看的标签。一个都没有，这一项就不出现在菜单里。 */
+export const tabsOf = (menu: { pages: PageKey[] }, role: string) => menu.pages.filter((p) => PAGE_ROLES[p].includes(role));
 
 export const ROLE_LABEL: Record<string, string> = {
   admin: '管理员', operator: '运营', fact_reviewer: '审核员',
@@ -69,6 +83,17 @@ export const PAGE_ROLES: Record<PageKey, string[]> = {
   verify: ['admin', 'fact_reviewer'],
   goldset: ['admin', 'annotator'],
   goldruns: ['admin', 'annotator'],
+  answers: STAFF,
+  visibility: STAFF,
+  rivals: STAFF,
+  members: ['admin'],
+  system: STAFF,
+  trash: ['admin'],
+};
+
+/** 还没有自己的图的页面，先借用意思相近的。 */
+const ART: Partial<Record<PageKey, string>> = {
+  answers: 'replies', visibility: 'reports', rivals: 'retest', members: 'inspection', system: 'deploy', trash: 'facts',
 };
 
 export default function App() {
@@ -105,7 +130,7 @@ export default function App() {
     if (user.role !== 'client') api.company().then(setCompany).catch(() => {});  // 客户没有权限看
   }, [user, rev, product]);
 
-  // 角色无权访问当前页时回仪表盘
+  // 角色无权访问当前页时回首页
   useEffect(() => {
     if (user && !PAGE_ROLES[page].includes(user.role)) setPage('dashboard');
   }, [user, page]);
@@ -118,12 +143,15 @@ export default function App() {
 
   return (
     <div className="app">
-      <Nav page={page} onNavigate={go} product={product} onProduct={setProduct} rev={rev} onRestored={() => setRev((n) => n + 1)}
-           role={user.role} badges={badges(pending)} company={company} user={user} onCompany={setCompany}
+      <Nav page={page} onNavigate={go} product={product} onProduct={setProduct} rev={rev} role={user.role} badges={badges(pending)} company={company} user={user}
            onLogout={logout} theme={theme} onTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')} />
       <div className={page === 'facts' ? 'content content-fit' : 'content'}
-           style={{ ['--page-art' as string]: `url("${PAGE_ART[`./assets/art/page-${page}.webp`] ?? ''}")` }}>
-        {!product && noProduct && <div className="empty">还没有可用的产品。管理员可以新建产品，或从右上角用户菜单的「回收站」恢复。</div>}
+           style={{ ['--page-art' as string]: `url("${PAGE_ART[`./assets/art/page-${ART[page] ?? page}.webp`] ?? ''}")` }}>
+        <PageTabs page={page} role={user.role} badges={badges(pending)} onNavigate={go} />
+        {!product && noProduct && !['members', 'system', 'trash'].includes(page) && <div className="empty">还没有可用的产品。管理员可以新建产品，或到「设置 › 回收站」恢复。</div>}
+        {page === 'members' && <Members />}
+        {page === 'system' && <System role={user.role} company={company} onCompany={setCompany} />}
+        {page === 'trash' && <Trash product={product} onRestored={() => setRev((n) => n + 1)} />}
         {product && <Fragment key={`${product}:${rev}`}>
         {page === 'dashboard' && <Dashboard key={product} onNavigate={go} role={user.role} pending={pending} />}
           {page === 'questions' && <Questions key={product} role={user.role} product={product} />}
@@ -131,6 +159,9 @@ export default function App() {
           {page === 'reports' && <Reports key={product} role={user.role} />}
           {page === 'facts' && <Facts key={product} product={product} />}
           {page === 'diagnose' && <Diagnose key={product} onNavigate={go} />}
+          {page === 'answers' && <Answers key={product} focus={focus} />}
+          {page === 'visibility' && <Visibility key={product} onNavigate={go} />}
+          {page === 'rivals' && <Rivals key={product} role={user.role} onNavigate={go} />}
           {page === 'where' && <Where key={product} focus={focus} onNavigate={go} />}
           {page === 'content' && <Content key={product} focus={focus} role={user.role} />}
           {page === 'publish' && <Publish key={product} />}

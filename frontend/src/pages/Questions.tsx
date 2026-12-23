@@ -107,7 +107,7 @@ export default function Questions({ role = 'admin', product = '' }: { role?: str
 
   return (
     <div>
-      <h1 className="page-title">问句集</h1>
+      <h1 className="page-title">拿哪些问题去问 AI？</h1>
       {err && <div className="error">{err}</div>}
       {msg && <div className="ok">{msg}</div>}
 

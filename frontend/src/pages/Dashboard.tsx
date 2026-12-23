@@ -1,3 +1,4 @@
+import Moved from '../components/Moved';
 import { useEffect, useState } from 'react';
 import { api, getProduct, getUser, fmtTime, percent, type ReportRun, type Question, type WhereData,
   type PublishedData, type ReviewItem, type Comparison } from '../api';
@@ -198,7 +199,7 @@ function StaffHome({ onNavigate, role, pending }: { onNavigate: (p: PageKey) => 
     ['runs', '拿回答', asked || null, '个回答', false],
     ['reports', '打分', series.length ? Math.max(...series.map((s) => last(s).round)) : null, '轮', false],
     ['diagnose', '缺口', extra.where ? gaps.filter((q) => q.gap).length : null, '题要补', false],
-    ['where', '去哪发', extra.where?.sites.length ?? null, '个网站', false],
+    ['where', '来源', extra.where?.sites.length ?? null, '个网站', false],
     ['content', '写稿', writing, '篇在写', false],
     ['content', '审核', toReview, '篇等审', !!toReview],
     ['publish', '发布', toPublish, '个等人', !!toPublish],
@@ -215,6 +216,7 @@ function StaffHome({ onNavigate, role, pending }: { onNavigate: (p: PageKey) => 
   return (
     <div className="dash">
       {err && <div className="error">加载失败：{err}（请确认后端已启动）</div>}
+      <Moved role={role} onNavigate={onNavigate} />
 
       <section className="dash-hero">
         <div className="dash-hero-text">
@@ -238,7 +240,7 @@ function StaffHome({ onNavigate, role, pending }: { onNavigate: (p: PageKey) => 
             <>
               <h1>{reports ? `还没有${brand}的测量结果` : '正在读数据'}</h1>
               <p className="muted">跑完一轮评测并出报表后，这里显示各家 AI 提到品牌的情况。</p>
-              {reports && can('runs') && <button className="btn btn-primary" onClick={() => onNavigate('runs')}>去评测运行</button>}
+              {reports && can('runs') && <button className="btn btn-primary" onClick={() => onNavigate('runs')}>去采集</button>}
             </>
           )}
         </div>

@@ -380,7 +380,7 @@ export default function GoldSet() {
 
   return (
     <div>
-      <h1 className="page-title">评测集</h1>
+      <h1 className="page-title">正确答案标好了吗？</h1>
       <div className="page-sub">人工标出每条回答的正确答案，用来检查系统判断得准不准</div>
       {err && <div className="error">{err}</div>}
       {progress && (

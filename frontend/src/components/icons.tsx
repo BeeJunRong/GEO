@@ -1,6 +1,13 @@
-import type { PageKey } from '../App';
+import type { MenuKey, PageKey } from '../App';
 
-const PATHS: Record<PageKey, string> = {
+const PATHS: Record<PageKey | MenuKey, string> = {
+  home: 'M3 11l9-8 9 8M5 9.5V21h5v-6h4v6h5V9.5',
+  watch: 'M4 4h16v13H4zM8 21h8M12 17v4M7.5 11l2.5-3 3 4 3.5-4',
+  analyze: 'M4 20V4M4 20h16M8 16v-4M12 16V8M16 16v-6',
+  improve: 'M4 20l4-1L19 8a2.1 2.1 0 0 0-3-3L5 16zM14 7l3 3',
+  report: 'M5 3h10l4 4v14H5zM9 17v-4M12 17V9M15 17v-6',
+  brand: 'M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2zM19 19v2H6',
+  setup: 'M4 7h4M12 7h8M4 17h10M18 17h2M10 5a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM16 15a2 2 0 1 0 0 4 2 2 0 0 0 0-4z',
   dashboard: 'M3 3h8v10H3zM13 3h8v6h-8zM13 11h8v10h-8zM3 15h8v6H3z',
   questions: 'M4 5h16v12H9l-5 4zM9 10h6',
   facts: 'M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2zM19 19v2H6',
@@ -16,10 +23,16 @@ const PATHS: Record<PageKey, string> = {
   publish: 'M21 3L3 10l7 3 3 7zM10 13l5-5',
   replies: 'M4 5h16v11H11l-5 4v-4H4zM8 9h8M8 12h5',
   deploy: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18',
+  answers: 'M4 4h16v13H12l-5 4v-4H4zM8 8.5h8M8 12.5h5',
+  visibility: 'M4 20V4M4 20h16M7 15l4-5 3 3 5-7',
+  rivals: 'M7 20V10M12 20V4M17 20v-7M4 20h16',
+  members: 'M9 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM2 21c0-4 3-6 7-6s7 2 7 6M17 5a3.5 3.5 0 0 1 0 6.5M22 21c0-3-1.5-5-4-5.7',
+  system: 'M4 5h16v6H4zM4 13h16v6H4zM8 8h.01M8 16h.01',
+  trash: 'M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6',
   retest: 'M4 8h13l-3-3M20 16H7l3 3',
 };
 
-export default function Icon({ name }: { name: PageKey }) {
+export default function Icon({ name }: { name: PageKey | MenuKey }) {
   return (
     <svg className="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
       <path d={PATHS[name]} />

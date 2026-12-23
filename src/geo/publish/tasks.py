@@ -137,9 +137,9 @@ def package(task: dict[str, Any], account: dict[str, Any] | None) -> dict[str, A
     if why := holding(task, account)[1] or recheck(task):
         raise PublishError(f"现在不能发：{why}")
     body = "\n\n".join(paragraphs(content, info))
-    warnings = [f"{name} {len(text)} 字，超过了{p.label}的 {top} 字，到「内容生成」改短，再重新审核" for name, text, top in
+    warnings = [f"{name} {len(text)} 字，超过了{p.label}的 {top} 字，到「优化 › 稿件」改短，再重新审核" for name, text, top in
                 (("标题", content["title"], p.title_max), ("正文", body, p.body_max)) if top and len(text) > top]
-    todo = ["登录客户的账号。由账号的持有人登录，系统不保存密码", "把标题和正文贴过去，不要改字。要改就到「内容生成」改，再重新审核",
+    todo = ["登录客户的账号。由账号的持有人登录，系统不保存密码", "把标题和正文贴过去，不要改字。要改就到「优化 › 稿件」改，再重新审核",
             f"上传封面图：{info['cover_url']}" if info["cover_url"] else "选一张封面图"]
     if info["ai_used"]:
         done = "正文最后已经写了 AI 说明。" if info["ai_label"] != "platform" else ""
@@ -205,7 +205,7 @@ _SHOWN = ("task_id", "draft_id", "rev", "account_id", "platform", "question_text
 
 
 def board(product_id: Any) -> dict[str, Any]:
-    """「发布」页要的数据：账号、能发的稿、每一条发到哪了。"""
+    """「优化 › 发布」要的数据：账号、能发的稿、每一条发到哪了。"""
     accs = list(col("channel_accounts").find(live({"product_id": product_id}), {"_id": 0}).sort("created_at", 1))
     by_id = {a["account_id"]: a for a in accs}
     shown = [{**{k: t.get(k) for k in _SHOWN}, "title": t["content"]["title"], "platform_label": PLATFORMS[t["platform"]].label,

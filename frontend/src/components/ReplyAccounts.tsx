@@ -52,7 +52,7 @@ export default function ReplyAccounts({ board, canSet, onChanged }: { board: Rep
   return <>
     <h2>账号</h2>
     {err && <div className="error">{err}</div>}
-    {board.accounts.length === 0 ? <div className="empty">还没有渠道账号，到「发布」页由运营新建</div> : (
+    {board.accounts.length === 0 ? <div className="empty">还没有渠道账号，到「优化 › 发布」由运营新建</div> : (
       <div className="table-scroll"><table><thead><tr><th>账号</th><th>评论怎么来</th><th>自动发送</th><th>今天</th><th /></tr></thead>
         <tbody>{board.accounts.map((x) => (
           <tr key={x.account_id}>

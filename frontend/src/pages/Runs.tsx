@@ -151,7 +151,7 @@ export default function Runs() {
 
   return (
     <div>
-      <h1 className="page-title">评测运行</h1>
+      <h1 className="page-title">问 AI 问到哪了？</h1>
       <div className="page-sub">先看预估，确认后开始：采集 → 打分 → 诊断 → 报表。当前品牌：<span className="badge badge-blue">{prodName}</span></div>
       {err && <div className="error">{err}</div>}
       {cur && !cur.worker_alive && <div className="error">采集程序没有在运行。现在确认的任务会先排队，请联系管理员启动采集程序。</div>}

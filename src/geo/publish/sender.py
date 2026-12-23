@@ -45,7 +45,7 @@ def _finish(task: dict[str, Any], status: str, reason: str = "", ref: str = "") 
 
 def _alert(task: dict[str, Any], what: str, detail: str) -> None:
     """消息要经过群聊平台，不写品牌、标题和平台的原话。"""
-    send_alert("publish_failed", f"{PLATFORMS[task['platform']].label}{what}", f"{detail}。到「发布」页看原因")
+    send_alert("publish_failed", f"{PLATFORMS[task['platform']].label}{what}", f"{detail}。到「优化 › 发布」看原因")
 
 
 def _unclear(task: dict[str, Any], reason: str) -> None:
