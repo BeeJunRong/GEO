@@ -1,38 +1,303 @@
 [
-  {
-    "site_id": "zhihu",
-    "name": "知乎",
-    "domains": ["zhihu.com"],
-    "publish": "unknown",
-    "how": "",
-    "formats": ["qa", "compare"],
-    "ad_label": "",
-    "rule_url": "",
-    "rule_checked_on": null,
-    "owner": ""
-  },
-  {
-    "site_id": "smzdm",
-    "name": "什么值得买",
-    "domains": ["smzdm.com"],
-    "publish": "unknown",
-    "how": "",
-    "formats": ["compare"],
-    "ad_label": "",
-    "rule_url": "",
-    "rule_checked_on": null,
-    "owner": ""
-  },
-  {
-    "site_id": "baidu-baike",
-    "name": "百度百科",
-    "domains": ["baike.baidu.com"],
-    "publish": "unknown",
-    "how": "",
-    "formats": ["product"],
-    "ad_label": "",
-    "rule_url": "",
-    "rule_checked_on": null,
-    "owner": ""
-  }
+ {
+  "site_id": "zhihu",
+  "name": "知乎",
+  "domains": [
+   "zhihu.com"
+  ],
+  "publish": "limited",
+  "how": "用机构号，以机构身份答已有的问题或写文章。不能自己造问题来答，不能反复贴联系方式和推广链接。",
+  "formats": [
+   "qa",
+   "compare"
+  ],
+  "ad_label": "没查到怎么标明商业内容的写法。以推广为目的发售卖信息或外链，会当垃圾广告处理。",
+  "rule_url": "https://www.zhihu.com/org_use_norm",
+  "rule_checked_on": "2026-12-23",
+  "owner": ""
+ },
+ {
+  "site_id": "baidu-zhidao",
+  "name": "百度知道",
+  "domains": [
+   "zhidao.baidu.com"
+  ],
+  "publish": "limited",
+  "how": "只能答别人提的问题，不能自问自答，不带链接和联系方式。企业合作入口是否还开放，要由人先确认。",
+  "formats": [
+   "qa"
+  ],
+  "ad_label": "平台直接禁止广告，标明了也不行。",
+  "rule_url": "https://help.baidu.com/question?class=325&id=2760&prod_id=9",
+  "rule_checked_on": "2026-12-23",
+  "owner": ""
+ },
+ {
+  "site_id": "baidu-baike",
+  "name": "百度百科",
+  "domains": [
+   "baike.baidu.com"
+  ],
+  "publish": "limited",
+  "how": "可以建企业、品牌、产品词条，只写有出处的客观事实。先备好第三方报道、主管单位备案这类参考资料。",
+  "formats": [
+   "product"
+  ],
+  "ad_label": "不接受任何广告宣传。软文、电商页、品牌宣传网站不算可靠来源。",
+  "rule_url": "https://help.baidu.com/question?class=89&id=1635&prod_id=10",
+  "rule_checked_on": "2026-12-23",
+  "owner": ""
+ },
+ {
+  "site_id": "baijiahao",
+  "name": "百家号",
+  "domains": [
+   "baijiahao.baidu.com"
+  ],
+  "publish": "limited",
+  "how": "企业注册机构号，发和经营范围一致的知识、说明类文章。不带联系方式、外部网址和活动推广。",
+  "formats": [
+   "qa",
+   "product"
+  ],
+  "ad_label": "推广类内容本身就是违规项，标明广告也不行。",
+  "rule_url": "https://baijiahao.baidu.com/builder/app/protocol",
+  "rule_checked_on": "2026-12-23",
+  "owner": ""
+ },
+ {
+  "site_id": "smzdm",
+  "name": "什么值得买",
+  "domains": [
+   "smzdm.com"
+  ],
+  "publish": "limited",
+  "how": "走商家平台：优惠提报、商品收录、众测、内容合作。普通投稿要写真实体验，品牌方写的对比文不适合直接投。",
+  "formats": [
+   "product"
+  ],
+  "ad_label": "有赠送、试用、合作关系的，发布时必须勾选「创作利益声明」。",
+  "rule_url": "https://post.smzdm.com/about/",
+  "rule_checked_on": "2026-12-23",
+  "owner": ""
+ },
+ {
+  "site_id": "xiaohongshu",
+  "name": "小红书",
+  "domains": [
+   "xiaohongshu.com",
+   "xhslink.com"
+  ],
+  "publish": "yes",
+  "how": "用认证过的专业号，由人在官方页面发，写明是品牌方。不能用托管工具自动发布或评论，不能写成用户体验。",
+  "formats": [
+   "social"
+  ],
+  "ad_label": "用了 AI 要主动标明，没标明的会限制分发。找达人合作要走官方合作平台。",
+  "rule_url": "https://www.xiaohongshu.com/crown/community/agreement",
+  "rule_checked_on": "2026-12-23",
+  "owner": ""
+ },
+ {
+  "site_id": "douyin",
+  "name": "抖音",
+  "domains": [
+   "douyin.com"
+  ],
+  "publish": "limited",
+  "how": "用企业认证账号，由人发品牌署名的口播、演示、说明视频。",
+  "formats": [
+   "social"
+  ],
+  "ad_label": "AI 内容发布时要自主声明。商业推广怎么标明没查到，要由人确认。",
+  "rule_url": "https://www.douyin.com/rule/policy",
+  "rule_checked_on": "2026-12-23",
+  "owner": ""
+ },
+ {
+  "site_id": "toutiao",
+  "name": "今日头条",
+  "domains": [
+   "toutiao.com"
+  ],
+  "publish": "limited",
+  "how": "用企业认证账号，发行业知识、选购方法这类有数据来源的说明，不发产品宣传稿。",
+  "formats": [
+   "qa",
+   "compare"
+  ],
+  "ad_label": "禁止发布商业广告和过度营销，没有「标明就能发」的说法。",
+  "rule_url": "https://baike.toutiao.com/detail/236/238/0",
+  "rule_checked_on": "2026-12-23",
+  "owner": ""
+ },
+ {
+  "site_id": "sohu",
+  "name": "搜狐号",
+  "domains": [
+   "sohu.com"
+  ],
+  "publish": "limited",
+  "how": "用企业类账号。品牌方写的测评、排行、选购对比风险很高：2026 年 11 月有账号因此被禁言 15 天。",
+  "formats": [
+   "product"
+  ],
+  "ad_label": "推广文必须勾选「申明推广」；含 AI 内容要加标识。",
+  "rule_url": "https://m.sohu.com/a/419012143_120635073/",
+  "rule_checked_on": "2026-12-23",
+  "owner": ""
+ },
+ {
+  "site_id": "netease",
+  "name": "网易号",
+  "domains": [
+   "163.com"
+  ],
+  "publish": "limited",
+  "how": "用公司或机构类账号，发和经营范围相符的行业内容。不放二维码、电话、购物链接。",
+  "formats": [
+   "qa",
+   "product"
+  ],
+  "ad_label": "硬广、铺垫式广告、自我营销都算违规（查到的是 2018 年的规则，用前再确认）。",
+  "rule_url": "https://www.163.com/news/article/DHA688V500019CUV.html",
+  "rule_checked_on": "2026-12-23",
+  "owner": ""
+ },
+ {
+  "site_id": "weibo",
+  "name": "微博",
+  "domains": [
+   "weibo.com",
+   "weibo.cn"
+  ],
+  "publish": "limited",
+  "how": "用企业认证账号发品牌公告、产品说明、答疑。",
+  "formats": [
+   "social"
+  ],
+  "ad_label": "营销内容要能看出是广告，并走商业产品或登记备案。AI 内容要在「内容声明」里选。",
+  "rule_url": "https://service.account.weibo.com/h5/roles/gongyue",
+  "rule_checked_on": "2026-12-23",
+  "owner": ""
+ },
+ {
+  "site_id": "sina",
+  "name": "新浪看点",
+  "domains": [
+   "k.sina.com.cn",
+   "k.sina.cn",
+   "cj.sina.com.cn"
+  ],
+  "publish": "limited",
+  "how": "用企业类自媒体账号发资讯、行业分析。入口要由人确认。",
+  "formats": [
+   "qa"
+  ],
+  "ad_label": "图片和视频里不能有营销信息和联系方式。",
+  "rule_url": "https://cj.sina.com.cn/intro/article",
+  "rule_checked_on": "2026-12-23",
+  "owner": ""
+ },
+ {
+  "site_id": "wechat-mp",
+  "name": "微信公众号",
+  "domains": [
+   "mp.weixin.qq.com"
+  ],
+  "publish": "yes",
+  "how": "用企业主体的公众号，适合放完整的产品资料、使用说明、常见问题。由人点发布。",
+  "formats": [
+   "qa",
+   "compare",
+   "product"
+  ],
+  "ad_label": "营销内容不能声明原创。AI 内容要主动声明。",
+  "rule_url": "https://mp.weixin.qq.com/cgi-bin/readtemplate?t=business/faq_operation_tmpl&type=info&lang=zh_CN",
+  "rule_checked_on": "2026-12-23",
+  "owner": ""
+ },
+ {
+  "site_id": "bilibili",
+  "name": "B站",
+  "domains": [
+   "bilibili.com"
+  ],
+  "publish": "limited",
+  "how": "用企业认证账号发讲解、测试过程、教程，也可以写专栏。",
+  "formats": [
+   "social",
+   "qa"
+  ],
+  "ad_label": "含第三方商业推广必须做商业声明。",
+  "rule_url": "https://member.bilibili.com/studio/convention/content?index=2-9&navhide=1",
+  "rule_checked_on": "2026-12-23",
+  "owner": ""
+ },
+ {
+  "site_id": "jd",
+  "name": "京东商品页",
+  "domains": [
+   "item.jd.com",
+   "item.m.jd.com"
+  ],
+  "publish": "yes",
+  "how": "在自己店铺的商品页写全参数、规格、适用范围和常见问题。",
+  "formats": [
+   "product"
+  ],
+  "ad_label": "引用数据要注明出处；写销量、好评数要有证明；不能用最高级用语，不能贬低别的产品。",
+  "rule_url": "https://rule.m.jd.com/detail/589990787899592704",
+  "rule_checked_on": "2026-12-23",
+  "owner": ""
+ },
+ {
+  "site_id": "taobao",
+  "name": "淘宝、天猫商品页",
+  "domains": [
+   "item.taobao.com",
+   "detail.tmall.com"
+  ],
+  "publish": "yes",
+  "how": "在自己店铺的商品页写全参数、规格、实拍图和常见问题。",
+  "formats": [
+   "product"
+  ],
+  "ad_label": "不能用和实物明显不符的 AI 图。文字宣传的具体规则没查到。",
+  "rule_url": "https://www.stdaily.com/web/gdxw/2025-03/28/content_316284.html",
+  "rule_checked_on": "2026-12-23",
+  "owner": ""
+ },
+ {
+  "site_id": "36kr",
+  "name": "36氪",
+  "domains": [
+   "36kr.com"
+  ],
+  "publish": "limited",
+  "how": "开企业号，或由公司成员认证后登记项目页。",
+  "formats": [
+   "product"
+  ],
+  "ad_label": "没查到怎么标明广告。",
+  "rule_url": "https://www.36kr.com/project-form/settled",
+  "rule_checked_on": "2026-12-23",
+  "owner": ""
+ },
+ {
+  "site_id": "jianshu",
+  "name": "简书",
+  "domains": [
+   "jianshu.com"
+  ],
+  "publish": "unknown",
+  "how": "规则页打不开，没查到。",
+  "formats": [
+   "qa"
+  ],
+  "ad_label": "没查到。",
+  "rule_url": "",
+  "rule_checked_on": null,
+  "owner": ""
+ }
 ]
