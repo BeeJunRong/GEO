@@ -26,13 +26,6 @@ class _Req:
         self.headers = {"Authorization": f"Bearer {token}"} if token else {}
 
 
-@pytest.fixture(autouse=True)
-def _clear_fails():
-    auth_mod._fail_counts.clear()
-    yield
-    auth_mod._fail_counts.clear()
-
-
 def test_password_hash_roundtrip() -> None:
     stored = hash_password("s3cret!")
     assert stored.startswith("pbkdf2$200000$")
