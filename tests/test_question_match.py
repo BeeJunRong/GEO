@@ -9,10 +9,11 @@ from geo.db import col
 from geo.questions import ai_gen
 
 PID = "p-tm-qa"
+OTHER = "p-tm-other"
 
 
 def _cleanup() -> None:
-    col("products").delete_many({"product_id": PID})
+    col("products").delete_many({"product_id": {"$in": [PID, OTHER]}})
     col("questions").delete_many({"product_id": PID})
 
 
@@ -31,6 +32,7 @@ def test_generate_auto_match_and_contains(monkeypatch) -> None:
     _cleanup()
     col("products").insert_one({"product_id": PID, "name": "星澜", "status": "active", "category": "彩妆、唇釉、眼线笔",
                                 "match": {"names": ["星澜"], "aliases": ["Xinglan"], "exclude": []}})
+    col("products").insert_one({"product_id": OTHER, "name": "其他产品", "status": "active"})
 
     def fake_json(system: str, user: str, timeout: float) -> dict:
         assert "星澜" in user and "Xinglan" in user  # prompt 含产品名+别名写法
@@ -48,9 +50,9 @@ def test_generate_auto_match_and_contains(monkeypatch) -> None:
                                 {"$set": {"password_hash": hash_password("pw-tm")}})
         t = c.post("/api/auth/login", json={"username": "admin", "password": "pw-tm"}).json()["token"]
         h = {"Authorization": f"Bearer {t}"}
-        # 输入别名写法 → 自动切到真实产品（即使请求体带了别的 product_id）
+        # 输入别名写法 → 匹配到真实产品；请求产品必须一致，避免静默跨产品
         r = c.post("/api/questions/generate", headers=h,
-                   json={"brand": "xinglan", "count": 5, "product_id": "p-huawei-phone"})
+                   json={"brand": "xinglan", "count": 5, "product_id": PID})
         assert r.status_code == 200, r.text
         body = r.json()
         assert body["matched_product"] == {"product_id": PID, "name": "星澜"}
@@ -59,6 +61,10 @@ def test_generate_auto_match_and_contains(monkeypatch) -> None:
         assert len(cb) == 5
         assert cb["Xinglan 眼线笔好用吗"] is True  # 别名写法命中按规则计（不信 LLM 标志）
         assert cb["学生党有什么平价彩妆推荐"] is False
+        cross = c.post("/api/questions/generate", headers=h,
+                       json={"brand": "xinglan", "count": 1, "product_id": OTHER})
+        assert cross.status_code == 422
+        assert "当前产品" in cross.json()["detail"]
         # 匹配不到真实产品 → 422 中文指引
         r2 = c.post("/api/questions/generate", headers=h,
                     json={"brand": "绝不存在品牌zz", "product_id": PID})

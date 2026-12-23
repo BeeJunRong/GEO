@@ -38,20 +38,23 @@ class FactIn(BaseModel):
 
 
 def _resolve_entity(entity: str, product_id: str, user: dict) -> tuple[str, str]:
-    """实体自动匹配真实产品：留空=当前产品；输入写法解析到产品（名称/别名）；匹配不到 422。返回 (规范实体, product_id)。"""
+    """只允许在当前产品内解析实体；输入其他产品的名称/别名时拒绝，不静默改写作用域。"""
     from fastapi import HTTPException
     from geo.utils.product_match import match_product
+    check_product(product_id, user)
+    prod = col("products").find_one(live({"product_id": product_id})) or {}
+    if not prod:
+        raise HTTPException(status_code=404, detail="产品不存在或已删除")
     ent = (entity or "").strip()
     if not ent:
-        prod = col("products").find_one({"product_id": product_id}) or {}
-        check_product(product_id, user)
         return prod.get("name") or "", product_id
     matched = match_product(ent)
     if not matched:
         raise HTTPException(status_code=422, detail=(
             f"实体「{ent}」未匹配到真实产品：请先在左侧新建产品，或使用已有产品的名称/别名"))
-    check_product(matched["product_id"], user)
-    return matched.get("name") or ent, matched["product_id"]
+    if matched["product_id"] != product_id:
+        raise HTTPException(status_code=422, detail="实体不属于当前产品，请先切换到对应产品")
+    return matched.get("name") or ent, product_id
 
 
 @router.get("")

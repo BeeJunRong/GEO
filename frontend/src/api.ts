@@ -46,6 +46,19 @@ async function saveFile(path: string, name: string) {
   a.href = url; a.download = name; a.click();
   URL.revokeObjectURL(url);
 }
+async function authorizedBlobUrl(path: string): Promise<string> {
+  const r = await fetch(BASE + path, { headers: authHeaders() });
+  if (r.status === 401) {
+    if (token) { setAuth(null, null); window.dispatchEvent(new Event('geo-logout')); }
+    throw new Error('401 未登录或会话过期');
+  }
+  if (!r.ok) {
+    const body = await r.json().catch(() => null);
+    throw new Error(detailText(body?.detail) || `${r.status} 资源加载失败`);
+  }
+  return URL.createObjectURL(await r.blob());
+}
+
 const jsonBody = (method: string, b: unknown): RequestInit =>
   ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
 
@@ -373,9 +386,8 @@ export const api = {
   importConfirm: (id: string, rev: number) =>
     req<RunJob>(withP(`/imports/${encodeURIComponent(id)}/confirm?rev=${rev}`), { method: 'POST' }),
   runHistory: () => req<any[]>(withP('/runs')),
-  // 报表在线查看：iframe 不能带 Authorization 头，走 ?token=
-  reportViewUrl: (runId: string) =>
-    `${BASE}/reports/${encodeURIComponent(runId)}/view?token=${encodeURIComponent(token || '')}`,
+  // 报表在线查看：用 Authorization header 取 Blob，令牌不进入 iframe URL。
+  reportViewBlob: (runId: string) => authorizedBlobUrl(`/reports/${encodeURIComponent(runId)}/view`),
   downloadReport: (runId: string) => saveFile(`/reports/${encodeURIComponent(runId)}/download`, `${runId}.html`),
   // 用已经采到的回答重新打分、出内部报表，不再提问。只排队，进度看 runCurrent
   makeReport: (platform: string) => req<RunJob>(withP(`/reports?platform=${encodeURIComponent(platform)}`), { method: 'POST' }),
@@ -410,9 +422,8 @@ export const api = {
   gapRounds: (version = 'formal', platform = 'doubao') =>
     req<any[]>(withP(`/gaps/rounds?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}`)),
   gapDetail: (reportId: string) => req<any>(`/gaps/${encodeURIComponent(reportId)}/detail`),
-  // 截图 <img> 不能带 Authorization 头，走 ?token=
-  gapShotUrl: (reportId: string) =>
-    `${BASE}/gaps/${encodeURIComponent(reportId)}/screenshot?token=${encodeURIComponent(token || '')}`,
+  // 截图也使用鉴权后的 Blob URL，不把令牌放进 img URL。
+  gapShotBlob: (reportId: string) => authorizedBlobUrl(`/gaps/${encodeURIComponent(reportId)}/screenshot`),
   // 品牌名由后端按当前产品取，前端不传
   genContent: (gapId: string, format: string, site: string) =>
     req<GenResult>(withP(`/content/generate?gap_id=${encodeURIComponent(gapId)}&format=${encodeURIComponent(format)}&site=${encodeURIComponent(site)}`), { method: 'POST' }),

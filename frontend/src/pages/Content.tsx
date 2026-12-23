@@ -195,8 +195,8 @@ function DraftModal({ id, onClose, onChanged }: { id: string; onClose: () => voi
   );
 }
 
-export default function Content({ focus }: { focus: Focus | null }) {
-  const role = getUser()?.role || '';
+export default function Content({ focus, role: roleProp }: { focus: Focus | null; role?: string }) {
+  const role = roleProp ?? getUser()?.role ?? '';
   const canWrite = ['admin', 'editor'].includes(role);
   const canView = canWrite || role === 'fact_reviewer';
 

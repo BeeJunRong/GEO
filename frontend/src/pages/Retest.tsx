@@ -17,8 +17,8 @@ function RateCell({ r }: { r?: Rate }) {
   );
 }
 
-export default function Retest() {
-  const role = getUser()?.role ?? '';
+export default function Retest({ role: roleProp }: { role?: string } = {}) {
+  const role = roleProp ?? getUser()?.role ?? '';
   const isClient = role === 'client';
   const [comps, setComps] = useState<Comparison[]>([]);
   const [platform, setPlatform] = usePlatform();

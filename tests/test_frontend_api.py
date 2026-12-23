@@ -153,7 +153,7 @@ def _problems(call: dict) -> list[str]:
 
 def test_every_write_call_was_read():
     """在 api 外面另写函数发请求、或给 req 再包一层，上面就读不到了，不能悄悄少查几个。"""
-    assert len(SEND.findall(BEFORE)) == 3, "api 外面只能有 req 的定义，和 req、saveFile 里的两处 fetch"
+    assert len(SEND.findall(BEFORE)) == 4, "api 外面只能有 req 的定义，和 req、saveFile、authorizedBlobUrl 里的三处 fetch"
     assert len(CALLS) > 50
 
 
