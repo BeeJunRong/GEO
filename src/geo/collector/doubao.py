@@ -24,6 +24,7 @@ from typing import Any, Callable, Iterator
 
 from ..db import col
 from ..jobs import quota
+from ..report.sources import site
 from .answers import Answer, CollectError, save_answer
 
 ENTRY_URL = "https://www.doubao.com/chat/"
@@ -258,7 +259,7 @@ def _expand_reference_modules(page: Any) -> int:
 
 
 def _extract_cited(page: Any) -> list[str]:
-    """从助手消息及来源面板提取引用 URL（R-15）。无引用返回空列表。
+    """从助手消息及来源面板提取引用 URL（R-15）。没抓到返回空列表，不等于没有引用，见 _sources_status。
 
     说明：q-0001 实测答案无来源（DOM 中 0 个外部链接），cited=0 属正确；
     本函数在豆包返回带来源的答案时抓取内联/面板链接。待一个带引用答案验证。
@@ -287,6 +288,11 @@ def _extract_cited(page: Any) -> list[str]:
         if u not in seen:
             seen.append(u)
     return seen
+
+
+def _sources_status(cited: list[str]) -> str:
+    """一个来源链接都没抓到时，分不清是没有引用还是来源面板没点开，按没拿到来源记。docs/27 §6.3。"""
+    return "ok" if any(map(site, cited)) else "unavailable"
 
 
 def inspect_dom(headless: bool = False, test_question: str = "拍照效果好的手机有哪些推荐") -> Path:
@@ -389,8 +395,8 @@ def _wait_captcha(page: Any, wait_s: int = 60) -> bool:
 def _build_and_save(q: dict[str, Any], raw: str, cited: list[str], collect_round: int,
                     shot_path: Any = None) -> dict[str, Any]:
     """不经任务表，直接存一条豆包回答。"""
-    return save_answer(q, Answer(raw, MODEL, cited, screenshot_path=str(shot_path) if shot_path else None),
-                       PLATFORM, collect_round)
+    return save_answer(q, Answer(raw, MODEL, cited, cited_urls_status=_sources_status(cited),
+                                 screenshot_path=str(shot_path) if shot_path else None), PLATFORM, collect_round)
 
 
 def _is_rate_notice(text: str) -> bool:
@@ -428,6 +434,7 @@ def _ask(page: Any, task: dict[str, Any]) -> Answer:
         INSPECT_DIR.mkdir(parents=True, exist_ok=True)
         (INSPECT_DIR / f"batch_{task['question_id']}.html").write_text(page.content(), encoding="utf-8")
     return Answer(raw, MODEL, cited, usage=usage, latency_s=round(time.monotonic() - t0, 2),
+                  cited_urls_status=_sources_status(cited),
                   screenshot_path=_screenshot(page, task["question_id"], task["collect_round"]))
 
 

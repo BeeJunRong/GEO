@@ -48,4 +48,5 @@ artifacts/backup-*/
 /runtime/
 /backups/
 /backup.pass
+/channel_secrets*.json
 /ops/VERSION

@@ -13,14 +13,14 @@ export default function Deploy() {
 
   const run = async (e: React.FormEvent) => {
     e.preventDefault(); setErr(''); setMsg('');
-    try { const r = await api.deploy(draftId); setMsg(`${r.reused ? '这一版以前登记过，没有再记' : '已留下部署记录'}：${r.channel}，${r.published_url}`); }
+    try { const r = await api.deploy(draftId); setMsg(`第 ${r.rev} 版的审核检查通过了。还没有接官网，什么都没发出去，也没有登记。`); }
     catch (x) { setErr(errText(x)); }
   };
 
   return (
     <div>
       <h1 className="page-title">官网部署</h1>
-      <div className="page-sub">只能部署内容和事实两项都审核通过的内容。现在只留记录，还不会真的发到官网</div>
+      <div className="page-sub">只能部署内容和事实两项都审核通过的内容。现在只检查审核，还不会真的发到官网</div>
       {err && <div className="error">{err}</div>}
       {msg && <div className="card">{msg}</div>}
       <form className="toolbar" onSubmit={run}>
@@ -30,7 +30,7 @@ export default function Deploy() {
         </select>
         <button className="btn btn-primary">部署</button>
       </form>
-      <p className="muted">拿到官网后台的发布权限后，再接上真实发布。</p>
+      <p className="muted">拿到官网后台的发布权限后，再接上真实发布。自己发到官网的，到「发布」页底部登记网址。</p>
     </div>
   );
 }

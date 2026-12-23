@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, getUser, fmtTime, percent, PLATFORMS, type Comparison, type Question, type Rate } from '../api';
+import Published from '../components/Published';
 import ScoreJob from '../components/ScoreJob';
 import { usePlatform } from '../usePlatform';
 
@@ -112,6 +113,7 @@ export default function Retest({ role: roleProp }: { role?: string } = {}) {
               <td>
                 <strong>{c.conclusion?.text ?? '旧数据，没有结论'}</strong>
                 {c.control && <div className="muted">对照题：{percent(c.control.base)} → {percent(c.control.cur)}（{c.control.cur.n} 个回答）</div>}
+                {c.source_note && <div className="muted">{c.source_note}</div>}
               </td>
               {!isClient && (
                 <>
@@ -131,6 +133,7 @@ export default function Retest({ role: roleProp }: { role?: string } = {}) {
           </tbody>
         </table></div>
       )}
+      {(role === 'admin' || role === 'operator') && <Published />}
     </div>
   );
 }

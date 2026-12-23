@@ -12,11 +12,12 @@ from geo.content.review import EditRejected, ReviewError
 from geo.ingest.parsers import UnreadableFile
 from geo.jobs.cost import ConfigError
 from geo.jobs.store import JobError
+from geo.publish.accounts import BadInput, PublishError
 from geo.utils.product_match import ProductNotFound
 
 from .routers import (auth, collect, content, deploy, diagnose, export, facts, goldset, health,
-                      inspection, products, publish, questions, reports, retest,
-                      runs, settings, trash, verify)
+                      imports, inspection, products, publish, questions, replies, reports,
+                      retest, runs, settings, trash, verify, where)
 
 app = FastAPI(title="GEO Platform API", version="0.1.0")
 
@@ -38,6 +39,7 @@ def product_not_found(_: Request, exc: ProductNotFound) -> JSONResponse:
 
 @app.exception_handler(RedlineBlocked)
 @app.exception_handler(EditRejected)
+@app.exception_handler(BadInput)
 @app.exception_handler(UnreadableFile)
 def content_rejected(_: Request, exc: ValueError) -> JSONResponse:
     return JSONResponse(status_code=422, content={"detail": str(exc)})
@@ -45,6 +47,7 @@ def content_rejected(_: Request, exc: ValueError) -> JSONResponse:
 
 @app.exception_handler(ReviewError)
 @app.exception_handler(JobError)
+@app.exception_handler(PublishError)
 @app.exception_handler(ConfigError)
 def not_now(_: Request, exc: ValueError) -> JSONResponse:
     return JSONResponse(status_code=409, content={"detail": str(exc)})
@@ -66,6 +69,7 @@ app.include_router(collect.router, prefix="/api")
 app.include_router(diagnose.router, prefix="/api")
 app.include_router(content.router, prefix="/api")
 app.include_router(publish.router, prefix="/api")
+app.include_router(replies.router, prefix="/api")
 app.include_router(retest.router, prefix="/api")
 app.include_router(deploy.router, prefix="/api")
 app.include_router(settings.router, prefix="/api")
@@ -74,7 +78,9 @@ app.include_router(inspection.router, prefix="/api")
 app.include_router(trash.router, prefix="/api")
 app.include_router(goldset.router, prefix="/api")
 app.include_router(verify.router, prefix="/api")
+app.include_router(where.router, prefix="/api")
 app.include_router(export.router, prefix="/api")
+app.include_router(imports.router, prefix="/api")
 
 
 @app.get("/")

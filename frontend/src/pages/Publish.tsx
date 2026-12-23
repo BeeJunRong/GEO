@@ -1,60 +1,257 @@
 import { useEffect, useState } from 'react';
-import { api, type Draft } from '../api';
+import {
+  api, fmtTime, getUser, type PublishBoard, type PublishDraft, type PublishInfo, type PublishPackage, type PublishResult, type PublishStatus,
+  type PublishTask,
+} from '../api';
+import ChannelAccounts, { WAY } from '../components/ChannelAccounts';
+import CopyField from '../components/CopyField';
 
-interface Rec { record_id: string; draft_id: string; channel: string; published_url: string; owner: string }
+interface Rec { record_id: string; draft_id: string; channel: string; published_url: string; published_at: string; owner: string }
 
 const EMPTY = { draft_id: '', channel: '', published_url: '', owner: '' };
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const BADGE: Record<PublishStatus, string> = {
+  waiting: 'badge-gray', sending: 'badge-blue', draft_box: 'badge-amber', in_review: 'badge-blue', published: 'badge-green',
+  failed: 'badge-red', unknown: 'badge-red', cancelled: 'badge-gray',
+};
+const resultLabel = (t: PublishTask, r: PublishResult) => ({
+  published: t.status === 'published' ? '改网址' : '已发出，填网址',
+  not_sent: t.status === 'unknown' ? '没发出，重新发' : '重新发',
+  rejected: '平台没通过', cancelled: '不发了',
+}[r]);
+const AI_LABEL = { text: '在正文最后写明', platform: '用平台的声明功能', both: '两样都做' };
+const infoText = (i: PublishInfo) =>
+  [i.is_ad ? '标「广告」' : '不标广告', i.ai_used ? `用了 AI，${AI_LABEL[i.ai_label || 'text']}` : '没用 AI', i.cover_url ? '有封面图' : '没有封面图'].join('；');
+
+/** 发一篇：先选标识，再选发到哪些账号。 */
+function SendModal({ d, board, onClose, onChanged }: { d: PublishDraft; board: PublishBoard; onClose: () => void; onChanged: () => Promise<void> }) {
+  const [ad, setAd] = useState<boolean | null>(d.info?.is_ad ?? null);
+  const [ai, setAi] = useState<boolean | null>(d.info?.ai_used ?? null);
+  const [label, setLabel] = useState<PublishInfo['ai_label']>(d.info?.ai_label ?? null);
+  const [cover, setCover] = useState(d.info?.cover_url || '');
+  const [picked, setPicked] = useState<string[]>([]);
+  const [err, setErr] = useState('');
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+  const saved = !!d.info && d.info.is_ad === ad && d.info.ai_used === ai && d.info.cover_url === cover.trim() && (!ai || d.info.ai_label === label);
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault(); setErr(''); setMsg(''); setBusy(true);
+    try {
+      if (ad === null || ai === null) throw new Error('广告和 AI 两项都要选');
+      await api.savePublishInfo(d.draft_id, { rev: d.rev, is_ad: ad, ai_used: ai, ai_label: ai ? label : null, cover_url: cover.trim() });
+      await onChanged();
+    } catch (x) { setErr(errText(x)); } finally { setBusy(false); }
+  };
+  const send = async () => {
+    setErr(''); setMsg(''); setBusy(true);
+    const failed: string[] = [];
+    let n = 0;
+    for (const id of picked) {
+      try { await api.addPublishTask(d.draft_id, d.rev, id); n += 1; }
+      catch (x) { failed.push(`${board.accounts.find((a) => a.account_id === id)?.name}：${errText(x)}`); }
+    }
+    setPicked([]); setErr(failed.join('；')); setMsg(n ? `已经加进下面的列表，${n} 个账号` : '');
+    await onChanged(); setBusy(false);
+  };
+  const cannot = (id: string, enabled: boolean) => {
+    const had = board.tasks.find((t) => t.draft_id === d.draft_id && t.rev === d.rev && t.account_id === id && t.status !== 'cancelled');
+    return had ? `已经有一条了，${had.status_label}` : !enabled ? '账号没有启用' : d.not_for[id] || '';
+  };
+  const pick = (name: string, value: boolean | null, set: (v: boolean) => void, yes: string, no: string, noOff = false) => (
+    <div className="gold-choice">
+      <label><input type="radio" name={name} required checked={value === true} onChange={() => set(true)} />{yes}</label>　
+      <label><input type="radio" name={name} disabled={noOff} checked={value === false} onChange={() => set(false)} />{no}</label>
+    </div>);
+
+  return (
+    <div className="modal-mask" onClick={onClose}>
+      <div className="modal modal-wide" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-head">发布：{d.title}</div>
+        {err && <div className="error">{err}</div>}
+        {msg && <div className="ok">{msg}</div>}
+        <h3>一、先选标识</h3>
+        <form className="fact-edit" onSubmit={save}>
+          <div>要不要标「广告」？带购买链接、推销商品的要标，标了会在正文第一行写上「广告」
+            {pick('ad', ad, setAd, '要', '不要')}</div>
+          <div>有没有用 AI 参与写？{d.by_ai && <span className="muted">这篇是系统写的，只能选「用了」</span>}
+            {pick('ai', ai, setAi, '用了', '没用', d.by_ai)}</div>
+          {ai && <label>怎么标识
+            <select required value={label || ''} onChange={(e) => setLabel((e.target.value || null) as PublishInfo['ai_label'])}>
+              <option value="">选一种</option>
+              {Object.entries(AI_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            </select></label>}
+          <label>封面图网址（公众号必须有；百家号没有就进草稿箱）
+            <input type="url" placeholder="https://…" value={cover} onChange={(e) => setCover(e.target.value)} /></label>
+          <div><button className="btn btn-primary" disabled={busy || saved}>{saved ? '已保存' : '保存'}</button></div>
+        </form>
+        <h3>二、发到哪些账号</h3>
+        {!saved ? <div className="muted">先保存上面的选择</div> : <>
+          {board.accounts.map((a) => {
+            const why = cannot(a.account_id, a.enabled);
+            const p = board.platforms.find((x) => x.key === a.platform);
+            return <div key={a.account_id}><label className="gold-choice">
+              <input type="checkbox" disabled={!!why || busy} checked={picked.includes(a.account_id)}
+                     onChange={(e) => setPicked(e.target.checked ? [...picked, a.account_id] : picked.filter((x) => x !== a.account_id))} />
+              {a.platform_label}：{a.name}<span className="muted">（{why || (p && WAY[p.way])}）</span></label></div>;
+          })}
+          {board.accounts.length === 0 && <div className="muted">还没有渠道账号，由运营新建</div>}
+          <div className="toolbar" style={{ marginTop: 10 }}>
+            <button className="btn btn-primary" disabled={!picked.length || busy} onClick={send}>发布</button>
+            <span className="muted">百家号会直接交给平台，收不回来</span>
+          </div>
+        </>}
+        <div style={{ textAlign: 'right' }}><button className="btn" onClick={onClose}>关闭</button></div>
+      </div>
+    </div>
+  );
+}
+
+/** 填结果，或者看备稿。 */
+function TaskModal({ t, act, onClose, onDone }: { t: PublishTask; act: PublishResult | 'copy'; onClose: () => void; onDone: () => void }) {
+  const [p, setP] = useState<PublishPackage | null>(null);
+  const [text, setText] = useState(act === 'published' ? t.published_url || '' : '');
+  const [err, setErr] = useState('');
+  useEffect(() => { if (act === 'copy') api.publishPackage(t.task_id).then(setP).catch((e) => setErr(errText(e))); }, []);
+  const result: PublishResult = act === 'copy' ? 'published' : act;
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault(); setErr('');
+    try { await api.publishResult(t.task_id, result, result === 'published' ? text : '', result === 'rejected' ? text : ''); onDone(); }
+    catch (x) { setErr(errText(x)); }
+  };
+  const size = (n: number, max: number | null) => `${n} 字${max ? `，平台最多 ${max} 字` : ''}`;
+  return (
+    <div className="modal-mask" onClick={onClose}>
+      <div className={act === 'copy' ? 'modal modal-wide' : 'modal'} onClick={(e) => e.stopPropagation()}>
+        <div className="modal-head">{act === 'copy' ? '复制去发' : resultLabel(t, act)}：{t.platform_label} {t.account}</div>
+        {err && <div className="error">{err}</div>}
+        {act === 'copy' && !p && !err && <div className="muted">正在读取…</div>}
+        {p && <>
+          {p.warnings.map((w) => <div key={w} className="warn">{w}</div>)}
+          <CopyField name="标题" text={p.title} rows={1} note={size(p.title_len, p.title_max)} />
+          <CopyField name="正文" text={p.body} rows={12} note={size(p.body_len, p.body_max)} />
+          {p.summary && <CopyField name="摘要" text={p.summary} rows={2} note="平台要填摘要时用" />}
+          {p.limit_note && <div className="muted">字数上限：{p.limit_note}，以平台页面为准</div>}
+          <h3>发之前和发之后要做的</h3>
+          <ol>{p.todo.map((x) => <li key={x}>{x}</li>)}</ol>
+        </>}
+        {(act !== 'copy' || p) && <form className="fact-edit" onSubmit={submit}>
+          {result === 'published' && <label>读者能打开的网址<input required type="url" placeholder="https://…" value={text} onChange={(e) => setText(e.target.value)} /></label>}
+          {result === 'rejected' && <label>平台说的原因<input required value={text} onChange={(e) => setText(e.target.value)} /></label>}
+          {result === 'not_sent' && <div>{t.status === 'unknown' ? '请先到平台后台看过，确认没有这篇，草稿箱里也没有。确认后系统会再发一次；看错了就会发两遍。'
+            : '处理好原因以后再发。系统会先重新检查一遍审核和事实。'}</div>}
+          <div className="row-acts"><button className="btn btn-primary">{act === 'copy' ? '已发出，保存网址' : '确定'}</button>
+            <button type="button" className="btn" onClick={onClose}>{act === 'copy' ? '关闭' : '取消'}</button></div>
+        </form>}
+        {act === 'copy' && !p && err && <div style={{ textAlign: 'right' }}><button className="btn" onClick={onClose}>关闭</button></div>}
+      </div>
+    </div>
+  );
+}
+
+/** 自己网站上发的，由人登记。 */
+function OwnSite({ drafts, list, onChanged }: { drafts: PublishDraft[]; list: Rec[]; onChanged: () => void }) {
+  const [form, setForm] = useState(EMPTY);
+  const [err, setErr] = useState('');
+  const ready = drafts.filter((d) => !d.block && d.info);
+  const act = async (fn: () => Promise<unknown>) => { setErr(''); try { await fn(); onChanged(); } catch (e) { setErr(errText(e)); } };
+  const submit = (e: React.FormEvent) => { e.preventDefault(); act(async () => { await api.publish(form); setForm(EMPTY); }); };
+  return <>
+    <h2>投放登记</h2>
+    <p className="muted">上面标成「已发布」的会自动登记。发在自己网站上的，在这里登记网址，也要先选好标识。</p>
+    {err && <div className="error">{err}</div>}
+    <form className="toolbar" onSubmit={submit}>
+      <select aria-label="内容" required style={{ maxWidth: 320 }} value={form.draft_id} onChange={(e) => setForm({ ...form, draft_id: e.target.value })}>
+        <option value="">{ready.length ? '选择内容' : '还没有审核通过、选好标识的内容'}</option>
+        {ready.map((d) => <option key={d.draft_id} value={d.draft_id}>{d.title}</option>)}
+      </select>
+      <input aria-label="渠道" required placeholder="发在哪里，例如官网" value={form.channel} onChange={(e) => setForm({ ...form, channel: e.target.value })} />
+      <input aria-label="网址" required type="url" placeholder="发布后的网址，https://…" style={{ minWidth: 220 }} value={form.published_url} onChange={(e) => setForm({ ...form, published_url: e.target.value })} />
+      <input aria-label="负责人" required placeholder="负责人" value={form.owner} onChange={(e) => setForm({ ...form, owner: e.target.value })} />
+      <button className="btn btn-primary">登记</button>
+    </form>
+    {list.length === 0 ? <div className="empty">还没有登记过</div> : (
+      <div className="table-scroll"><table><thead><tr><th>内容</th><th>发在哪里</th><th>网址</th><th>负责人</th><th /></tr></thead>
+        <tbody>{list.map((r) => (
+          <tr key={r.record_id}>
+            <td>{drafts.find((d) => d.draft_id === r.draft_id)?.title || r.draft_id}</td><td>{r.channel}</td>
+            <td className="muted" style={{ overflowWrap: 'anywhere' }}>{r.published_url}</td><td>{r.owner}</td>
+            <td style={{ textAlign: 'right' }}><button className="btn" onClick={() => act(() => api.delPublish(r.record_id))}>删除</button></td>
+          </tr>))}
+        </tbody></table></div>
+    )}
+  </>;
+}
 
 export default function Publish() {
-  const [form, setForm] = useState(EMPTY);
-  const [msg, setMsg] = useState('');
-  const [err, setErr] = useState('');
+  const role = getUser()?.role || '';
+  const canSend = ['admin', 'editor'].includes(role);
+  const canEdit = ['admin', 'operator'].includes(role);
+  const [board, setBoard] = useState<PublishBoard | null>(null);
   const [list, setList] = useState<Rec[]>([]);
-  const [drafts, setDrafts] = useState<Draft[]>([]);
+  const [draftId, setDraftId] = useState('');
+  const [open, setOpen] = useState<{ t: PublishTask; act: PublishResult | 'copy' } | null>(null);
+  const [err, setErr] = useState('');
 
-  const load = () => {
-    api.publishList().then(setList).catch((e) => setErr(errText(e)));
-    api.drafts().then(setDrafts).catch((e) => setErr(errText(e)));
+  const load = async () => {
+    try {
+      setBoard(await api.publishBoard());
+      if (canSend) setList(await api.publishList());
+      setErr('');
+    } catch (e) { setErr(errText(e)); }
   };
-  useEffect(load, []);
+  useEffect(() => { load(); }, []);
+  const running = board?.tasks.some((t) => t.next.who === '系统') || false;  // 系统正在处理的，隔一会儿看一次
+  useEffect(() => {
+    if (!running) return;
+    const timer = setInterval(load, 10_000);
+    return () => clearInterval(timer);
+  }, [running]);
 
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault(); setErr(''); setMsg('');
-    try { await api.publish(form); setMsg('登记好了'); setForm(EMPTY); load(); }
-    catch (e) { setErr(errText(e)); }
-  };
-  const del = async (id: string) => { setErr(''); try { await api.delPublish(id); load(); } catch (e) { setErr(errText(e)); } };
-  const title = (id: string) => drafts.find((d) => d.draft_id === id)?.title || id;
-  const ready = drafts.filter((d) => d.publishable);
+  const cancel = async (t: PublishTask) => { try { await api.publishResult(t.task_id, 'cancelled'); await load(); } catch (e) { setErr(errText(e)); } };
+  const draft = board?.drafts.find((d) => d.draft_id === draftId);
 
   return (
     <div>
-      <h1 className="page-title">投放登记</h1>
-      <div className="page-sub">内容发出去以后在这里记一笔，系统不会自动发布。两项审核都通过的内容才能登记。</div>
+      <h1 className="page-title">发布</h1>
+      <div className="page-sub">两项审核都通过的稿才能发，发的就是审过的那一版。发出去以后填上网址，才算已发布。</div>
       {err && <div className="error">{err}</div>}
-      {msg && <div className="ok">{msg}</div>}
-      <form className="toolbar" onSubmit={submit}>
-        <select aria-label="内容" required style={{ maxWidth: 320 }} value={form.draft_id} onChange={(e) => setForm({ ...form, draft_id: e.target.value })}>
-          <option value="">{ready.length ? '选择内容' : '还没有审核通过的内容'}</option>
-          {ready.map((d) => <option key={d.draft_id} value={d.draft_id}>{d.title}</option>)}
-        </select>
-        <input aria-label="渠道" required placeholder="发在哪里，例如官网" value={form.channel} onChange={(e) => setForm({ ...form, channel: e.target.value })} />
-        <input aria-label="网址" required type="url" placeholder="发布后的网址，https://…" style={{ minWidth: 220 }} value={form.published_url} onChange={(e) => setForm({ ...form, published_url: e.target.value })} />
-        <input aria-label="负责人" required placeholder="负责人" value={form.owner} onChange={(e) => setForm({ ...form, owner: e.target.value })} />
-        <button className="btn btn-primary">登记</button>
-      </form>
-      <h2>登记记录</h2>
-      {list.length === 0 ? <div className="empty">还没有登记过</div> : (
-        <table><thead><tr><th>内容</th><th>发在哪里</th><th>网址</th><th>负责人</th><th /></tr></thead>
-          <tbody>{list.map((r) => (
-            <tr key={r.record_id}>
-              <td>{title(r.draft_id)}</td><td>{r.channel}</td>
-              <td className="muted" style={{ overflowWrap: 'anywhere' }}>{r.published_url}</td><td>{r.owner}</td>
-              <td style={{ textAlign: 'right' }}><button className="btn" onClick={() => del(r.record_id)}>删除</button></td>
-            </tr>))}
-          </tbody></table>
-      )}
+      {!board ? !err && <div className="muted">正在读取…</div> : <>
+        {running && !board.worker_alive && <div className="warn">执行进程没有在运行，要系统发的会一直排队。请管理员启动它。</div>}
+        <h2>稿件</h2>
+        {board.drafts.length === 0 ? <div className="empty">还没有写好的稿，到「内容生成」里写</div> : (
+          <div className="table-scroll"><table><thead><tr><th>内容</th><th>现在</th>{canSend && <th />}</tr></thead>
+            <tbody>{board.drafts.map((d) => (
+              <tr key={d.draft_id}>
+                <td>{d.title}<div className="muted">第 {d.rev} 版{d.question_text && `，${d.question_text}`}</div></td>
+                <td>{d.block ? <><span className="badge badge-amber">还不能发</span><div className="muted">{d.block}</div></>
+                  : d.info ? <><span className="badge badge-green">可以发</span><div className="muted">{infoText(d.info)}</div>
+                    {board.accounts.filter((a) => d.not_for[a.account_id]).map((a) => (
+                      <div key={a.account_id} className="muted">不能发到{a.platform_label}「{a.name}」：{d.not_for[a.account_id]}</div>))}</>
+                    : <><span className="badge badge-blue">要选标识</span><div className="muted">编辑先选广告和 AI 标识</div></>}</td>
+                {canSend && <td style={{ textAlign: 'right' }}>{!d.block && <button className="btn btn-primary" onClick={() => setDraftId(d.draft_id)}>{d.info ? '发布' : '选标识'}</button>}</td>}
+              </tr>))}</tbody></table></div>)}
+        <h2>发到哪了</h2>
+        {board.tasks.length === 0 ? <div className="empty">还没有发过</div> : (
+          <div className="table-scroll"><table><thead><tr><th>内容</th><th>账号</th><th>状态</th><th>下一步</th>{canSend && <th />}</tr></thead>
+            <tbody>{board.tasks.map((t) => (
+              <tr key={t.task_id}>
+                <td>{t.title}<div className="muted">第 {t.rev} 版，{fmtTime(t.created_at)} {t.created_by}</div></td>
+                <td>{t.platform_label}<div className="muted">{t.account}</div></td>
+                <td><span className={`badge ${BADGE[t.status]}`}>{t.status_label}</span>
+                  {t.reason && <div className="muted" style={{ overflowWrap: 'anywhere' }}>{t.reason}</div>}
+                  {t.published_url && <div style={{ overflowWrap: 'anywhere' }}><a href={t.published_url} target="_blank" rel="noreferrer">{t.published_url}</a></div>}</td>
+                <td>{t.next.what && <><b>{t.next.who}</b>：{t.next.what}</>}</td>
+                {canSend && <td><div className="row-acts">
+                  {t.way === 'manual' && t.status === 'waiting' && <button className="btn btn-primary" onClick={() => setOpen({ t, act: 'copy' })}>复制去发</button>}
+                  {t.choices.map((r) => <button key={r} className="btn" onClick={() => (r === 'cancelled' ? cancel(t) : setOpen({ t, act: r }))}>{resultLabel(t, r)}</button>)}
+                </div></td>}
+              </tr>))}</tbody></table></div>)}
+        <ChannelAccounts accounts={board.accounts} platforms={board.platforms} canEdit={canEdit} onChanged={load} />
+        {canSend && <OwnSite drafts={board.drafts} list={list} onChanged={load} />}
+      </>}
+      {board && draft && <SendModal d={draft} board={board} onClose={() => setDraftId('')} onChanged={load} />}
+      {open && <TaskModal t={open.t} act={open.act} onClose={() => setOpen(null)} onDone={() => { setOpen(null); load(); }} />}
     </div>
   );
 }

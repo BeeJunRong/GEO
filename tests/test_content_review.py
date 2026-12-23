@@ -8,12 +8,13 @@ from backend.app import app
 from geo.auth.passwords import hash_password
 from geo.content.review import publish_block
 from geo.db import col
-from geo.deploy.site import deploy_draft
+from geo.deploy.site import SiteAdapter, deploy_draft
 
 PID = "p-rev"
 P = {"product_id": PID}
 FACT = {"fact_id": "f1", "entity": "甲", "fact": "甲精华售价 299 元", "source_url": "https://jia.example/p", "fact_type": "price", **P}
 TEXT = {"title": "甲精华多少钱", "summary": "299 元", "body_paragraphs": ["甲精华售价 299 元。"]}
+INFO = {"rev": 1, "is_ad": False, "ai_used": True, "ai_label": "text", "cover_url": ""}
 PUB = {"draft_id": "d1", "channel": "官网", "published_url": "https://jia.example/a", "owner": "运营"}
 
 
@@ -22,7 +23,7 @@ def api():
     col("products").insert_one({"name": "甲", **P})
     col("brand_facts").insert_one(dict(FACT))
     col("content_drafts").insert_one({"draft_id": "d1", "status": "approved", "used_fact_ids": ["f1"], "source_urls": [],
-                                      **TEXT, **P})
+                                      "publish_info": INFO, **TEXT, **P})
     for name, role in (("ed", "editor"), ("ed2", "editor"), ("fr", "fact_reviewer"), ("op", "operator"), ("boss", "admin")):
         col("users").insert_one({"user_id": name, "username": name, "role": role, "products": [PID],
                                  "password_hash": hash_password("pw")})
@@ -161,23 +162,40 @@ def test_unreviewed_draft_cannot_be_deployed(api):
     assert api("POST", "/deploy?draft_id=d1", "ed").status_code == 409
     _review(api, "ed", "editor")
     _review(api, "fr", "fact")
-    records = [api("POST", "/deploy?draft_id=d1", "ed") for _ in range(2)]  # 点第二次返回同一条，不报错
-    assert [r.status_code for r in records] == [200, 200] and records[0].json()["record_id"] == records[1].json()["record_id"]
+    r = api("POST", "/deploy?draft_id=d1", "ed")
+    assert r.status_code == 200 and r.json()["published"] is False  # 还没有接官网，不能说已经发了
     assert api("POST", "/deploy?draft_id=nope", "ed").status_code == 404
+
+
+class Site(SiteAdapter):
+    """假的官网：记下推过哪几版。"""
+    name = "官网"
+
+    def __init__(self):
+        self.pushed = []
+
+    def push(self, draft):
+        self.pushed.append(draft["rev"])
+        return f"https://jia.example/{draft['draft_id']}"
 
 
 def test_new_version_is_deployed_again(api):
     """同一版不重复部署；改过又审过的新版要真的部署，不能返回旧记录。"""
     def approve(rev):
         assert _review(api, "ed", "editor", rev=rev).status_code == _review(api, "fr", "fact", rev=rev).status_code == 200
-    col("publish_records").insert_one({"record_id": "old", "draft_id": "d1", "channel": "官网", **P})  # 早期记录没有版本号
+    site = Site()
+    col("publish_records").insert_many([{"record_id": "other", "draft_id": "d1", "channel": "百家号", **P},
+                                        {"record_id": "old", "draft_id": "d1", "channel": "官网", **P}])  # 早期记录没有版本号
     approve(1)
-    assert deploy_draft("d1")["record_id"] == "old"
+    assert deploy_draft("d1", site)["record_id"] == "old" and not site.pushed
     assert api("PUT", "/content/drafts/d1", "ed", json={**TEXT, "rev": 1, "title": "甲精华卖多少钱"}).status_code == 200
     approve(2)
-    new = deploy_draft("d1")
-    assert new["record_id"] != "old" and new["rev"] == 2
-    assert deploy_draft("d1")["record_id"] == new["record_id"]
+    with pytest.raises(ValueError, match="广告"):  # 新版还没选标识，推送之前就要拦住
+        deploy_draft("d1", site)
+    col("content_drafts").update_one({}, {"$set": {"publish_info": {**INFO, "rev": 2}}})
+    new = deploy_draft("d1", site)
+    assert new["record_id"] not in ("old", "other") and new["rev"] == 2
+    assert deploy_draft("d1", site)["record_id"] == new["record_id"] and site.pushed == [2]
 
 
 @pytest.mark.parametrize("out", [{}, [], {"title": "甲", "body_paragraphs": []}, {"title": "甲", "body_paragraphs": "一段话"},
@@ -197,8 +215,10 @@ def test_broken_model_output_is_not_a_draft(monkeypatch, out):
             raise out
         return out
     monkeypatch.setattr(generator, "complete_json", llm)
-    assert generator.generate_for_gap("g1", product_id=PID)["status"] == "advice"
-    assert not col("content_drafts").count_documents({})
+    res = generator.generate_for_gap("g1", product_id=PID)
+    d = col("content_drafts").find_one({"draft_id": res["draft_id"]})
+    assert res["status"] == d["status"] == "failed" and "body_paragraphs" not in d
+    assert publish_block(d) == "内容还没写成，不能投放"
 
 
 @pytest.mark.parametrize("other_first", [True, False])

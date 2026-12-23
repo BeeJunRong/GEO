@@ -1,5 +1,5 @@
 """官网部署脚本（M4）。用法：python scripts/deploy_draft.py --draft-id d-xxxx
-真实目标站点待 M4-R1；当前为 DryRun 占位。"""
+真实目标站点待 M4-R1；现在只检查审核，什么都不发。"""
 from __future__ import annotations
 
 import argparse
@@ -16,7 +16,7 @@ def main() -> None:
     ap.add_argument("--draft-id", required=True)
     args = ap.parse_args()
     rec = deploy_draft(args.draft_id)
-    print(f"部署记录 record_id={rec['record_id']} channel={rec['channel']} url={rec['published_url']}")
+    print(f"审核检查通过，draft_id={rec['draft_id']} 第 {rec['rev']} 版。还没有接官网，什么都没发出去")
 
 
 if __name__ == "__main__":

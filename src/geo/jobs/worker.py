@@ -1,4 +1,4 @@
-"""执行采集任务：领一条、问一条、存一条，问完打分、出报表。重新打分和复测对比也在这里做。网页服务只建任务。
+"""执行采集任务：领一条、问一条、存一条，问完打分、出报表。重新打分、复测对比、写稿、发布到客户账号、读留言和给评论分类也在这里做。网页服务只建任务。
 
 可以同时开几个进程；进程中途没了，重新启动就接着问。
 """
@@ -17,10 +17,14 @@ from typing import Any, ContextManager, Iterator
 
 from pymongo.errors import PyMongoError
 
-from ..collector import api_engines, doubao
+from ..collector import api_engines, doubao, manual
 from ..collector.answers import save_answer
 from ..collector.platforms import PLATFORMS, WEB, channel_of
+from .. import replies
+from ..content import generator as drafts
 from ..db import col
+from ..publish import sender
+from ..publish import tasks as publish_tasks
 from ..runs.trace import finish_eval_run
 from ..utils.product_match import ProductNotFound, brand_config
 from ..utils.snapshots import latest_round
@@ -56,9 +60,29 @@ def heartbeat() -> Iterator[str]:
         t.join()
 
 
+@contextmanager
+def _replies_beside() -> Iterator[None]:
+    """读留言、分类、自动回复单独一条线：打一轮分要几十分钟，有安全问题的评论不能跟着等。"""
+    stop = threading.Event()
+
+    def go() -> None:
+        while not stop.wait(0 if replies.work_once() else IDLE_S):
+            pass
+
+    t = threading.Thread(target=go, daemon=True)
+    t.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        t.join()
+
+
 def _open(job: dict[str, Any], no_tty: bool) -> ContextManager[Any]:
     """得到提问函数。网页通道在这里打开浏览器并登录，整个任务只开一次。"""
     platform = job["platform"]
+    if job.get("manual"):
+        return nullcontext(lambda task: manual.to_answer(task, job["confirmed_by"]))
     if channel_of(platform) == WEB:
         return doubao.open_session(headless=job["headless"], no_tty=no_tty)
     api_engines.api_key(platform)  # 没有密钥就不用开始
@@ -68,6 +92,8 @@ def _open(job: dict[str, Any], no_tty: bool) -> ContextManager[Any]:
 def _reserve(job: dict[str, Any]) -> str | None:
     """提问前检查限额并占用一次。可以问返回 None，否则返回原因。"""
     platform, job_id = job["platform"], job["job_id"]
+    if job.get("manual"):  # 人已经问过了，不占次数
+        return None if store.begin_ask(job_id, 1, count=0) else "stopped"
     if stop := quota.over_cost(job) or quota.take(platform):
         return stop
     if store.begin_ask(job_id, quota.round_limit(platform) - quota.asked_before(job)):
@@ -83,7 +109,7 @@ def _do_task(job: dict[str, Any], task: dict[str, Any], ask: Any, worker: str) -
     if saved:  # 上次回答已经存下，只差记完成，不再问一遍
         store.complete_task(task, saved, cost.cost_of(platform, saved.get("usage") or {}))
         return True
-    if channel_of(platform) == WEB:
+    if channel_of(platform) == WEB and not job.get("manual"):
         gap = max(4.0, quota.web_gap(platform))
         doubao._human_pause(gap, gap + 5)
     if stop := _reserve(job):
@@ -107,6 +133,8 @@ def _do_task(job: dict[str, Any], task: dict[str, Any], ask: Any, worker: str) -
         usage = getattr(exc, "usage", {})
         fails = store.fail_task(task, worker, str(exc)[:200], round(time.monotonic() - t0, 2), usage,
                                 cost.cost_of(platform, usage))
+        if job.get("manual"):  # 存不下的这一条记成没采到，接着存别的
+            return True
         kind = getattr(exc, "pause", None) or ("failures" if fails >= doubao.MAX_CONSECUTIVE_FAILS else None)
         if kind:
             store.pause(job_id, kind, detail=str(exc)[:200])
@@ -192,7 +220,7 @@ def run_job(job: dict[str, Any], worker: str, no_tty: bool = True) -> bool:
     job_id, platform = job["job_id"], job["platform"]
     worked = False
     if store.has_claimable(job_id):
-        web = channel_of(platform) == WEB
+        web = channel_of(platform) == WEB and not job.get("manual")
         if web and not store.hold_browser(platform, worker):
             return False  # 浏览器正在被另一个进程用
         try:
@@ -205,9 +233,10 @@ def run_job(job: dict[str, Any], worker: str, no_tty: bool = True) -> bool:
 
 
 def work_once(worker: str) -> bool:
-    """按确认的先后，推进第一个能做的任务。"""
+    """先写一篇排队的稿，再按确认的先后，推进第一个能做的任务。一样做一件，谁也不会一直等。"""
+    wrote = drafts.work_once(worker)
     jobs = col("collect_jobs").find({"status": {"$in": ACTIVE}}).sort("confirmed_at", 1)
-    return any(run_job(job, worker) for job in jobs)
+    return any(run_job(job, worker) for job in jobs) or wrote
 
 
 def run_forever() -> None:
@@ -215,12 +244,14 @@ def run_forever() -> None:
         cost.price(platform)  # 价格填错了，启动时就报出来
     cost.round_cap(), cost.month_cap()
     store.ensure_indexes()
+    publish_tasks.ensure_indexes()
     while True:
         try:
-            with heartbeat() as worker:
+            with heartbeat() as worker, _replies_beside():
                 print(f"[worker] 已启动 {worker}")
                 while True:
-                    if not work_once(worker):
+                    sent = sender.publish_once(worker)  # 先发布：打一轮分可能要几十分钟
+                    if not work_once(worker) and not sent:
                         time.sleep(IDLE_S)
         except Exception as exc:  # noqa: BLE001  # 一次出错不能让整个进程退出
             # 换个名字重来：刚才领到一半的没人再续租，过期后会重新领

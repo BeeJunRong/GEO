@@ -158,9 +158,9 @@ def test_report_shows_rates_with_intervals_and_sites():
     assert "1/4 = 25.0%（4.6%–69.9%）" in html      # 按回答数
     assert "1/2 = 50.0%（9.5%–90.5%）" in html      # 按问句数
     assert "<td>2</td><td>1</td></tr>" in html       # 每题 2 次，1 题前后不一致
-    assert "<tr><td>zhihu.com</td><td>2/4</td><td>0/1</td></tr>" in html
+    assert "<tr><td>zhihu.com</td><td>2/2</td><td>0/0</td></tr>" in html  # 只数抓到了来源的回答
     assert "doubao.com" not in html
-    assert "带引用链接的回答：2/5" in html
+    assert "带引用链接的回答：2/2" in html and "另有 3 条没拿到来源数据" in html
 
 
 def test_report_uses_latest_round_only():
@@ -188,23 +188,20 @@ def test_content_uses_question_and_brand(monkeypatch):
     _question("q1", "平价眼线笔有哪些推荐")
     _gap()
     col("brand_facts").insert_one(dict(FACT))
-    seen = {}
-    real = content.retrieve
-    monkeypatch.setattr(content, "retrieve", lambda q, **k: seen.update(query=q) or real(q, **k))
+    prompts = []
 
     def llm(system, user):
-        seen["prompt"] = user
-        return {"answerable": True, "title": f"{BRAND}眼线笔", "summary": f"{BRAND}眼线笔售价 59 元",
-                "body_paragraphs": [f"{BRAND}眼线笔售价 59 元。"], "used_fact_ids": ["f1"],
-                "source_urls": ["https://e.com/1"]}
+        prompts.append(user)
+        return {"can_answer": True, "answer": "预算不多可以选它", "points": [{"say": "价格", "facts": [1]}], "problems": [],
+                "title": f"{BRAND}眼线笔", "summary": "售价 59 元", "body": [f"{BRAND}眼线笔售价 59 元。"]}
 
     monkeypatch.setattr(content, "complete_json", llm)
-    assert content.generate_for_gap("g1", product_id=PID)["status"] == "approved"
-    assert seen["query"] == "平价眼线笔有哪些推荐"
-    assert "用户原问题: 平价眼线笔有哪些推荐" in seen["prompt"] and f"品牌: {BRAND}" in seen["prompt"]
-    assert "华为" not in seen["prompt"]
+    content.generate_for_gap("g1", product_id=PID)
+    assert len(prompts) > 2
+    for p in prompts:  # 每一步都围绕原问题和这个品牌，不带缺口的内部说法
+        assert "用户问题：平价眼线笔有哪些推荐" in p and BRAND in p and "华为" not in p and "snapshot" not in p
     d = col("content_drafts").find_one({})
-    assert (d["entity"], d["question_text"], d["prompt_version"]) == (BRAND, "平价眼线笔有哪些推荐", "content_v2")
+    assert (d["entity"], d["question_text"], d["format"]) == (BRAND, "平价眼线笔有哪些推荐", "qa")
 
 
 def test_content_not_written_when_facts_cannot_answer(monkeypatch):
@@ -213,11 +210,11 @@ def test_content_not_written_when_facts_cannot_answer(monkeypatch):
     col("brand_facts").insert_one(dict(FACT))
     calls = []
     monkeypatch.setattr(content, "complete_json",
-                        lambda s, u: calls.append(1) or {"answerable": False, "missing": "防水时长"})
+                        lambda s, u: calls.append(1) or {"can_answer": False, "missing": [{"need": "防水时长", "why": "怕晕开"}]})
     r = content.generate_for_gap("g1", product_id=PID)
     assert r["status"] == "pending_fact" and "防水时长" in r["reasons"][0]
     assert len(calls) == 1
-    assert "防水时长" in col("pending_facts").find_one({})["missing_desc"]
+    assert col("pending_facts").find_one({})["need"] == "防水时长"
 
 
 def test_content_without_question_or_product(monkeypatch):

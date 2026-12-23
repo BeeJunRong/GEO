@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
 from geo.collector.doubao import DEFAULT_REPEATS
-from geo.collector.platforms import PLATFORMS
+from geo.collector.platforms import AUTO
 from geo.db import col
 from geo.jobs import store
 from geo.scoring.engine import RULE_VERSION
@@ -21,7 +21,7 @@ from ..deps import ADMIN, OPERATOR, check_doc, check_product, require_role
 router = APIRouter(prefix="/runs", tags=["runs"])
 
 
-Platform = Literal[tuple(PLATFORMS)]  # type: ignore[valid-type]  # 不认识的平台直接 422
+Platform = Literal[AUTO]  # type: ignore[valid-type]  # 不认识的、不能自动采集的平台直接 422
 Scope = Literal[store.SCOPES]  # type: ignore[valid-type]
 
 
@@ -78,7 +78,7 @@ def _current_payload(product_id: str) -> dict[str, Any]:
         from collections import defaultdict
         by_layer: dict[str, int] = defaultdict(int)
         for q in qs:
-            by_layer[q.get("intent_layer") or "A"] += 1
+            by_layer[q.get("intent_layer") or ""] += 1
         total_q = sum(min(2, n) for n in by_layer.values())
     else:
         total_q = len(qs)
@@ -86,7 +86,8 @@ def _current_payload(product_id: str) -> dict[str, Any]:
     if job := col("collect_jobs").find_one({"eval_run_id": r["eval_run_id"]}, {"total": 1}):
         total_q = job["total"]  # 确认时定下的次数，之后题库增减不影响
     snap_q = {"product_id": product_id, "platform": platform, "collect_round": rnd,
-              "question_set_version": version, "collected_at": {"$gte": started}}
+              "question_set_version": version,
+              "$or": [{"collected_at": {"$gte": started}}, {"imported_at": {"$gte": started}}]}  # 人工录入的，提问时间在导入之前
     collected = [s["_id"] for s in col("eval_snapshots").find(snap_q, {"_id": 1})]
     mine = {"product_id": product_id, "platform": platform}  # 同一品牌可以同时采两个平台，各数各的
     # 打分会顺带重打以前的轮次，只数这一轮的

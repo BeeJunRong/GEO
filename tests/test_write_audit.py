@@ -1,14 +1,18 @@
 """每个写接口都要留操作日志。加了新的写接口，要在这里补一条调用；确实不用记的写进 NO_LOG 并说明原因。数据全部虚构。"""
 from __future__ import annotations
 
+import io
 from datetime import datetime, timezone
 
 import docx
+import openpyxl
 import pytest
 from bson import ObjectId
 from fastapi.testclient import TestClient
 
 from backend.app import app
+from geo.collector import manual
+from geo.content import evidence
 from geo.db import col
 from geo.facts.store import add_fact
 from geo.facts.versions import fact_marks
@@ -26,18 +30,32 @@ NO_LOG = {
     "POST /api/auth/login": "只建登录会话；密码连续输错另有 login_rate_limited",
     "POST /api/auth/logout": "只删自己的登录会话",
     "POST /api/runs/estimate": "只算预估，草稿一小时后作废；确认开始时记 collect_start",
+    "PUT /api/imports/draft": "只存自己的草稿；确认导入时记 answers_imported",
+    "POST /api/imports/file": "只存自己的草稿；确认导入时记 answers_imported",
     "POST /api/facts/ask": "只问答，不写数据",
     "POST /api/facts/ask/stream": "只问答，不写数据",
     "POST /api/settings/llm/probe": "只测模型通不通，不写数据",
 }
 
 DRAFT = {"rev": 1, "title": "星澜咖啡机怎么选", "summary": "看容量和清洗", "body_paragraphs": ["先看容量，再看好不好清洗。"]}
+ANSWER = {"type": "spec", "question": "水箱多大", "text": "水箱容量 1.5 升。", "used_fact_ids": [""], "valid_from": "2026-12-01", "valid_to": "2099-12-31"}
+INFO = {"rev": 1, "is_ad": False, "ai_used": True, "ai_label": "text", "cover_url": ""}
 FACT = {"fact": "星澜咖啡机水箱容量 1.5 升", "fact_type": "spec", "source_url": "https://example.com/spec"}
+
+
+def form() -> bytes:
+    """一份没有填的缺证据表格。"""
+    wb, out = openpyxl.Workbook(), io.BytesIO()
+    wb.active.append(evidence.HEAD)
+    wb.save(out)
+    return out.getvalue()
+
 
 # 路径里的编号都对应 library() 里放好的数据
 IDS = {"question_id": "q1", "job_id": "", "action": "cancel", "run_id": "r1", "fact_id": "", "doc_id": "d1",
        "report_id": "g1", "draft_id": "dr1", "pending_id": "pf1", "record_id": "pub1", "comparison_id": "c1",
-       "user_id": "u1", "product_id": PID, "item_id": "i1", "review_id": "v1", "snapshot_id": str(SNAP)}
+       "user_id": "u1", "product_id": PID, "item_id": "i1", "review_id": "v1", "snapshot_id": str(SNAP), "account_id": "ca1", "task_id": "pt1", "site_id": "zhihu", "import_id": "",
+       "comment_id": "cm1", "answer_id": "ra1", "post_id": "cp1"}
 
 # 接口 -> 请求内容。product_id 每次都带
 CALLS: dict[str, dict] = {
@@ -45,10 +63,12 @@ CALLS: dict[str, dict] = {
     "POST /api/questions/generate": {"json": {"product_id": PID}},
     "POST /api/questions/batch": {"json": {"product_id": PID, "items": ["咖啡机多久清洗一次比较好"]}},
     "POST /api/questions/confirm": {"json": {"product_id": PID, "ids": ["q2"]}},
+    "PUT /api/questions/{question_id}/layer": {"json": {"product_id": PID, "layer": "B"}},
     "POST /api/questions/batch_delete": {"json": {"product_id": PID, "ids": ["q1"]}},
     "DELETE /api/questions/{question_id}": {},
     "POST /api/runs": {"params": {"job_id": "", "confirm": True}},
     "POST /api/runs/jobs/{job_id}/{action}": {},
+    "POST /api/imports/{import_id}/confirm": {"params": {"rev": 1}},
     "POST /api/reports": {},
     "POST /api/reports/client": {},
     "POST /api/reports/{run_id}/review": {"json": {"status": "approved"}},
@@ -72,13 +92,34 @@ CALLS: dict[str, dict] = {
     "POST /api/gaps/{report_id}/cause/review": {"json": {"seen": "buried", "ok": True}},
     "POST /api/content/generate": {"params": {"gap_id": "g1"}},
     "POST /api/content/patch": {"params": {"gap_id": "g1"}},
+    "POST /api/content/evidence/import": {"params": {"confirm": True}, "files": {"file": ("资料.xlsx", form())}},
+    "POST /api/content/evidence/rewrite": {"json": {"keys": ["e-1"]}},
     "PUT /api/content/drafts/{draft_id}": {"json": {**DRAFT, "title": "星澜咖啡机怎么挑"}},
     "POST /api/content/drafts/{draft_id}/review": {"json": {"kind": "editor", "ok": True, "rev": 1}},
     "DELETE /api/content/{draft_id}": {},
     "DELETE /api/content/pending/{pending_id}": {},
     "POST /api/publish": {"json": {"draft_id": "dr1", "channel": "官网", "published_url": "https://example.com/a", "owner": "甲"}},
     "DELETE /api/publish/{record_id}": {},
+    "POST /api/publish/accounts": {"json": {"product_id": PID, "platform": "zhihu", "name": "星澜", "per_day": 1, "gap_minutes": 60}},
+    "PUT /api/publish/accounts/{account_id}": {"json": {"per_day": 2}},
+    "POST /api/publish/accounts/{account_id}/state": {"json": {"enabled": False, "reason": "客户叫停"}},
+    "PUT /api/publish/drafts/{draft_id}/info": {"json": INFO},
+    "POST /api/publish/tasks": {"json": {"draft_id": "dr1", "rev": 1, "account_id": "ca1"}},
+    "POST /api/publish/tasks/{task_id}/result": {"json": {"result": "cancelled"}},
+    "POST /api/replies/paste": {"json": {"account_id": "ca1", "title": "怎么挑", "texts": ["多高？"]}},
+    "PUT /api/replies/items/{comment_id}/text": {"json": {"no": 1, "text": "容量是 1.5 升。"}},
+    "POST /api/replies/items/{comment_id}/send": {"json": {"no": 1}},
+    "POST /api/replies/items/{comment_id}/result": {"json": {"result": "ignored"}},
+    "POST /api/replies/answers": {"json": {**ANSWER, "product_id": PID}},
+    "PUT /api/replies/answers/{answer_id}": {"json": {**ANSWER, "rev": 1, "question": "水箱容量多大"}},
+    "POST /api/replies/answers/{answer_id}/review": {"json": {"kind": "editor", "ok": True, "rev": 1}},
+    "POST /api/replies/answers/{answer_id}/stop": {"json": {"reason": "先停一下"}},
+    "PUT /api/replies/accounts/{account_id}": {"json": {"limits": {"per_day": 5}}},
+    "POST /api/replies/accounts/{account_id}/auto": {"json": {"on": False, "reason": "先关掉"}},
+    "POST /api/replies/accounts/{account_id}/duty": {},
+    "POST /api/replies/posts/{post_id}/resume": {},
     "POST /api/retest": {},
+    "PUT /api/retest/published/{record_id}/questions": {"json": {"question_ids": ["q1"]}},
     "PUT /api/retest/controls": {"json": {"product_id": PID, "question_ids": ["q1"]}},
     "POST /api/comparisons/{comparison_id}/review": {"json": {"status": "approved"}},
     "DELETE /api/retest/{comparison_id}": {},
@@ -95,6 +136,8 @@ CALLS: dict[str, dict] = {
     "POST /api/goldset/labels": {"json": {"item_id": "i1", "answer": {"mentioned": False}}},
     "POST /api/goldset/items/{item_id}/open": {"params": {"confirm": True}},
     "POST /api/verify/{review_id}": {"json": {"result": "not_wrong"}},
+    "POST /api/where/sites": {"json": {"name": "甲社区", "domains": ["a.example"]}},
+    "PUT /api/where/sites/{site_id}": {"json": {"name": "知乎", "domains": ["zhihu.com"], "publish": "limited", "rev": 0}},
 }
 
 
@@ -112,12 +155,14 @@ def test_every_write_route_is_listed():
 def client(tmp_path, monkeypatch):
     """要用模型的步骤换成假的：这里只看有没有留日志。"""
     monkeypatch.setattr(generator, "REPORT_DIR", tmp_path)
-    monkeypatch.setattr("geo.questions.ai_gen.complete_json", lambda *a, **k: {"questions": [{"text": "家用咖啡机哪种好用"}]})
+    monkeypatch.setattr("geo.questions.ai_gen.complete_json", lambda *a, **k: {"questions": [{"text": "一个人住买什么咖啡机好用"}]})
     monkeypatch.setattr("backend.routers.facts.import_document", lambda *a, **k: {"candidate_facts": 1, "chunks": 1, "reused": False})
     monkeypatch.setattr("backend.routers.diagnose.run_diagnosis", lambda *a, **k: {"diagnose_run_id": "dg2"})
     monkeypatch.setattr("backend.routers.diagnose.check_gap", lambda *a: {"stage": "unknown", "reason": "no_own_page", "evidence": []})
-    monkeypatch.setattr("backend.routers.content.generate_for_gap", lambda *a, **k: {"status": "approved", "draft_id": "dr2"})
+    monkeypatch.setattr("backend.routers.content.queue_draft", lambda *a, **k: {"status": "queued", "draft_id": "dr2"})
+    monkeypatch.setattr("backend.routers.content.evidence.rewrite", lambda *a: {"queued": 1, "draft_ids": ["dr2"], "skipped": []})
     monkeypatch.setattr("backend.routers.content.patch_for_gap", lambda *a, **k: {"status": "approved", "draft_id": "dr2"})
+    monkeypatch.setattr("geo.replies.sender.send", lambda *a, **k: "replied")
     monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
     with TestClient(app) as c:
         token = c.post("/api/auth/login", json={"username": "admin", "password": "test-admin-pw"}).json()["token"]
@@ -129,7 +174,7 @@ def client(tmp_path, monkeypatch):
 def library():
     """每类数据各放一条。返回路径和参数里要用的编号。"""
     mine = {"product_id": PID, "created_at": AT}
-    col("products").insert_many([{"product_id": PID, "name": "星澜"}, {"product_id": BASELINE_PRODUCT_ID, "name": "晴川"}])
+    col("products").insert_many([{"product_id": PID, "name": "星澜", "category": "咖啡机"}, {"product_id": BASELINE_PRODUCT_ID, "name": "晴川"}])
     formal = {**mine, "question_set_version": "formal", "frozen": True, "intent_layer": "A"}
     col("questions").insert_many([
         {**formal, "question_id": "q1", "text": "咖啡机怎么挑"},
@@ -151,7 +196,7 @@ def library():
                                    "cause": {"stage": "usable", "reason": "buried", "evidence": []}})
     done = {"ok": True, "at": AT}
     col("content_drafts").insert_one({
-        **mine, **DRAFT, "draft_id": "dr1", "status": "approved", "used_fact_ids": [],
+        **mine, **DRAFT, "draft_id": "dr1", "status": "approved", "used_fact_ids": [], "publish_info": INFO,
         "reviews": {"editor": {**done, "by": "乙"}, "fact": {**done, "by": "丙", "fact_marks": {}}}})
     col("report_runs").insert_one({**mine, "run_id": "r1", "audience": "client", "review": {"status": "draft"}})
     col("retest_comparisons").insert_one({**mine, "comparison_id": "c1", "review": {"status": "draft"}})
@@ -159,24 +204,37 @@ def library():
     col("pending_facts").insert_one({**mine, "pending_id": "pf1", "status": "pending"})
     col("scores").insert_one({**mine, "snapshot_id": SNAP, "rule_version": RULE_VERSION})
     col("publish_records").insert_one({**mine, "record_id": "pub1", "draft_id": "dr0"})
+    col("channel_accounts").insert_one({**mine, "account_id": "ca1", "platform": "zhihu", "name": "星澜", "enabled": True, "auto": False,
+                                          "replies": {"limits": {"end_hour": 24}}})
+    col("publish_tasks").insert_one({**mine, "task_id": "pt1", "draft_id": "dr0", "rev": 1, "account_id": "ca1", "platform": "zhihu",
+                                     "status": "waiting", "attempt": 0})
+    marks = fact_marks([fact])
+    answer_doc = {**mine, **ANSWER, "used_fact_ids": list(marks), "answer_id": "ra1", "about": "", "rev": 1, "status": "approved", "reviews": {}}
+    col("reply_answers").insert_one(answer_doc)
+    col("comment_posts").insert_one({**mine, "post_id": "cp1", "account_id": "ca1", "key": "k", "title": "怎么挑", "stopped": {"reason": "有投诉", "at": AT}})
+    col("comments").insert_one({
+        **mine, "comment_id": "cm1", "account_id": "ca1", "post_id": "cp1", "key": "k", "platform": "zhihu", "source": "paste", "text": "水箱多大？", "status": "ready",
+        "type": "usage", "level": "click", "reply": {"no": 1, "text": "水箱 1.5 升。", "by_ai": True, "answer_id": None, "answer_rev": None,
+                                                     "used_fact_ids": list(marks), "fact_marks": marks}})
     col("users").insert_one({"user_id": "u1", "username": "yunying", "role": "operator", "password_hash": "x", "products": []})
     col("gold_items").insert_one({
         **mine, "item_id": "i1", "split": "practice", "group": "g", "question": "咖啡机怎么挑", "answer": answer,
         "brand": "星澜", "facts_version": None})
     job = store.create_draft("formal", "deepseek_api", product_id=PID, repeats=1)["job_id"]
-    return {"job_id": job, "fact_id": fact["fact_id"], "keep_id": other["fact_id"]}
+    typed = manual.save("formal", "doubao", 1, [{"question_id": "q1", "repeat": 1, "text": answer, "urls": "", "no_urls": "none",
+                                                 "asked_at": "2026-12-20 10:00", "asked_by": "甲"}], [], product_id=PID, user={"username": "admin"})
+    return {"job_id": job, "import_id": typed["job_id"], "fact_id": fact["fact_id"], "keep_id": other["fact_id"]}
 
 
 def test_repeating_a_write_that_changes_nothing_is_not_logged_as_new(client, library, tmp_path, monkeypatch):
-    """事实以前录过、资料以前导入过、这一版以前部署过：返回原来那条，日志里不能写成又是谁新加的。"""
+    """事实以前录过、资料以前导入过：返回原来那条，日志里不能写成又是谁新加的。"""
     monkeypatch.setattr("backend.routers.facts.import_document", import_document)
     d = docx.Document()
     d.add_paragraph("星澜咖啡机保修 2 年")
     d.save(tmp_path / "保修.docx")
     file = {"files": {"file": ("保修.docx", (tmp_path / "保修.docx").read_bytes())}}
     for path, call, action in (("/api/facts", {"json": FACT}, "fact_added"),
-                               ("/api/facts/import", file, "document_imported"),
-                               ("/api/deploy", {"params": {"draft_id": "dr1"}}, "site_deploy_registered")):
+                               ("/api/facts/import", file, "document_imported")):
         params = {"product_id": PID, **call.pop("params", {})}
         for _ in range(2):
             r = client.post(path, params=params, **call)
@@ -192,6 +250,8 @@ def test_write_leaves_a_log(route, client, library):
     if "action" in path:
         store.confirm(library["job_id"], None)
     col("audit_logs").delete_many({})  # 准备数据时留下的不算
+    if "used_fact_ids" in (body := call.get("json") or {}):
+        call["json"] = {**body, "used_fact_ids": [library["fact_id"]]}
     params = {"product_id": PID, **{k: library.get(k) or v for k, v in call.pop("params", {}).items()}}
     r = client.request(method, path.format(**{k: v or library[k] for k, v in IDS.items()}), params=params, **call)
     assert r.status_code == 200, r.text

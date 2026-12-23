@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from geo.utils.product_match import BASELINE_PRODUCT_ID
 from geo.utils.soft_delete import audit
@@ -35,7 +35,9 @@ def post_seed(user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, 
 class GenIn(BaseModel):
     brand: str | None = None
     competitor: str | None = None
-    count: int = 10
+    audience: str | None = Field(None, max_length=200)
+    scene: str | None = Field(None, max_length=200)
+    count: int = Field(10, ge=1, le=30)  # 再多，模型一次写不完会超时
     intent_layers: list[str] | None = None
     language: str = "zh"
     product_id: str
@@ -45,7 +47,7 @@ class GenIn(BaseModel):
 def post_generate(g: GenIn, user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
     """AI 生成基准问句：输入的品牌写法自动匹配库中真实产品（名称/别名），匹配不到则 422。"""
     from geo.db import col
-    from geo.questions.ai_gen import generate, match_product
+    from geo.questions.ai_gen import NoCategory, generate, match_product
     check_product(g.product_id, user)
     pid = g.product_id
     matched = None
@@ -58,10 +60,13 @@ def post_generate(g: GenIn, user: dict = Depends(require_role(ADMIN, OPERATOR)))
             raise HTTPException(status_code=422, detail="品牌不属于当前产品，请先切换到对应产品")
     try:
         res = generate(brand=(g.brand or "").strip() or None, competitor=g.competitor, count=g.count,
-                       intent_layers=g.intent_layers, language=g.language, product_id=pid)
+                       intent_layers=g.intent_layers, language=g.language, audience=(g.audience or "").strip() or None,
+                       scene=(g.scene or "").strip() or None, product_id=pid)
+    except NoCategory as e:
+        raise HTTPException(status_code=422, detail=str(e))
     except Exception as e:  # LLMError/httpx/解析错误统一 502，带明细
         raise HTTPException(status_code=502, detail=str(e)[:300])
-    audit("generate_questions", actor=user, target=pid, detail={k: res[k] for k in ("added", "skipped")})
+    audit("generate_questions", actor=user, target=pid, detail={k: res[k] for k in ("asked", "added", "missing", "skipped")})
     prod = matched or col("products").find_one({"product_id": pid}) or {}
     res["matched_product"] = {"product_id": pid, "name": prod.get("name")}
     return res
@@ -80,6 +85,24 @@ def post_batch(b: BatchIn, user: dict = Depends(require_role(ADMIN, OPERATOR))) 
     res = batch_add(b.version, b.items, product_id=b.product_id)
     audit("add_questions", actor=user, target=b.product_id, detail=res)
     return res
+
+
+class LayerIn(BaseModel):
+    product_id: str
+    layer: str
+
+
+@router.put("/{question_id}/layer")
+def put_layer(question_id: str, b: LayerIn, user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
+    """人工改意图层。标准库里的题也能改，题目原文不变（docs/03 §4）。"""
+    check_product(b.product_id, user)
+    from geo.questions.ai_gen import set_layer
+    try:
+        return set_layer(question_id, b.layer, user, product_id=b.product_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="题目不存在或已删除")
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
 
 
 class ConfirmIn(BaseModel):

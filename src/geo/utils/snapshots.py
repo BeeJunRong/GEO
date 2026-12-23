@@ -8,10 +8,13 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from datetime import datetime, timezone
 from typing import Any
 
 from ..db import col
 from .soft_delete import live
+
+MANUAL = "manual_import"  # collect_method：由人在网页上问完，再录进来的（docs/27 §8）
 
 
 SNAPSHOT_REPEAT_INDEX = "uq_eval_snapshots_repeat"
@@ -67,6 +70,21 @@ def latest_round(version: str, platform: str, product_id: str, include_sample: b
 def finished_rounds(version: str, platform: str, product_id: str) -> list[int]:
     """采完了的轮次，从早到晚。复测只比这些：拿只采了一部分的轮次去比，结论会错。"""
     return sorted(_with_answers(version, platform, product_id) - _half_rounds(version, platform, product_id))
+
+
+def last_started(version: str, platform: str, product_id: str) -> tuple[int, datetime, datetime] | None:
+    """采完的轮次里开始得最晚的一轮：(第几轮, 第一次提问的时间, 最后一次提问的时间)。"""
+    times: dict[int, list[datetime]] = defaultdict(list)
+    for s in col("eval_snapshots").find(live({"question_set_version": version, "platform": platform, "product_id": product_id, "is_sample": {"$ne": True}}),
+                                        {"collect_round": 1, "collected_at": 1}):
+        if isinstance(at := s.get("collected_at"), datetime):
+            times[s.get("collect_round") or 1].append(at.replace(tzinfo=timezone.utc))
+    done = finished_rounds(version, platform, product_id)
+    return max(((r, min(t), max(t)) for r, t in times.items() if r in done), key=lambda x: x[1], default=None)
+
+
+def is_manual(snapshot: dict[str, Any]) -> bool:
+    return snapshot.get("collect_method") == MANUAL
 
 
 def next_round(version: str, platform: str, product_id: str) -> int:

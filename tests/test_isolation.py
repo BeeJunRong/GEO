@@ -64,6 +64,7 @@ def test_content_product_isolation(client: TestClient) -> None:
 
 def test_publish_inherits_product_from_draft(client: TestClient) -> None:
     col("content_drafts").insert_one({"draft_id": "d-src", "product_id": "p-gamma", "status": "approved",
+                                      "publish_info": {"rev": 1, "is_ad": False, "ai_used": False, "ai_label": None, "cover_url": ""},
                                       "reviews": {"editor": {"by": "a", "ok": True}, "fact": {"by": "b", "ok": True}}})
     col("users").update_one({"username": "admin"}, {"$set": {"password_hash": hash_password("pw-adm")}})
     h = _login(client, "admin", "pw-adm")
@@ -77,6 +78,7 @@ def test_generator_pending_has_product(client: TestClient) -> None:
     # generate_for_gap 的 pending 与 draft 应带 product_id（不触发 LLM：无 facts 走 pending_fact 分支）
     col("gap_reports").insert_one({"report_id": "g1", "question_id": "q1",
                                    "evidence": "e", "gap_type": "coverage"})
+    col("questions").insert_one({"question_id": "q1", "text": "手机哪款拍照好"})
     col("users").update_one({"username": "admin"}, {"$set": {"password_hash": hash_password("pw-adm")}})
     h = _login(client, "admin", "pw-adm")
     r = client.post("/api/content/generate?gap_id=g1&product_id=p-huawei-phone", headers=h)

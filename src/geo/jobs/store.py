@@ -1,5 +1,6 @@
 """采集任务表。一次运行是一个 collect_jobs，每次提问是一个 collect_tasks。
 重新打分、复测对比也是一个 collect_jobs，有 kind，没有 collect_tasks，只做打分和后面几步。
+手动导入（collector/manual.py）带 manual 标记：回答已经填在 collect_tasks 里，只要存下来，不提问。
 
 任务状态：pending 待确认 → queued 排队 → running 执行 → done 完成 / paused 暂停 / failed 失败 / cancelled 取消。
 提问状态：queued → running → done / failed / cancelled。
@@ -23,7 +24,7 @@ from ..alerts import send_alert
 from ..collector.platforms import channel_of, platform_label
 from ..db import col
 from ..runs.trace import finish_eval_run, start_eval_run
-from ..utils.snapshots import ensure_snapshot_indexes, is_brand_question, next_repeat_idx, next_round
+from ..utils.snapshots import MANUAL, ensure_snapshot_indexes, is_brand_question, next_repeat_idx, next_round
 from ..utils.soft_delete import audit, live
 from . import quota
 
@@ -71,6 +72,7 @@ def ensure_indexes() -> None:
     col("collect_jobs").create_index("score_key", unique=True, sparse=True)
     col("collect_jobs").create_index("expires_at", expireAfterSeconds=0)
     col("eval_snapshots").create_index("task_id", unique=True, sparse=True)
+    col("content_drafts").create_index("open_key", unique=True, sparse=True)
     ensure_snapshot_indexes()
 
 
@@ -81,7 +83,7 @@ def _pick_questions(version: str, product_id: str, scope: str, only: str | None)
     if scope == "quick":
         by_layer: dict[str, list] = defaultdict(list)
         for q in qs:
-            by_layer[q.get("intent_layer") or "A"].append(q)
+            by_layer[q.get("intent_layer") or ""].append(q)  # 待分类的单独算一类
         qs = [q for layer in sorted(by_layer)
               for q in random.sample(by_layer[layer], min(QUICK_K, len(by_layer[layer])))]
     if scope == "no_brand":
@@ -94,6 +96,9 @@ def create_draft(version: str, platform: str, *, product_id: str, scope: str = "
                  collect_round: int | None = None, only_question_id: str | None = None) -> dict[str, Any]:
     """待确认的任务。问句在这时就选定，确认的和看到的是同一批。"""
     ensure_indexes()
+    if collect_round and col("eval_snapshots").find_one({"question_set_version": version, "platform": platform, "product_id": product_id,
+                                                         "collect_round": collect_round, "collect_method": MANUAL}):
+        raise JobError(f"第 {collect_round} 轮是人工录入的，不能往里补采，请换一轮")
     questions = _pick_questions(version, product_id, scope, only_question_id)
     job = {
         "job_id": f"cj-{uuid.uuid4().hex[:10]}", "status": "pending", "product_id": product_id,
@@ -126,14 +131,18 @@ def _new_round(job: dict[str, Any]) -> int:
 
 
 def confirm(job_id: str, actor: dict[str, Any] | None, pipeline: bool = True,
-            headless: bool = False) -> dict[str, Any]:
-    """待确认 → 排队。先占名额，再写好全部提问，最后改状态：执行进程不会看到写了一半的任务。"""
+            headless: bool = False, answers: dict[tuple[str, int], dict[str, Any]] | None = None,
+            rev: int | None = None) -> dict[str, Any]:
+    """待确认 → 排队。先占名额，再写好全部提问，最后改状态：执行进程不会看到写了一半的任务。
+
+    answers：手动导入时填好的回答 {(题, 第几次): 回答}，没填的直接记成没采到。rev 是检查过的那一版，之后改过就不算。
+    """
     job = get_job(job_id)
     version, platform, product_id = job["question_set_version"], job["platform"], job["product_id"]
     rnd = job["collect_round"] or _new_round(job)
     try:
         first = col("collect_jobs").update_one(
-            {"job_id": job_id, "status": "pending", "open_key": None},
+            {"job_id": job_id, "status": "pending", "open_key": None, "rev": rev},
             {"$set": {"open_key": f"{product_id}:{platform}", "collect_round": rnd,
                       "expires_at": _now() + timedelta(minutes=5)}}).modified_count  # 万一这时进程没了，名额会自动空出来
     except DuplicateKeyError:
@@ -150,14 +159,21 @@ def confirm(job_id: str, actor: dict[str, Any] | None, pipeline: bool = True,
                   "platform": platform, "product_id": product_id, "question_set_version": version,
                   "collect_round": rnd, "repeat_idx": start + k, "seq": k * n + i, "status": "queued"}
                  for k in range(repeats)]
+    for row in rows if answers else []:
+        got = answers.get((row["question_id"], row["repeat_idx"]))
+        row |= {"manual": True, **({"answer": got} if got else {"status": "failed", "error": "not_filled"})}
     col("collect_tasks").insert_many(rows)
     run_id = start_eval_run(product_id, version, platform, scope=job["scope"], collect_round=rnd,
                             repeats=repeats)["eval_run_id"] if pipeline else None
     col("collect_jobs").update_one({"job_id": job_id}, {
         "$set": {"status": "queued", "pipeline": pipeline, "headless": headless, "eval_run_id": run_id,
                  "confirmed_at": _now(), "confirmed_by": (actor or {}).get("username")},
-        "$unset": {"expires_at": ""}})
-    audit("collect_start", actor=actor, target=job_id, detail={"platform": platform, "total": job["total"]})
+        "$unset": {"expires_at": "", "rows": "", "notes": ""}})  # 填的内容已经在提问里了
+    if answers:
+        audit("answers_imported", actor=actor, target=job_id,
+              detail={"platform": platform, "round": rnd, "total": job["total"], "filled": len(answers)})
+    else:
+        audit("collect_start", actor=actor, target=job_id, detail={"platform": platform, "total": job["total"]})
     return get_job(job_id)
 
 
@@ -223,11 +239,11 @@ def release_task(task: dict[str, Any], worker: str) -> None:
                                                           "$unset": {"lease_owner": "", "lease_until": ""}})
 
 
-def begin_ask(job_id: str, limit: int) -> bool:
-    """记一次提问。任务已被暂停、取消，或者单轮次数用完时返回 False。"""
+def begin_ask(job_id: str, limit: int, count: int = 1) -> bool:
+    """记一次提问。任务已被暂停、取消，或者单轮次数用完时返回 False。人工录入的 count 是 0：没有提问，只记开始。"""
     return col("collect_jobs").update_one(
         {"job_id": job_id, "status": {"$in": ACTIVE}, "asked": {"$lt": limit}},
-        {"$inc": {"asked": 1}, "$set": {"status": "running"}, "$min": {"started_at": _now()}}).modified_count == 1
+        {"$inc": {"asked": count}, "$set": {"status": "running"}, "$min": {"started_at": _now()}}).matched_count == 1
 
 
 def _count(job_id: str, change: dict[str, Any]) -> int:
@@ -251,7 +267,7 @@ def complete_task(task: dict[str, Any], snap: dict[str, Any], cost: float | None
         {"$set": {"status": "done", "snapshot_id": snap["_id"], "finished_at": _now(),
                   **({"cost": None} if cost is None else {})},
          "$inc": _spend(snap.get("usage") or {}, cost, snap.get("latency_s") or 0),
-         "$unset": {"lease_owner": "", "lease_until": "", "error": ""}})
+         "$unset": {"lease_owner": "", "lease_until": "", "error": "", "answer": ""}})
     _count(task["job_id"], {"$set": {"consecutive_failures": 0}})
 
 
@@ -274,7 +290,7 @@ def fail_rest(job_id: str, error: str) -> None:
 def renew(worker: str) -> None:
     """续租，并报告执行进程还在。"""
     until = {"$set": {"lease_until": _now() + LEASE}}
-    for name in ("collect_tasks", "collect_jobs", "collect_limits"):
+    for name in ("collect_tasks", "collect_jobs", "collect_limits", "publish_tasks", "content_drafts"):
         col(name).update_many({"lease_owner": worker}, until)
     col("collect_limits").update_one({"_id": "worker"}, {"$set": {"at": _now()}}, upsert=True)
 
@@ -368,6 +384,8 @@ def pause(job_id: str, kind: str, actor: dict[str, Any] | None = None, detail: s
     job = get_job(job_id)
     if job.get("kind"):
         raise JobError(f"{SCORING[job['kind']]}不能暂停，可以取消，已经打好的分会留着")
+    if job.get("manual"):
+        raise JobError("手动导入不能暂停，可以取消")
     # 自动暂停（没有 actor）可能就出在最后一条上，那时要让它停
     if job.get("stage") == "report" or actor and job["status"] in ACTIVE and _all_asked(job):
         raise JobError("采集已经结束，正在打分和出报表，或者在等着打分，不能暂停")
@@ -403,7 +421,7 @@ def cancel(job_id: str, actor: dict[str, Any] | None, reason: str | None = None)
         raise JobError("采集已经结束，正在打分和出报表，或者在等着打分，不能取消")
     if not _close(job_id, OPEN, "cancelled", error=reason):
         raise JobError("这个任务已经结束了")
-    col("collect_tasks").update_many({"job_id": job_id, "status": "queued"}, {"$set": {"status": "cancelled"}})
+    col("collect_tasks").update_many({"job_id": job_id, "status": "queued"}, {"$set": {"status": "cancelled"}, "$unset": {"answer": ""}})
     if job.get("eval_run_id"):
         finish_eval_run(job["eval_run_id"], "cancelled", error=reason)
     audit("collect_cancel", actor=actor, target=job_id)

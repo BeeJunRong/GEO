@@ -29,10 +29,11 @@
 [G] 缺口诊断 ──► gap_reports      交付客户高管
       │
       ▼
-[N] 内容生成（LLM单次）+ 事实校验 ──► content_drafts
+[N] 内容生成（固定几步）+ 事实校验 ──► content_drafts
       │                              │（缺事实→待补事实队列，人工）
       ▼                              ▼
-[P] 投放登记 ──► publish_records
+[P] 发布、投放登记 ──► publish_tasks、publish_records（`29`）
+[R] 评论回复 ──► comments、comment_posts、reply_answers（`30`）
       │
       ▼
 [T] 复测（由人触发，沿用同版本问句集重新采集）──► 对比上期 scores
@@ -49,8 +50,9 @@
 | R 报表 | `scores`(+ `questions`) | 报表文件 + `report_runs` | (run_id) | 可重跑 |
 | K 事实库 | 人工录入 | `brand_facts` | fact_id | 可重跑 |
 | G 缺口诊断 | `brand_facts` + `scores` | `gap_reports` | (report_id) | 可重跑 |
-| N 内容生成 | `gap_reports` + `brand_facts` | `content_drafts` | (gap_id, attempt) | 校验不过→重生成(有上限)→待补事实 |
-| P 投放登记 | `content_drafts` | `publish_records` | record_id | 可重跑 |
+| N 内容生成 | `gap_reports` + `brand_facts` | `content_drafts` | (问题, 稿型) 同时只有一篇在写 | 检查或挑毛病不过→按意见改（最多 2 轮）→标「没写成」交人工（`08` §3） |
+| P 发布、投放登记 | `content_drafts` | `publish_tasks`、`publish_records` | (draft_id, rev, account_id) | 结果不明的不自动重发，见 `29` §5 |
+| R 评论回复 | 公众号留言、粘贴的评论、`reply_answers`、`brand_facts` | `comments`、`comment_posts` | (account_id, key) | 结果不明的不自动重发，见 `30` §6 |
 | T 复测 | `questions`(同版本) | 新一轮 `eval_snapshots`/`scores` | (collect_round+1) | 可重跑 |
 
 ## 4. 三条采集路径分离（禁止混算）
@@ -78,7 +80,7 @@ M1 只实现 C 端采集 → 规则打分 → 报表。模块划分（实现于 
 ## 6. LLM 调用点约束（白名单，ADR-002 登记）
 
 1. **报表结论撰写**：**没有实现**，报表用规则化摘要，不调用模型。以后要做，先登记。
-2. **内容生成**：输入=缺口 + 支撑事实（fact_id）；输出=结构化 JSON（标题/摘要/正文/fact_id/来源 URL）；prompt 固定；校验不过按上限重生成，仍不过→待补事实队列。
+2. **内容生成**：步骤固定：定提纲 → 写 → 程序检查 → 挑毛病 → 按意见改，每步一次结构化调用，顺序和次数由程序定（`08` §3）。最多改 2 轮，还不合格标「没写成」交给人；缺资料的不写，进缺证据清单。
 3. **知识库问答（生成式）**：需批准（`GEO_QA_MODE=generative`）；默认 extractive 零 LLM。
 4. **问句 AI 生成**：产出候选（candidate），人工确认后才并入 formal；不自动入库。
 5. **打分侧受控调用（r4）**：对单条回答做**一次**受控抽取调用，同时产出「回答品牌出现名单」（供 rank_pr）与「8 类事实点」（供 ACC）；RS 推荐分档用固定 rubric（rs1）单次调用。约束：固定 prompt、JSON schema 校验、抽取结果须原文子串校验、LLM 不可用时退化为词表兜底（`llm_mode=off`/`lexicon_fallback`/`lexicon_offline`/`brand_only`）、`llm_rubric` 分数按稳定哈希 10% 抽样进人工抽检。

@@ -59,6 +59,8 @@ class Settings:
         self.alert_webhook_url: str = os.environ.get("ALERT_WEBHOOK_URL", "")  # 地址里带密钥，不能写进日志
         self.alert_state_dir: str = (os.environ.get("GEO_ALERT_STATE_DIR")
                                      or str(PROJECT_ROOT / "artifacts" / "alerts"))
+        # 渠道账号的密钥文件（docs/10 §2）。这里只有路径，内容由 publish/keys.py 用到时才读
+        self.channel_secrets_file: str = os.environ.get("GEO_CHANNEL_SECRETS_FILE", "")
         self.version: str = os.environ.get("GEO_VERSION", "")  # 发版时写入，健康检查用它确认新版在运行
 
     @classmethod

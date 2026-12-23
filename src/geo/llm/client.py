@@ -139,8 +139,8 @@ def _thinking() -> dict[str, str]:
 
 
 def complete_json(system: str, user: str, model: str | None = None,
-                  timeout: float = 300.0, temperature: float = 0.2) -> dict[str, Any]:
-    """单次调用，要求 JSON 输出。无循环（重试由调用方有界控制）。"""
+                  timeout: float = 300.0, temperature: float = 0.2, effort: str | None = None) -> dict[str, Any]:
+    """单次调用，要求 JSON 输出。无循环（重试由调用方有界控制）。effort 只管这一次，不填就按 .env 的设置。"""
     payload = {
         "model": model or llm_conf()[1],
         "messages": [
@@ -148,11 +148,13 @@ def complete_json(system: str, user: str, model: str | None = None,
             {"role": "user", "content": user},
         ],
         "response_format": {"type": "json_object"},
-        "temperature": temperature, **_thinking(),
+        "temperature": temperature,
     }
     try:
         with _client(timeout) as c:
-            r = c.post("/chat/completions", json=payload)
+            r = c.post("/chat/completions", json={**payload, **({"reasoning_effort": effort} if effort else _thinking())})
+            if effort and r.status_code == 400:  # 有的服务不认这个设置，直接退回来，模型还没有开始答
+                r = c.post("/chat/completions", json={**payload, **_thinking()})
     except httpx.HTTPError as e:  # 传输错误包装为 LLMError，避免裸 500
         _count_failure(isinstance(e, httpx.TimeoutException) and not isinstance(e, httpx.ConnectTimeout))
         raise LLMError(f"LLM 传输错误: {str(e)[:150]}") from e
@@ -175,6 +177,11 @@ def complete_json(system: str, user: str, model: str | None = None,
 def complete_json_on_page(system: str, user: str) -> dict[str, Any]:
     """在网页请求里等模型用这个。写内容一次请求最多调两回，加上抓网页，合计要小于 frontend/nginx.conf 的 600 秒。"""
     return complete_json(system, user, timeout=240.0)
+
+
+def complete_json_at_once(system: str, user: str, timeout: float) -> dict[str, Any]:
+    """不让模型先思考，直接答。只有出题用：先思考再写 20 题，380 秒也可能写不完（docs/18 §4）。"""
+    return complete_json(system, user, timeout=timeout, effort="none")
 
 
 def stream_chat(system: str, user: str, model: str | None = None,

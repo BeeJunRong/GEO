@@ -531,7 +531,7 @@ def test_nothing_to_score_is_told_at_once(client, path):
 
 
 # ---- 还在网页请求里等模型的几处 ----
-@pytest.mark.parametrize("path, asks", [(f"/api/content/generate?gap_id=g1&product_id={PID}", 2),
+@pytest.mark.parametrize("path, asks", [(f"/api/content/generate?gap_id=g1&product_id={PID}", 0),  # 写稿只排队，在后台写
                                         (f"/api/content/patch?gap_id=g1&product_id={PID}", 1), ("/api/gaps/g1/cause", 1)])
 def test_page_requests_end_before_nginx_gives_up(client, monkeypatch, path, asks):
     """模型卡住时，也要在 nginx 断开之前把「再点一次」告诉人。"""
@@ -555,7 +555,7 @@ def test_page_requests_end_before_nginx_gives_up(client, monkeypatch, path, asks
     assert r.status_code == 200, r.text
     nginx = (Path(__file__).resolve().parents[1] / "frontend/nginx.conf").read_text(encoding="utf-8")
     assert len(waits) == asks and sum(waits) + MAX_SECONDS < int(re.search(r"proxy_read_timeout (\d+)s", nginx)[1]) - 60
-    assert waits[0] < 300  # 300 秒只给后台打分和考试用
+    assert all(w < 300 for w in waits)  # 300 秒只给后台打分、写稿和考试用
 
 
 # ---- 考试 ----

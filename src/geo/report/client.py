@@ -12,8 +12,9 @@ from typing import Any
 
 from ..collector.platforms import API, PLATFORMS, channel_of, platform_label
 from ..db import col
+from ..publish.records import registered
 from ..utils.product_match import brand_config, find_mentions, product_name
-from ..utils.snapshots import is_brand_question, latest_round
+from ..utils.snapshots import is_brand_question, is_manual, latest_round
 from ..utils.soft_delete import audit, live
 from ..utils.stats import per_hundred, percent, tally, wilson
 from ..verify import queue
@@ -128,12 +129,18 @@ def _rate_html(s: dict[str, int]) -> str:
 </section>"""
 
 
-def _sources_html(rows: list[dict[str, Any]], own_sites: set[str]) -> str:
+def _searched(platform: str) -> bool:
+    return PLATFORMS[platform]["sources"] == "searched"
+
+
+def _sources_html(rows: list[dict[str, Any]], own_sites: set[str], searched: bool) -> str:
+    """searched：平台只给出搜到的网页，不能写成引用（docs/27 §6.3）。"""
+    title, did = ("AI 搜到了哪些网站", "搜到") if searched else ("回答参考了哪些网站", "参考")
     known = [r for r in rows if has_source_info(r)]
     count, with_links = count_sites(known)
     if not count:
-        return ("<section class='keep'><h2>回答参考了哪些网站</h2><p>没有来源数据。</p>"
-                "<p class='note'>这一轮的回答里没有拿到参考链接，所以不做判断。</p></section>")
+        return (f"<section class='keep'><h2>{title}</h2><p>没有来源数据。</p>"
+                "<p class='note'>这一轮的回答里没有拿到来源网页，所以不做判断。</p></section>")
     e = html.escape
 
     def registered(h: str) -> str:
@@ -154,22 +161,22 @@ def _sources_html(rows: list[dict[str, Any]], own_sites: set[str]) -> str:
     if not judged:
         detail = f"<p>每个问题问的次数不到 {MIN_ASKED} 次，看不出哪些网站会反复出现，所以不判断。</p>"
     elif not in_questions:
-        detail = "<p>没有反复出现的网站：同一个问题每次参考的网站都不一样。</p>"
+        detail = f"<p>没有反复出现的网站：同一个问题每次{did}的网站都不一样。</p>"
     else:
         listed = [(q["question"], "".join(f"<div>{e(h)} {n}/{q['asked']}，{registered(h)}</div>" for h, n in q["sites"]))
                   for q in judged if q["sites"]]
-        detail = ("<table><tr><th>问题</th><th>反复参考的网站（出现次数/回答次数，有没有登记过品牌内容）</th></tr>"
+        detail = (f"<table><tr><th>问题</th><th>反复{did}的网站（出现次数/回答次数，有没有登记过品牌内容）</th></tr>"
                   + "".join(f"<tr><td>{e(q)}</td><td>{hosts}</td></tr>" for q, hosts in listed) + "</table>"
                   "<p class='note'>没有登记，只说明投放登记里没有这个网站的链接，不等于上面没有品牌的内容。</p>")
     return f"""<section>
-<h2>回答参考了哪些网站</h2>
-<p class="note">只算没写品牌名的问题。{len(known)} 个回答里，{with_links} 个给出了参考链接。{more}</p>
-<table><tr><th>网站</th><th>被引用</th><th>反复出现</th><th>品牌内容</th></tr>{site_rows}</table>
+<h2>{title}</h2>
+<p class="note">只算没写品牌名的问题。{len(known)} 个回答里，{with_links} 个{"有搜到的网页" if searched else "给出了参考链接"}。{more}{"这个平台只给出搜到的网页，不等于回答引用了。" if searched else ""}</p>
+<table><tr><th>网站</th><th>{"搜到过" if searched else "被引用"}</th><th>反复出现</th><th>品牌内容</th></tr>{site_rows}</table>
 <p class="note">品牌内容：看投放登记里有没有这个网站的链接。没登记过的内容，这里看不出来。</p>
 </section>
 <section>
 <h2>常驻来源：反复出现的网站</h2>
-<p class="note">同一个问题问好几次，八成以上的回答都参考的网站。考虑在哪里发内容时，可以先看这些网站。</p>
+<p class="note">同一个问题问好几次，八成以上的回答都{did}的网站。考虑在哪里发内容时，可以先看这些网站。</p>
 {detail}
 </section>"""
 
@@ -185,13 +192,15 @@ def _branded_html(s: dict[str, int], brand: str) -> str:
 
 
 def _notes_html(s: dict[str, int], total: int, period: str, platform: str, collect_round: int,
-                words: list[str], exclude: list[str]) -> str:
+                words: list[str], exclude: list[str], by_hand: bool) -> str:
     def quoted(names: list[str]) -> str:
         return html.escape("".join(f"「{w}」" for w in names))
 
     engine = html.escape(_engine(platform))
     if channel_of(platform) == API:
         how = f"通过{engine}官方接口提问。在它的 App 或网页里直接问，回答可能不一样。"
+    elif by_hand:
+        how = f"人工录入，由人在{engine}网页版里提问，再把回答录进系统。"
     else:
         how = f"在{engine}网页版里逐个提问。"
     notes = [
@@ -204,7 +213,8 @@ def _notes_html(s: dict[str, int], total: int, period: str, platform: str, colle
         + (f"只出现在{quoted(exclude)}里的不算。" if exclude else ""),
         "为什么给范围：AI 每次回答不完全一样，问的次数有限，所以给出 95% 把握的范围，不只给一个数。"
         + (f"这一轮有 {s['unstable']} 个问题，有时提到、有时没提到。" if s["unstable"] else ""),
-        "来源网站：只算没写品牌名的问题，只统计回答里给出的链接，同一个回答引用同一网站多次只算一次。",
+        "来源网站：只算没写品牌名的问题，" + ("只统计提问时搜到的网页，同一个回答里同一网站出现多次只算一次。" if _searched(platform)
+                                            else "只统计回答里给出的链接，同一个回答引用同一网站多次只算一次。"),
         "局限：AI 会不断更新，回答也可能受账号和地区影响。本报告只说明采集这几天的情况，不构成效果承诺。",
     ]
     return ("<section><h2>说明</h2><ul>" + "".join(f"<li>{n}</li>" for n in notes) + "</ul></section>")
@@ -221,9 +231,10 @@ def render(rows: list[dict[str, Any]], *, brand: str, words: list[str], exclude:
     natural = [r for r in rows if not is_brand_question(r["question"])]
     s = count(natural)
     branded = count([r for r in rows if is_brand_question(r["question"])])
-    e, period = html.escape, _period(rows)
+    e, period, by_hand = html.escape, _period(rows), any(is_manual(r["snapshot"]) for r in rows)
     title = f"{e(brand)} · AI 回答提及报告"
-    meta = " · ".join(filter(None, [platform_label(platform), f"{period}采集" if period else "", f"第 {collect_round} 轮"]))
+    meta = " · ".join(filter(None, [platform_label(platform), f"{period}采集" if period else "", f"第 {collect_round} 轮",
+                                 "人工录入" if by_hand else ""]))
     page = f"""<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{title}</title><style>{CSS}</style></head><body><main>
 <div class="brand">{title}</div>
@@ -231,9 +242,9 @@ def render(rows: list[dict[str, Any]], *, brand: str, words: list[str], exclude:
 <h1>{e(_headline(s, brand, _engine(platform)))}</h1>
 {_rate_html(s)}
 {client_html(reviewed, answered=bool(rows))}
-{_sources_html(natural, own_sites)}
+{_sources_html(natural, own_sites, _searched(platform))}
 {_branded_html(branded, brand)}
-{_notes_html(s, total_questions, period, platform, collect_round, words, exclude)}
+{_notes_html(s, total_questions, period, platform, collect_round, words, exclude, by_hand)}
 </main></body></html>"""
     return page, s
 
@@ -248,7 +259,7 @@ def generate_client_report(version: str, platform: str, *, product_id: str, coll
     words, exclude = brand_config(product_id)
     collect_round = collect_round or latest_round(version, platform, product_id) or 1
     rows = generator.collect_run_data(version, platform, product_id=product_id, collect_round=collect_round)
-    own = {site(d.get("published_url") or "") for d in col("publish_records").find(live({"product_id": product_id}))}
+    own = {site(d.get("published_url") or "") for d in col("publish_records").find(registered({"product_id": product_id}))}
     checked = queue.entries({"product_id": product_id, "question_set_version": version, "platform": platform,
                              "collect_round": collect_round})
     page, summary = render(rows, reviewed=checked, brand=brand, words=words, exclude=exclude, platform=platform,
@@ -265,6 +276,7 @@ def generate_client_report(version: str, platform: str, *, product_id: str, coll
         "question_set_version": version, "platform": platform, "language": "zh", "brand": brand,
         "include_sample": False, "html_path": str(path), "pdf_path": None, "row_count": len(rows),
         "collect_round": collect_round, "product_id": product_id, "summary": summary,
+        "manual": any(is_manual(r["snapshot"]) for r in rows),
         "created_at": datetime.now(timezone.utc),
     })
     audit("create_client_report", actor=actor, target=run_id, detail={"platform": platform, "round": collect_round})

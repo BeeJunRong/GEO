@@ -1,0 +1,107 @@
+"""各平台共用的一层：一个平台要说明自己怎么发、有什么限制，能用接口发的再写 send。
+
+发出去的结果只有四种：收下了（Sent）、明确没收（Refused）、账号有问题（AccountTrouble）、说不清（Unclear）。
+拿不准的一律算说不清，由人到平台看过再定，不能重发。
+"""
+from __future__ import annotations
+
+import html
+import json
+import logging
+from dataclasses import dataclass
+from typing import Any
+
+import httpx
+
+TIMEOUT_S = 30.0
+AI_LINE = "本文由 AI 辅助生成，经人工审核。"
+AD_LINE = "广告"
+
+# httpx 会把整个网址写进日志，公众号的凭据就在网址里
+for _name in ("httpx", "httpcore"):
+    logging.getLogger(_name).setLevel(logging.WARNING)
+
+
+class Refused(Exception):
+    """平台明确没有收下这篇。"""
+
+
+class AccountTrouble(Exception):
+    """限流、权限、账号异常：平台没有收下，账号也要停。"""
+
+
+class Unclear(Exception):
+    """不知道平台收没收。"""
+
+
+@dataclass
+class Sent:
+    status: str  # draft_box | in_review。接口收下不等于已发布
+    ref: str     # 平台给的编号
+
+
+@dataclass
+class Platform:
+    key: str
+    label: str
+    way: str = "manual"               # direct 接口发文 | draft_box 写进草稿箱 | manual 备稿
+    key_fields: tuple[str, ...] = ()  # 密钥文件里要有哪几项
+    needs_origin: bool = False        # 账号上要不要填原文网址
+    title_max: int | None = None
+    body_max: int | None = None
+    limit_note: str = ""              # 字数是从哪里看来的
+    draft_todo: str = ""              # 进了草稿箱以后，人要做什么
+    reply_api: bool = False           # 有没有官方的留言接口，见 docs/30
+
+    def problem(self, content: dict[str, Any], info: dict[str, Any]) -> str:
+        """这篇为什么不能发到这个平台；可以发时返回空串。"""
+        return ""
+
+    def missing(self, info: dict[str, Any]) -> str:
+        """还差什么才能发，补上就接着发。"""
+        return ""
+
+    def send(self, content: dict[str, Any], info: dict[str, Any], account: dict[str, Any], keys: dict[str, str]) -> Sent:
+        """发一篇。中途拿到的凭据也放进 keys，报错时才能一起遮住。"""
+        raise NotImplementedError
+
+
+def paragraphs(content: dict[str, Any], info: dict[str, Any]) -> list[str]:
+    """正文，加上人选的广告和 AI 标识。审过的文字一个字不动。"""
+    label = info["ai_used"] and info["ai_label"] in ("text", "both")
+    return [*([AD_LINE] if info["is_ad"] else []), *content["body_paragraphs"], *([AI_LINE] if label else [])]
+
+
+def to_html(parts: list[str]) -> str:
+    return "".join(f"<p>{html.escape(p, quote=False)}</p>" for p in parts)
+
+
+def post(url: str, body: Any = None, **kw: Any) -> dict[str, Any]:
+    """发请求，返回平台给的 JSON。报错里不能有网址和请求内容，所以只写错误类型。"""
+    if body is not None:  # 自己转：中文要原样发，不能变成 \\uXXXX
+        kw |= {"content": json.dumps(body, ensure_ascii=False).encode(), "headers": {"Content-Type": "application/json; charset=utf-8"}}
+    try:
+        r = httpx.post(url, timeout=TIMEOUT_S, trust_env=False, **kw)  # 不走系统代理：公众号认服务器的 IP
+    except Exception as exc:  # noqa: BLE001
+        raise Unclear(f"和平台的连接断了或超时（{type(exc).__name__}）") from None
+    if r.status_code in (401, 403, 429):
+        raise AccountTrouble(f"平台拒绝了请求（HTTP {r.status_code}）")
+    if r.status_code != 200:
+        raise Unclear(f"平台没有正常回答（HTTP {r.status_code}）")
+    try:
+        out = r.json()
+    except ValueError:
+        out = None
+    if not isinstance(out, dict):
+        raise Unclear("平台的回答看不懂")
+    return out
+
+
+def raise_for(code: Any, message: Any, stop: dict[int, str], refuse: tuple[int, ...]) -> None:
+    """按错误码分成三种。没见过的码算说不清。"""
+    said = f"平台返回错误码 {code}" + (f"：{message}" if message else "")
+    if code in stop:
+        raise AccountTrouble(f"{stop[code]}（{said}）")
+    if code in refuse:
+        raise Refused(said)
+    raise Unclear(said)

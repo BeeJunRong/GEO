@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from ..db import col
+from ..utils.soft_delete import live
 
 DEFAULT_CHAIN = ["collect", "score", "diagnose", "report"]
 
@@ -88,6 +89,11 @@ def finish_diagnose_run(diagnose_run_id: str, result: dict[str, Any],
                "gaps": result.get("gaps", 0), "gaps_detail": result.get("gaps_detail", []),
                "snapshots": result.get("snapshots", 0), "collect_round": result.get("collect_round")}
     col("diagnose_runs").update_one({"diagnose_run_id": diagnose_run_id}, {"$set": upd})
+
+
+def diagnose_runs(scope: dict[str, Any]) -> list[dict[str, Any]]:
+    """做完的诊断，新的在前。最新一次可能没有缺口，所以不能从缺口里找。"""
+    return list(col("diagnose_runs").find(live({**scope, "status": "finished"})).sort("diagnose_number", -1))
 
 
 def format_exc(exc: BaseException) -> str:

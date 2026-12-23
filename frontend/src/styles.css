@@ -455,3 +455,23 @@ html[data-theme="dark"] .kb-msg.user { color: #000; }
 .review-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
 .review-pair .note-box { margin: 0; }
 .review-pair .toolbar { margin: 10px 0 0; }
+.draft-text { white-space: pre-line; }
+.draft-step summary, .table-scroll summary { cursor: pointer; }
+.draft-step > :not(summary) { margin-top: 8px; }
+/* ===== 去哪发 ===== */
+.where-status { margin-bottom: 14px; font-size: 13px; line-height: 1.8; }
+.where-table td { vertical-align: top; line-height: 1.6; }
+.where-table .muted, .where-pages { font-size: 12.5px; }
+.where-num { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.where-pages { overflow-wrap: anywhere; min-width: 260px; }
+.where-q { margin-bottom: 10px; padding: 12px 18px; }
+.where-q-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: 13px; }
+.where-q-title { flex: 1 1 260px; border: none; background: none; padding: 4px 0; text-align: left; color: var(--text); font-size: 14.5px; font-weight: 600; cursor: pointer; }
+.where-q-title:focus-visible { outline: 2px solid var(--accent-focus); outline-offset: 2px; }
+.where-cell { border-top: 1px solid var(--hairline); margin-top: 12px; padding-top: 12px; font-size: 13px; }
+.where-form { max-height: 90vh; overflow: auto; font-size: 13px; }
+.where-form fieldset { border: none; margin: 12px 0; padding: 0; display: grid; gap: 10px; }
+.where-form fieldset > * { display: grid; gap: 4px; color: var(--muted); }
+.where-form .gold-choice { color: var(--text); }
+.where-form .row-acts { margin-top: 14px; justify-content: flex-end; }
+.row-focus td { background: var(--wash-blue); }

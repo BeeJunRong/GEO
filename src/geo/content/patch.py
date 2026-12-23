@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 import unicodedata
 import uuid
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 from ..db import col
 from ..diagnosis.cause import _norm, ask, find_quote
@@ -16,8 +16,9 @@ from ..facts.store import usable, usable_facts
 from ..llm.client import complete_json_on_page as complete_json
 from ..rag.index import retrieve
 from ..utils.soft_delete import live
+from . import evidence as needs
 from .compare import changed_text
-from .generator import _add_pending, _brand_name, _now, _question_text
+from .generator import _brand_name, _now, _question_text, rivals
 from .redlines import tips
 from .review import UNREVIEWED
 from .verifier import verify_draft
@@ -92,7 +93,7 @@ def _edits(out: dict[str, Any], count: int) -> list[tuple[int, dict[str, Any]]]:
             if isinstance(e, dict) and type(e.get("need")) is int and 1 <= e["need"] <= count]
 
 
-def _insert(lines, evidence, question, facts, llm):
+def _insert(lines, evidence, question, facts, llm, others=()):
     """缺信息：每条缺的信息补一句话，接在一段的末尾。"""
     out = ask(llm, SYSTEM, (
         f"用户问题：{question}\n\n缺少的信息：\n" + "\n".join(f"{i}. {e['need']}" for i, e in enumerate(evidence, 1))
@@ -104,12 +105,12 @@ def _insert(lines, evidence, question, facts, llm):
         used, text, para = _cited_facts(e, facts), e.get("text"), e.get("paragraph")
         if (used and isinstance(text, str) and 0 < len(text.strip()) <= 200
                 and type(para) is int and 1 <= para <= len(lines) - 2 and _supported(_values(text), used)
-                and verify_draft({"body_paragraphs": [text], "used_fact_ids": e["fact_ids"]}, used)[0]):
+                and verify_draft({"body_paragraphs": [text], "used_fact_ids": e["fact_ids"]}, used, rivals=others)[0]):
             lines[para + 1] += text.strip()
             yield n, f"第 {para} 段末尾补了一句：{text.strip()}", used
 
 
-def _replace(lines, evidence, question, facts, llm):
+def _replace(lines, evidence, question, facts, llm, others=()):
     """过时：只换数字，其他字一个不动。"""
     out = ask(llm, SYSTEM, (
         "下面这些话里的数字或日期可能过时：\n" + "\n".join(f"{i}. {e['own_quote']}" for i, e in enumerate(evidence, 1))
@@ -137,7 +138,7 @@ def _replace(lines, evidence, question, facts, llm):
             yield from done
 
 
-def _move_first(lines, evidence, question, llm) -> list[dict[str, Any]]:
+def _move_first(lines, evidence, question, llm, others=()) -> list[dict[str, Any]]:
     """埋得太深或太分散：答案段落原样移到最前面，再按问题改标题和摘要。"""
     at = sorted({i for e in evidence if (i := find_quote(e.get("quote"), lines)) is not None and i >= 2})
     if not at:
@@ -150,7 +151,8 @@ def _move_first(lines, evidence, question, llm) -> list[dict[str, Any]]:
           '输出 {"title": "…", "summary": "…"}'))
     title, summary = (v.strip() if isinstance(v := out.get(k), str) else "" for k in ("title", "summary"))
     source = {"fact_id": "page", "fact": " ".join(answer)}
-    if title and summary and verify_draft({"title": title, "summary": summary, "used_fact_ids": ["page"]}, [source])[0]:
+    if title and summary and verify_draft({"title": title, "summary": summary, "used_fact_ids": ["page"], "question_text": question},
+                                          [source], rivals=others)[0]:
         lines[0], lines[1] = title, summary
         changes.append({"what": "标题和摘要按这个问题重写了", "fact_ids": []})
     else:
@@ -160,15 +162,16 @@ def _move_first(lines, evidence, question, llm) -> list[dict[str, Any]]:
 
 
 def build_patch(cause: dict[str, Any], page: dict[str, Any], question: str,
-                find_facts: Callable[[str], list[dict[str, Any]]], llm: Callable[[str, str], Any]) -> dict[str, Any]:
-    """返回改前、改后、改了什么、用到的事实，以及事实库里缺什么。不该改文字的原因原样返回。"""
+                find_facts: Callable[[str], list[dict[str, Any]]], llm: Callable[[str, str], Any],
+                others: Iterable[str] = ()) -> dict[str, Any]:
+    """返回改前、改后、改了什么、用到的事实，以及事实库里缺什么。不该改文字的原因原样返回。others 是别的品牌名。"""
     lines = [page.get("title") or "", page.get("summary") or "", *page["paragraphs"]]
     before, evidence, reason = _doc(list(lines)), cause.get("evidence") or [], cause["reason"]
     changes: list[dict[str, Any]] = []
     used: dict[str, dict[str, Any]] = {}
     missing: list[str] = []
     if reason in ("buried", "scattered"):
-        changes = _move_first(lines, evidence, question, llm)
+        changes = _move_first(lines, evidence, question, llm, others)
     elif reason in ("missing_info", "outdated"):
         # 有冲突还没裁决的事实不知道哪条对，裁决后判为不对的更不能用
         facts = {f["fact_id"]: f for e in evidence for f in find_facts(f"{e['need']} {e['quote']}")
@@ -176,7 +179,7 @@ def build_patch(cause: dict[str, Any], page: dict[str, Any], question: str,
         make = _insert if reason == "missing_info" else _replace
         done: set[int] = set()
         try:
-            for n, what, by in make(lines, evidence, question, list(facts.values()), llm) if facts else ():
+            for n, what, by in make(lines, evidence, question, list(facts.values()), llm, others) if facts else ():
                 done.add(n)
                 used.update({f["fact_id"]: f for f in by})
                 changes.append({"what": what, "fact_ids": [f["fact_id"] for f in by]})
@@ -199,10 +202,11 @@ def patch_for_gap(gap_id: str, *, product_id: str) -> dict[str, Any]:
     if not question:
         return {"status": "advice", "reasons": ["找不到这个缺口对应的问题，没法围绕问题改"]}
     p = build_patch(cause, gap["own_page"], question,
-                    lambda q: retrieve(q, top_k=5, product_id=product_id), complete_json)
+                    lambda q: retrieve(q, top_k=5, product_id=product_id), complete_json, rivals(product_id))
     reasons = [f"事实库里没有能用的资料：{'、'.join(p['missing'])}"] if p["missing"] else []
-    if reasons:
-        _add_pending(gap, entity, reasons[0], product_id)
+    needs.resolve(product_id, gap_id=gap_id, source="patch")
+    for need in p["missing"]:
+        needs.add(product_id, entity, need, "自己的页面上缺这条信息", source="patch", gap=gap, question=question)
     if not p["changes"]:
         return {"status": "pending_fact" if reasons else "advice", "reasons": reasons or [NO_RESULT]}
     facts = usable_facts(product_id, fact_id={"$in": p["used_fact_ids"]})

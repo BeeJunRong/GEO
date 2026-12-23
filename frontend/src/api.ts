@@ -71,24 +71,37 @@ function withP(path: string): string {
 }
 
 export interface Question {
-  question_id: string; text: string; intent_layer: string;
-  contains_brand_word: boolean; is_time_sensitive: boolean; frozen: boolean; is_control?: boolean;
+  question_id: string; text: string; intent_layer: string | null;  // 空的是待分类
+  contains_brand_word: boolean; is_time_sensitive: boolean; frozen: boolean; is_control?: boolean; source?: string;
+}
+/** 意图层，和后端 questions/rules.py 的 LAYERS 一致。带品牌名的只能是 G，不带的不能是 G。 */
+export const LAYERS: Record<string, string> = {
+  A: '品类发现', B: '场景需求', C: '推荐排行', D: '对比', E: '口碑', F: '事实核验', G: '品牌守卫',
+};
+export interface GenQuestions {
+  asked: number; added: number; missing: number; not_given: number; rejected: { text: string; reason: string }[];
+  brand_ratio: number; warnings: string[]; matched_product?: { product_id: string; name: string };
 }
 export type ReviewStatus = 'draft' | 'approved' | 'withdrawn';
 export interface ReportRun {
   run_id: string; platform: string; platform_label: string; collect_round?: number; created_at: string;
   summary?: { k: number; n: number };
+  manual?: boolean;  // 这一轮是人工录入的。早期报表没有存
   // 以下只有内部账号能拿到；旧报表没有 audience 和 review，按内部版处理
   question_set_version?: string; audience?: 'internal' | 'client'; review?: { status: ReviewStatus; note?: string };
 }
 export interface Rate { k: number; n: number; ci: [number, number] | null; unmeasured?: number }
 
-/** 能采集的平台，和后端 collector/platforms.py 一致。 */
-export const PLATFORMS = [['doubao', '豆包（网页）'], ['deepseek_api', 'DeepSeek（官方 API）'], ['qwen_api', '通义千问（官方 API）']];
+/** 有回答的平台，和后端 collector/platforms.py 一致。 */
+export const PLATFORMS = [['doubao', '豆包（网页）'], ['deepseek_api', 'DeepSeek（官方 API）'], ['qwen_api', '通义千问（官方 API）'],
+  ['deepseek_web', 'DeepSeek（网页）'], ['qwen_web', '通义千问（网页）']];
+/** 能手动导入的：人只能在网页上问。 */
+export const BY_HAND = ['doubao', 'deepseek_web', 'qwen_web'];
 
 export interface Comparison {
   comparison_id?: string; platform_label: string; base_round: number; cur_round: number; created_at: string;
   common_questions?: number | null; base: Rate; cur: Rate; control?: null | { base: Rate; cur: Rate }; conclusion?: { status: string; text: string };
+  source_note?: string | null;  // 两轮的提问方式不同时的提示
   delta_total?: number | null; total_reason?: string | null; review?: { status: ReviewStatus };
 }
 // 取整后变成 0% 或 100% 而实际不是的，留一位小数。算法和后端 utils/stats.py 的 percent 一样，两边要一起改
@@ -104,6 +117,8 @@ export const fmtTime = (s: string) => {
 };
 // 缺口对应的问题。- 是整套问题一起的缺口；别的查不到原文，就是问题删了
 export const questionText = (id: string, text?: string) => text || (id === '-' ? '（整套问题）' : '（问题已删除）');
+/** 只有 http 和 https 的网址能做成链接。 */
+export const isWeb = (u?: string | null) => /^https?:\/\//i.test(u || '');
 // 没被引用的原因：stage 为 unknown 时表示「无法判断」
 export interface Evidence { text: string; quote?: string; own_quote?: string; url?: string }
 export interface Cause {
@@ -111,18 +126,120 @@ export interface Cause {
   reason: string; label: string; advice: string; patchable: boolean; evidence: Evidence[]; checked_at?: string;
   review?: { ok: boolean; reason: string | null; label: string | null; by: string; at: string }; // 人工抽查
 }
-export interface GenResult { status: 'approved' | 'pending_fact' | 'advice'; draft_id?: string; reasons: string[]; message?: string }
+export interface GenResult { status: 'queued' | 'approved' | 'pending_fact' | 'advice'; draft_id?: string; reasons: string[]; message?: string }
 export type ReviewKind = 'editor' | 'fact';
 export interface Review { by: string; at: string; ok: boolean; note: string }
 export interface Draft {
   draft_id: string; kind?: 'patch'; status: string; title?: string; question_text?: string; last_reasons?: string[];
   reviews: Partial<Record<ReviewKind, Review>>; publishable: boolean; block: string; created_at: string;
+  gap_id?: string; format?: string; site?: string; stage?: string; round?: number; // 按稿型写的才有
 }
+// 写稿每一步的产物（docs/08 §3）
+export interface Outline {
+  can_answer: boolean; reader: string; answer: string; choose: string[]; points: { say: string; fact_ids: string[] }[]; missing: { need: string; why: string }[];
+}
+export interface DraftText { title: string; summary: string; body_paragraphs: string[] }
+export interface Checked { rules: string[]; critic: { quote?: string; why: string }[]; advice: string[] }
+export interface DraftStep { step: 'plan' | 'write' | 'check' | 'revise'; round: number; out: Outline | DraftText | Checked }
+export interface ContentFormats {
+  formats: { id: string; label: string; where: string }[]; worker_alive: boolean;
+  sites: { site_id: string; name: string; formats: string[]; publish: PublishKey; ad_label: string }[];
+}
+// 缺证据清单（docs/08 §9）
+export interface EvidenceRow {
+  key: string; need: string; why: string; source: string | null; state: 'todo' | 'wait' | 'ready'; count: number;
+  questions: { question_id: string | null; text: string }[]; pending_ids: string[];
+}
+export interface FormRow { line: number; key: string; need: string; source: string; fact: string; state: 'new' | 'dup' | 'empty' | 'unknown' | 'bad'; why: string }
+export interface EvidenceImport { rows: FormRow[]; counts: Partial<Record<FormRow['state'], number>>; added: number }
 export type Pieces = [text: string, changed: boolean][];
 export interface DraftDetail extends Draft {
   rev: number; summary?: string; body_paragraphs: string[]; page_url?: string; tips?: string[];
   changes?: { what: string }[]; facts: { fact_id: string; fact: string; source_url?: string }[];
+  last_text: { title: string; summary: string; body_paragraphs: string[] } | null; // 没写成的稿，给人接着改
+  steps?: DraftStep[]; step_facts: { fact_id: string; fact: string }[]; material?: { total: number; given: number; conflicts: number };
   rows: { where: string; changed: boolean; before: Pieces; after: Pieces }[];
+}
+// 去哪发：每家 AI 引用或搜到的网站和网页（docs/05 §13）
+export type PublishKey = 'yes' | 'limited' | 'no' | 'unknown';
+export interface SiteForm {
+  name: string; domains: string[]; publish: PublishKey; how: string; formats: string[]; ad_label: string;
+  rule_url: string; rule_checked_on: string | null; owner: string;
+}
+/** rev 是第几版。改的时候带上看到的那一版，免得冲掉别人刚填的。 */
+export interface SiteProfile extends SiteForm { site_id: string; rev: number; updated_by: string | null; updated_at: string | null }
+/** known 是有来源信息的回答数；times 是有几条回答引用（或搜到）过，不是链接数。 */
+export interface WhereCell {
+  asked: number; known: number; mentioned: number; gap: boolean;
+  sites: { site: string; times: number; pages: { url: string; times: number }[] }[];
+}
+/** sources：cited 是回答引用的网页，searched 只是搜到的网页，两种数不能放在一起比。 */
+export interface WherePlatform {
+  sources: 'cited' | 'searched';
+  platform: string; label: string; state: 'ok' | 'partial' | 'none'; round: number | null; asked: number; known: number;
+  diagnosed_round: number | null;
+}
+/** site 是登记过的网站编号，没登记过的是域名。 */
+export interface WhereSite { site: string; name: string; times: Record<string, number>; profile: SiteProfile | null }
+export interface WhereData {
+  platforms: WherePlatform[]; sites: WhereSite[];
+  questions: { question_id: string; text: string; platforms: Record<string, WhereCell> }[];
+}
+// ---- 发布（docs/29） ----
+export type PublishResult = 'published' | 'not_sent' | 'rejected' | 'cancelled';
+export type PublishStatus = 'waiting' | 'sending' | 'draft_box' | 'in_review' | 'published' | 'failed' | 'unknown' | 'cancelled';
+export interface PublishInfo { is_ad: boolean; ai_used: boolean; ai_label: 'text' | 'platform' | 'both' | null; cover_url: string }
+export interface Consent { agreed_by: string; agreed_on: string; note: string }
+export interface AccountSettings { name: string; per_day: number; gap_minutes: number; origin_url: string }
+export interface ChannelAccount extends AccountSettings {
+  account_id: string; platform: string; platform_label: string; keys_ok: boolean; enabled: boolean; auto: boolean; day_used: number;
+  stopped: { reason: string; by: string; at: string } | null;
+  consent: (Consent & { recorded_by: string; recorded_at: string }) | null;
+}
+export interface ChannelPlatform { key: string; label: string; way: 'direct' | 'draft_box' | 'manual'; needs_origin: boolean; key_fields: string[] }
+export interface PublishDraft {
+  draft_id: string; rev: number; kind?: 'patch' | null; title: string; question_text?: string | null; by_ai: boolean;
+  block: string; info: PublishInfo | null; not_for: Record<string, string>;
+}
+export interface PublishTask {
+  task_id: string; draft_id: string; rev: number; account_id: string; title: string; platform_label: string; way: ChannelPlatform['way'];
+  account: string | null; status: PublishStatus; status_label: string; reason: string; next: { who: string; what: string };
+  choices: PublishResult[]; published_url?: string | null; created_at: string; created_by: string; updated_at: string;
+}
+export interface PublishBoard {
+  platforms: ChannelPlatform[]; accounts: ChannelAccount[]; drafts: PublishDraft[]; tasks: PublishTask[]; worker_alive: boolean;
+}
+export type CommentTab = 'now' | 'wait' | 'done';
+export type CommentStatus = 'new' | 'ready' | 'sending' | 'human' | 'failed' | 'unknown' | 'replied' | 'ignored' | 'closed';
+export type CommentResult = 'replied' | 'not_sent' | 'ignored' | 'human' | 'again' | 'closed' | 'wrong';
+export interface Stopped { reason: string; by: string; at: string }
+export interface CommentItem {
+  comment_id: string; text: string; at: string; status: CommentStatus; status_label: string; type_label: string; level_label: string; why: string[];
+  due_at: string | null; overdue: boolean; reason: string; account: string | null; platform_label: string; post: { title?: string; url?: string };
+  reply: { no: number; text: string; by_ai: boolean; answer_id: string | null; answer_rev: number | null; edited_by?: string | null } | null;
+  can_send: boolean; auto_wait: string; choices: CommentResult[];
+  sent_by: string | null; sent_at: string | null; auto: boolean; platform_says: string; wrong: { by: string; at: string; note: string } | null;
+}
+export interface ReplyAccount {
+  account_id: string; name: string; platform_label: string; enabled: boolean; reply_api: boolean; read: boolean; limits: Record<string, number>;
+  auto: { on: boolean; permit: string; operator: string; by: string | null; at: string | null; stopped: Stopped | null };
+  duty: { by: string; until: string } | null; read_at: string | null; read_note: string; auto_today: number; click_today: number;
+}
+export interface ReplyBoard {
+  accounts: ReplyAccount[]; counts: Record<CommentTab, number>; items: CommentItem[]; worker_alive: boolean;
+  stopped_posts: { post_id: string; title: string; account: string | null; reason: string; at: string }[];
+  limit_fields: { key: string; label: string; low: number; high: number; default: number }[];
+}
+export interface AnswerText {
+  type: string; question: string; about: string; text: string; used_fact_ids: string[]; valid_from: string; valid_to: string;
+}
+export interface ReplyAnswer extends AnswerText {
+  answer_id: string; rev: number; type_label: string; block: string; stopped: Stopped | null;
+  reviews: Partial<Record<ReviewKind, Review>>; facts: { fact_id: string; fact: string }[];
+}
+export interface PublishPackage {
+  title: string; summary: string; body: string; title_len: number; body_len: number; title_max: number | null; body_max: number | null;
+  limit_note: string; todo: string[]; warnings: string[];
 }
 export interface TrashItem { kind: string; id: string; title: string; deleted_at: string; deleted_by: string | null }
 // 评测集：答案格式和后端 K2 一致
@@ -191,6 +308,7 @@ export interface RunJob {
   collect_round: number; total: number; done: number; failed: number; asked: number; failed_asks: number;
   elapsed_s: number; input_tokens: number; output_tokens: number; search_count: number; captcha?: number; cost: number | null;
   pause_reason: string | null; error: string | null; confirmed_at: string | null; confirmed_by: string | null;
+  manual?: boolean | null;  // 手动导入的
 }
 export interface RunCurrent {
   jobs: RunJob[]; worker_alive: boolean;
@@ -203,6 +321,33 @@ export interface RunCurrent {
   score?: { done: number; total: number };
   diagnose?: null | { diagnose_run_id: string; status: string; gaps?: number; facts?: number };
   report?: { new_count: number; last_created_at: string | null };
+}
+
+// 手动导入回答（docs/27 §8）
+export interface ImportRow {
+  key: string | null; line: number | null; question_id: string; question: string; repeat: number; text: string;
+  urls: string; no_urls: '' | 'none' | 'unknown'; asked_at: string; asked_by: string; problems: string[];
+}
+export interface ImportView {
+  job_id: string | null; rev: number; platform: string; platform_label: string; repeats: number; total: number; filled: number; problems: number;
+  questions: { question_id: string; text: string }[]; missing: { question_id: string; question: string; repeat: number }[]; notes: string[]; rows: ImportRow[];
+}
+// 发出去的内容（docs/09 §2.1）
+export interface PublishedCited {
+  platform: string; label: string; round: number; manual: boolean; asked: number; known: number; hits: number;
+  state: 'cited' | 'not_cited' | 'searched' | 'not_searched' | 'unknown';
+  questions: { question_id: string; text: string; hits: number; asked: number }[];
+}
+export interface PublishedChange {
+  platform: string; label: string; base: (Rate & { round: number }) | null; cur: (Rate & { round: number }) | null;
+  control: null | { base: Rate; cur: Rate }; source_note: string | null; conclusion: { status: string; text: string };
+}
+export interface PublishedItem {
+  record_id: string; title: string; channel: string; site: string | null; owner: string; url: string; published_at: string;
+  question_ids: string[]; cited: PublishedCited[]; change: PublishedChange[];
+}
+export interface PublishedData {
+  records: PublishedItem[]; overall: PublishedChange[]; min_answers: number; spent_controls: { question_id: string; text: string }[];
 }
 
 export const api = {
@@ -226,6 +371,20 @@ export const api = {
   runCurrent: () => req<RunCurrent>(withP('/runs/current')),
   // SSE 无法带 Authorization 头，用 ?token=（后端仅对无头的请求读 query）
   runStreamUrl: () => `${BASE}${withP(`/runs/stream?token=${encodeURIComponent(token || '')}`)}`,
+  // ---- 手动导入回答 ----
+  importTemplate: (platform: string, repeats: number, name: string) =>
+    saveFile(withP(`/imports/template?platform=${encodeURIComponent(platform)}&repeats=${repeats}`), name),
+  importDraft: (platform: string, repeats: number) =>
+    req<ImportView>(withP(`/imports/draft?platform=${encodeURIComponent(platform)}&repeats=${repeats}`)),
+  importSave: (platform: string, repeats: number, rows: Omit<ImportRow, 'line' | 'question' | 'problems'>[], drop: string[]) =>
+    req<ImportView>('/imports/draft', jsonBody('PUT', { product_id: curProduct, platform, repeats, rows, drop })),
+  importFile: (platform: string, file: File) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return req<ImportView>(withP(`/imports/file?platform=${encodeURIComponent(platform)}`), { method: 'POST', body: fd });
+  },
+  importConfirm: (id: string, rev: number) =>
+    req<RunJob>(withP(`/imports/${encodeURIComponent(id)}/confirm?rev=${rev}`), { method: 'POST' }),
   runHistory: () => req<any[]>(withP('/runs')),
   // 报表在线查看：用 Authorization header 取 Blob，令牌不进入 iframe URL。
   reportViewBlob: (runId: string) => authorizedBlobUrl(`/reports/${encodeURIComponent(runId)}/view`),
@@ -243,10 +402,12 @@ export const api = {
   facts: (entity?: string) => req(withP(`/facts${entity ? `?entity=${encodeURIComponent(entity)}` : ''}`)),
   addFact: (b: { entity: string; fact: string; fact_type: string; source_url: string }) =>
     req(withP('/facts'), jsonBody('POST', b)),
-  genQuestions: (b: { brand?: string; competitor?: string; count?: number }) =>
-    req('/questions/generate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...b, product_id: curProduct }) }),
+  genQuestions: (b: { brand?: string; competitor?: string; audience?: string; scene?: string; count?: number }) =>
+    req<GenQuestions>('/questions/generate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...b, product_id: curProduct }) }),
+  setLayer: (id: string, layer: string) =>
+    req<{ question_id: string; intent_layer: string }>(`/questions/${encodeURIComponent(id)}/layer`, jsonBody('PUT', { product_id: curProduct, layer })),
   batchAddQuestions: (version: string, items: string[]) =>
-    req('/questions/batch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ version, items, product_id: curProduct }) }),
+    req<{ added: number; skipped: number; unsorted: number }>('/questions/batch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ version, items, product_id: curProduct }) }),
   confirmQuestions: (ids?: string[], version?: string) =>
     req<{ confirmed: number }>('/questions/confirm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids, version, product_id: curProduct }) }),
   collectStatus: (version = 'formal', round = 1) =>
@@ -264,8 +425,18 @@ export const api = {
   // 截图也使用鉴权后的 Blob URL，不把令牌放进 img URL。
   gapShotBlob: (reportId: string) => authorizedBlobUrl(`/gaps/${encodeURIComponent(reportId)}/screenshot`),
   // 品牌名由后端按当前产品取，前端不传
-  genContent: (gapId: string) =>
-    req<GenResult>(withP(`/content/generate?gap_id=${encodeURIComponent(gapId)}`), { method: 'POST' }),
+  genContent: (gapId: string, format: string, site: string) =>
+    req<GenResult>(withP(`/content/generate?gap_id=${encodeURIComponent(gapId)}&format=${encodeURIComponent(format)}&site=${encodeURIComponent(site)}`), { method: 'POST' }),
+  contentFormats: () => req<ContentFormats>('/content/formats'),
+  evidence: () => req<{ rows: EvidenceRow[] }>(withP('/content/evidence')),
+  exportEvidence: () => saveFile(withP('/content/evidence/export'), '缺的资料.xlsx'),
+  importEvidence: (file: File, confirm: boolean) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return req<EvidenceImport>(withP(`/content/evidence/import?confirm=${confirm}`), { method: 'POST', body: fd });
+  },
+  rewriteEvidence: (keys: string[]) =>
+    req<{ queued: number; skipped: { question: string; why: string }[] }>(withP('/content/evidence/rewrite'), jsonBody('POST', { keys })),
   // 查没被引用的原因：要抓网页、调模型，最长一分多钟
   checkCause: (reportId: string, ownUrl: string) =>
     req<Cause>(`/gaps/${encodeURIComponent(reportId)}/cause`, {
@@ -282,7 +453,42 @@ export const api = {
     req<{ publishable: boolean }>(`/content/drafts/${encodeURIComponent(draftId)}/review`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }),
   drafts: () => req<Draft[]>(withP('/content/drafts')),
-  pending: () => req(withP('/content/pending')),
+  publishBoard: () => req<PublishBoard>(withP('/publish/board')),
+  addAccount: (b: { platform: string; name: string; per_day: number; gap_minutes: number; origin_url: string }) =>
+    req<{ account_id: string }>('/publish/accounts', jsonBody('POST', { ...b, product_id: curProduct })),
+  editAccount: (id: string, b: { name?: string; per_day?: number; gap_minutes?: number; origin_url?: string; auto?: boolean; consent?: Consent }) =>
+    req(`/publish/accounts/${encodeURIComponent(id)}`, jsonBody('PUT', b)),
+  accountState: (id: string, enabled: boolean, reason = '') =>
+    req(`/publish/accounts/${encodeURIComponent(id)}/state`, jsonBody('POST', { enabled, reason })),
+  savePublishInfo: (draftId: string, b: { rev: number; is_ad: boolean; ai_used: boolean; ai_label: PublishInfo['ai_label']; cover_url: string }) =>
+    req(`/publish/drafts/${encodeURIComponent(draftId)}/info`, jsonBody('PUT', b)),
+  addPublishTask: (draftId: string, rev: number, accountId: string) =>
+    req<{ task_id: string }>('/publish/tasks', jsonBody('POST', { draft_id: draftId, rev, account_id: accountId })),
+  publishPackage: (taskId: string) => req<PublishPackage>(`/publish/tasks/${encodeURIComponent(taskId)}/package`),
+  publishResult: (taskId: string, result: PublishResult, url = '', note = '') =>
+    req(`/publish/tasks/${encodeURIComponent(taskId)}/result`, jsonBody('POST', { result, url, note })),
+  replyBoard: (tab: CommentTab) => req<ReplyBoard>(withP(`/replies/board?tab=${tab}`)),
+  pasteComments: (b: { account_id: string; title: string; url: string; texts: string[] }) =>
+    req<{ added: number; same: number }>('/replies/paste', jsonBody('POST', b)),
+  replyText: (id: string) => req<{ text: string; no: number }>(`/replies/items/${encodeURIComponent(id)}/text`),
+  editReply: (id: string, no: number, text: string) => req(`/replies/items/${encodeURIComponent(id)}/text`, jsonBody('PUT', { no, text })),
+  sendReply: (id: string, no: number) => req<{ status: CommentStatus }>(`/replies/items/${encodeURIComponent(id)}/send`, jsonBody('POST', { no })),
+  commentResult: (id: string, result: CommentResult, note = '') =>
+    req(`/replies/items/${encodeURIComponent(id)}/result`, jsonBody('POST', { result, note })),
+  replyAnswers: () => req<{ answers: ReplyAnswer[]; types: { key: string; label: string }[] }>(withP('/replies/answers')),
+  addAnswer: (b: { type: string; question: string; about: string; text: string; used_fact_ids: string[]; valid_from: string; valid_to: string }) =>
+    req<{ answer_id: string }>('/replies/answers', jsonBody('POST', { ...b, product_id: curProduct })),
+  editAnswer: (id: string, b: { rev: number; type: string; question: string; about: string; text: string; used_fact_ids: string[]; valid_from: string; valid_to: string }) =>
+    req(`/replies/answers/${encodeURIComponent(id)}`, jsonBody('PUT', b)),
+  reviewAnswer: (id: string, b: { kind: ReviewKind; ok: boolean; rev: number; note: string }) =>
+    req(`/replies/answers/${encodeURIComponent(id)}/review`, jsonBody('POST', b)),
+  stopAnswer: (id: string, reason: string) => req(`/replies/answers/${encodeURIComponent(id)}/stop`, jsonBody('POST', { reason })),
+  replySettings: (accountId: string, b: { read?: boolean; limits?: Record<string, number> }) =>
+    req(`/replies/accounts/${encodeURIComponent(accountId)}`, jsonBody('PUT', b)),
+  autoReply: (accountId: string, b: { on: boolean; permit?: string; operator?: string; reason?: string }) =>
+    req(`/replies/accounts/${encodeURIComponent(accountId)}/auto`, jsonBody('POST', b)),
+  replyDuty: (accountId: string) => req(`/replies/accounts/${encodeURIComponent(accountId)}/duty`, { method: 'POST' }),
+  resumePost: (postId: string) => req(`/replies/posts/${encodeURIComponent(postId)}/resume`, { method: 'POST' }),
   publish: (b: { draft_id: string; channel: string; published_url: string; owner: string }) =>
     req('/publish', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }),
   retest: (version = 'formal', platform = 'doubao', baseline = 'previous') =>
@@ -292,7 +498,10 @@ export const api = {
     req(`/comparisons/${encodeURIComponent(id)}/review`, jsonBody('POST', { status, note })),
   setControls: (ids: string[]) =>
     req<{ controls: number }>('/retest/controls', jsonBody('PUT', { product_id: curProduct, question_ids: ids })),
-  deploy: (draftId: string) => req(`/deploy?draft_id=${encodeURIComponent(draftId)}`, { method: 'POST' }),
+  published: () => req<PublishedData>(withP('/retest/published')),
+  setPublishedQuestions: (recordId: string, ids: string[]) =>
+    req<{ question_ids: string[] }>(`/retest/published/${encodeURIComponent(recordId)}/questions`, jsonBody('PUT', { question_ids: ids })),
+  deploy: (draftId: string) => req<{ rev: number; published: boolean }>(`/deploy?draft_id=${encodeURIComponent(draftId)}`, { method: 'POST' }),
   importFact: (file: File, entity = '') => {
     const fd = new FormData();
     fd.append('file', file);
@@ -312,6 +521,12 @@ export const api = {
   factVersion: (id: string) => req<FactVersion & { facts: any[] }>(`/facts/versions/${encodeURIComponent(id)}`),
   saveFactVersion: () =>
     req<{ version_id: string; count: number; reused: boolean; goldset_items: number }>(withP('/facts/versions'), { method: 'POST' }),
+  // ---- 去哪发 ----
+  where: () => req<WhereData>(withP('/where')),
+  addSite: (b: { name: string; domains: string[]; publish: PublishKey; how: string; formats: string[]; ad_label: string; rule_url: string; rule_checked_on: string | null; owner: string }) =>
+    req<SiteProfile>('/where/sites', jsonBody('POST', b)),
+  updSite: (id: string, b: { rev: number; name: string; domains: string[]; publish: PublishKey; how: string; formats: string[]; ad_label: string; rule_url: string; rule_checked_on: string | null; owner: string }) =>
+    req<SiteProfile>(`/where/sites/${encodeURIComponent(id)}`, jsonBody('PUT', b)),
   // ---- 矛盾复核 ----
   reviewQueue: (status: ReviewStatusKey) =>
     req<{ counts: Record<ReviewStatusKey, number>; items: ReviewItem[] }>(withP(`/verify?status=${status}`)),

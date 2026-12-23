@@ -72,14 +72,29 @@ def create_product(p: ProdIn, user: dict = Depends(require_role(ADMIN))) -> dict
     return doc
 
 
-def _relabel_questions(product_id: str) -> None:
-    """品牌写法改了，重算每题是否含品牌名（报表按它分组）。人工标注的基线题集不动。"""
+def _relabel_questions(product_id: str, actor: dict[str, Any]) -> None:
+    """品牌写法改了，重算每题是否含品牌名（报表按它分组），层跟着变：带品牌名的只能是 G。人工标注的基线题集不动。
+
+    变成 G 时记下原来的层，以后不再带品牌名就还原：那可能是人选的，不能让规则重新猜。
+    """
+    from geo.questions.rules import category_names, guess_layer
     from geo.utils.product_match import brand_config, find_mentions
     words, exclude = brand_config(product_id)
+    kinds = category_names((col("products").find_one({"product_id": product_id}) or {}).get("category"))
     for q in col("questions").find({"product_id": product_id, "brand_baseline": None}):
         has = bool(find_mentions(q.get("text"), words, exclude))
-        if has != bool(q.get("contains_brand_word")):
-            col("questions").update_one({"_id": q["_id"]}, {"$set": {"contains_brand_word": has}})
+        if has == bool(q.get("contains_brand_word")):
+            continue
+        old = layer = q.get("intent_layer")
+        upd: dict[str, Any] = {"contains_brand_word": has}
+        if has and old != "G":
+            layer, upd["layer_before_brand"] = "G", old
+        elif not has and old == "G":
+            layer = q.get("layer_before_brand") or guess_layer(q["text"], kinds)
+        col("questions").update_one({"_id": q["_id"]}, {"$set": {**upd, "intent_layer": layer}})
+        if layer != old:
+            audit("question_layer_changed", actor=actor, target=q.get("question_id"),
+                  detail={"product_id": product_id, "from": old, "to": layer, "why": "品牌写法改了"})
 
 
 class ProdUpdIn(BaseModel):
@@ -113,7 +128,7 @@ def update_product(product_id: str, p: ProdUpdIn,
     col("products").update_one({"product_id": product_id}, {"$set": upd})
     prod.update(upd)
     if "match" in upd or "name" in upd:
-        _relabel_questions(product_id)
+        _relabel_questions(product_id, user)
     audit("update_product", actor=user, target=product_id, detail=upd)
     prod["_id"] = str(prod.get("_id", ""))
     return prod

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, fmtTime, getUser, PLATFORMS, questionText, type Cause } from '../api';
+import type { Focus, PageKey } from '../App';
 import { usePlatform } from '../usePlatform';
 
 interface Gap {
@@ -30,7 +31,7 @@ function Resident({ asked, judged, sites }: { asked: number; judged: boolean; si
   );
 }
 
-export default function Diagnose() {
+export default function Diagnose({ onNavigate }: { onNavigate: (page: PageKey, focus?: Focus) => void }) {
   const [gaps, setGaps] = useState<Gap[] | null>(null);
   const [rounds, setRounds] = useState<Round[]>([]);
   const [round, setRound] = useState<number | undefined>(undefined); // undefined=最新一次，0=早期没记第几次的
@@ -146,6 +147,7 @@ export default function Diagnose() {
             <div className="muted" style={{ fontSize: 13 }}>
               {GAP[detail.gap_type] || detail.gap_type}：{detail.evidence}
             </div>
+            {detail.question?.text && <button className="btn" style={{ marginTop: 10 }} onClick={() => onNavigate('where', { question_id: detail.question_id })}>看这个问题去哪发</button>}
 
             <h3>为什么没被引用</h3>
             <form className="toolbar" onSubmit={(e) => { e.preventDefault(); check(); }}>

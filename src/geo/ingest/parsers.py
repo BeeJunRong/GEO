@@ -84,10 +84,13 @@ def _hidden_xlsx(path: Path) -> list[tuple[str, str]]:
         return color.theme == 0 if color.type == "theme" else _near_white(color.rgb[-6:])
 
     wb = openpyxl.load_workbook(str(path), read_only=True, data_only=True)
-    return [(f"{ws.title}!row{ri}", c.value.strip())
-            for ws in wb.worksheets for ri, row in enumerate(ws.iter_rows(), 1) for c in row
-            if isinstance(c.value, str) and c.value.strip()
-            and white(c.font.color) and c.fill.fill_type is None]
+    try:
+        return [(f"{ws.title}!row{ri}", c.value.strip())
+                for ws in wb.worksheets for ri, row in enumerate(ws.iter_rows(), 1) for c in row
+                if isinstance(c.value, str) and c.value.strip()
+                and white(c.font.color) and c.fill.fill_type is None]
+    finally:
+        wb.close()  # 只读方式打开的不会自己关，Windows 上文件会删不掉
 
 
 def _hidden_pdf(path: Path) -> list[tuple[str, str]]:

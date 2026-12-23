@@ -95,6 +95,7 @@ def test_internal_report_lists_resident_sites():
     rows = [_row(i, qid="q1") for i in range(5)]
     for r in rows[:4]:
         r["snapshot"]["cited_urls"] = ["https://a.example/1"]
+    rows[4]["snapshot"]["cited_urls_status"] = "ok"  # 真的没有引用
     assert "a.example（4/5）" in _html(rows)
     assert "没有来源数据" in _html([_row(1)])
 

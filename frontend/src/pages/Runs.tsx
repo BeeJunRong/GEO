@@ -1,5 +1,6 @@
 import { useEffect, useState, type CSSProperties } from 'react';
-import { api, getProduct, type RunCurrent, type RunEstimate, type RunJob } from '../api';
+import { api, getProduct, PLATFORMS as ALL, type RunCurrent, type RunEstimate, type RunJob } from '../api';
+import ManualImport from '../components/ManualImport';
 import { JOB_STATUS, ScoreCard } from '../components/ScoreJob';
 import { usePlatform } from '../usePlatform';
 
@@ -11,7 +12,7 @@ const STAGES = [
   { key: 'diagnose', label: '诊断' },
   { key: 'report', label: '报表' },
 ];
-const PLATFORMS = [
+const PLATFORMS = [  // 能自动采集的；只能手动导入的在 ManualImport 里选
   { id: 'doubao', label: '豆包（网页）' },
   { id: 'deepseek_api', label: 'DeepSeek（官方 API）' },
   { id: 'qwen_api', label: '通义千问（官方 API）' },
@@ -66,32 +67,32 @@ function JobCard({ job, busy, act }: { job: RunJob; busy: boolean; act: (a: 'pau
   const reporting = job.stage === 'report' && job.status === 'running';
   const waiting = job.status === 'running' && !job.stage && job.done + job.failed >= job.total;  // 同一平台有别的打分没做完
   const cancel = () => {
-    if (window.confirm(`取消这次采集？已经采到的 ${job.done} 条回答会留着，剩下的不再问。`)) act('cancel');
+    if (window.confirm(job.manual ? '取消这次导入？填好的回答不会留在草稿里：用表格导的，要重新传一次文件；在页面上贴的，要一条条重新贴。' : `取消这次采集？已经采到的 ${job.done} 条回答会留着，剩下的不再问。`)) act('cancel');
   };
   return (
     <div className="card run-job">
       <div className="run-job-head">
-        <b>{job.platform_label}</b><span className={`badge ${st.badge}`}>{reporting ? '正在打分和出报表' : st.text}</span>
+        <b>{job.platform_label}{job.manual && ' · 人工录入'}</b><span className={`badge ${st.badge}`}>{reporting ? '正在打分和出报表' : st.text}</span>
         <span className="muted">第 {job.collect_round} 轮 · {time(job.confirmed_at)}{job.confirmed_by ? ` · ${job.confirmed_by}` : ''}</span>
         <span className="run-job-btns">
-          {(job.status === 'queued' || job.status === 'running') && !reporting && !waiting && <button className="btn" disabled={busy} onClick={() => act('pause')}>暂停</button>}
+          {(job.status === 'queued' || job.status === 'running') && !reporting && !waiting && !job.manual && <button className="btn" disabled={busy} onClick={() => act('pause')}>暂停</button>}
           {job.status === 'paused' && <button className="btn btn-primary" disabled={busy} onClick={() => act('resume')}>继续</button>}
           {['queued', 'running', 'paused'].includes(job.status) && !reporting && !waiting && <button className="btn" disabled={busy} onClick={cancel}>取消</button>}
         </span>
       </div>
       <div className="run-bar"><div style={{ width: `${pct(job.done, job.total)}%` }} /></div>
-      <div>已采到 {job.done} / {job.total} 条{job.failed > 0 && `，${job.failed} 条没采到`}
+      <div>{job.manual ? '已导入' : '已采到'} {job.done} / {job.total} 条{job.failed > 0 && `，${job.failed} 条${job.manual ? '没有填' : '没采到'}`}
         {reporting && job.score_total != null && `，已打分 ${job.score_done} / ${job.score_total} 条`}</div>
       {reporting && <div className="muted">这一步不能取消。模型服务没有回应时会自己停下，回答和打好的分都留着。</div>}
       {waiting && <div className="muted">问完了，等这个平台正在做的打分结束，就给这一轮打分。现在不能取消。</div>}
       {job.status === 'paused' && <div className="error run-note">已暂停：{job.pause_reason}。处理好后点「继续」，没采到的会重新问。</div>}
       {job.error && <div className="error run-note">{job.error}</div>}
-      <div className="muted">
+      {!job.manual && <div className="muted">
         实际提问 {job.asked} 次 · 失败 {job.failed_asks} 次 · 提问用时 {duration(job.elapsed_s)}
         {job.input_tokens + job.output_tokens > 0 && ` · 用量 ${(job.input_tokens + job.output_tokens).toLocaleString()} token，联网搜索 ${job.search_count} 次`}
         {job.platform === 'doubao' && job.captcha != null && ` · 等回答时弹出验证码 ${job.captcha} 次`}
         {' '}· 费用 {money(job.cost)}
-      </div>
+      </div>}
     </div>
   );
 }
@@ -100,7 +101,8 @@ export default function Runs() {
   const [cur, setCur] = useState<RunCurrent | null>(null);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
-  const [platform, setPlatform] = usePlatform();
+  const [shared, setPlatform] = usePlatform();
+  const platform = PLATFORMS.some((p) => p.id === shared) ? shared : 'deepseek_api';
   const [scope, setScope] = useState('standard');
   const [repeats, setRepeats] = useState(5);
   const [est, setEst] = useState<RunEstimate | null>(null);
@@ -167,6 +169,7 @@ export default function Runs() {
         </select>
         <button className="btn btn-primary" disabled={busy} onClick={look}>看预估</button>
       </div>
+      <ManualImport onDone={refresh} />
       {est && <Estimate key={est.job_id} est={est} busy={busy} onStart={start} onClose={() => setEst(null)} />}
 
       {jobs.map((j) => {
@@ -182,7 +185,7 @@ export default function Runs() {
           <div className="card" style={{ marginBottom: 12 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <span className="k">第 {runInfo.eval_number ?? '-'} 次运行</span>
-              <span className="muted">{runInfo.eval_run_id} · {PLATFORMS.find((p) => p.id === runInfo.platform)?.label ?? runInfo.platform} · {VERSIONS[runInfo.version] ?? runInfo.version} · {SCOPES[runInfo.scope ?? 'standard']} · 采集第 {runInfo.collect_round} 轮 · 每题 {runInfo.repeats ?? 1} 次</span>
+              <span className="muted">{runInfo.eval_run_id} · {ALL.find(([k]) => k === runInfo.platform)?.[1] ?? runInfo.platform}{job?.manual && '（人工录入）'} · {VERSIONS[runInfo.version] ?? runInfo.version} · {SCOPES[runInfo.scope ?? 'standard']} · 采集第 {runInfo.collect_round} 轮 · 每题 {runInfo.repeats ?? 1} 次</span>
               <span className="muted" style={{ marginLeft: 'auto' }}>
                 {runText}{runInfo.started_at && ` · 开始 ${time(runInfo.started_at)}`}
               </span>
@@ -222,7 +225,7 @@ export default function Runs() {
             <div className="card">
               <div className="k">采集进度</div>
               <div className="v">{cur?.collect?.done ?? 0}<span className="muted" style={{ fontSize: 13 }}> / {cur?.collect?.total ?? 0}</span></div>
-              <div className="muted">{pct(cur?.collect?.done, cur?.collect?.total)}%{job?.status === 'running' && job.platform === 'doubao' && !job.stage ? ' · 如果要登录：在远程窗口里点登录，输入手机号和验证码' : ''}</div>
+              <div className="muted">{pct(cur?.collect?.done, cur?.collect?.total)}%{job?.status === 'running' && job.platform === 'doubao' && !job.stage && !job.manual ? ' · 如果要登录：在远程窗口里点登录，输入手机号和验证码' : ''}</div>
             </div>
             <div className="card">
               <div className="k">打分进度（r4）</div>
