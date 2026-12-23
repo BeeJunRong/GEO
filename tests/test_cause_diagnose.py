@@ -171,11 +171,11 @@ P = {"product_id": PID}
 def _seed(cited=(CITED_URL,)):
     col("products").insert_one({"name": "甲", **P})
     col("questions").insert_one({"question_id": "q1", "text": Q, "question_set_version": "formal", **P})
-    for urls in (cited, cited):
+    for n, urls in enumerate((cited, cited), 1):
         col("eval_snapshots").insert_one({
             "question_id": "q1", "question_set_version": "formal", "platform": "doubao", "collect_path": "c_web",
             "scoring_eligible": True, "raw_answer_full": "没有提到", "mentions_brand": False,
-            "cited_urls": list(urls), "collect_round": 1, **P})
+            "cited_urls": list(urls), "collect_round": 1, "repeat_idx": n, **P})
     diagnose("formal", "doubao", product_id=PID, diagnose_number=1, diagnose_run_id="dr1")
     return col("gap_reports").find_one({"gap_type": "visibility"})["report_id"]
 
