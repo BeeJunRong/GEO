@@ -11,8 +11,8 @@ sys.path.insert(0, str(ROOT))
 
 # 测试专用管理员：没有它登录类测试全部失败（CI 上没有 .env）。直接赋值，不用本机 .env 里的真账号，也不连真实模型。
 os.environ.update({"ADMIN_USERNAME": "admin", "ADMIN_PASSWORD": "test-admin-pw", "LLM_BASE_URL": "", "LLM_API_KEY": ""})
-# 本机 .env 里的告警群和放宽过的模型名单也不能带进测试
-os.environ.update({"ALERT_WEBHOOK_URL": "", "LLM_ALLOWED_HOSTS": ""})
+# 本机 .env 里的告警群、放宽过的模型名单和渠道账号的密钥也不能带进测试
+os.environ.update({"ALERT_WEBHOOK_URL": "", "LLM_ALLOWED_HOSTS": "", "GEO_CHANNEL_SECRETS_FILE": ""})
 
 import mongomock  # noqa: E402
 import pytest  # noqa: E402

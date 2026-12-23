@@ -12,9 +12,10 @@ from typing import Any
 
 from ..collector.platforms import API, PLATFORMS, channel_of, platform_label
 from ..db import col
+from ..publish.records import registered
 from ..utils.product_match import brand_config, find_mentions, product_name
 from ..utils.snapshots import is_brand_question, latest_round
-from ..utils.soft_delete import audit, live
+from ..utils.soft_delete import audit
 from ..utils.stats import per_hundred, percent, tally, wilson
 from ..verify import queue
 from . import generator
@@ -248,7 +249,7 @@ def generate_client_report(version: str, platform: str, *, product_id: str, coll
     words, exclude = brand_config(product_id)
     collect_round = collect_round or latest_round(version, platform, product_id) or 1
     rows = generator.collect_run_data(version, platform, product_id=product_id, collect_round=collect_round)
-    own = {site(d.get("published_url") or "") for d in col("publish_records").find(live({"product_id": product_id}))}
+    own = {site(d.get("published_url") or "") for d in col("publish_records").find(registered({"product_id": product_id}))}
     checked = queue.entries({"product_id": product_id, "question_set_version": version, "platform": platform,
                              "collect_round": collect_round})
     page, summary = render(rows, reviewed=checked, brand=brand, words=words, exclude=exclude, platform=platform,

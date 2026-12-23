@@ -41,6 +41,16 @@ def test_optional_services_are_off_by_default(services):
         "worker": ["worker"], "model-proxy": ["model-proxy"]}
 
 
+def test_channel_keys_are_mounted_read_only_and_optional(services):
+    """渠道账号的密钥只能读；没配置时挂一个空的，照样能启动。"""
+    for name in ("backend", "worker"):
+        [mount] = [v for v in services[name]["volumes"] if "GEO_CHANNEL_SECRETS_FILE" in v]
+        inside = services[name]["environment"]["GEO_CHANNEL_SECRETS_FILE"]
+        assert mount == "${GEO_CHANNEL_SECRETS_FILE:-/dev/null}:" + inside + ":ro"
+    assert re.search(r"^GEO_CHANNEL_SECRETS_FILE=$", (ROOT / ".env.example").read_text(encoding="utf-8"), re.M)
+    assert "/channel_secrets*.json" in (ROOT / ".gitignore").read_text(encoding="utf-8").split()
+
+
 def test_images_do_not_carry_secrets_or_customer_files():
     """构建时只放进点名的目录，.env、截图、报表、备份都进不了镜像。"""
     rules = (ROOT / "backend" / "Dockerfile.dockerignore").read_text(encoding="utf-8").split()

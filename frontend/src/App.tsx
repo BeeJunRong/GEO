@@ -25,7 +25,7 @@ export type PageKey =
 export const PAGE_LABEL: Record<PageKey, string> = {
   dashboard: '仪表盘', questions: '问句集', runs: '评测运行', reports: '报表',
   facts: '知识库', diagnose: '缺口诊断', content: '内容生成',
-  publish: '投放登记', retest: '复测对比', deploy: '官网部署', inspection: '打分抽检',
+  publish: '发布', retest: '复测对比', deploy: '官网部署', inspection: '打分抽检',
   verify: '矛盾复核', goldset: '评测集', goldruns: '考试成绩',
 };
 
@@ -53,7 +53,7 @@ export const PAGE_ROLES: Record<PageKey, string[]> = {
   facts: STAFF,
   diagnose: ['admin', 'operator'],
   content: ['admin', 'operator', 'fact_reviewer', 'annotator', 'editor'],
-  publish: ['admin', 'editor'],
+  publish: ['admin', 'operator', 'editor'],
   retest: ['admin', 'operator', 'client'],
   deploy: ['admin', 'editor'],
   inspection: ['admin', 'fact_reviewer', 'annotator'],

@@ -70,6 +70,9 @@ COLLECTIONS = {
     "collect_raw": "collect_raw",  # 接口原始返回，单独放，免得查进度时跟着读出来
     "collect_limits": "collect_limits",  # 次数计数、浏览器占用、执行进程是否在运行
     "assist_inputs": "assist_inputs",  # 远程输入：网页写入，执行进程取走就删
+    # 发布：渠道账号（不含密钥）、发布任务
+    "channel_accounts": "channel_accounts",
+    "publish_tasks": "publish_tasks",
     # 判为「矛盾」的说法，等人复核
     "review_queue": "review_queue",
 }

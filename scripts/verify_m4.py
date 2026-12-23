@@ -1,4 +1,4 @@
-"""M4 自检：对比上期 + 部署幂等 + 复测 wiring。不触发真实采集/真实部署。"""
+"""M4 自检：对比上期 + 部署占位不算已发布 + 复测 wiring。不触发真实采集/真实部署。"""
 from __future__ import annotations
 
 import sys
@@ -20,16 +20,15 @@ def main() -> None:
     c = compare_rounds("formal", "doubao", 1, 1, product_id=PID, save=False)
     print("[compare 1v1 delta_total=0]", c["delta_total"] == 0, c["delta_total"]); ok = ok and c["delta_total"] == 0
 
-    r1 = deploy_draft(DRAFT)
-    print("[deploy dryrun]", r1["channel"], r1["published_url"]); ok = ok and r1["channel"] == "dryrun"
-    r2 = deploy_draft(DRAFT)
-    print("[deploy 幂等]", r1["record_id"] == r2["record_id"]); ok = ok and r1["record_id"] == r2["record_id"]
+    before = col("publish_records").count_documents({})
+    r = deploy_draft(DRAFT)
+    same = col("publish_records").count_documents({}) == before
+    print("[deploy 占位不登记]", r["published"], same); ok = ok and not r["published"] and same
 
     rr = run_retest("formal", "doubao", baseline="previous", do_collect=False, product_id=PID)
     print("[retest no-collect]", "base=", rr["base_round"], "cur=", rr["cur_round"], "delta=", rr["delta_total"])
     ok = ok and rr["cur_round"] >= 1
 
-    col("publish_records").delete_many({"draft_id": DRAFT})  # 清理 verify 产物
     print("\n==== M4 自检:", "PASS" if ok else "FAIL", "====")
     sys.exit(0 if ok else 1)
 

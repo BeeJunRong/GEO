@@ -12,6 +12,7 @@ from geo.content.review import EditRejected, ReviewError
 from geo.ingest.parsers import UnreadableFile
 from geo.jobs.cost import ConfigError
 from geo.jobs.store import JobError
+from geo.publish.accounts import BadInput, PublishError
 from geo.utils.product_match import ProductNotFound
 
 from .routers import (auth, collect, content, deploy, diagnose, export, facts, goldset, health,
@@ -38,6 +39,7 @@ def product_not_found(_: Request, exc: ProductNotFound) -> JSONResponse:
 
 @app.exception_handler(RedlineBlocked)
 @app.exception_handler(EditRejected)
+@app.exception_handler(BadInput)
 @app.exception_handler(UnreadableFile)
 def content_rejected(_: Request, exc: ValueError) -> JSONResponse:
     return JSONResponse(status_code=422, content={"detail": str(exc)})
@@ -45,6 +47,7 @@ def content_rejected(_: Request, exc: ValueError) -> JSONResponse:
 
 @app.exception_handler(ReviewError)
 @app.exception_handler(JobError)
+@app.exception_handler(PublishError)
 @app.exception_handler(ConfigError)
 def not_now(_: Request, exc: ValueError) -> JSONResponse:
     return JSONResponse(status_code=409, content={"detail": str(exc)})

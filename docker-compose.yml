@@ -15,10 +15,12 @@ x-app: &app
     MONGO_HOST: mongo
     MONGO_USER: ${MONGO_USER:-geo}
     GEO_VERSION: ${GEO_VERSION:-dev}
+    GEO_CHANNEL_SECRETS_FILE: /run/geo/channel_secrets.json  # .env 里写的是宿主机上的位置
   extra_hosts: ["host.docker.internal:host-gateway"]  # 访问宿主机上的模型
   volumes:
     - ${GEO_DATA_DIR:-./runtime}/artifacts:/app/artifacts
     - ${GEO_DATA_DIR:-./runtime}/models:/app/models
+    - ${GEO_CHANNEL_SECRETS_FILE:-/dev/null}:/run/geo/channel_secrets.json:ro  # 没配置就挂一个空的，页面显示「没填」
   depends_on:
     mongo: {condition: service_healthy}
   security_opt: ["no-new-privileges:true"]
