@@ -30,8 +30,10 @@ def load_scoring_inputs(product_id: str) -> tuple[str, list[dict[str, Any]], dic
 
 
 def unmeasured(score: dict[str, Any]) -> bool:
-    """位次、推荐、事实点里有没测到的。这时总分只剩一部分，不能和完整的一起平均。"""
-    return any(score.get(f"{k}_status") == "unavailable" for k in ("rank", "recommend", "acc"))
+    """核心指标不可用或层内分不足时，不能和完整分数一起平均。"""
+    return score.get("score_status") == "insufficient_data" or any(
+        score.get(f"{k}_status") == "unavailable" for k in ("rank", "recommend", "acc")
+    )
 
 
 def reviewed(score: dict[str, Any]) -> bool:
@@ -62,11 +64,12 @@ def scoring_key(brand_word: str, brand_match: dict[str, Any] | None) -> str:
 
 def score_and_store(snapshot: dict[str, Any], brand_word: str,
                     fact_entries: list[dict[str, Any]], llm_enabled: bool = True,
-                    brand_match: dict[str, Any] | None = None) -> dict[str, Any]:
+                    brand_match: dict[str, Any] | None = None,
+                    intent_layer: str | None = None) -> dict[str, Any]:
     """打分并落库，返回 score 文档。异常由调用方按 TraceabilityError/ValueError 分类处理。"""
     doc, acc_pending, writeback = score_snapshot(snapshot, brand_word,
                                                  fact_entries=fact_entries, llm_enabled=llm_enabled,
-                                                 brand_match=brand_match)
+                                                 brand_match=brand_match, intent_layer=intent_layer)
     queue.sync({**snapshot, **writeback}, doc, fact_entries)
     marks = fact_marks(fact_entries)
     # 复核队列里还开着的也算：有的这次没有重新判，它对的事实改了，同样要重新打分

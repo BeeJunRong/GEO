@@ -126,3 +126,49 @@ def test_report_summary_separates_natural_and_branded():
     assert summary["k"] == 1 and summary["n"] == 2
     assert summary["natural"]["k_q"] == 1 and summary["natural"]["n_q"] == 2
     assert summary["branded"] == {"k": 1, "n": 1, "k_q": 1, "n_q": 1}
+
+
+def _layer_row(layer: str, layer_score, *, scope="layered", status="ok", total=None):
+    return {
+        "question": {"intent_layer": layer, "contains_brand_word": layer == "G"},
+        "snapshot": {"question_id": f"q-{layer}"},
+        "score": {
+            "dimensions": {"mention": {"score": 1.0}},
+            "intent_layer": layer, "layer_score": layer_score,
+            "score_scope": scope, "score_status": status, "coverage": 1.0,
+            "core_missing": [], "total_score": total if total is not None else layer_score,
+        },
+    }
+
+
+def test_report_summary_has_layer_scores_and_separate_f_baseline():
+    rows = [
+        _layer_row("A", 0.8), _layer_row("C", 0.6), _layer_row("G", 0.675),
+        _layer_row("F", None, scope="common_sense_baseline", status="baseline_only", total=0.5),
+    ]
+    summary = generator.build_report_summary(rows)
+    assert summary["layers"]["A"]["score"] == 0.8
+    assert summary["layers"]["C"]["score"] == 0.6
+    assert summary["layers"]["G"]["score"] == 0.675
+    assert "F" not in summary["layers"]
+    assert summary["composite"] == pytest.approx(0.675)
+    assert summary["common_sense_baseline"] == {"n": 1, "score": 0.5}
+
+
+def test_report_summary_marks_insufficient_core_coverage():
+    rows = [_layer_row("A", None, status="insufficient_data"), _layer_row("C", 0.6)]
+    summary = generator.build_report_summary(rows)
+    assert summary["composite"] is None
+    assert summary["composite_status"] == "insufficient_data"
+    assert summary["composite_missing"] == ["A"]
+
+
+def test_question_counts_can_exclude_f_baseline(product):
+    col("questions").insert_many([
+        {"question_id": "q-a", "question_set_version": "formal", "product_id": "p-1",
+         "intent_layer": "A", "contains_brand_word": False, "frozen": True},
+        {"question_id": "q-f", "question_set_version": "formal", "product_id": "p-1",
+         "intent_layer": "F", "contains_brand_word": False, "frozen": True},
+    ])
+    assert generator.question_counts("formal", "p-1", []) == {"natural": 2, "branded": 0}
+    assert generator.question_counts("formal", "p-1", [], exclude_layers={"F"}) == {"natural": 1, "branded": 0}

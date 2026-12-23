@@ -21,6 +21,7 @@ from ..config import get_settings
 from ..db import col
 from ..scoring.claims import to_day
 from ..scoring.engine import RULE_VERSION
+from ..scoring.layers import BUSINESS_WEIGHTS
 from ..scoring.lexicon import RS_CATEGORY_SCORES, RS_NOT_MENTIONED
 from ..scoring.persist import reviewed, unmeasured
 from ..utils.product_match import product_name
@@ -197,15 +198,20 @@ def collect_run_data(question_set_version: str, platform: str, include_sample: b
 def _other_platforms(version: str, platform: str, product_id: str) -> list[tuple[str, int, list[dict[str, Any]]]]:
     """同一题集的其他平台，各取最新的一轮。"""
     rounds = [(p, latest_round(version, p, product_id)) for p in PLATFORMS if p != platform]
-    return [(p, n, collect_run_data(version, p, product_id=product_id, collect_round=n)) for p, n in rounds if n]
+    return [(p, n, [r for r in collect_run_data(version, p, product_id=product_id, collect_round=n)
+                    if not _is_baseline_row(r)]) for p, n in rounds if n]
 
 
 def question_counts(question_set_version: str, product_id: str,
-                    rows: list[dict[str, Any]]) -> dict[str, int]:
+                    rows: list[dict[str, Any]], exclude_layers: set[str] | None = None) -> dict[str, int]:
     """两组问句各有多少题（含没采到回答的），用来看有效回答的覆盖情况。"""
-    group = {q["question_id"]: is_brand_question(q) for q in col("questions").find(
-        live({"question_set_version": question_set_version, "frozen": True, "product_id": product_id}))}
+    query = live({"question_set_version": question_set_version, "frozen": True, "product_id": product_id})
+    if exclude_layers:
+        query["intent_layer"] = {"$nin": sorted(exclude_layers)}
+    group = {q["question_id"]: is_brand_question(q) for q in col("questions").find(query)}
     for r in rows:
+        if _row_layer(r) in (exclude_layers or set()):
+            continue
         group.setdefault(r["snapshot"].get("question_id"), is_brand_question(r["question"]))
     branded = sum(group.values())
     return {"natural": len(group) - branded, "branded": branded}
@@ -245,15 +251,64 @@ def _reliability(rows: list[dict[str, Any]]) -> dict[str, int]:
                  for r in rows if r["score"])
 
 
+def _row_layer(row: dict[str, Any]) -> str | None:
+    return (row.get("question") or {}).get("intent_layer") or (row.get("score") or {}).get("intent_layer")
+
+
+def _is_baseline_row(row: dict[str, Any]) -> bool:
+    return (row.get("score") or {}).get("score_scope") == "common_sense_baseline"
+
+
 def build_report_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
-    """内部报表的概览汇总：顶层 k/n 是不含品牌名问题的主指标。"""
+    """内部报表的概览汇总：保留原 k/n，并增加分层分和综合分。"""
     def group(group_rows: list[dict[str, Any]]) -> dict[str, int]:
         rel = _reliability(group_rows)
         return {"k": rel["k"], "n": rel["n"], "k_q": rel["k_q"], "n_q": rel["n_q"]}
 
-    natural = group([r for r in rows if not is_brand_question(r["question"])])
-    branded = group([r for r in rows if is_brand_question(r["question"])])
-    return {**natural, "natural": natural, "branded": branded}
+    brand_rows = [r for r in rows if not _is_baseline_row(r)]
+    natural = group([r for r in brand_rows if not is_brand_question(r["question"])])
+    branded = group([r for r in brand_rows if is_brand_question(r["question"])])
+
+    layers: dict[str, Any] = {}
+    for layer in sorted(BUSINESS_WEIGHTS):
+        group_rows = [r for r in brand_rows if _row_layer(r) == layer]
+        scored = [r for r in group_rows if r.get("score")]
+        valid = [r for r in scored if r["score"].get("score_status") == "ok"
+                 and r["score"].get("layer_score") is not None]
+        values = [r["score"]["layer_score"] for r in valid]
+        layers[layer] = {
+            "n": len(group_rows),
+            "valid_n": len(valid),
+            "score": round(sum(values) / len(values), 4) if values else None,
+            "coverage": round(sum(r["score"].get("coverage") or 0 for r in valid) / len(valid), 4) if valid else 0.0,
+            "status": "ok" if valid else ("insufficient_data" if group_rows else "no_data"),
+            "core_missing": sorted({m for r in scored for m in r["score"].get("core_missing", [])}),
+        }
+
+    present = [layer for layer in BUSINESS_WEIGHTS if any(_row_layer(r) == layer for r in brand_rows)]
+    insufficient = [layer for layer in present if layers[layer]["score"] is None]
+    if insufficient:
+        composite, composite_status, composite_missing = None, "insufficient_data", insufficient
+    else:
+        valid_layers = [layer for layer in present if layers[layer]["score"] is not None]
+        denominator = sum(BUSINESS_WEIGHTS[layer] for layer in valid_layers)
+        composite = (round(sum(BUSINESS_WEIGHTS[layer] * layers[layer]["score"] for layer in valid_layers) / denominator, 4)
+                     if denominator else None)
+        composite_status = "ok" if composite is not None else "no_data"
+        composite_missing = []
+
+    baseline_rows = [r for r in rows if _is_baseline_row(r)]
+    baseline_values = [r["score"]["total_score"] for r in baseline_rows
+                       if r.get("score") and isinstance(r["score"].get("total_score"), (int, float))]
+    baseline = {
+        "n": len(baseline_rows),
+        "score": round(sum(baseline_values) / len(baseline_values), 4) if baseline_values else None,
+    }
+    return {
+        **natural, "natural": natural, "branded": branded,
+        "layers": layers, "composite": composite, "composite_status": composite_status,
+        "composite_missing": composite_missing, "common_sense_baseline": baseline,
+    }
 
 
 def _human_category(score: dict[str, Any]) -> str | None:
@@ -515,8 +570,9 @@ def generate_report(
     rows = collect_run_data(question_set_version, platform, include_sample=include_sample,
                             product_id=product_id, collect_round=collect_round)
     summary = build_report_summary(rows)
-    html_str = render_html(rows, lang, brand_name, include_sample,
-                           question_counts(question_set_version, product_id, rows), collect_round,
+    report_rows = [r for r in rows if not _is_baseline_row(r)]
+    html_str = render_html(report_rows, lang, brand_name, include_sample,
+                           question_counts(question_set_version, product_id, report_rows, exclude_layers={"F"}), collect_round,
                            _other_platforms(question_set_version, platform, product_id))
 
     REPORT_DIR.mkdir(parents=True, exist_ok=True)

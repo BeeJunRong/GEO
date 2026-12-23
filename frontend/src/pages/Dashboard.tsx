@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api, getUser, fmtTime, percent, type ReportRun } from '../api';
+import { api, getUser, fmtTime, percent, type ReportRun, type ReportSummary } from '../api';
 import type { PageKey } from '../App';
 
 type Summary = { k: number; n: number };
@@ -22,6 +22,43 @@ function latestPair(reports: ReportRun[]): [ReportRun?, ReportRun?] {
     && r.platform === current.platform && (r.question_set_version || 'formal') === version
     && (r.audience || 'internal') === audience);
   return [current, previous];
+}
+
+const LAYER_LABEL: Record<string, string> = {
+  A: '品类发现', B: '场景需求', C: '推荐排行', D: '对比',
+  E: '口碑', F: '事实核验', G: '品牌守卫',
+};
+
+function LayerBreakdown({ summary }: { summary?: ReportSummary }) {
+  const layers = summary?.layers;
+  if (!layers) return null;
+  const baseline = summary.common_sense_baseline;
+  return (
+    <details className="card" style={{ marginBottom: 18 }}>
+      <summary>分层得分与覆盖情况</summary>
+      {summary.composite != null && <div className="muted" style={{ margin: '8px 0' }}>
+        品牌综合分：{summary.composite.toFixed(4)}
+      </div>}
+      <table>
+        <thead><tr><th>意图层</th><th>层内分</th><th>有效回答 / 总回答</th><th>指标覆盖</th><th>状态</th></tr></thead>
+        <tbody>{Object.entries(layers).map(([layer, item]) => (
+          <tr key={layer}>
+            <td>{layer} · {LAYER_LABEL[layer] || layer}</td>
+            <td>{item.score == null ? '—' : item.score.toFixed(4)}</td>
+            <td>{item.valid_n} / {item.n}</td>
+            <td>{((item.coverage || 0) * 100).toFixed(0)}%</td>
+            <td>{item.status === 'ok' ? '正常' : item.status === 'no_data' ? '无数据' : '覆盖不足'}</td>
+          </tr>
+        ))}</tbody>
+      </table>
+      {baseline && <div className="muted" style={{ marginTop: 8 }}>
+        F 事实核验（常识基线，不进品牌综合分）：{baseline.score == null ? '无数据' : baseline.score.toFixed(4)}，{baseline.n} 条
+      </div>}
+      {(summary.composite_missing?.length || 0) > 0 && <div className="warn" style={{ marginTop: 8 }}>
+        综合分覆盖不足：{summary.composite_missing?.join('、')}
+      </div>}
+    </details>
+  );
 }
 
 export default function Dashboard({ onNavigate, role: roleProp }: {
@@ -117,6 +154,7 @@ function StaffHome({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
           <div className="v status-value">{mongo === null ? '…' : mongo ? '✓ 正常' : '! 断开'}</div>
         </section>
       </div>
+      <LayerBreakdown summary={current?.summary} />
       <div className="toolbar">
         <button className="btn btn-primary" onClick={() => onNavigate('runs')}>去评测运行</button>
         <button className="btn" onClick={() => onNavigate('reports')}>查看报表</button>
