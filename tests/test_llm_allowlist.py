@@ -171,6 +171,25 @@ def test_thinking_can_be_turned_off(allow, monkeypatch, value, sent):
     assert [b["temperature"] for b in bodies] == [0.2, 0.2]  # 不指定时的温度
 
 
+@pytest.mark.parametrize("env, status, sent", [("", 200, ["none"]), ("low", 200, ["none"]), ("", 400, ["none", None]), ("low", 400, ["none", "low"]), ("", 503, ["none"])])
+def test_one_call_can_skip_thinking(allow, monkeypatch, env, status, sent):
+    """只管这一次。服务不认这个设置、退回 400 的，按 .env 的设置再发一次；别的失败不重发。"""
+    monkeypatch.setattr(get_settings(), "llm_reasoning_effort", env)
+    bodies = []
+
+    def handler(request):
+        bodies.append(json.loads(request.content).get("reasoning_effort"))
+        ok = status == 200 or status == 400 and bodies[-1] != "none"
+        return httpx.Response(200 if ok else status, json={"choices": [{"message": {"content": "{}"}}]})
+    monkeypatch.setattr(llm, "_client", lambda timeout: httpx.Client(transport=httpx.MockTransport(handler), base_url="http://127.0.0.1/v1"))
+    if status == 503:
+        with pytest.raises(llm.LLMError):
+            llm.complete_json_at_once("s", "u", timeout=5)
+    else:
+        assert llm.complete_json_at_once("s", "u", timeout=5) == {}
+    assert bodies == sent
+
+
 def test_redirect_is_not_followed(allow, model_server):
     elsewhere = model_server()
     _save(model_server(redirect_to=elsewhere.base + "/chat/completions").base)

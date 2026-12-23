@@ -56,7 +56,9 @@ def test_rules_agree_with_the_hand_labelled_set():
     ("扫地机器人分哪几种新手该选哪种", "A"),      # 新手是刚开始了解，不是使用场景
     ("公司刚起步人不多，用哪种扫地机器人合适", "B"),
     ("网页版和手机应用的扫地机器人哪个好", "D"),  # 「应用」里的「用」不是「和谁一起用」
-    ("性价比高的扫地机器人哪款好", "C"), ("扫地机器人和扫拖机器人的区别是什么", "D"), ("家用扫地机器人推荐几款", "C"),
+    ("买扫地机器人最该看重的是什么", "A"), ("第一次买扫地机器人要注意的坑是什么", "A"),  # 「是什么」不都是在问一个词的意思
+    ("扫地机器人是什么", "F"), ("住六楼没电梯选什么扫地机器人", "B"), ("扫地机器人贵的和便宜的差在哪", "D"),
+    ("便宜的扫地机器人会不会散架", "E"), ("性价比高的扫地机器人哪款好", "C"), ("扫地机器人和扫拖机器人的区别是什么", "D"), ("家用扫地机器人推荐几款", "C"),
 ])
 def test_layer_by_rule(text, layer):
     assert guess_layer(text, ["扫地机器人", "护肤品", "报销软件"]) == layer
@@ -72,6 +74,9 @@ def test_layer_by_rule(text, layer):
     "扫地机器人都有啥区别，买之前得了解啥",  # 没写哪两样，不是二选一
     "扫地机器人用坏后回购的人多不多",
     "扫地机器人推荐榜单里哪几款口碑不错",  # 又要名单又说口碑
+    "地面坑坑洼洼买扫地机器人怎么选",      # 说了自己的情况，但规则认不出是哪一种，不能当成随便问问
+    "便宜的扫地机器人会不会漏扫",
+    "扫地机器人用上三五年是不是容易散架",    # 真模型标的是 E，「是不是」曾把它改成 F
 ])
 def test_unsure_is_left_for_people(text):
     assert guess_layer(text, ["扫地机器人"]) is None
@@ -87,6 +92,29 @@ def test_category_word_itself_is_not_a_cue():
     assert guess_layer("户外电源都有哪些种类", []) == "B"
 
 
+@pytest.mark.parametrize("category,text,layer", [
+    ("猫粮", "新手养猫怎么挑猫粮", "A"), ("扫地机器人", "家里养猫怎么挑扫地机器人", "B"),   # 买猫粮的都养猫，不算场景
+    ("猫粮", "家里三只猫吃什么猫粮划算", "B"), ("猫粮", "两只猫肠胃弱换猫粮要注意什么", None),
+    ("婴儿推车", "小区没电梯买婴儿推车怎么选", "B"), ("婴儿推车", "买婴儿推车最该注意的是什么", "A"),
+    ("婴儿推车", "新手爸妈怎么挑婴儿推车", "A"), ("婴儿推车", "贵的婴儿推车和便宜的差在哪", "D"),
+    ("CRM系统", "上CRM系统之前最该弄明白的是什么", "A"),
+])
+def test_layer_in_other_categories(category, text, layer):
+    assert guess_layer(text, category_names(category)) == layer
+
+
+def test_rules_are_rarely_wrong_on_unseen_questions():
+    """写规则时没看过的题，层是先标好的。可以拿不准，不能分错：分错了页面上看不出来。"""
+    unseen = {"空气炸锅": "A第一次买空气炸锅该注意什么 A空气炸锅都有哪几种 B一个人住买多大的空气炸锅 C三百以内的空气炸锅哪款好 D空气炸锅和烤箱买哪个 E空气炸锅的涂层容易掉吗 F空气炸锅真的能不放油吗 B给爸妈买空气炸锅选哪种",
+              "儿童手表": "A儿童手表怎么挑 B孩子上一年级买什么儿童手表 C五百块的儿童手表买哪个 D儿童手表买带摄像头的还是不带的 E儿童手表用两年还耐用吗 A新手家长怎么选儿童手表 B农村信号差用什么儿童手表",
+              "人事系统": "A人事系统一般有哪些模块 B三百人的工厂上什么人事系统 C人事系统哪家便宜好用 D人事系统买断好还是按年付好 F什么是人事系统 C国内人事系统排名",
+              "狗粮": "A第一次养狗怎么选狗粮 B狗狗挑食换什么狗粮 C一百块以内狗粮推荐 D进口狗粮和国产狗粮差多少 F狗粮里的灰分是什么",
+              "投影仪": "A投影仪最重要的参数是什么 B白天不拉窗帘用什么投影仪 C三千元投影仪哪款值得买 D贵的投影仪跟便宜的差在哪 F投影仪流明越高越好吗"}
+    got = [(q[0], guess_layer(q[1:], [category]), q[1:]) for category, qs in unseen.items() for q in qs.split()]
+    assert [x for x in got if x[1] not in (x[0], None)] == []
+    assert sum(x[1] is None for x in got) <= len(got) / 3
+
+
 # ---- 品类的叫法 ----
 
 @pytest.mark.parametrize("category,words", [
@@ -94,7 +122,10 @@ def test_category_word_itself_is_not_a_cue():
     ("扫地机器人、扫地机，扫拖机器人", ["扫地机器人", "扫地机", "扫拖机器人"]),
     ("企业报销软件", ["企业报销软件", "报销软件"]),
     ("企业软件", ["企业软件"]),  # 去掉前缀只剩「软件」，什么软件都能算，不要
-    ("CRM 软件", ["crm软件"]),
+    ("CRM 软件", ["crm软件"]), ("CRM 客户管理系统", ["crm", "客户管理系统"]),
+    ("扫地机器人 扫地机", ["扫地机器人", "扫地机"]), ("扫地机器人和洗地机", ["扫地机器人", "洗地机"]), ("和面机", ["和面机"]),
+    ("扫地机器人（家用）", ["扫地机器人"]), ("扫地机器人（扫地机）", ["扫地机器人", "扫地机"]), ("客户管理系统(CRM)", ["客户管理系统", "crm"]),
+    ("护肤品（面霜、精华）", ["护肤品", "面霜", "精华"]), ("奶粉（婴幼儿）", ["奶粉"]), ("扫地机器人（家用", ["扫地机器人"]),
     ("其他", []), ("其它", []), ("", []), (None, []), ("  、", []),
 ])
 def test_category_names(category, words):
@@ -116,7 +147,7 @@ def test_product_kinds_in_the_facts_count_as_the_category():
 @pytest.mark.parametrize("text", [
     "家里养猫掉毛多用什么扫地机器人", "两千块左右的扫地机器人买哪款", "扫地机器人哪个牌子最好用", "扫地机器人换季大扫除能省多少事",
     "预算2000元买扫地机器人够不够", "呼噜蓝扫地机器人用过的人怎么说", "呼噜蓝 S3 晚上开着吵不吵", "hulublue s3 售后好不好",
-    "呼噜蓝 S3 这款扫地机器人怎么样",
+    "呼噜蓝 S3 这款扫地机器人怎么样", "两千左右有没有好用的扫地机器人推荐", "扫地机器人都分哪几种，差别大不大", "吸力大的扫地机器人有哪些推荐", "敏感体质挑扫地机器人要注意什么",
     "不同品牌的扫地机器人耗材能通用吗", "刚上班租房子买什么扫地机器人", "买扫地机器人应该软件重要还是吸力",
 ])
 def test_good_questions_pass(text):
@@ -137,7 +168,11 @@ def test_good_questions_pass(text):
     ("呼噜蓝扫地机器人和净小七哪个好", "竞品名「净小七」"),
     ("S3 扫地机器人在地毯上好用吗", "没写品牌名"),
     ("扫地机器人哪个好", "8 个字"),
+    ("给爸妈买操作简单的扫地机器人", "完整的问话"),        # 真模型出的
+    ("带摄像头和不带摄像头扫地机器人区别", "完整的问话"),  # 同上
     ("本产品和别的扫地机器人有什么区别", "本产品"),
+    ("按结构分扫地机器人有哪几类", "问卷"), ("买扫地机器人集尘方式有几种", "问卷"), ("挑扫地机器人主要看哪些参数", "问卷"),  # 这几题也是真模型出的
+    ("市面上常见的扫地机器人有哪些类型", "问卷"), ("呼噜蓝扫地机器人噪音表现如何", "问卷"), ("学生党平价扫地机器人套装推荐", "搜索词"),
     ("刚上市的扫地机器人有哪些", "刚上市"),
     ("家里有两只猫一只狗还有个刚会爬的宝宝应该买什么扫地机器人", "28 个字"),
     ("为什么扫地机器人都说这么好用", "为什么"),
@@ -149,6 +184,35 @@ def test_good_questions_pass(text):
 ])
 def test_bad_questions_say_why(text, why):
     assert why in problem(text, _scope(), [])
+
+
+@pytest.mark.parametrize("category", ["电子合同软件", "协同软件", "合同系统", "协同工具"])
+def test_category_that_contains_a_vague_word(category):
+    """「合同软件」里的「同软件」不是「同类软件」。"""
+    scope = _scope(category, ())
+    assert problem(f"二十人的公司用什么{category}合适", scope, []) is None
+    assert "同类" in problem(f"这个{category}比同类软件好在哪", scope, [])
+    assert "这类" in problem(f"这类{category}哪个牌子好用", scope, [])
+
+
+def test_missing_category_says_what_to_write():
+    assert problem("家里养猫掉毛多用什么比较好", _scope("扫地机器人 扫地机"), []) == "看不出问的是什么品类，要写出「扫地机器人」或「扫地机」"
+
+
+@pytest.mark.parametrize("typed", ["云帚 净小七", "云帚和净小七", "云帚 和 净小七", "云帚 和净小七", "云帚以及净小七", "云帚/净小七", "云帚\n净小七",
+                                   "云帚扫地机器人、净小七扫地机器人", "云帚 净小七 扫地机器人"])
+def test_every_rival_is_caught_however_they_are_separated(typed):
+    scope = _scope(rivals=typed)
+    assert scope.rivals == ["云帚", "净小七"]
+    for text in ("云帚的扫地机器人售后靠谱不", "净小七扫地机器人好不好用", "云帚和净小七的扫地机器人哪个好"):
+        assert "竞品名" in problem(text, scope, [])
+    assert problem("家里养猫掉毛多用什么扫地机器人", scope, []) is None
+
+
+@pytest.mark.parametrize("typed,rivals", [("永和豆浆", ["永和豆浆"]), ("泰和 云帚", ["泰和", "云帚"]), ("和平鸽", ["和平鸽"]), ("无", []), ("扫地机器人", []),
+                                          ("云帚 2", ["云帚"]), ("呼噜蓝 S3 云帚", ["云帚"]), (None, [])])
+def test_rival_names_are_not_cut_wrong(typed, rivals):
+    assert _scope(rivals=typed).rivals == rivals
 
 
 def test_length_edges():
