@@ -118,3 +118,12 @@ def test_internal_report_is_marked_internal(product):
     generator.generate_report("formal", "doubao", language="zh", product_id="p-1")
     doc = col("report_runs").find_one({})
     assert doc["audience"] == "internal" and doc["review"]["status"] == "draft"
+    assert "summary" in doc
+
+
+def test_report_summary_separates_natural_and_branded():
+    rows = [_row(1, mentioned=True), _row(2, mentioned=False), _row(3, mentioned=True, brand=True)]
+    summary = generator.build_report_summary(rows)
+    assert summary["k"] == 1 and summary["n"] == 2
+    assert summary["natural"]["k_q"] == 1 and summary["natural"]["n_q"] == 2
+    assert summary["branded"] == {"k": 1, "n": 1, "k_q": 1, "n_q": 1}
