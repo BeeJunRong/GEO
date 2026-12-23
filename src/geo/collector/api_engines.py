@@ -77,11 +77,14 @@ ENGINES = {
 }
 
 
+def has_key(platform: str) -> bool:
+    return bool(os.environ.get(ENGINES[platform].key_env, "").strip())
+
+
 def api_key(platform: str) -> str:
-    key = os.environ.get(ENGINES[platform].key_env, "").strip()
-    if not key:
+    if not has_key(platform):
         raise CollectError("no_api_key", pause="auth")
-    return key
+    return os.environ[ENGINES[platform].key_env].strip()
 
 
 @lru_cache

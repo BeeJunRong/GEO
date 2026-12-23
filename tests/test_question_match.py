@@ -29,15 +29,17 @@ def test_match_product_variants() -> None:
 
 def test_generate_auto_match_and_contains(monkeypatch) -> None:
     _cleanup()
-    col("products").insert_one({"product_id": PID, "name": "星澜", "status": "active",
+    col("products").insert_one({"product_id": PID, "name": "星澜", "status": "active", "category": "彩妆、唇釉、眼线笔",
                                 "match": {"names": ["星澜"], "aliases": ["Xinglan"], "exclude": []}})
 
-    def fake_json(system: str, user: str) -> dict:
+    def fake_json(system: str, user: str, timeout: float) -> dict:
         assert "星澜" in user and "Xinglan" in user  # prompt 含产品名+别名写法
         return {"questions": [
-            {"text": "星澜的唇釉怎么样？", "intent_layer": "A", "contains_brand_word": True},
             {"text": "Xinglan 眼线笔好用吗", "intent_layer": "B", "contains_brand_word": False},
-            {"text": "有什么平价彩妆推荐", "intent_layer": "C", "contains_brand_word": False},
+            {"text": "学生党有什么平价彩妆推荐", "intent_layer": "C", "contains_brand_word": True},
+            {"text": "油皮夏天用什么彩妆不容易花", "intent_layer": "B", "contains_brand_word": False},
+            {"text": "唇釉和口红哪个更显气色", "intent_layer": "D", "contains_brand_word": False},
+            {"text": "眼线笔都有哪些不同种类", "intent_layer": "A", "contains_brand_word": False},
         ]}
 
     monkeypatch.setattr(ai_gen, "complete_json", fake_json)
@@ -48,15 +50,15 @@ def test_generate_auto_match_and_contains(monkeypatch) -> None:
         h = {"Authorization": f"Bearer {t}"}
         # 输入别名写法 → 自动切到真实产品（即使请求体带了别的 product_id）
         r = c.post("/api/questions/generate", headers=h,
-                   json={"brand": "xinglan", "count": 3, "product_id": "p-huawei-phone"})
+                   json={"brand": "xinglan", "count": 5, "product_id": "p-huawei-phone"})
         assert r.status_code == 200, r.text
         body = r.json()
         assert body["matched_product"] == {"product_id": PID, "name": "星澜"}
-        assert body["added"] == 3
+        assert body["added"] == 5
         cb = {q["text"]: q["contains_brand_word"] for q in col("questions").find({"product_id": PID})}
-        assert len(cb) == 3
+        assert len(cb) == 5
         assert cb["Xinglan 眼线笔好用吗"] is True  # 别名写法命中按规则计（不信 LLM 标志）
-        assert cb["有什么平价彩妆推荐"] is False
+        assert cb["学生党有什么平价彩妆推荐"] is False
         # 匹配不到真实产品 → 422 中文指引
         r2 = c.post("/api/questions/generate", headers=h,
                     json={"brand": "绝不存在品牌zz", "product_id": PID})
