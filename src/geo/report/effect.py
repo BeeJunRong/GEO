@@ -112,15 +112,17 @@ def published(version: str, *, product_id: str) -> dict[str, Any]:
     """发出去的每一篇，和补过内容的问题合在一起的变化。各平台分开。"""
     records = _records(product_id)
     rounds = {p: rs for p in PLATFORMS if records and (rs := _rounds(version, p, product_id))}
-    controls = {q["question_id"]: q.get("text") or "" for q in col("questions").find(
-        live({"product_id": product_id, "question_set_version": version})) if is_control(q)}
+    bank = list(col("questions").find(live({"product_id": product_id, "question_set_version": version})))
+    controls = {q["question_id"]: q.get("text") or "" for q in bank if is_control(q)}
+    usable = {q["question_id"] for q in bank if not is_brand_question(q)}
     spent = {q for r in records for q in r["question_ids"]} & set(controls)  # 发过内容的题，不能再当对照
     profiles = sites.load()
     names, site_of = {p["site_id"]: p["name"] for p in profiles}, sites.finder(profiles)
 
     overall = []
     for p, rs in rounds.items():
-        first = min(r["published_at"] for r in records)
+        # 从第一篇有问题可比的算起，不对应任何问题的不管
+        first = min(r["published_at"] for r in [r for r in records if usable & set(r["question_ids"])] or records)
         cur = next((r for r in reversed(rs) if r["first"] >= first), None)
         ids = sorted({q for r in records if not cur or r["published_at"] <= cur["first"] for q in r["question_ids"]})
         overall.append({**_change(p, rs, ids, spent, first), "question_ids": ids})
@@ -134,12 +136,13 @@ def published(version: str, *, product_id: str) -> dict[str, Any]:
 
 
 def set_questions(record: dict[str, Any], question_ids: list[str], user: dict[str, Any]) -> list[str]:
-    """改这篇对应的问题，整份替换。题库里没有的问题不收。"""
+    """改这篇对应的问题，整份替换。题库里没有的问题不收；原来对应、后来从题库删掉的，自动去掉。"""
     ids, product_id = list(dict.fromkeys(question_ids)), record.get("product_id") or BASELINE_PRODUCT_ID
     have = {q["question_id"] for q in col("questions").find(live({"product_id": own(product_id), "question_id": {"$in": ids}}))}
-    if bad := [q for q in ids if q not in have]:
-        raise ValueError(f"有 {len(bad)} 个问题不在题库里，请刷新后再选")
     before = next((r["question_ids"] for r in _records(product_id) if r["record_id"] == record["record_id"]), [])
+    if bad := [q for q in ids if q not in have and q not in before]:
+        raise ValueError(f"有 {len(bad)} 个问题不在题库里，请刷新后再选")
+    ids = [q for q in ids if q in have]
     if ids != before:
         col("publish_records").update_one({"_id": record["_id"]}, {"$set": {"question_ids": ids}})
         audit("publish_questions_set", actor=user, target=record["record_id"], detail={"before": before, "after": ids})

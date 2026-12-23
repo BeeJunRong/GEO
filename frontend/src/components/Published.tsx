@@ -38,6 +38,7 @@ function Item({ item, questions, busy, onSave }:
   const [ids, setIds] = useState(item.question_ids);
   useEffect(() => setIds(item.question_ids), [item.question_ids.join()]);
   const text = (id: string) => questions.find((q) => q.question_id === id)?.text ?? '（问题已删除）';
+  const chosen = questions.filter((q) => ids.includes(q.question_id)).length;  // 已删除的保存时会去掉，不算
   // 每个平台先看最近一轮，以前的收起来
   const latest = PLATFORMS.flatMap(([p]) => item.cited.find((c) => c.platform === p) ?? []);
   const older = item.cited.filter((c) => !latest.includes(c));
@@ -66,7 +67,7 @@ function Item({ item, questions, busy, onSave }:
             </label>
           ))}
         </div>
-        <button className="btn btn-primary" disabled={busy} onClick={() => onSave(ids)}>保存（已选 {ids.length} 个）</button>
+        <button className="btn btn-primary" disabled={busy} onClick={() => onSave(ids)}>保存（已选 {chosen} 个）</button>
       </details>
     </div>
   );
