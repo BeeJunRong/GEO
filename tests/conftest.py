@@ -30,3 +30,24 @@ def fake_db():
     _use_fake_db()
     yield
     _use_fake_db()
+
+
+@pytest.fixture(autouse=True)
+def clear_login_rate_limits():
+    from backend.routers import auth
+
+    auth._fail_counts.clear()
+    yield
+    auth._fail_counts.clear()
+
+
+@pytest.fixture(autouse=True)
+def configure_test_admin():
+    from geo.config import get_settings
+
+    settings = get_settings()
+    previous = settings.admin_username, settings.admin_password
+    settings.admin_username = "admin"
+    settings.admin_password = "test-admin-pw"
+    yield
+    settings.admin_username, settings.admin_password = previous
