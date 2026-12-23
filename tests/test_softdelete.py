@@ -13,6 +13,7 @@ from geo.db import col
 
 @pytest.fixture()
 def client():
+    col("products").insert_one({"product_id": "p-huawei-phone", "name": "早期品牌"})
     with TestClient(app) as c:
         yield c
 
@@ -79,7 +80,7 @@ def test_product_cascade_soft_delete(client: TestClient) -> None:
     assert counts["gap_reports"] == 1 and counts["content_drafts"] == 1
     # 产品列表与业务列表均不再可见，但文档仍在（可恢复）
     assert "p-casc" not in [p["product_id"] for p in client.get("/api/products", headers=_h(t)).json()]
-    assert client.get("/api/questions?product_id=p-casc", headers=_h(t)).json() == []
+    assert client.get("/api/questions?product_id=p-casc", headers=_h(t)).status_code == 404
     assert col("questions").count_documents({"product_id": "p-casc"}) == 2
     assert col("questions").find_one({"question_id": "p-casc-q1"}).get("deleted_at") is not None
 

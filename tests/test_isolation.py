@@ -13,6 +13,7 @@ from geo.db import col
 
 @pytest.fixture()
 def client():
+    col("products").insert_many([{"product_id": p, "name": p} for p in ("p-alpha", "p-beta", "p-gamma", "p-huawei-phone")])
     with TestClient(app) as c:
         yield c
 
@@ -62,7 +63,8 @@ def test_content_product_isolation(client: TestClient) -> None:
 
 
 def test_publish_inherits_product_from_draft(client: TestClient) -> None:
-    col("content_drafts").insert_one({"draft_id": "d-src", "product_id": "p-gamma"})
+    col("content_drafts").insert_one({"draft_id": "d-src", "product_id": "p-gamma", "status": "approved",
+                                      "reviews": {"editor": {"by": "a", "ok": True}, "fact": {"by": "b", "ok": True}}})
     col("users").update_one({"username": "admin"}, {"$set": {"password_hash": hash_password("pw-adm")}})
     h = _login(client, "admin", "pw-adm")
     r = client.post("/api/publish", headers=h, json={

@@ -7,11 +7,16 @@ from fastapi.responses import JSONResponse
 
 from geo.auth.sessions import ensure_admin
 from geo.config import get_settings
+from geo.content.redlines import RedlineBlocked
+from geo.content.review import EditRejected, ReviewError
+from geo.ingest.parsers import UnreadableFile
+from geo.jobs.cost import ConfigError
+from geo.jobs.store import JobError
 from geo.utils.product_match import ProductNotFound
 
-from .routers import (auth, collect, content, deploy, diagnose, facts, health,
+from .routers import (auth, collect, content, deploy, diagnose, export, facts, goldset, health,
                       inspection, products, publish, questions, reports, retest,
-                      runs, settings, trash)
+                      runs, settings, trash, verify)
 
 app = FastAPI(title="GEO Platform API", version="0.1.0")
 
@@ -29,6 +34,20 @@ app.add_middleware(
 @app.exception_handler(ProductNotFound)
 def product_not_found(_: Request, exc: ProductNotFound) -> JSONResponse:
     return JSONResponse(status_code=404, content={"detail": str(exc)})
+
+
+@app.exception_handler(RedlineBlocked)
+@app.exception_handler(EditRejected)
+@app.exception_handler(UnreadableFile)
+def content_rejected(_: Request, exc: ValueError) -> JSONResponse:
+    return JSONResponse(status_code=422, content={"detail": str(exc)})
+
+
+@app.exception_handler(ReviewError)
+@app.exception_handler(JobError)
+@app.exception_handler(ConfigError)
+def not_now(_: Request, exc: ValueError) -> JSONResponse:
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
 
 
 @app.on_event("startup")
@@ -53,6 +72,9 @@ app.include_router(settings.router, prefix="/api")
 app.include_router(products.router, prefix="/api")
 app.include_router(inspection.router, prefix="/api")
 app.include_router(trash.router, prefix="/api")
+app.include_router(goldset.router, prefix="/api")
+app.include_router(verify.router, prefix="/api")
+app.include_router(export.router, prefix="/api")
 
 
 @app.get("/")

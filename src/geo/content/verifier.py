@@ -1,8 +1,10 @@
-"""事实校验 + 绝对化过滤（M3）。确定性规则，非模型。docs/08 §4。"""
+"""事实校验 + 绝对化过滤 + 内容红线（M3）。确定性规则，非模型。docs/08 §4。"""
 from __future__ import annotations
 
 import re
 from typing import Any
+
+from .redlines import blocked
 
 # 示例词表（M3-R3 待你提供/确认完整词表）
 ABSOLUTISM_WORDS = [
@@ -24,7 +26,7 @@ def verify_draft(draft: dict[str, Any], used_facts: list[dict[str, Any]],
     used_ids = set(draft.get("used_fact_ids") or [])
     allowed_ids = {f["fact_id"] for f in used_facts}
     if not used_ids <= allowed_ids:
-        reasons.append(f"used_fact_ids 超出输入支撑事实: {sorted(used_ids - allowed_ids)}")
+        reasons.append(f"引用了没有提供的事实: {sorted(used_ids - allowed_ids)}")
 
     body = " ".join(draft.get("body_paragraphs") or []) + " " + (draft.get("summary") or "") + " " + (draft.get("title") or "")
     body_nums = extract_numbers(body)
@@ -37,14 +39,16 @@ def verify_draft(draft: dict[str, Any], used_facts: list[dict[str, Any]],
                 src_allowed.add(f["source_url"])
     missing = sorted(n for n in body_nums if n not in fact_nums)
     if missing:
-        reasons.append(f"正文数字未追溯到 used facts: {missing[:8]}")
+        reasons.append(f"这些数字在引用的事实里找不到: {missing[:8]}")
 
     bad_src = [u for u in (draft.get("source_urls") or []) if u not in src_allowed]
     if bad_src:
-        reasons.append(f"source_urls 超出 used facts 来源: {bad_src}")
+        reasons.append(f"来源网址不在引用的事实里: {bad_src}")
 
     hits = [w for w in words if w in body]
     if hits:
         reasons.append(f"命中绝对化用语: {hits}")
+
+    reasons += [f"{h.message}：{h.quote}" for h in blocked(body)]
 
     return (len(reasons) == 0, reasons)

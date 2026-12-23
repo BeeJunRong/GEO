@@ -42,7 +42,7 @@ def main() -> None:
     if fid:
         col("brand_facts").update_one({"fact_id": fid}, {"$set": {"confirmed": True}})
 
-    rec = retrieve("华为手机 电池容量 5000mAh", entity=ENT, product_id=PID)
+    rec = retrieve("华为手机 电池容量 5000mAh", product_id=PID)
     hit = any(f["fact_id"] == fid for f in rec) if fid else False
     print("[RAG 召回命中]", hit); ok = ok and hit
 

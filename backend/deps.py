@@ -13,7 +13,9 @@ from fastapi import HTTPException, Request  # noqa: E402
 
 from geo.auth.sessions import get_session  # noqa: E402
 from geo.config import get_settings  # noqa: E402
-from geo.db import get_db, ping  # noqa: E402
+from geo.db import col, get_db, ping  # noqa: E402
+from geo.utils.product_match import BASELINE_PRODUCT_ID  # noqa: E402
+from geo.utils.soft_delete import live  # noqa: E402
 
 # 六角色（docs/21 §1）
 ADMIN, OPERATOR, FACT_REVIEWER, ANNOTATOR, EDITOR, CLIENT = (
@@ -31,7 +33,7 @@ def settings():
 
 
 def health() -> dict:
-    return {"mongo": ping()}
+    return {"mongo": ping(), "version": get_settings().version}
 
 
 def user_from_request(request: Request) -> dict | None:
@@ -62,8 +64,6 @@ def require_role(*roles: str):
 
 def check_doc(collection: str, query: dict, user: dict) -> dict | None:
     """按编号操作时，用数据自己的 product_id 做隔离校验。查不到返回 None，由调用方处理。"""
-    from geo.db import col
-    from geo.utils.product_match import BASELINE_PRODUCT_ID
     doc = col(collection).find_one(query)
     if doc:
         check_product(doc.get("product_id") or BASELINE_PRODUCT_ID, user)
@@ -71,8 +71,8 @@ def check_doc(collection: str, query: dict, user: dict) -> dict | None:
 
 
 def check_product(product_id: str, user: dict) -> None:
-    """产品隔离（docs/21 §2 P0）：非 admin 需在其授权 products 列表内。"""
-    if user["role"] == ADMIN:
-        return
-    if product_id not in (user.get("products") or []):
+    """产品隔离（docs/21 §2 P0）：非 admin 需在其授权 products 列表内；已删的产品谁都打不开，要先恢复。"""
+    if user["role"] != ADMIN and product_id not in (user.get("products") or []):
         raise HTTPException(status_code=403, detail="无权访问该产品")
+    if not col("products").find_one(live({"product_id": product_id})):
+        raise HTTPException(status_code=404, detail="产品不存在或已删除")

@@ -1,4 +1,4 @@
-"""M2 自检：事实录入幂等/冲突/校验 + 诊断可追溯/幂等。用法：python scripts/verify_m2.py"""
+"""M2 自检：事实录入幂等/冲突/校验 + 诊断可追溯、可重做。用法：python scripts/verify_m2.py"""
 from __future__ import annotations
 
 import sys
@@ -7,7 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from geo.db import col  # noqa: E402
-from geo.diagnosis.engine import diagnose  # noqa: E402
+from geo.diagnosis.engine import run_diagnosis  # noqa: E402
 from geo.facts.store import add_fact  # noqa: E402
 
 ENT = "华为手机"
@@ -23,7 +23,7 @@ def main() -> None:
     print("[1] 幂等同 id:", f1["fact_id"] == f1b["fact_id"])
     ok = ok and f1["fact_id"] == f1b["fact_id"]
 
-    # 2. 冲突标记（同 entity+fact_type 数字不相交；用无共享 incidental 数字的干净对）
+    # 2. 冲突标记
     add_fact(ENT, "华为手机电池容量 5000mAh", "spec", "https://example.com/c", product_id=PID)
     f2 = add_fact(ENT, "华为手机电池容量 6000mAh", "spec", "https://example.com/d", product_id=PID)
     print("[2] 冲突标记:", f2["conflict_flag"])
@@ -37,17 +37,17 @@ def main() -> None:
     except ValueError:
         print("[3] OK url 强制")
 
-    # 4. 诊断产出 + 可追溯 + 幂等
-    r = diagnose("v1", "doubao", ENT, product_id=PID)
+    # 4. 诊断产出 + 可追溯 + 再诊断一次结果一样
+    r = run_diagnosis("formal", "doubao", ENT, product_id=PID)
     print("[4] diagnose:", r)
-    gaps = list(col("gap_reports").find({"question_set_version": "v1", "platform": "doubao"}))
+    gaps = list(col("gap_reports").find({"question_set_version": "formal", "platform": "doubao"}))
     vis = [g for g in gaps if g["gap_type"] == "visibility"]
     traceable = all(g.get("evidence") for g in gaps)
     print("[4] visibility gaps:", len(vis), "| 全部带 evidence:", traceable)
     ok = ok and len(vis) >= 1 and traceable
 
-    r2 = diagnose("v1", "doubao", ENT, product_id=PID)
-    print("[4] 诊断幂等:", r2["gaps"] == r["gaps"])
+    r2 = run_diagnosis("formal", "doubao", ENT, product_id=PID)
+    print("[4] 再诊断一次，缺口数一样:", r2["gaps"] == r["gaps"])
     ok = ok and r2["gaps"] == r["gaps"]
 
     print("\n==== M2 自检:", "PASS" if ok else "FAIL", "====")

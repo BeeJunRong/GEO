@@ -30,7 +30,7 @@ def main() -> None:
         "platform": "doubao",
         "model_or_product_version": "未验证",
         "question_id": "q-0001",
-        "question_set_version": "v1",
+        "question_set_version": "formal",
         "raw_answer_full": SAMPLE_ANSWER,
         "collected_at": datetime.now(timezone.utc),
         "collect_method": "playwright_c_web",

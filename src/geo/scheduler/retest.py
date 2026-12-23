@@ -1,58 +1,45 @@
-"""定时复测（M4）：采集新 round + 打分 + 对比上期。固定节点，非 Agent。docs/09 §2。
+"""复测（M4）：给两轮回答补打分，再对比。固定节点，非 Agent。docs/09 §2。
 
-do_collect=True 需豆包登录（交互）；验证/无登录场景用 do_collect=False。
+网页上先在「评测运行」采一轮，再来对比，由执行进程去做（jobs/worker.py）。
+命令行直接调用 run_retest，可以用 do_collect=True 先采一轮（豆包要登录）。
 """
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Callable
 
 from ..analysis.compare import compare_rounds
-from ..db import col
-from ..scoring.engine import RULE_VERSION, TraceabilityError
-from ..scoring.persist import load_scoring_inputs, needs_scoring, score_and_store, scoring_key
-from ..utils.snapshots import round_filter, valid_snapshots
+from ..pipeline.run import _score_step
+from ..utils.snapshots import finished_rounds, next_round
 
 
-def _rounds(version: str, platform: str, product_id: str) -> list[int]:
-    return sorted({d.get("collect_round") or 1 for d in col("eval_snapshots").find(
-        {"question_set_version": version, "platform": platform, "product_id": product_id},
-        {"collect_round": 1})})
+def pick_rounds(version: str, platform: str, baseline: str = "previous", collect_round: int | None = None,
+                *, product_id: str) -> tuple[int, int]:
+    """(这一轮, 基线轮)。不指定时是最近采完的两轮；明确指定的那一轮，没采完也照做。"""
+    rounds = finished_rounds(version, platform, product_id)
+    if not (rounds or collect_round):
+        raise ValueError("还没有采集数据，或者没有采完，不能复测对比")
+    cur = collect_round or rounds[-1]
+    before = [r for r in rounds if r < cur] or [cur]
+    return cur, before[0] if baseline == "first" else before[-1]
 
 
-def _score_round(version: str, platform: str, round_no: int, product_id: str) -> int:
-    brand_word, fact_entries, brand_match = load_scoring_inputs(product_id)
-    key = scoring_key(brand_word, brand_match)
-    scored = {s["snapshot_id"]: s for s in
-              col("scores").find({"rule_version": RULE_VERSION, "product_id": product_id})}
-    done = 0
-    for s, _ in valid_snapshots({
-        "question_set_version": version, "platform": platform, "collect_round": round_filter(round_no),
-        "is_sample": {"$ne": True}, "product_id": product_id,
-    }):
-        if not needs_scoring(s, scored.get(s["_id"]), key):
-            continue
-        try:
-            score_and_store(s, brand_word, fact_entries, brand_match=brand_match)
-            done += 1
-        except (TraceabilityError, ValueError):
-            pass
-    return done
+def score_and_compare(version: str, platform: str, cur: int, base: int, *, product_id: str,
+                      tick: Callable[[int, int], None] | None = None) -> dict[str, Any]:
+    """基线轮也补打：规则升版后旧分数不消费，否则对比缺基线。"""
+    _score_step(version, platform, product_id, rounds={base, cur}, tick=tick)
+    return compare_rounds(version, platform, cur, base, product_id=product_id)
 
 
 def run_retest(version: str = "formal", platform: str = "doubao",
                baseline: str = "previous", do_collect: bool = False,
                collect_round: int | None = None,
                *, product_id: str) -> dict[str, Any]:
-    rounds = _rounds(version, platform, product_id)
+    """在当前进程里做完，返回对比结果。轮次怎么选见 pick_rounds。"""
     if do_collect:
-        from ..collector.doubao import collect_batch
-        nr = collect_round or (max(rounds) + 1 if rounds else 1)
-        collect_batch(version, collect_round=nr, headless=False, product_id=product_id)  # 需登录
-        rounds = _rounds(version, platform, product_id)
-    if not rounds:
-        raise ValueError("no collect rounds")
-    cur = collect_round or rounds[-1]
-    base = rounds[0] if baseline == "first" else (rounds[-2] if len(rounds) >= 2 else rounds[-1])
-    for r in {base, cur}:  # 基线轮也补打：规则升版后旧分数不消费，否则对比缺基线
-        _score_round(version, platform, r, product_id)
-    return compare_rounds(version, platform, cur, base, product_id=product_id)
+        from ..jobs.worker import collect_now
+        collect_round = collect_round or next_round(version, platform, product_id)
+        collect_now(version, platform, collect_round=collect_round, product_id=product_id)
+        if collect_round not in finished_rounds(version, platform, product_id):
+            raise ValueError(f"第 {collect_round} 轮没有采完，先不对比")
+    cur, base = pick_rounds(version, platform, baseline, collect_round, product_id=product_id)
+    return score_and_compare(version, platform, cur, base, product_id=product_id)

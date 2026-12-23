@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Any
 
@@ -12,9 +13,11 @@ from bson.errors import InvalidId
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 
+from geo.collector.platforms import platform_label
 from geo.db import col
 from geo.scoring.engine import RULE_VERSION
-from geo.utils.soft_delete import live
+from geo.scoring.persist import reviewed
+from geo.utils.soft_delete import audit, live
 
 from ..deps import ADMIN, ANNOTATOR, FACT_REVIEWER, check_doc, check_product, require_role
 
@@ -37,6 +40,7 @@ def get_sampled(product_id: str = Query(...),
         out.append({
             "snapshot_id": str(s.get("snapshot_id")),
             "question": q.get("text", ""),
+            "platform_label": platform_label(s["platform"]),
             "brand_word": s.get("brand_word"),
             "total_score": s.get("total_score"),
             "dimensions": {k: {kk: v.get(kk) for kk in ("score", "category", "rank", "method", "rank_method")}
@@ -45,6 +49,7 @@ def get_sampled(product_id: str = Query(...),
             "computed_at": str(s.get("computed_at")),
             "answer_excerpt": (snap.get("raw_answer_full") or "")[:600],
             "manual_review": s.get("manual_review"),
+            "stale": bool(s.get("manual_review")) and not reviewed(s),  # 看过之后又重新打过分
         })
     return out
 
@@ -59,7 +64,7 @@ class ReviewIn(BaseModel):
 def post_review(snapshot_id: str, r: ReviewIn,
                 user: dict = Depends(_REVIEW)) -> dict[str, Any]:
     review = {"agree": r.agree, "note": (r.note or "")[:500],
-              "reviewed_at": datetime.now(timezone.utc)}
+              "reviewed_at": datetime.now(timezone.utc), "by": user["username"]}
     if r.category:
         review["category"] = r.category
     key: Any = snapshot_id
@@ -69,20 +74,27 @@ def post_review(snapshot_id: str, r: ReviewIn,
         pass
     target = {"$or": [{"snapshot_id": key}, {"snapshot_id": snapshot_id}], "rule_version": RULE_VERSION}
     check_doc("scores", target, user)
-    res = col("scores").update_one(target,
-                                   {"$set": {"manual_review": review}})
-    return {"ok": res.matched_count > 0}
+    found = col("scores").update_one(target, {"$set": {"manual_review": review}}).matched_count > 0
+    if found:
+        audit("score_reviewed", actor=user, target=snapshot_id, detail={"agree": r.agree, "category": r.category})
+    return {"ok": found}
 
 
 @router.get("/stats")
 def get_stats(product_id: str = Query(...),
-              user: dict = Depends(_REVIEW)) -> dict[str, Any]:
+              user: dict = Depends(_REVIEW)) -> list[dict[str, Any]]:
+    """每个平台一行：网页和官方 API 的结果不能合成一个一致率。"""
     check_product(product_id, user)
-    docs = list(col("scores").find(_score_query(product_id),
-                                   {"manual_review.agree": 1}))
-    sampled = len(docs)
-    reviewed = [d for d in docs if d.get("manual_review")]
-    agree = sum(1 for d in reviewed if d["manual_review"].get("agree"))
-    return {"sampled": sampled, "reviewed": len(reviewed), "agree": agree,
-            "disagree": len(reviewed) - agree,
-            "agreement_rate": round(agree / len(reviewed), 4) if reviewed else None}
+    by_platform: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for d in col("scores").find(_score_query(product_id), {"platform": 1, "manual_review": 1, "computed_at": 1}):
+        by_platform[d["platform"]].append(d)
+    out = []
+    for platform, docs in sorted(by_platform.items()):
+        done = [d for d in docs if reviewed(d)]
+        agree = sum(1 for d in done if d["manual_review"].get("agree"))
+        out.append({"platform_label": platform_label(platform), "sampled": len(docs), "reviewed": len(done), "agree": agree,
+                    "disagree": len(done) - agree,
+                    "stale": sum(bool(d.get("manual_review")) for d in docs) - len(done),
+                    "agreement_rate": round(agree / len(done), 4) if done else None})
+    return out
+

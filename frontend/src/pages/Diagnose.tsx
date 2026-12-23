@@ -1,107 +1,197 @@
 import { useEffect, useRef, useState } from 'react';
-import { api } from '../api';
+import { api, fmtTime, getUser, PLATFORMS, questionText, type Cause } from '../api';
+import { usePlatform } from '../usePlatform';
 
-interface Gap { report_id: string; question_id: string; question_text?: string; gap_type: string; severity: string; evidence: string; diagnose_number?: number }
-interface Round { diagnose_number: number | null; diagnose_run_id: string | null; gaps: number; created_at: string }
+interface Gap {
+  report_id: string; question_id: string; question_text?: string; gap_type: string; severity: string;
+  evidence: string; diagnose_number?: number; cause: Cause;
+}
+interface Round { diagnose_number: number | null; diagnose_run_id: string | null; gaps: number; collect_round: number | null }
+
+const GAP: Record<string, string> = { visibility: '品牌露出不够', fact_support: '数字没有依据', coverage: '知识库没有资料' };
+const SEVERITY: Record<string, [string, string]> = {
+  high: ['高', 'badge-red'], med: ['中', 'badge-amber'], low: ['低', 'badge-gray'],
+};
+const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const causeBadge = (c: Cause) => (
+  <span className={`badge ${c.stage === 'unknown' ? 'badge-gray' : c.stage === 'external' ? 'badge-amber' : 'badge-red'}`}
+        style={{ whiteSpace: 'normal' }}>{c.label}</span>
+);
+
+function Resident({ asked, judged, sites }: { asked: number; judged: boolean; sites: [host: string, times: number][] }) {
+  return (
+    <div className="note-box">
+      <b>这道题固定引用的网站</b><span className="muted">（这一轮八成以上的回答都引用）</span>
+      {!asked ? <div>这一轮没有拿到来源数据，看不出来。</div>
+        : !judged ? <div>只有 {asked} 次回答带来源信息，次数太少，看不出来。</div>
+        : !sites.length ? <div>这道题没有固定引用的网站。</div>
+        : sites.map(([host, times]) => <div key={host}>{host}，{asked} 次回答里引用了 {times} 次</div>)}
+    </div>
+  );
+}
 
 export default function Diagnose() {
-  const [gaps, setGaps] = useState<Gap[]>([]);
+  const [gaps, setGaps] = useState<Gap[] | null>(null);
   const [rounds, setRounds] = useState<Round[]>([]);
-  const [round, setRound] = useState<number | undefined>(undefined); // undefined=最新轮
+  const [round, setRound] = useState<number | undefined>(undefined); // undefined=最新一次，0=早期没记第几次的
+  const [platform, setPlatform] = usePlatform();
   const [err, setErr] = useState('');
   const [detail, setDetail] = useState<any | null>(null);
-  const [loadingDetail, setLoadingDetail] = useState(false);
+  const [ownUrl, setOwnUrl] = useState('');
+  const [checking, setChecking] = useState(false);
+  const [detailErr, setDetailErr] = useState('');
+  const [right, setRight] = useState<string | null>(null); // 判为不对时选的正确原因；null 是还没点「不对」
 
   const last = useRef('');
+  const shown = useRef('');
+  shown.current = `${platform} ${round}`;
   const load = () => {
-    api.gapRounds().then((rs) => setRounds(rs)).catch(() => {});
-    api.gaps('formal', 'doubao', round).then((d) => {
+    const asked = shown.current;
+    const live = () => shown.current === asked; // 换了平台或轮次，之前的结果就不要了
+    api.gapRounds('formal', platform).then((rs) => { if (live()) setRounds(rs); }).catch(() => {});
+    api.gaps('formal', platform, round).then((d) => {
+      if (!live()) return;
       const s = JSON.stringify(d);
       if (s !== last.current) { last.current = s; setGaps(d); }
-    }).catch((e) => setErr(String(e)));
+    }).catch((e) => setErr(errText(e)));
   };
   // 评测运行异步产出缺口：每 5s 自动刷新，新缺口实时出现
-  useEffect(() => { load(); const t = setInterval(load, 5000); return () => clearInterval(t); }, [round]);
+  useEffect(() => { load(); const t = setInterval(load, 5000); return () => clearInterval(t); }, [platform, round]);
 
   const open = async (id: string) => {
-    setErr(''); setLoadingDetail(true);
-    try { setDetail(await api.gapDetail(id)); }
-    catch (e) { setErr(String(e)); } finally { setLoadingDetail(false); }
+    setErr(''); setDetailErr(''); setRight(null);
+    try { const d = await api.gapDetail(id); setDetail(d); setOwnUrl(d.own_url || ''); }
+    catch (e) { setErr(errText(e)); }
+  };
+  const check = async () => {
+    const id = detail.report_id;
+    setDetailErr(''); setChecking(true); setRight(null);
+    try {
+      await api.checkCause(id, ownUrl);
+      const now = await api.gapDetail(id);
+      setDetail((d: any) => (d?.report_id === id ? now : d)); // 查的过程中可能已经换了一条
+      load();
+    } catch (e) { setDetailErr(errText(e)); } finally { setChecking(false); }
   };
 
-  const label = (r: Round) => r.diagnose_number != null ? `第 ${r.diagnose_number} 轮（${r.gaps} 缺口）` : `历史轮（${r.gaps} 缺口）`;
+  const judge = async (ok: boolean, reason?: string) => {
+    const id = detail.report_id;
+    setDetailErr('');
+    try {
+      const cause = await api.reviewCause(id, detail.cause.reason, ok, reason);
+      setDetail((d: any) => (d?.report_id === id ? { ...d, cause } : d));
+      setRight(null); load();
+    } catch (e) { setDetailErr(errText(e)); }
+  };
+
+  const name = (r: Round) => r.diagnose_number == null ? '更早的诊断'
+    : `第 ${r.diagnose_number} 次诊断${r.collect_round ? `，采集第 ${r.collect_round} 轮` : ''}`;
+  const now = rounds.find((r) => round === undefined || (r.diagnose_number ?? 0) === round);
+  const cause: Cause | undefined = detail?.cause;
+  const review = cause?.review;
+  const judged = (gaps || []).flatMap((g) => g.cause.review || []);
+  const canJudge = ['admin', 'operator'].includes(getUser()?.role || '');
 
   return (
     <div>
       <h1 className="page-title">缺口诊断</h1>
-      <div className="page-sub">规则化（非模型）：visibility / fact_support / coverage · 由「评测运行」全流程自动产出，按诊断轮次保留，点「查看」出完整问题+回复全文+截图</div>
+      <div className="page-sub">哪些问题大模型没有提到我们。点「查看」填上自己的页面，查一查为什么没被引用。</div>
       {err && <div className="error">{err}</div>}
 
       <div className="toolbar">
-        <select value={round ?? ''} onChange={(e) => setRound(e.target.value === '' ? undefined : +e.target.value)}>
-          <option value="">最新轮</option>
+        <select aria-label="AI 平台" value={platform} onChange={(e) => { setPlatform(e.target.value); setRound(undefined); setGaps(null); last.current = ''; }}>
+          {PLATFORMS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+        </select>
+        <select aria-label="第几次诊断" value={round ?? ''} onChange={(e) => setRound(e.target.value === '' ? undefined : +e.target.value)}>
+          <option value="">最新一次</option>
           {rounds.map((r, i) => (
-            <option key={r.diagnose_run_id || i} value={r.diagnose_number ?? ''}>{label(r)}</option>
+            <option key={r.diagnose_run_id || i} value={r.diagnose_number ?? 0}>{name(r)}（{r.gaps} 个缺口）</option>
           ))}
         </select>
-        <span className="badge badge-purple">缺口 {gaps.length}</span>
-        {gaps[0]?.diagnose_number != null && <span className="muted">当前：第 {gaps[0].diagnose_number} 轮</span>}
+        {gaps && <span className="muted">共 {gaps.length} 个缺口{now && `，${name(now)}`}。原因已抽查 {judged.length} 条，对 {judged.filter((r) => r.ok).length} 条</span>}
       </div>
 
-      {gaps.length === 0 ? <div className="empty">暂无缺口</div> : (
+      {!gaps ? <div className="empty">{err ? '没有取到数据' : '正在读取…'}</div> : gaps.length === 0 ? <div className="empty">{rounds.length ? '这次诊断没有发现缺口' : '这个平台还没有诊断过'}</div> : (
         <table>
-          <thead><tr><th>report_id</th><th>问句</th><th>类型</th><th>严重度</th><th>证据</th><th /></tr></thead>
+          <thead><tr><th>问题</th><th>缺口</th><th>严重程度</th><th>没被引用的原因</th><th>依据</th><th /></tr></thead>
           <tbody>{gaps.map((g) => (
             <tr key={g.report_id}>
-              <td><code>{g.report_id}</code></td>
-              <td>{g.question_text || g.question_id}</td>
-              <td>{g.gap_type}</td>
-              <td>{g.severity}</td>
-              <td className="muted">{g.evidence}</td>
-              <td><button className="btn" disabled={loadingDetail} onClick={() => open(g.report_id)}>查看</button></td>
+              <td>{questionText(g.question_id, g.question_text)}</td>
+              <td style={{ whiteSpace: 'nowrap' }}>{GAP[g.gap_type] || g.gap_type}</td>
+              <td><span className={`badge ${SEVERITY[g.severity]?.[1] || 'badge-gray'}`}>{SEVERITY[g.severity]?.[0] || g.severity}</span></td>
+              <td>{causeBadge(g.cause)}{g.cause.review && <div className="muted" style={{ fontSize: 12 }}>抽查：{g.cause.review.ok ? '对' : '不对'}</div>}</td>
+              <td className="muted">{g.cause.evidence[0]?.text || g.evidence}{g.cause.evidence.length > 1 && `（共 ${g.cause.evidence.length} 条）`}</td>
+              <td><button className="btn" onClick={() => open(g.report_id)}>查看</button></td>
             </tr>))}
           </tbody>
         </table>
       )}
 
-      {detail && (
+      {detail && cause && (
         <div className="modal-mask" onClick={() => setDetail(null)}>
-          <div className="modal" style={{ maxWidth: 860, maxHeight: '86vh', overflow: 'auto' }} onClick={(e) => e.stopPropagation()}>
-            <div className="modal-head">
-              诊断详情 · {detail.gap_type}（{detail.severity}）
-              {detail.diagnose_number != null ? ` · 第 ${detail.diagnose_number} 轮` : ''}
+          <div className="modal modal-wide" style={{ width: 860 }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">{questionText(detail.question_id, detail.question?.text)}</div>
+            <div className="muted" style={{ fontSize: 13 }}>
+              {GAP[detail.gap_type] || detail.gap_type}：{detail.evidence}
             </div>
-            <div style={{ marginBottom: 10 }}>
-              <div className="section-label" style={{ padding: '2px 0' }}>完整问题</div>
-              <div style={{ fontSize: 14 }}>{detail.question?.text || '（问句已删除）'}</div>
-              <div className="muted" style={{ fontSize: 12 }}>
-                {detail.question?.question_id}{detail.question?.intent_layer ? ` · 意图层 ${detail.question.intent_layer}` : ''}
-              </div>
+
+            <h3>为什么没被引用</h3>
+            <form className="toolbar" onSubmit={(e) => { e.preventDefault(); check(); }}>
+              <input aria-label="自己的页面网址" placeholder="回答这个问题的自己的页面网址，https://…" style={{ flex: 1, minWidth: 260 }}
+                     value={ownUrl} disabled={checking} onChange={(e) => setOwnUrl(e.target.value)} />
+              <button className="btn btn-primary" disabled={checking || !ownUrl.trim()}>{checking ? '正在查，最长四分多钟…' : '查原因'}</button>
+            </form>
+            {detailErr && <div className="error">{detailErr}</div>}
+            <div className="note-box">
+              {causeBadge(cause)}
+              <div style={{ marginTop: 6 }}><b>怎么办：</b>{cause.advice}</div>
             </div>
-            <div style={{ marginBottom: 10 }}>
-              <div className="section-label" style={{ padding: '2px 0' }}>大模型回复（全文）</div>
-              {detail.snapshot ? (
-                <pre style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', background: 'rgba(0,0,0,.04)', padding: 10, borderRadius: 8, fontSize: 13, margin: 0, fontFamily: 'inherit' }}>
-                  {detail.snapshot.raw_answer_full || '（空）'}
-                </pre>
-              ) : <div className="muted">（快照不存在）</div>}
-            </div>
-            {detail.snapshot && (
-              <div className="muted" style={{ fontSize: 12, margin: '6px 0' }}>
-                采集轮次 {detail.snapshot.collect_round} · {detail.snapshot.platform} ·
-                提及={String(detail.snapshot.mentions_brand)} · 位次={detail.snapshot.brand_rank ?? '-'} ·
-                推荐档={detail.snapshot.recommend ?? '-'}{detail.snapshot.recommend_method ? `（${detail.snapshot.recommend_method}）` : ''}
+            {detail.resident && <Resident {...detail.resident} />}
+            {cause.stage !== 'unknown' && (canJudge || review) && (
+              <div className="note-box">
+                <b>抽查：</b>{!review ? '这条原因判得对不对，还没有人看过。'
+                  : `${review.by} ${fmtTime(review.at)} 判为${review.ok ? '对' : `不对，${review.label ? `应该是「${review.label}」` : '说不清应该是哪一种'}`}。`}
+                {canJudge && (
+                  <div style={{ marginTop: 6 }}>
+                    <button className="btn" onClick={() => judge(true)}>判得对</button>{' '}
+                    <button className="btn" onClick={() => setRight('')}>判得不对</button>
+                    {right !== null && <>{' '}
+                      <select aria-label="正确的原因" value={right} onChange={(e) => setRight(e.target.value)}>
+                        <option value="">说不清应该是哪一种</option>
+                        {Object.entries(detail.reasons as Record<string, string>).filter(([k]) => k !== cause.reason)
+                          .map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+                      </select>{' '}
+                      <button className="btn btn-primary" onClick={() => judge(false, right)}>保存</button>
+                    </>}
+                  </div>
+                )}
               </div>
             )}
-            <div>
-              <div className="section-label" style={{ padding: '2px 0' }}>截图</div>
-              {detail.snapshot?.screenshot_url ? (
-                <img src={api.gapShotUrl(detail.report_id)} alt="采集截图"
-                     style={{ maxWidth: '100%', borderRadius: 8, border: '1px solid rgba(0,0,0,.12)' }} />
-              ) : <div className="muted">（该快照无截图——旧采集未截图；新版采集每题自动截图）</div>}
-            </div>
-            <div className="muted" style={{ marginTop: 10, fontSize: 12 }}>证据：{detail.evidence}</div>
-            <div style={{ marginTop: 12, textAlign: 'right' }}>
+            {cause.evidence.map((e, i) => (
+              <div key={i} className="note-box">
+                {e.text}
+                {e.own_quote && <div className="quote">我们的页面：{e.own_quote}</div>}
+                {e.quote && <div className="quote">{e.own_quote || cause.reason === 'missing_info' ? '被引用的页面' : '原文'}：{e.quote}</div>}
+                {e.url && <div><a href={e.url} target="_blank" rel="noreferrer">打开这个页面</a></div>}
+              </div>
+            ))}
+            {cause.checked_at && <div className="muted" style={{ fontSize: 12, marginTop: 8 }}>
+              这是和这一轮被引用的页面对比得出的判断，不保证改了就会被引用。
+            </div>}
+
+            <h3>大模型的回答</h3>
+            {detail.snapshot ? (
+              <pre className="note-box" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', margin: 0, fontFamily: 'inherit' }}>
+                {detail.snapshot.raw_answer_full || '（空）'}
+              </pre>
+            ) : <div className="muted">没有对应的回答</div>}
+
+            <h3>截图</h3>
+            {detail.snapshot?.screenshot_url ? (
+              <img src={api.gapShotUrl(detail.report_id)} alt="采集时的页面截图"
+                   style={{ maxWidth: '100%', borderRadius: 8, border: '1px solid var(--hairline)' }} />
+            ) : <div className="muted">这次采集没有截图</div>}
+            <div style={{ marginTop: 14, textAlign: 'right' }}>
               <button className="btn" onClick={() => setDetail(null)}>关闭</button>
             </div>
           </div>

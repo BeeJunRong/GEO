@@ -101,7 +101,7 @@ def test_login_rate_limit() -> None:
         post_login(LoginIn(username="erin", password="pw-erin"), _Req())
     assert ei.value.status_code == 429
     # 限速按 IP+用户名：另一用户不受影响
-    sessions.ensure_admin("frank", "pw-frank")
+    col("users").insert_one({"user_id": "u-frank", "username": "frank", "role": "admin", "password_hash": hash_password("pw-frank")})
     assert post_login(LoginIn(username="frank", password="pw-frank"), _Req())["role"] == "admin"
     # 键含 IP：同用户换 IP 可继续
     assert post_login(LoginIn(username="erin", password="pw-erin"), _Req(host="10.8.8.8"))["username"] == "erin"

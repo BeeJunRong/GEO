@@ -1,49 +1,60 @@
-"""r4 打分引擎（现行 r4.2；ADR-001/002、docs/04 §3）。
+"""r4 打分引擎（现行 r4.7；ADR-001/002、docs/04 §3）。
 
-维度：mention 0.35 / rank_pr 0.25（PR=1/log2(rank+1)）/ recommend 0.25（rubric rs1）/ acc 0.15。
-总分 = Σ(参与维度×权重)/Σ(参与维度权重)（ACC 跳过时分母 0.85）。
-受控 LLM 只产出中间量（品牌名单/事实点/推荐档位）；分值与数值判定恒为规则。
+维度：mention 0.35 / rank_pr 0.25（PR=1/log2(rank+1)）/ recommend 0.25（rubric rs2）/ acc 0.15。
+总分 = Σ(参与维度×权重)/Σ(参与维度权重)。没测到的维度不出现在 dimensions 里，不当 0 分也不当满分。
+受控 LLM 只产出中间量（品牌名单/事实点/推荐档位/文字类说法的对照结论）；分值与数值判定恒为规则。
 r4.1：未提及目标品牌时推荐分记 0（r4 误记 neutral 0.2），且不再调用 LLM 分档。
 r4.2：剔除词对提及判定生效（此前只用于品牌名单）；品牌配置改动后重新判定。
+r4.3：名单没抽到或缺目标品牌时位次记「没测到」（此前记第 1 位）；词表兜底只看说目标品牌的话、否定先判；
+      事实点改为逐项比较（claims.py），主体、属性、单位都对上才比数值，拿不准记查不到。
+r4.4：事实可以有有效期，按回答采集那天（北京时间）判；对得上过期的旧值、又有新值时判矛盾，错误类型记「过时」。
+r4.5：拆不成要点的说法，再和资料逐句对照（sentences.py），不认识的行业和参数也能比；带条件的说法不下结论，屏幕尺寸、功率等规格不同的价格不再互相比。
+r4.6：英文写法不分大小写；推荐分档升为 rs2；规则说不准有没有某个产品时，完整的产品清单总会给模型看。
+r4.7：抽取说明写清每类包含什么；片段对原文时不看空格和 Markdown 符号，给了说法却一条都用不了、判到一半模型服务断了，都记没测到；
+      退回的原文片段没说是谁时不判；产品简称和全名算同一个产品，拿不准仍判查不到。
 """
 from __future__ import annotations
 
 import hashlib
+import logging
 import math
 import re
+from dataclasses import asdict
 from datetime import datetime, timezone
+from functools import lru_cache
 from typing import Any
 
+from . import extract
+from .claims import UNVERIFIED, Verdict, claim_llm_on, judge_claim, to_day
+from .extract_steps import claim_mode, extract_claims
 from .lexicon import (ACC_CATEGORY_KEYWORDS, ACC_EXCLUSIVE, RUBRIC_VERSION,
                       RS_CATEGORY_SCORES, RS_NOT_MENTIONED, recommend_by_lexicon)
+from ..collector.platforms import CHANNELS
+from ..llm.client import LLMError, llm_conf, service_failures
 from ..utils.product_match import find_mentions, match_key
 from .r1 import TraceabilityError, _check_traceability
 
-RULE_VERSION = "r4.2"
+log = logging.getLogger(__name__)
+
+RULE_VERSION = "r4.7"
 
 MAX_SPANS = 20  # 快照上最多留多少个命中片段
+NAMELESS = "模型写的说法和回答对不上，原文这一段又没说是谁"  # 这样的说法没有拿去判，复核队列靠这句话认出来
 
 WEIGHTS: dict[str, float] = {"mention": 0.35, "rank_pr": 0.25, "recommend": 0.25, "acc": 0.15}
 
 _RUBRIC_SYSTEM = (
-    "你是品牌推荐度分档器。按固定 rubric 对回答中目标品牌的推荐程度输出 JSON：\n"
-    '{"category": "first|recommend|backup|neutral|negative", "basis": 回答原文中的依据片段}\n'
-    "first=被作为首选/首推；recommend=被推荐但非首位；backup=列为备选/可考虑；"
-    "negative=被负面评价或劝退；neutral=仅中性提及。\n"
-    "basis 必须是回答原文逐字片段；只输出 JSON。"
+    "你是品牌推荐度分档器。看回答对目标品牌是什么态度，按固定标准分一档，只输出 JSON：\n"
+    '{"basis": 回答里最能说明态度的一段原文, "category": "first|recommend|backup|neutral|negative"}\n'
+    "- first：把目标品牌作为首选、首推。\n"
+    "- recommend：明确推荐目标品牌，或把它列进推荐名单，但不是首选。\n"
+    "- backup：说目标品牌可以考虑，或作为备选。\n"
+    "- neutral：提到了，但没有让人选它的意思。用户问的就是这个品牌，回答只介绍它的成分、价格、规格、购买渠道、用法，"
+    "算 neutral；只拿它和别的品牌比较，或者举例，也算 neutral。\n"
+    "- negative：不推荐、劝退，或总体评价是负面的。\n"
+    "只说优点不等于推荐。回答转述别人的看法、自己并不同意时，按回答自己的态度分。\n"
+    "basis 必须是回答原文逐字片段。"
 )
-
-
-def _num_tokens(text: str) -> set[str]:
-    return set(re.findall(r"\d+(?:\.\d+)?", text))
-
-
-def _text_overlap(a: str, b: str) -> bool:
-    """无数字锚点时的规则匹配：存在公共 ≥4 字连续片段即视为同事实。"""
-    for i in range(len(a) - 3):
-        if a[i:i + 4] in b:
-            return True
-    return False
 
 
 def _squeeze(text: str) -> str:
@@ -55,38 +66,20 @@ def _brand_relevant(fact_text: str, brand_words: list[str]) -> bool:
     """事实条目是否提及目标品牌（写法/别名任一，去空白比对）。"""
     if not brand_words:
         return True
-    s = _squeeze(fact_text)
-    return any(w and _squeeze(w) in s for w in brand_words)
+    s = _squeeze(fact_text).lower()
+    return any(w and _squeeze(w).lower() in s for w in brand_words)
 
 
 def _category_cands(cat: str, fact_entries: list[dict[str, Any]],
                     brand_words: list[str]) -> list[dict[str, Any]]:
-    """类目候选：排他类只认提及目标品牌的条目——集团库含完美日记/EVE LOM 等
-    兄弟品牌，拿他品牌唯一值判排他类目会产生假 contradicted；品牌专属条目不存在时
-    宁缺毋滥（落 unverified→pending 补库）。非排他类沿用全部候选（未命中只落
-    unverified，无假 contradicted 风险）。"""
+    """库里有没有这一类的条目，没有就进待补事实。排他类只认提及目标品牌的条目：
+    集团库里兄弟品牌的价格、成立年份补不了目标品牌的缺。"""
     kws = ACC_CATEGORY_KEYWORDS.get(cat, [])
     cands = [e for e in fact_entries if any(k in str(e.get("fact", "")) for k in kws)]
     if cat in ACC_EXCLUSIVE and brand_words:
         return [e for e in cands if _brand_relevant(str(e.get("fact", "")), brand_words)]
     return cands
 
-
-def _judge_fact(fact: dict[str, str], fact_entries: list[dict[str, Any]],
-                brand_words: list[str] | None = None) -> str:
-    """三值判定（规则）：supported / contradicted / unverified。候选限同类目且提及目标品牌。"""
-    cat, claim = fact["category"], fact["claim"]
-    cands = _category_cands(cat, fact_entries, brand_words or [])
-    if not cands:
-        return "unverified"
-    nums = _num_tokens(claim)
-    claim_ns = _squeeze(claim)
-    for e in cands:
-        txt = str(e.get("fact", ""))
-        txt_ns = _squeeze(txt)
-        if nums & (_num_tokens(txt) | _num_tokens(txt_ns)) or (not nums and _text_overlap(claim_ns, txt_ns)):
-            return "supported"
-    return "contradicted" if cat in ACC_EXCLUSIVE else "unverified"
 
 
 def _sample_flag(snapshot_id: Any) -> bool:
@@ -99,10 +92,10 @@ def _pr(rank: int) -> float:
 
 def _brand_in_order(brand_words: list[str], order: list[str]) -> int:
     """目标品牌在名单中的位次（1 起；0=不在）。允许中英文包含式匹配（含别名族）。"""
+    words = [w.lower() for w in brand_words]
     for i, b in enumerate(order):
-        for w in brand_words:
-            if b == w or w in b or b in w:
-                return i + 1
+        if any(w in b.lower() or b.lower() in w for w in words):
+            return i + 1
     return 0
 
 
@@ -119,6 +112,12 @@ def _brand_variants(brand_word: str, brand_match: dict[str, Any] | None) -> list
     return seen
 
 
+@lru_cache
+def _say_rules_only() -> None:
+    """一个进程只说一次，考试时和服务日志里都看得到。"""
+    log.warning("文字类说法没有交给模型对照品牌资料，只用规则判。开关是 GEO_CLAIM_LLM，没填时只有本机和内网的模型才用")
+
+
 def score_snapshot(snapshot: dict[str, Any], brand_word: str,
                    fact_entries: list[dict[str, Any]] | None = None,
                    llm_enabled: bool = True,
@@ -128,12 +127,16 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
     brand_match（B3 产品即品牌）：{names, aliases, exclude}；缺省退化为只用 brand_word。
     """
     _check_traceability(snapshot)
-    if snapshot.get("collect_path") != "c_web" or not snapshot.get("scoring_eligible", False):
-        raise ValueError("非 c_web 或 scoring_eligible=false 的快照禁止进入评分（A-04）")
+    if snapshot.get("collect_path") not in CHANNELS or not snapshot.get("scoring_eligible", False):
+        raise ValueError("通道不明或 scoring_eligible=false 的快照禁止进入评分（A-04）")
 
-    from ..config import get_settings
-    from ..llm.client import LLMError, complete_json
-    llm_on = bool(llm_enabled and get_settings().llm_base_url)
+    base = llm_conf()[0] if llm_enabled else ""
+    llm_on = bool(base)
+    claim_llm = claim_llm_on(base) and llm_on
+    if llm_on and not claim_llm:
+        _say_rules_only()
+    down_before = service_failures()[0]
+    mode = claim_mode()  # 在读过 .env 之后取
     answer: str = snapshot["raw_answer_full"]
     fact_entries = fact_entries or []
     dims: dict[str, Any] = {}
@@ -153,72 +156,83 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
     dims["mention"] = {"score": 1.0 if mentioned else 0.0, "weight": WEIGHTS["mention"],
                        "evidence": f"答案{'含' if mentioned else '不含'}目标品牌「{hit or variants[0]}」{where}"}
 
-    # ---- 单次受控抽取：品牌名单 + 事实点 ----
+    # ---- 受控抽取：品牌名单 + 事实点（事实点可换成三步抽取）----
     brands: list[str] = []
     facts: list[dict[str, str]] = []
-    extract_ok = False
+    facts_ok = not mentioned  # 没提到品牌就没有要抽的事实，不算没测到
+    products = sorted({str(p) for e in fact_entries for p in e.get("products") or []})
     if llm_on and mentioned:
         try:
-            from .extract import extract_from_answer
-            out = extract_from_answer(answer, brand_word, aliases=aliases,
-                                      exclude_words=exclude_words)
-            brands, facts = out["brands"], out["facts"]
-            extract_ok = True
+            out = extract.extract_from_answer(answer, brand_word, aliases=aliases,
+                                              exclude_words=exclude_words)
+            brands = out["brands"]
+            if mode == "single":
+                facts, facts_ok = out["facts"] or [], out["facts"] is not None
         except LLMError:
-            extract_ok = False
+            pass
+        if mode != "single":
+            try:
+                facts, facts_ok = extract_claims(answer, variants, products, mode=mode, exclude=exclude_words), True
+            except LLMError:
+                pass
 
-    # ---- rank_pr ----
+    # ---- rank_pr：没测到就不放这一维，不能补一个位次 ----
+    rank = _brand_in_order(variants, brands)
     if not mentioned:
-        dims["rank_pr"] = {"score": 0.0, "weight": WEIGHTS["rank_pr"], "rank": 0,
-                           "rank_method": "llm_extract" if extract_ok else "brand_only",
-                           "order": brands, "evidence": f"未提及目标品牌「{brand_word}」，位次分=0"}
-    else:
-        rank = _brand_in_order(variants, brands) if extract_ok else 0
-        if extract_ok and rank == 0:
-            extract_ok = False  # 名单缺目标品牌 → 退化
-        if extract_ok:
-            dims["rank_pr"] = {"score": _pr(rank), "weight": WEIGHTS["rank_pr"], "rank": rank,
-                               "rank_method": "llm_extract", "order": brands,
-                               "evidence": f"答案品牌出现顺序={brands}，'{brand_word}'位次={rank}，PR=1/log2({rank}+1)={_pr(rank)}"}
-        else:
-            dims["rank_pr"] = {"score": _pr(1), "weight": WEIGHTS["rank_pr"], "rank": 1,
-                               "rank_method": "brand_only", "order": [hit or brand_word],
-                               "evidence": f"抽取不可用/名单缺目标品牌，退化只计目标品牌位次=1，PR=1/log2(2)=1.0"}
+        dims["rank_pr"] = {"score": 0.0, "weight": WEIGHTS["rank_pr"], "rank": 0, "rank_method": "rule",
+                           "order": [], "evidence": f"未提及目标品牌「{brand_word}」，位次分=0"}
+    elif rank:
+        dims["rank_pr"] = {"score": _pr(rank), "weight": WEIGHTS["rank_pr"], "rank": rank,
+                           "rank_method": "llm_extract", "order": brands,
+                           "evidence": f"答案品牌出现顺序={brands}，'{brand_word}'位次={rank}，PR=1/log2({rank}+1)={_pr(rank)}"}
 
-    # ---- recommend（固定 rubric 分档）----
-    category, method, basis = "neutral", "lexicon_offline", ""
+    # ---- recommend（固定 rubric 分档）：模型和词表都读不出来时，不放这一维 ----
     if not mentioned:
         category, method, basis = RS_NOT_MENTIONED, "rule", "未提及目标品牌，推荐分=0"
-    elif llm_on:
-        try:
-            out = complete_json(_RUBRIC_SYSTEM, f"目标品牌：{brand_word}\n\n回答原文：\n{answer}")
-            cat = str(out.get("category", "")).strip()
-            if cat in RS_CATEGORY_SCORES:
-                category, method = cat, "llm_rubric"
-                basis = str(out.get("basis", "")).strip()
-                if basis not in answer:
-                    basis = brand_word
-        except LLMError:
-            category, ev = recommend_by_lexicon(answer)
-            method, basis = "lexicon_fallback", ev
     else:
-        category, basis = recommend_by_lexicon(answer)
-    dims["recommend"] = {"score": RS_CATEGORY_SCORES.get(category, 0.0), "weight": WEIGHTS["recommend"],
-                         "category": category, "method": method, "rubric_version": RUBRIC_VERSION,
-                         "evidence": (f"rubric({RUBRIC_VERSION}) 判 {category}（依据「{basis}」）"
-                                      if method == "llm_rubric" else basis)}
+        category, basis = recommend_by_lexicon(answer, variants, exclude_words)
+        method = "lexicon_offline"
+        if llm_on:
+            method = "lexicon_fallback"
+            try:
+                out = extract.ask_json(_RUBRIC_SYSTEM, f"目标品牌：{brand_word}\n\n回答原文：\n{answer}")
+                cat = str(out.get("category", "")).strip()
+                if cat in RS_CATEGORY_SCORES:
+                    category, method = cat, "llm_rubric"
+                    basis = str(out.get("basis", "")).strip()
+                    if basis not in answer:
+                        basis = brand_word
+            except LLMError:
+                pass
+    if category:
+        dims["recommend"] = {"score": RS_CATEGORY_SCORES.get(category, 0.0), "weight": WEIGHTS["recommend"],
+                             "category": category, "method": method, "rubric_version": RUBRIC_VERSION,
+                             "evidence": (f"rubric({RUBRIC_VERSION}) 判 {category}（依据「{basis}」）"
+                                          if method == "llm_rubric" else basis)}
 
-    # ---- acc（LLM 抽点 + 规则三值判定；无点/全未核实→跳过该维）----
-    acc_items: list[dict[str, str]] = []
+    # ---- acc（LLM 抽点 + 逐项比较；无点/全未核实→跳过该维）----
+    acc_items: list[dict[str, Any]] = []
     acc_pending: list[dict[str, Any]] = []
     acc_risk: list[dict[str, str]] = []
     n_sup = n_con = 0
+    asked_on = to_day(snapshot["collected_at"])
+    failed_before = service_failures()
     for f in facts:
-        verdict = _judge_fact(f, fact_entries, variants)
-        acc_items.append({**f, "verdict": verdict})
-        if verdict == "supported":
+        if f.get("fallback") and not find_mentions(f["claim"], variants + products, exclude_words):
+            # 「两百元」没说是谁的价格，拿去判会当成品牌的
+            verdict = Verdict(UNVERIFIED, basis=NAMELESS)
+        else:
+            verdict = judge_claim(f["claim"], f["category"], fact_entries, variants,
+                                  llm=extract.ask_json if claim_llm else None, day=asked_on)
+        if service_failures() != failed_before:
+            # 判到一半模型服务断了：判过的也不能单独出分，整条算没测到，恢复后重打
+            facts_ok = False
+            acc_items, acc_pending, acc_risk, n_sup, n_con = [], [], [], 0, 0
+            break
+        acc_items.append({**{k: f[k] for k in ("category", "claim", "span")}, **asdict(verdict)})
+        if verdict.verdict == "supported":
             n_sup += 1
-        elif verdict == "contradicted":
+        elif verdict.verdict == "contradicted":
             n_con += 1
             acc_risk.append({"category": f["category"], "claim": f["claim"], "span": f["span"]})
         elif not _category_cands(f["category"], fact_entries, variants):
@@ -241,17 +255,23 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
         "brand_word": brand_word,
         "match_key": match_key(variants, exclude_words),
         "llm_mode": "on" if llm_on else "off",
+        "claim_mode": mode,
+        "claim_llm": "on" if claim_llm else "off",
         "dimensions": dims,
+        # 三个状态和 acc_risk 每次都写：重新打分是覆盖更新，只在有的时候写会留下旧标记
+        "rank_status": "ok" if "rank_pr" in dims else "unavailable",
+        "recommend_status": "ok" if "recommend" in dims else "unavailable",
+        "acc_status": "ok" if facts_ok else "unavailable",  # 没测到时 acc_items 一定是空的
+        "llm_down": service_failures()[0] > down_before,
         "acc_items": acc_items,
+        "acc_risk": acc_risk,
         "total_score": total,
         "sample_flag": _sample_flag(snapshot.get("_id")),
         "computed_at": datetime.now(timezone.utc),
     }
-    if acc_risk:
-        doc["acc_risk"] = acc_risk
 
     # 没提到也要回写：品牌配置改动后，旧的「提到了」必须能改回来
-    writeback: dict[str, Any] = {"recommend": category, "recommend_method": method,
+    writeback: dict[str, Any] = {"recommend": category, "recommend_method": method if category else None,
                                  "mentions_brand": mentioned, "mention_spans": spans[:MAX_SPANS],
-                                 "brand_rank": dims["rank_pr"]["rank"] if mentioned else None}
+                                 "brand_rank": rank or None}
     return doc, acc_pending, writeback

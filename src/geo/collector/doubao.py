@@ -8,26 +8,27 @@
 验证方法：`python scripts/run_collect.py --question q-0001 --headless false`，人工登录一次，确认能取到原始 answer。
 
 登录口径（你已确认）：未登录 -> 暂停提示用户交互登录 -> 登录后会话入库复用。
+采集由任务表驱动（geo.jobs）：open_session 打开一次浏览器，执行进程逐条领取问题来问。
 采集路径：collect_path=c_web，scoring_eligible=true（仅 C 端进评分）。
 """
 from __future__ import annotations
 
 import os
 import random
+import re
 import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, Iterator
 
 from ..db import col
-from ..scoring.r1 import dim_sentiment  # 采集期临时提示（r4 打分回写覆盖）
-from ..scoring.r4 import MAX_SPANS
-from ..utils.product_match import brand_config, find_mentions
-from ..utils.snapshots import latest_round, next_repeat_idx, next_round
-from ..utils.soft_delete import live
+from ..jobs import quota
+from .answers import Answer, CollectError, save_answer
 
 ENTRY_URL = "https://www.doubao.com/chat/"
 PLATFORM = "doubao"
+MODEL = "未验证"              # 网页上看不到用的是哪个模型
 DEFAULT_REPEATS = 5          # 每轮同一问句问几次（工程取舍，论文没有给标准值）
 MAX_CONSECUTIVE_FAILS = 5    # 连续失败这么多次就停止本轮，多半是验证码没人处理
 
@@ -45,6 +46,7 @@ ASSISTANT_ROLE_SELS = [
     "[data-message-role='bot']",
 ]
 
+INSPECT_DIR = Path(__file__).resolve().parents[3] / "artifacts" / "inspect"
 SCREENSHOT_DIR = Path(__file__).resolve().parents[3] / "artifacts" / "screenshots"
 BROWSER_PROFILE_DIR = Path(__file__).resolve().parents[3] / "artifacts" / ".browser_profile"
 
@@ -65,6 +67,18 @@ def _chromium_exe() -> str | None:
     if not cands:
         return None
     return max(cands, key=lambda p: int(re.search(r"chromium-(\d+)", p).group(1)))
+
+
+def has_browser() -> bool:
+    """这台机器上有没有浏览器。部署镜像里没有装，只能采 API。"""
+    if exe := _chromium_exe():
+        return Path(exe).exists()
+    from playwright.sync_api import sync_playwright
+    try:
+        with sync_playwright() as p:
+            return Path(p.chromium.executable_path).exists()
+    except Exception:  # noqa: BLE001  # Playwright 自己都起不来，浏览器也打不开
+        return False
 
 
 def _open_page(p: Any, headless: bool):
@@ -91,7 +105,7 @@ def _open_page(p: Any, headless: bool):
 
 
 def _save_session(page: Any) -> None:
-    """登录会话/Cookie 入库复用（不存明文密码）。Cookie 应加密——M1 先存引用，加密待 M1 落地补。"""
+    """只记 Cookie 条数和时间，不存内容。登录状态在 BROWSER_PROFILE_DIR，是浏览器自己的文件。"""
     try:
         cookies = page.context.cookies()
         col("collect_sessions").update_one(
@@ -171,10 +185,6 @@ def _send_question(page: Any, text: str) -> None:
     page.keyboard.press("Enter")
 
 
-class CollectError(RuntimeError):
-    """本题没采到可用回答：记为采集失败，不落快照。"""
-
-
 def _last_answer(page: Any) -> str:
     """当前页面最后一条助手消息文本；没有则空串。角色候选 ASSISTANT_ROLE_SELS。"""
     for sel in ASSISTANT_ROLE_SELS:
@@ -184,8 +194,8 @@ def _last_answer(page: Any) -> str:
     return ""
 
 
-def _extract_answer(page: Any, timeout_s: int = 120, captcha_wait_s: int = 60) -> str:
-    """等待助手答案流式稳定后提取最后一条。
+def _extract_answer(page: Any, usage: dict[str, int], timeout_s: int = 120, captcha_wait_s: int = 60) -> str:
+    """等待助手答案流式稳定后提取最后一条。每弹一次验证码，usage["captcha"] 加一。
 
     验证码可能在发送后几秒才弹出，所以等待期间持续检测。
     验证码未过、没有回答、超时仍在输出，都抛 CollectError，由调用方记失败。
@@ -194,8 +204,9 @@ def _extract_answer(page: Any, timeout_s: int = 120, captcha_wait_s: int = 60) -
     deadline = time.time() + timeout_s
     while time.time() < deadline:
         if _captcha_present(page):
+            usage["captcha"] += 1
             if not _wait_captcha(page, captcha_wait_s):
-                raise CollectError("captcha_unresolved_skipped")
+                raise CollectError("captcha_unresolved_skipped", pause="captcha")
             deadline = time.time() + timeout_s  # 人工处理完，重新计时等回答
         cur = _last_answer(page)
         stable = bool(cur.strip()) and cur == last
@@ -278,69 +289,25 @@ def _extract_cited(page: Any) -> list[str]:
     return seen
 
 
-def collect_one(question_text: str, question_id: str, question_set_version: str,
-                collect_round: int | None = None, headless: bool = False,
-                interactive_login: bool = True,
-                *, product_id: str) -> dict[str, Any]:
-    """采集单条问句，新增一条快照（不覆盖旧回答）。不指定轮次时补进最新一轮。"""
-    from playwright.sync_api import sync_playwright
-
-    brand_config(product_id)  # 产品不存在就别打开浏览器
-    collect_round = collect_round or latest_round(question_set_version, PLATFORM, product_id) or 1
-    SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
-    with sync_playwright() as p:
-        ctx, page = _open_page(p, headless)
-        page.goto(ENTRY_URL, wait_until="domcontentloaded")
-
-        if not ensure_login(page, interactive=interactive_login):
-            ctx.close()
-            raise RuntimeError("未登录，采集中止（需交互登录）")
-
-        # 图片校验（反机器人，R-01 实测存在）预留时间：等待输入框就绪
-        print("[采集] 等待输入框就绪；若出现图片校验请在此完成（最长 120s）。")
-        try:
-            page.wait_for_selector(SELECTORS["input_box"], timeout=120000)
-        except Exception:  # noqa: BLE001
-            ctx.close()
-            raise RuntimeError("输入框未就绪（图片校验未完成或页面异常）")
-
-        _send_question(page, question_text)
-        raw_answer = _extract_answer(page)
-        cited_urls = _extract_cited(page)
-
-        shot_path = SCREENSHOT_DIR / f"{question_id}_{PLATFORM}_{collect_round}_{int(time.time())}.png"
-        try:
-            page.screenshot(path=str(shot_path))
-        except Exception:  # noqa: BLE001
-            shot_path = None  # type: ignore[assignment]
-        ctx.close()
-
-    return _build_and_save({"question_id": question_id, "question_set_version": question_set_version,
-                            "product_id": product_id}, raw_answer, cited_urls, collect_round, shot_path)
-
-
-def _parse_sentiment(evidence: str) -> str:
-    if evidence.startswith("正面词"):
-        return "positive"
-    if evidence.startswith("负面词"):
-        return "negative"
-    return "neutral"
-
-
 def inspect_dom(headless: bool = False, test_question: str = "拍照效果好的手机有哪些推荐") -> Path:
-    """登录后 dump 真实 DOM（首页 + 发送后），供校正 SELECTORS（R-02）。
+    """登录后 dump 真实 DOM（首页 + 发送后），供校正 SELECTORS（R-02）。会真的发一条，所以要确认，也算限额。
 
     用法：python scripts/run_collect.py --inspect
     产物：artifacts/inspect/doubao_after_login.html、doubao_after_send.html、doubao_candidates.txt
     """
     from playwright.sync_api import sync_playwright
 
-    out = Path(__file__).resolve().parents[3] / "artifacts" / "inspect"
+    from ..jobs.store import PAUSE_REASONS, JobError
+    from ..jobs.worker import typed_yes
+
+    if not typed_yes("会向豆包真实发送 1 条，算进今天的次数。输入 y 继续："):
+        raise JobError("没有确认，不发送")
+    out = INSPECT_DIR
     out.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as p:
         ctx, page = _open_page(p, headless)
         page.goto(ENTRY_URL, wait_until="domcontentloaded")
-        ensure_login(page, interactive=True)
+        logged_in = ensure_login(page, interactive=True)
         time.sleep(2)
         home = out / "doubao_after_login.html"
         home.write_text(page.content(), encoding="utf-8")
@@ -350,6 +317,14 @@ def inspect_dom(headless: bool = False, test_question: str = "拍照效果好的
         inp = (page.query_selector("textarea")
                or page.query_selector("[contenteditable='true']")
                or page.query_selector("input[type='text']"))
+        if not logged_in:
+            print("[inspect] 没有登录，不发送")
+            inp = None
+        if inp is not None:
+            time.sleep(quota.web_gap(PLATFORM))
+            if stop := quota.take(PLATFORM):
+                print(f"[inspect] 没有发送：{PAUSE_REASONS[stop]}")
+                inp = None
         if inp is not None:
             try:
                 tag = inp.get_attribute("contenteditable")
@@ -360,8 +335,11 @@ def inspect_dom(headless: bool = False, test_question: str = "拍照效果好的
                     inp.fill(test_question)
                 page.keyboard.press("Enter")
                 sent = True
+                quota.mark_sent(PLATFORM)
                 time.sleep(10)  # 等待流式输出
             except Exception as exc:  # noqa: BLE001
+                if not sent:
+                    quota.give_back(PLATFORM)
                 print(f"[inspect] 启发式发送失败: {exc}")
         after = out / "doubao_after_send.html"
         if sent:
@@ -410,132 +388,79 @@ def _wait_captcha(page: Any, wait_s: int = 60) -> bool:
 
 def _build_and_save(q: dict[str, Any], raw: str, cited: list[str], collect_round: int,
                     shot_path: Any = None) -> dict[str, Any]:
-    """由问句+原始答案+引用构造快照并新增一行，返回带 _id 的快照。空回答拒绝落库，旧回答不覆盖。"""
-    if not (raw or "").strip():
-        raise CollectError("empty_answer")
-    product_id = q["product_id"]
-    spans = find_mentions(raw, *brand_config(product_id))
-    _, senti_ev = dim_sentiment(raw)
-    snap = {
-        "collect_path": "c_web",
-        "scoring_eligible": True,
-        "platform": PLATFORM,
-        "model_or_product_version": "未验证",
-        "question_id": q["question_id"],
-        "question_set_version": q["question_set_version"],
-        "raw_answer_full": raw,
-        "collected_at": datetime.now(timezone.utc),
-        "collect_method": "playwright_c_web",
-        "mentions_brand": bool(spans),
-        "mention_spans": spans[:MAX_SPANS],
-        "brand_rank": None,  # 位次由打分回写
-        "sentiment": _parse_sentiment(senti_ev),
-        "cited_urls": cited,
-        "screenshot_path": str(shot_path) if shot_path else None,
-        "collect_round": collect_round,
-        "repeat_idx": next_repeat_idx(q["question_id"], q["question_set_version"], PLATFORM,
-                                      collect_round, product_id),
-        "is_sample": False,
-        "product_id": product_id,
-    }
-    snap["_id"] = col("eval_snapshots").insert_one(snap).inserted_id
-    return snap
+    """不经任务表，直接存一条豆包回答。"""
+    return save_answer(q, Answer(raw, MODEL, cited, screenshot_path=str(shot_path) if shot_path else None),
+                       PLATFORM, collect_round)
 
 
-def collect_batch(question_set_version: str = "formal", collect_round: int | None = None,
-                  headless: bool = False, only_question_id: str | None = None,
-                  captcha_grace_s: int = 120, no_tty: bool | None = None,
-                  scope: str = "standard", quick_k: int = 2,
-                  *, product_id: str,
-                  repeats: int = DEFAULT_REPEATS) -> list[dict[str, Any]]:
-    """批量采集：单一持久会话内逐题发送+提取+落库（登录/校验一次）。仅采集 frozen=true 版本。
+def _is_rate_notice(text: str) -> bool:
+    """「操作太频繁」这类提示不是回答，存下来会被当成没提到品牌。具体文案没有实测过。"""
+    return len(text) < 60 and re.search(r"(过于|太)频繁", text) is not None
 
-    每题问 repeats 次：先把所有题问一遍，再从头问第二遍，同一题的两次提问之间隔开时间。
-    不指定轮次时新开一轮；只采单题时补进最新一轮，避免一道题独占一轮。
-    """
+
+def _screenshot(page: Any, question_id: str, collect_round: int) -> str | None:
+    path = SCREENSHOT_DIR / f"{question_id}_{PLATFORM}_{collect_round}_{int(time.time())}.png"
+    try:
+        SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
+        page.screenshot(path=str(path))
+        return str(path)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[shot] {question_id}: 截图失败: {exc}")
+        return None
+
+
+def _ask(page: Any, task: dict[str, Any]) -> Answer:
+    """在已登录的页面里问一句。没采到就抛 CollectError。"""
+    t0 = time.monotonic()
+    _reset_conversation(page)  # 每题新建会话，避免上下文污染
+    _send_question(page, task["text"])
+    quota.mark_sent(PLATFORM)
+    usage = {"captcha": 0}
+    try:
+        raw = _extract_answer(page, usage)
+        if _is_rate_notice(raw):
+            raise CollectError("rate_limited", pause="rate_limited")
+        cited = _extract_cited(page)
+    except Exception as exc:
+        exc.usage = usage  # 不管哪一步出错，弹过的验证码都要记上
+        raise
+    if os.environ.get("GEO_DUMP_DEBUG"):
+        INSPECT_DIR.mkdir(parents=True, exist_ok=True)
+        (INSPECT_DIR / f"batch_{task['question_id']}.html").write_text(page.content(), encoding="utf-8")
+    return Answer(raw, MODEL, cited, usage=usage, latency_s=round(time.monotonic() - t0, 2),
+                  screenshot_path=_screenshot(page, task["question_id"], task["collect_round"]))
+
+
+def _login(page: Any, no_tty: bool, captcha_grace_s: int = 120) -> bool:
+    if no_tty:
+        # 首次登录窗口放宽（noVNC 鼠标+远程输入框打字，手机号+短信要几分钟）
+        return ensure_login_web(page, timeout_s=captcha_grace_s + 480)
+    if not ensure_login(page, interactive=True):
+        return False
+    try:
+        page.wait_for_selector(SELECTORS["input_box"], timeout=captcha_grace_s * 1000)
+    except Exception:  # noqa: BLE001
+        pass
+    return True
+
+
+@contextmanager
+def open_session(headless: bool = False, no_tty: bool = True) -> Iterator[Callable[[dict[str, Any]], Answer]]:
+    """打开浏览器并登录一次，交出提问函数；整个任务共用这一个会话。"""
     from playwright.sync_api import sync_playwright
 
-    brand_config(product_id)  # 产品不存在就别打开浏览器
-    if no_tty is None:
-        # Web 触发（uvicorn 无 TTY）自动走登录等待+远程输入泵；CLI 有 TTY 才用回车交互
-        try:
-            import sys
-            no_tty = not sys.stdin.isatty()
-        except Exception:  # noqa: BLE001
-            no_tty = True
-
-    qs = list(col("questions").find(live({"question_set_version": question_set_version, "frozen": True,
-                                          "product_id": product_id})))
-    if scope == "quick":
-        # 快速=分层随机抽样：各意图层 A-G 随机抽 quick_k 题（spot check）
-        import random
-        from collections import defaultdict
-        by_layer: dict[str, list] = defaultdict(list)
-        for q in qs:
-            by_layer[q.get("intent_layer") or "A"].append(q)
-        qs = []
-        for layer in sorted(by_layer):
-            items = by_layer[layer]
-            qs.extend(random.sample(items, min(quick_k, len(items))))
-    if only_question_id:
-        qs = [q for q in qs if q["question_id"] == only_question_id]
-    if collect_round is None:
-        latest = latest_round(question_set_version, PLATFORM, product_id) if only_question_id else None
-        collect_round = latest or next_round(question_set_version, PLATFORM, product_id)
-    todo = [(rep, q) for rep in range(1, max(1, repeats) + 1) for q in qs]
-    results: list[dict[str, Any]] = []
-    fails = 0
     with sync_playwright() as p:
         ctx, page = _open_page(p, headless)
-        page.goto(ENTRY_URL, wait_until="domcontentloaded")
-        if no_tty:
-            # 首次登录窗口放宽（noVNC 鼠标+远程输入框打字，手机号+短信要几分钟）
-            logged = ensure_login_web(page, timeout_s=captcha_grace_s + 480)
-        else:
-            logged = ensure_login(page, interactive=True)
-            if logged:
-                try:
-                    page.wait_for_selector(SELECTORS["input_box"], timeout=captcha_grace_s * 1000)
-                except Exception:  # noqa: BLE001
-                    pass
-        if not logged:
+        try:
+            page.goto(ENTRY_URL, wait_until="domcontentloaded")
+            if not _login(page, no_tty):
+                raise CollectError("login_required", pause="login")
+            yield lambda task: _ask(page, task)
+        finally:
             ctx.close()
-            raise RuntimeError("未登录/校验未完成，采集中止")
 
-        for i, (rep, q) in enumerate(todo):
-            qid = q["question_id"]
-            try:
-                _reset_conversation(page)  # 每题新建会话，避免上下文污染
-                _send_question(page, q["text"])
-                raw = _extract_answer(page)  # 验证码未过/没有回答会抛错，下面记为失败，不卡死整批
-                cited = _extract_cited(page)
-                if os.environ.get("GEO_DUMP_DEBUG"):
-                    dbg = Path(__file__).resolve().parents[3] / "artifacts" / "inspect"
-                    dbg.mkdir(parents=True, exist_ok=True)
-                    (dbg / f"batch_{qid}.html").write_text(page.content(), encoding="utf-8")
-                shot_path = SCREENSHOT_DIR / f"{qid}_{PLATFORM}_{collect_round}_{int(time.time())}.png"
-                try:
-                    SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
-                    page.screenshot(path=str(shot_path))
-                except Exception as exc:  # noqa: BLE001
-                    print(f"[shot] {qid}: 截图失败: {exc}")
-                    shot_path = None
-                snap = _build_and_save(q, raw, cited, collect_round, shot_path)
-                results.append({
-                    "question_id": qid, "repeat": rep, "ok": True, "snapshot_id": snap["_id"],
-                    "mentions": snap["mentions_brand"], "rank": snap["brand_rank"], "cited": len(cited),
-                })
-                fails = 0
-                print(f"[OK] {qid} 第{rep}次: mentions={snap['mentions_brand']} rank={snap['brand_rank']} cited={len(cited)}")
-            except Exception as exc:  # noqa: BLE001
-                fails += 1
-                results.append({"question_id": qid, "repeat": rep, "ok": False, "error": str(exc)})
-                print(f"[FAIL] {qid} 第{rep}次: {exc}")
-                if fails >= MAX_CONSECUTIVE_FAILS:
-                    print(f"[STOP] 连续失败 {fails} 次，停止本轮采集")
-                    results += [{"question_id": rq["question_id"], "repeat": rr, "ok": False,
-                                 "error": "stopped_after_consecutive_failures"} for rr, rq in todo[i + 1:]]
-                    break
-            _human_pause()  # 题间人类拟真随机间隔
-        ctx.close()
-    return results
+
+def collect_batch(question_set_version: str = "formal", **kwargs: Any) -> list[dict[str, Any]]:
+    """命令行采集豆包：和网页发起的走同一张任务表、同一套限额。参数见 geo.jobs.worker.collect_now。"""
+    from ..jobs.worker import collect_now
+    return collect_now(question_set_version, PLATFORM, **kwargs)

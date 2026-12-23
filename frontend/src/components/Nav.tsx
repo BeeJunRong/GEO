@@ -152,7 +152,7 @@ export default function Nav({ page, onNavigate, product, onProduct, role, compan
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <input placeholder="产品名称" value={eForm.name} onChange={(e) => setEForm({ ...eForm, name: e.target.value })} />
               <input placeholder="品牌名（多个用、分隔）" value={eForm.names} onChange={(e) => setEForm({ ...eForm, names: e.target.value })} />
-              <input placeholder="别名/写法（如英文名）" value={eForm.aliases} onChange={(e) => setEForm({ ...eForm, aliases: e.target.value })} />
+              <input placeholder="别名/写法（如英文名，不用区分大小写）" value={eForm.aliases} onChange={(e) => setEForm({ ...eForm, aliases: e.target.value })} />
               <input placeholder="剔除词（不算品牌出现的词）" value={eForm.exclude} onChange={(e) => setEForm({ ...eForm, exclude: e.target.value })} />
               <div className="muted" style={{ fontSize: 12 }}>逗号/顿号分隔；其它品牌由 LLM 从回答原文抽取排名（不设竞品名单）。</div>
             </div>

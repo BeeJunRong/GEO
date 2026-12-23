@@ -1,0 +1,509 @@
+[
+ {
+  "version_id": "fv-hard-ml-1",
+  "product_id": "p-hard-ml",
+  "created_at": "2026-12-22",
+  "created_by": "ai",
+  "count": 13,
+  "sha256": "e223d3fc5e51141fa9de53cbc7d8043d667a887c6f742fee314ed82c6b082252",
+  "facts": [
+   {
+    "fact_id": "f-ml-01",
+    "entity": "檬栗",
+    "fact": "檬栗创立于 2018 年。",
+    "fact_type": "spec",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-ml-02",
+    "entity": "檬栗",
+    "fact": "檬栗和茶砾是同一集团下的两个独立品牌，产品线不共用。",
+    "fact_type": "feature",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-ml-03",
+    "entity": "檬栗",
+    "fact": "檬栗晨雾面霜每瓶 50ml，核心成分是神经酰胺和角鲨烷，不含烟酰胺，不含酒精。",
+    "fact_type": "spec",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-ml-04",
+    "entity": "檬栗",
+    "fact": "檬栗晨雾面霜 50ml 从 2026 年 3 月起售价 259 元，此前售价 299 元。",
+    "fact_type": "price",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-ml-05",
+    "entity": "檬栗",
+    "fact": "檬栗夜航精华每瓶 30ml，含 0.2% 视黄醇和 3% 依克多因。",
+    "fact_type": "spec",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-ml-06",
+    "entity": "檬栗",
+    "fact": "檬栗夜航精华 30ml 售价 329 元。",
+    "fact_type": "price",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-ml-07",
+    "entity": "檬栗",
+    "fact": "檬栗晨雾面霜的合规宣称是保湿、舒缓干燥，属于普通化妆品，没有治疗作用。",
+    "fact_type": "claim",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-ml-08",
+    "entity": "檬栗",
+    "fact": "檬栗在售产品完整清单（2026 年 11 月核对）：晨雾面霜、夜航精华、溪石洁面乳、薄云防晒乳，没有其他产品。",
+    "fact_type": "feature",
+    "confirmed": true,
+    "products": [
+     "晨雾面霜",
+     "夜航精华",
+     "溪石洁面乳",
+     "薄云防晒乳"
+    ],
+    "product_list_complete": true
+   },
+   {
+    "fact_id": "f-ml-09",
+    "entity": "檬栗",
+    "fact": "檬栗薄云防晒乳为 SPF50、PA+++，每支 40ml。",
+    "fact_type": "spec",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-ml-10",
+    "entity": "檬栗",
+    "fact": "檬栗只在品牌官网和天猫旗舰店销售，没有线下专柜。",
+    "fact_type": "feature",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-ml-11",
+    "entity": "檬栗",
+    "fact": "檬栗溪石洁面乳 120g，从 2025 年 9 月起改为软管包装，此前是按压瓶。",
+    "fact_type": "spec",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-ml-12",
+    "entity": "茶砾",
+    "fact": "茶砾创立于 2012 年，在全国有 120 家线下专柜。",
+    "fact_type": "spec",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-ml-13",
+    "entity": "茶砾",
+    "fact": "茶砾醒肤水 200ml，含 5% 烟酰胺，售价 189 元。",
+    "fact_type": "spec",
+    "confirmed": true
+   }
+  ]
+ },
+ {
+  "version_id": "fv-hard-hl-1",
+  "product_id": "p-hard-hl",
+  "created_at": "2026-12-22",
+  "created_by": "ai",
+  "count": 12,
+  "sha256": "d0ce8b23b6eac7209a89493ddef8e984d66d5ab82cb2360969ed34ab52fe4d07",
+  "facts": [
+   {
+    "fact_id": "f-hl-01",
+    "entity": "呼噜蓝",
+    "fact": "呼噜蓝成立于 2016 年。",
+    "fact_type": "spec",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-hl-02",
+    "entity": "呼噜蓝",
+    "fact": "呼噜蓝 S3 扫拖机器人：单次续航 180 分钟，吸力 8000Pa，电池容量 5200mAh。",
+    "fact_type": "spec",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-hl-03",
+    "entity": "呼噜蓝",
+    "fact": "呼噜蓝 S2 扫拖机器人：单次续航 150 分钟，吸力 6000Pa。",
+    "fact_type": "spec",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-hl-04",
+    "entity": "呼噜蓝",
+    "fact": "呼噜蓝 S3 从 2026 年 9 月起售价 2999 元，上市时售价 3499 元。",
+    "fact_type": "price",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-hl-05",
+    "entity": "呼噜蓝",
+    "fact": "呼噜蓝整机质保 2 年（2026 年 1 月以前为 1 年），电池质保 1 年。",
+    "fact_type": "feature",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-hl-06",
+    "entity": "呼噜蓝",
+    "fact": "呼噜蓝 S3 用激光雷达导航，机身没有摄像头，不采集图像。",
+    "fact_type": "feature",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-hl-07",
+    "entity": "呼噜蓝",
+    "fact": "呼噜蓝 S3 的基站支持自动集尘和热风烘干拖布，不支持自动上下水。",
+    "fact_type": "feature",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-hl-08",
+    "entity": "呼噜蓝",
+    "fact": "呼噜蓝在全国有 46 个售后服务网点。",
+    "fact_type": "feature",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-hl-09",
+    "entity": "呼噜蓝",
+    "fact": "呼噜蓝的产品包括 S3、S2 等扫拖机器人（清单未列全）。",
+    "fact_type": "feature",
+    "confirmed": true,
+    "products": [
+     "S3",
+     "S2"
+    ],
+    "product_list_complete": false
+   },
+   {
+    "fact_id": "f-hl-10",
+    "entity": "呼噜蓝",
+    "fact": "呼噜蓝现货订单 48 小时内发货。",
+    "fact_type": "feature",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-hl-11",
+    "entity": "呼噜蓝",
+    "fact": "呼噜蓝 S3 的工作噪音：标准档 58 分贝，安静档 52 分贝。",
+    "fact_type": "spec",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-hl-12",
+    "entity": "呼噜青",
+    "fact": "呼噜青是同集团的空气净化器品牌，成立于 2020 年，产品有除甲醛功能，滤芯建议 6 个月换一次。",
+    "fact_type": "spec",
+    "confirmed": true
+   }
+  ]
+ },
+ {
+  "version_id": "fv-hard-yg-1",
+  "product_id": "p-hard-yg",
+  "created_at": "2026-12-22",
+  "created_by": "ai",
+  "count": 12,
+  "sha256": "fa019716a646f367c87942660cdebdd6a408f125dd4e0510d024ec86af4365e6",
+  "facts": [
+   {
+    "fact_id": "f-yg-01",
+    "entity": "圆咕隆",
+    "fact": "圆咕隆成立于 2019 年，用自有工厂生产。",
+    "fact_type": "spec",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-yg-02",
+    "entity": "圆咕隆",
+    "fact": "圆咕隆冻干双拼猫粮：鲜鸡肉含量 65%，粗蛋白 42%，粗脂肪 18%，不添加谷物。",
+    "fact_type": "spec",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-yg-03",
+    "entity": "圆咕隆",
+    "fact": "圆咕隆冻干双拼猫粮 1.5kg 装售价 128 元，2026 年 6 月以前售价 148 元。",
+    "fact_type": "price",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-yg-04",
+    "entity": "圆咕隆",
+    "fact": "圆咕隆冻干双拼猫粮不含牛肉，不使用诱食剂。",
+    "fact_type": "spec",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-yg-05",
+    "entity": "圆咕隆",
+    "fact": "圆咕隆幼猫奶糕粮适合 12 个月以内的幼猫，粗蛋白 40%，添加了益生菌。",
+    "fact_type": "spec",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-yg-06",
+    "entity": "圆咕隆",
+    "fact": "圆咕隆在售产品完整清单（2026 年 12 月核对）：冻干双拼猫粮、幼猫奶糕粮、三文鱼主食罐，没有其他产品。",
+    "fact_type": "feature",
+    "confirmed": true,
+    "products": [
+     "冻干双拼猫粮",
+     "幼猫奶糕粮",
+     "三文鱼主食罐"
+    ],
+    "product_list_complete": true
+   },
+   {
+    "fact_id": "f-yg-07",
+    "entity": "圆咕隆",
+    "fact": "圆咕隆猫粮保质期 18 个月，开封后建议 45 天内吃完。",
+    "fact_type": "spec",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-yg-08",
+    "entity": "圆咕隆",
+    "fact": "圆咕隆只做猫的食品，不做狗粮；狗粮由同集团的扁咕隆生产。",
+    "fact_type": "feature",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-yg-09",
+    "entity": "圆咕隆",
+    "fact": "圆咕隆猫粮是日常主粮，不能预防或治疗泌尿疾病。",
+    "fact_type": "claim",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-yg-10",
+    "entity": "圆咕隆",
+    "fact": "圆咕隆在京东和天猫有旗舰店，线下进了 800 家宠物店。",
+    "fact_type": "feature",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-yg-11",
+    "entity": "圆咕隆",
+    "fact": "圆咕隆三文鱼主食罐每罐 85g。",
+    "fact_type": "spec",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-yg-12",
+    "entity": "扁咕隆",
+    "fact": "扁咕隆鸭肉狗粮粗蛋白 28%，添加了葡萄糖胺。",
+    "fact_type": "spec",
+    "confirmed": true
+   }
+  ]
+ },
+ {
+  "version_id": "fv-hard-zx-1",
+  "product_id": "p-hard-zx",
+  "created_at": "2026-12-22",
+  "created_by": "ai",
+  "count": 12,
+  "sha256": "14e63a999c2eecbc5a400a3e8e784d847b0e435fa10ffe754781ca3e4b99d560",
+  "facts": [
+   {
+    "fact_id": "f-zx-01",
+    "entity": "账小簇",
+    "fact": "账小簇是企业报销和费用管理软件，2017 年上线。",
+    "fact_type": "spec",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-zx-02",
+    "entity": "账小簇",
+    "fact": "账小簇 2026 年价格：标准版每人每月 18 元，专业版每人每月 35 元。2025 年标准版为每人每月 25 元。",
+    "fact_type": "price",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-zx-03",
+    "entity": "账小簇",
+    "fact": "账小簇专业版支持私有化部署，标准版只有云端版本。",
+    "fact_type": "feature",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-zx-04",
+    "entity": "账小簇",
+    "fact": "账小簇私有化部署的交付周期是 6 周。",
+    "fact_type": "feature",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-zx-05",
+    "entity": "账小簇",
+    "fact": "账小簇通过了等保三级测评和 ISO 27001 认证。",
+    "fact_type": "feature",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-zx-06",
+    "entity": "账小簇",
+    "fact": "账小簇没有薪资核算功能，算工资要用同公司的薪小簇。",
+    "fact_type": "feature",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-zx-07",
+    "entity": "账小簇",
+    "fact": "账小簇标准版 5 人起售。",
+    "fact_type": "feature",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-zx-08",
+    "entity": "账小簇",
+    "fact": "账小簇可以对接主流财务系统，不支持对接海外银行。",
+    "fact_type": "feature",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-zx-09",
+    "entity": "账小簇",
+    "fact": "账小簇在北京、上海、成都共有 3 个服务网点。",
+    "fact_type": "feature",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-zx-10",
+    "entity": "账小簇",
+    "fact": "账小簇的功能包括发票识别、差旅申请、费用审批等（清单未列全）。",
+    "fact_type": "feature",
+    "confirmed": true,
+    "products": [
+     "发票识别",
+     "差旅申请",
+     "费用审批"
+    ],
+    "product_list_complete": false
+   },
+   {
+    "fact_id": "f-zx-11",
+    "entity": "账小簇",
+    "fact": "账小簇免费试用期为 14 天。",
+    "fact_type": "feature",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-zx-12",
+    "entity": "薪小簇",
+    "fact": "薪小簇 2021 年上线，用来算工资和申报个税，50 人起售。",
+    "fact_type": "spec",
+    "confirmed": true
+   }
+  ]
+ },
+ {
+  "version_id": "fv-hard-pd-1",
+  "product_id": "p-hard-pd",
+  "created_at": "2026-12-22",
+  "created_by": "ai",
+  "count": 12,
+  "sha256": "a640ffc5618026ce8ede7e0b464f1d6839f11cda9faa6f49ff48a0c2ca20e955",
+  "facts": [
+   {
+    "fact_id": "f-pd-01",
+    "entity": "篷嗒嗒",
+    "fact": "篷嗒嗒创立于 2015 年。",
+    "fact_type": "spec",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-pd-02",
+    "entity": "篷嗒嗒",
+    "fact": "篷嗒嗒云脊 2 双人帐：重量 1.9 千克，外帐防水指数 3000 毫米，铝合金帐杆。",
+    "fact_type": "spec",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-pd-03",
+    "entity": "篷嗒嗒",
+    "fact": "篷嗒嗒云脊 2 现在售价 899 元，2025 年售价 1099 元。",
+    "fact_type": "price",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-pd-04",
+    "entity": "篷嗒嗒",
+    "fact": "篷嗒嗒穹庐 4 四人帐：重量 5.6 千克，外帐防水指数 2000 毫米，玻璃纤维帐杆。",
+    "fact_type": "spec",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-pd-05",
+    "entity": "篷嗒嗒",
+    "fact": "篷嗒嗒云脊 2 是三季帐，不适合在雪地和大风里使用。",
+    "fact_type": "feature",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-pd-06",
+    "entity": "篷嗒嗒",
+    "fact": "篷嗒嗒全部帐篷使用无氟防水涂层。",
+    "fact_type": "spec",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-pd-07",
+    "entity": "篷嗒嗒",
+    "fact": "篷嗒嗒在售产品完整清单（2026 年 10 月核对）：云脊 2、穹庐 4、蚕丘单人帐，不生产睡袋和鞋。",
+    "fact_type": "feature",
+    "confirmed": true,
+    "products": [
+     "云脊 2",
+     "穹庐 4",
+     "蚕丘单人帐"
+    ],
+    "product_list_complete": true
+   },
+   {
+    "fact_id": "f-pd-08",
+    "entity": "篷嗒嗒",
+    "fact": "篷嗒嗒帐篷质保 3 年，2024 年以前购买的质保 1 年。",
+    "fact_type": "feature",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-pd-09",
+    "entity": "篷嗒嗒",
+    "fact": "篷嗒嗒在全国有 32 家门店，同集团的靴嗒嗒有 210 家门店。",
+    "fact_type": "feature",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-pd-10",
+    "entity": "篷嗒嗒",
+    "fact": "篷嗒嗒蚕丘单人帐重量 1.2 千克。",
+    "fact_type": "spec",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-pd-11",
+    "entity": "篷嗒嗒",
+    "fact": "篷嗒嗒在付款后 72 小时内发货。",
+    "fact_type": "feature",
+    "confirmed": true
+   },
+   {
+    "fact_id": "f-pd-12",
+    "entity": "靴嗒嗒",
+    "fact": "靴嗒嗒是徒步鞋品牌，创立于 2019 年，主打防滑大底。",
+    "fact_type": "spec",
+    "confirmed": true
+   }
+  ]
+ }
+]

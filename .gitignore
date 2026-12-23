@@ -20,6 +20,8 @@ artifacts/screenshots/
 artifacts/raw/
 artifacts/.browser_profile/
 artifacts/inspect/
+# 新生成的报表含客户数据，不进公开仓库
+artifacts/reports/
 *.log
 
 # ===== IDE / 系统 =====
@@ -41,3 +43,9 @@ frontend/tsconfig.node.tsbuildinfo
 
 # ===== 数据备份（含库内容，绝不进库） =====
 artifacts/backup-*/
+
+# ===== 部署产物（ops/，docs/28） =====
+/runtime/
+/backups/
+/backup.pass
+/ops/VERSION

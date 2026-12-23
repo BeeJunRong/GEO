@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from ..db import col
+from ..utils.soft_delete import live
 
 TTL = timedelta(hours=12)
 
@@ -25,7 +26,6 @@ def create_session(user: dict[str, Any]) -> str:
     col("sessions").insert_one({
         "token_hash": hashlib.sha256(token.encode()).hexdigest(),
         "user_id": user["user_id"],
-        "role": user.get("role", "client"),
         "created_at": _now(),
         "expires_at": _now() + TTL,
     })
@@ -38,11 +38,11 @@ def get_session(token: str) -> dict[str, Any] | None:
     doc = col("sessions").find_one({"token_hash": hashlib.sha256(token.encode()).hexdigest()})
     if not doc or _as_utc(doc["expires_at"]) < _now():
         return None
-    user = col("users").find_one({"user_id": doc["user_id"]})
+    user = col("users").find_one(live({"user_id": doc["user_id"]}))
     if not user:
         return None
     return {"user_id": user["user_id"], "username": user.get("username"),
-            "role": doc["role"], "products": user.get("products") or [],
+            "role": user.get("role", "client"), "products": user.get("products") or [],
             "session_id": str(doc["_id"])}
 
 
@@ -51,10 +51,10 @@ def delete_session(token: str) -> None:
 
 
 def ensure_admin(username: str, password: str) -> bool:
-    """按 .env ADMIN_* 首启引导 admin；已存在则跳过。返回是否新建。"""
+    """按 .env ADMIN_* 首启引导 admin；已经有管理员就不建，免得删掉的初始账号重启后又回来。返回是否新建。"""
     if not username or not password:
         return False
-    if col("users").find_one({"username": username}):
+    if col("users").find_one({"$or": [{"role": "admin"}, {"username": username}]}):
         return False
     from .passwords import hash_password
     col("users").insert_one({

@@ -39,9 +39,12 @@ def test_audit_delete_question(client: TestClient) -> None:
 def test_audit_fact_confirmed(client: TestClient) -> None:
     col("users").insert_one({"user_id": "u-rev-a", "username": "rev-a",
                              "password_hash": hash_password("pw"), "role": "fact_reviewer",
-                             "products": ["p-huawei-phone"]})
+                             "products": ["p-xl"]})
     r = client.post("/api/auth/login", json={"username": "rev-a", "password": "pw"})
     t = r.json()["token"]
+    col("products").insert_one({"product_id": "p-xl", "name": "星澜"})
+    col("brand_facts").insert_one({"fact_id": "f-aud1", "entity": "星澜", "fact": "精华容量 30ml", "fact_type": "spec",
+                                   "source_url": "https://example.com/a", "product_id": "p-xl", "confirmed": False})
     assert client.post("/api/facts/f-aud1/confirm", headers=_h(t)).status_code == 200
     e = col("audit_logs").find_one({"action": "fact_confirmed", "target": "f-aud1"})
     assert e and e["actor"]["role"] == "fact_reviewer"

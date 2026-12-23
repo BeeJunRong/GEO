@@ -1,6 +1,6 @@
 """内容生成脚本（M3）。用法：
-  单缺口：python scripts/generate_content.py --gap-id gap-xxxx
-  全部：  python scripts/generate_content.py --all --version v1 --platform doubao
+  单缺口：python scripts/generate_content.py --product 产品编号 --gap-id gap-xxxx
+  最近一次诊断的全部缺口：python scripts/generate_content.py --product 产品编号 --all --platform doubao
 """
 from __future__ import annotations
 
@@ -12,13 +12,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from geo.content.generator import generate_for_gap  # noqa: E402
 from geo.db import col  # noqa: E402
+from geo.utils.soft_delete import live  # noqa: E402
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--gap-id", default=None)
     ap.add_argument("--all", action="store_true")
-    ap.add_argument("--version", default="v1")
+    ap.add_argument("--version", default="formal")
     ap.add_argument("--platform", default="doubao")
     ap.add_argument("--entity", default=None, help="品牌名，不填取产品名")
     ap.add_argument("--product", required=True, help="产品编号 product_id")
@@ -28,8 +29,9 @@ def main() -> None:
         print(generate_for_gap(args.gap_id, entity=args.entity, product_id=args.product))
         return
     if args.all:
-        gaps = list(col("gap_reports").find({"question_set_version": args.version, "platform": args.platform,
-                                             "product_id": args.product}))
+        scope = {"question_set_version": args.version, "platform": args.platform, "product_id": args.product}
+        last = col("diagnose_runs").find_one(live({**scope, "status": "finished"}), sort=[("diagnose_number", -1)]) or {}
+        gaps = list(col("gap_reports").find(live({**scope, "diagnose_number": last.get("diagnose_number")})))
         done = {"approved": 0, "pending_fact": 0}
         for g in gaps:
             r = generate_for_gap(g["report_id"], entity=args.entity, product_id=args.product)

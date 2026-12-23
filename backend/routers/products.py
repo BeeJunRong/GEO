@@ -10,7 +10,7 @@ from pydantic import BaseModel
 
 from geo.db import col
 from geo.utils.soft_delete import audit, live
-from geo.utils.trash import PRODUCT_CASCADE
+from geo.utils.trash import PRODUCT_CASCADE, purge_product
 
 from ..deps import ADMIN, current_user, require_role
 
@@ -20,17 +20,17 @@ router = APIRouter(prefix="/products", tags=["products"])
 @router.get("")
 def list_products(user: dict = Depends(current_user)) -> list[dict[str, Any]]:
     ps = list(col("products").find(live({})))
-    comps = {c["company_id"]: c for c in col("companies").find()}
     for p in ps:
         p["_id"] = str(p["_id"])
-        p["company_name"] = comps.get(p.get("company_id"), {}).get("name")
-    if user["role"] != ADMIN:  # 非 admin 只见授权产品
-        ps = [p for p in ps if p["product_id"] in (user.get("products") or [])]
-    return ps
+    if user["role"] != ADMIN:  # 非 admin 只见授权产品，看不到归在哪家公司
+        return [{k: v for k, v in p.items() if k != "company_id"} for p in ps
+                if p["product_id"] in (user.get("products") or [])]
+    comps = {c["company_id"]: c["name"] for c in col("companies").find()}
+    return [{**p, "company_name": comps.get(p.get("company_id"))} for p in ps]
 
 
 @router.get("/companies")
-def list_companies(user: dict = Depends(current_user)) -> list[dict[str, Any]]:
+def list_companies(user: dict = Depends(require_role(ADMIN))) -> list[dict[str, Any]]:
     cs = list(col("companies").find())
     for c in cs:
         c["_id"] = str(c["_id"])
@@ -41,10 +41,9 @@ def list_companies(user: dict = Depends(current_user)) -> list[dict[str, Any]]:
 def delete_product(product_id: str, confirm: bool = False,
                    user: dict = Depends(require_role(ADMIN))) -> dict[str, Any]:
     """软删产品 + 级联软删业务数据（可恢复 deleted_at）。confirm=true 才物理清除。"""
-    from geo.utils.soft_delete import purge, soft_delete_many
+    from geo.utils.soft_delete import soft_delete_many
     if confirm:
-        counts = {name: purge(name, {"product_id": product_id}) for name in PRODUCT_CASCADE}
-        counts["products"] = purge("products", {"product_id": product_id})
+        counts = purge_product(product_id)
         audit("purge_product", actor=user, target=product_id, detail=counts)
         return {"ok": True, "purged": counts}
     counts = soft_delete_many(["products"] + PRODUCT_CASCADE, {"product_id": product_id},
@@ -61,17 +60,14 @@ class ProdIn(BaseModel):
 
 @router.post("")
 def create_product(p: ProdIn, user: dict = Depends(require_role(ADMIN))) -> dict[str, Any]:
-    cid = p.company_id
-    if not cid:
-        c = col("companies").find_one() or {}
-        cid = c.get("company_id")  # 未填公司名则留空，PUT /settings/company 时回填
     match = p.match or {}
-    doc = {"product_id": f"p-{uuid.uuid4().hex[:8]}", "company_id": cid, "name": p.name,
+    doc = {"product_id": f"p-{uuid.uuid4().hex[:8]}", "company_id": p.company_id, "name": p.name,
            "category": p.category, "status": "active",
            "match": {"names": match.get("names") or [p.name], "aliases": match.get("aliases") or [],
                      "exclude": match.get("exclude") or []},
            "created_at": datetime.now(timezone.utc)}
     col("products").insert_one(doc)
+    audit("create_product", actor=user, target=doc["product_id"], detail={"name": p.name})
     doc["_id"] = str(doc.get("_id", ""))
     return doc
 

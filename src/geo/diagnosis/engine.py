@@ -1,8 +1,8 @@
-"""缺口诊断引擎（M2）：纯规则，非模型。docs/07。
+"""缺口诊断引擎（M2）：纯规则，非模型。docs/07。为什么没被引用由 cause.py 另外查，这里只标「还没有查」。
 
-三类缺口：visibility（提及/位次/情感）、fact_support（答案断言 vs 事实库）、coverage（知识库覆盖）。
-每条缺口带 evidence（snapshot/fact 引用）；重跑幂等（同 version+platform 覆盖）。
-仅消费 collect_path=c_web 且 scoring_eligible 且非示例的快照（A-04）。
+三类缺口：visibility（提及/位次/说法偏负面）、fact_support（答案断言 vs 事实库）、coverage（知识库覆盖）。
+每条缺口带 evidence（snapshot/fact 引用）；每次诊断单独存一份，不删以前的。
+仅消费该平台对应通道、scoring_eligible 且非示例的快照。
 """
 from __future__ import annotations
 
@@ -11,10 +11,14 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
+from ..collector.platforms import channel_of
 from ..db import col
+from ..facts.store import usable_facts
+from ..facts.triples import in_force
+from ..runs.trace import finish_diagnose_run, format_exc, start_diagnose_run
+from ..scoring.claims import to_day
 from ..utils.product_match import product_name
 from ..utils.snapshots import latest_round, round_filter, valid_snapshots
-from ..utils.soft_delete import live
 
 RANK_THRESHOLD = 3
 _NUM_CLAIM = re.compile(r"\d+(?:\.\d+)?(?:元|万|亿|mm|mAh|fps|Hz|W|GB|TB|英寸)?")
@@ -37,7 +41,22 @@ def _gap(qid: str, gap_type: str, severity: str, evidence: str,
         "evidence": evidence,
         "snapshot_id": snapshot_id,
         "missing_fact_ids": missing_fact_ids or [],
+        "cause": {"stage": "unknown", "reason": "not_checked", "evidence": []},
     }
+
+
+def run_diagnosis(version: str, platform: str, entity: str | None = None, *, product_id: str) -> dict[str, Any]:
+    """诊断一次，并记下是这个品牌的第几次。网页和命令行都用它。"""
+    entity = entity or product_name(product_id)
+    run = start_diagnose_run(product_id, version, platform, entity)
+    ids = {k: run[k] for k in ("diagnose_run_id", "diagnose_number")}
+    try:
+        result = diagnose(version, platform, entity, product_id=product_id, **ids)
+    except Exception as exc:  # noqa: BLE001
+        finish_diagnose_run(ids["diagnose_run_id"], {}, error=format_exc(exc))
+        raise
+    finish_diagnose_run(ids["diagnose_run_id"], result)
+    return {**ids, **result}
 
 
 def diagnose(version: str = "formal", platform: str = "doubao",
@@ -50,11 +69,12 @@ def diagnose(version: str = "formal", platform: str = "doubao",
     collect_round = collect_round or latest_round(version, platform, product_id) or 1
     snaps = [s for s, _ in valid_snapshots({
         "question_set_version": version, "platform": platform,
-        "collect_round": round_filter(collect_round), "collect_path": "c_web", "scoring_eligible": True, "is_sample": {"$ne": True},
+        "collect_round": round_filter(collect_round), "collect_path": channel_of(platform), "scoring_eligible": True, "is_sample": {"$ne": True},
         "product_id": product_id,
     })]
-    facts = list(col("brand_facts").find(live({"entity": entity, "product_id": product_id})))
-    fn = _fact_numbers(facts)
+    # 和打分一样：按产品编号取事实（改过名的品牌，事实里存的还是旧名），有效期看回答采集的那天
+    known = usable_facts(product_id, expired=True)
+    facts = [f for f in known if in_force(f)]
 
     by_question: dict[str, list[dict[str, Any]]] = {}
     for s in snaps:
@@ -70,20 +90,21 @@ def diagnose(version: str = "formal", platform: str = "doubao",
         if miss:
             sev = "med" if hit else "high"  # 有时提到、有时没提到，比完全没提到轻
             gaps.append(_gap(qid, "visibility", sev,
-                             f"snapshot {miss[0]['_id']}: 未提及品牌{times.format(len(miss))}", miss[0]["_id"]))
+                             f"没有提到品牌{times.format(len(miss))}", miss[0]["_id"]))
         low = [s for s in hit if s.get("brand_rank") is not None and s["brand_rank"] > RANK_THRESHOLD]
         if low:
             gaps.append(_gap(qid, "visibility", "med",
-                             f"snapshot {low[0]['_id']}: 位次 {low[0]['brand_rank']} > {RANK_THRESHOLD}"
-                             f"{times.format(len(low))}", low[0]["_id"]))
-        neg = [s for s in hit if s.get("sentiment") == "negative"]
+                             f"品牌排在第 {low[0]['brand_rank']} 位，太靠后{times.format(len(low))}", low[0]["_id"]))
+        neg = [s for s in hit if s.get("recommend") == "negative"]  # 打分时写回快照的；没打过分的不下结论
         if neg:
             gaps.append(_gap(qid, "visibility", "high",
-                             f"snapshot {neg[0]['_id']}: 负面情感{times.format(len(neg))}", neg[0]["_id"]))
+                             f"对品牌的说法偏负面{times.format(len(neg))}", neg[0]["_id"]))
         # fact_support（M2 简单 token 规则；精确比对留 M3）
         missing: list[str] = []
         first = None
         for s in hit:
+            day = to_day(s.get("collected_at"))
+            fn = _fact_numbers([f for f in known if in_force(f, day)])
             for c in _NUM_CLAIM.findall(s.get("raw_answer_full", "") or ""):
                 m = _NUM_PLAIN.search(c)
                 if m and m.group() not in fn:
@@ -93,18 +114,15 @@ def diagnose(version: str = "formal", platform: str = "doubao",
         if first:
             sev = "med" if len(missing) >= 2 else "low"
             gaps.append(_gap(qid, "fact_support", sev,
-                             f"snapshot {first['_id']}: 答案断言数字 {missing[:5]} 未在事实库命中", first["_id"]))
+                             f"回答里的这些数字在事实库里找不到：{'、'.join(missing[:5])}", first["_id"]))
     # coverage
     if not facts:
-        gaps.append(_gap("-", "coverage", "high", f"知识库无实体「{entity}」的事实", None))
+        gaps.append(_gap("-", "coverage", "high", f"知识库里没有「{entity}」的资料", None))
 
-    # 轮次保留：缺口挂 diagnose_run_id/diagnose_number（第几轮）；跨轮不 wipe，
-    # 幂等仅在重放同一 diagnose_run 时覆盖该轮。
-    del_q: dict[str, Any] = {"question_set_version": version, "platform": platform,
-                             "product_id": product_id}
-    if diagnose_run_id:
-        del_q["diagnose_run_id"] = diagnose_run_id
-    col("gap_reports").delete_many(del_q)
+    # 上次给这个问题填过的自己的页面，带到新一轮，不用重填
+    own_urls = {g["question_id"]: g["own_url"] for g in col("gap_reports").find(
+        {"product_id": product_id, "own_url": {"$nin": [None, ""]}}).sort("created_at", 1)}
+
     now = datetime.now(timezone.utc)
     for g in gaps:
         g["report_id"] = f"gap-{uuid.uuid4().hex[:8]}"
@@ -114,6 +132,7 @@ def diagnose(version: str = "formal", platform: str = "doubao",
         g["diagnose_run_id"] = diagnose_run_id
         g["diagnose_number"] = diagnose_number
         g["created_at"] = now
+        g["own_url"] = own_urls.get(g["question_id"], "")
         col("gap_reports").insert_one(g)
 
     by_type: dict[str, int] = {}

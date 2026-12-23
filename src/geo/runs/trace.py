@@ -82,7 +82,7 @@ def finish_diagnose_run(diagnose_run_id: str, result: dict[str, Any],
         upd = {"status": "finished", "ended_at": _now(),
                "by_type": result.get("by_type", {}), "facts": result.get("facts", 0),
                "gaps": result.get("gaps", 0), "gaps_detail": result.get("gaps_detail", []),
-               "snapshots": result.get("snapshots", 0)}
+               "snapshots": result.get("snapshots", 0), "collect_round": result.get("collect_round")}
     col("diagnose_runs").update_one({"diagnose_run_id": diagnose_run_id}, {"$set": upd})
 
 

@@ -31,7 +31,7 @@ def main() -> None:
              "scores", "gap_reports", "content_drafts", "pending_facts", "publish_records",
              "retest_comparisons", "report_runs"]
     for name in colls:
-        r = col(name).update_many({"product_id": {"$exists": False}}, {"$set": {"product_id": DEFAULT_PID}})
+        r = col(name).update_many({"product_id": None}, {"$set": {"product_id": DEFAULT_PID}})
         print(f"{name}: backfill {r.modified_count}")
     print("default product:", DEFAULT_PID)
 

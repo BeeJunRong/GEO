@@ -1,0 +1,104 @@
+# 一台机器上的整套服务。安装、发版、备份和退回都用 ops/ 下的脚本，说明见 docs/28-部署与运维.md。
+name: geo
+
+x-logging: &logging
+  driver: json-file
+  options: {max-size: 10m, max-file: "5"}
+
+x-app: &app
+  image: geo-backend:${GEO_VERSION:-dev}
+  pull_policy: never  # 自己构建的，不去公网找同名镜像
+  user: "${GEO_UID:-1000}:${GEO_GID:-1000}"  # 和宿主机上的运维账号相同，备份脚本才读得到报表和截图
+  env_file: .env
+  environment:
+    MONGO_URI: ""  # .env 里的连接串是不用容器时用的
+    MONGO_HOST: mongo
+    MONGO_USER: ${MONGO_USER:-geo}
+    GEO_VERSION: ${GEO_VERSION:-dev}
+  extra_hosts: ["host.docker.internal:host-gateway"]  # 访问宿主机上的模型
+  volumes:
+    - ${GEO_DATA_DIR:-./runtime}/artifacts:/app/artifacts
+    - ${GEO_DATA_DIR:-./runtime}/models:/app/models
+  depends_on:
+    mongo: {condition: service_healthy}
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+  logging: *logging
+
+services:
+  mongo:
+    image: mongo:8.0
+    # 不限制的话，数据库缓存会用到机器内存的一半，多人共用的机器受不了
+    command: ["--wiredTigerCacheSizeGB", "${MONGO_CACHE_GB:-2}"]
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_USER:-geo}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:?没有数据库密码，先运行 ops/setup.sh}
+    volumes:
+      - ${GEO_MONGO_DIR:-mongo}:/data/db
+    healthcheck:
+      # 用容器自己的主机名连：首次初始化时数据库只听 127.0.0.1，那时还不能算好
+      test: ["CMD-SHELL", "mongosh --quiet --host $$HOSTNAME --eval 'db.runCommand({ping: 1}).ok' | grep -q 1"]
+      interval: 30s
+      timeout: 15s
+      retries: 3
+      start_period: 60s
+      start_interval: 3s
+    restart: unless-stopped
+    logging: *logging
+
+  backend:
+    <<: *app
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
+        TORCH_INDEX_URL: ${TORCH_INDEX_URL:-https://download.pytorch.org/whl/cpu}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8010/api/health', timeout=8)"]
+      interval: 15s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+      start_interval: 2s
+
+  # 执行进程：采集、打分、复测对比。在 .env 里写 COMPOSE_PROFILES=worker 才会启动
+  worker:
+    <<: *app
+    profiles: [worker]
+    command: ["python", "tools/run_worker.py"]
+    deploy: {replicas: 2}  # 一个停了，另一个会接着跑它没做完的任务
+
+  # 模型只监听 127.0.0.1、容器连不上时，用它转一道。只监听 Docker 网关地址，局域网访问不到（docs/28 第 3 节）
+  model-proxy:
+    profiles: [model-proxy]
+    image: geo-web:${GEO_VERSION:-dev}  # 只借用里面的 nginx
+    pull_policy: never
+    network_mode: host
+    environment:
+      PROXY_LISTEN: ${MODEL_PROXY_LISTEN:-172.17.0.1:18012}
+      PROXY_TARGET: ${MODEL_PROXY_TARGET:-127.0.0.1:11434}
+    volumes:
+      - ./ops/model-proxy.conf.template:/etc/nginx/templates/default.conf.template:ro
+    restart: unless-stopped
+    logging: *logging
+
+  web:
+    image: geo-web:${GEO_VERSION:-dev}
+    pull_policy: never
+    build: ./frontend
+    ports: ["${GEO_BIND:-127.0.0.1}:${GEO_WEB_PORT:-8080}:80"]
+    depends_on:
+      backend: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 1s
+    restart: unless-stopped
+    logging: *logging
+
+volumes:
+  mongo:

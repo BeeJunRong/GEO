@@ -6,11 +6,15 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, Query, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel
 
 from geo.db import col
-from geo.facts.store import add_fact, list_facts, mark_conflict, resolve_conflict
+from geo.evalset.store import outdated_items, use_version
+from geo.facts import triples
+from geo.facts.store import (DuplicateFact, add_fact, confirm_facts, conflicts, keep_fact, list_facts, mark_conflict,
+                             resolve_conflict, update_fact, update_triples)
+from geo.facts.versions import create_version, get_version, list_versions
 from geo.ingest.store import import_document
 from geo.rag.qa import answer_question
 from geo.utils.product_match import BASELINE_PRODUCT_ID
@@ -62,6 +66,11 @@ def get_facts(entity: str | None = None, product_id: str = Query(...),
     fs = [f for f in fs if (f.get("product_id") or BASELINE_PRODUCT_ID) == product_id]
     for f in fs:
         f["_id"] = str(f["_id"])
+        if f.get("conflict_flag"):
+            f["conflicts"] = [{k: o[k] for k in ("fact_id", "fact")} for o in conflicts(f)]
+        if f.get("confirmed") is not False:
+            f.setdefault("triples", triples.split(f))  # 早期的事实到下次打分时才存
+        f["due"] = triples.due(f)
     return fs
 
 
@@ -69,9 +78,95 @@ def get_facts(entity: str | None = None, product_id: str = Query(...),
 def post_fact(f: FactIn, product_id: str = Query(...),
               user: dict = Depends(_WRITE)) -> dict[str, Any]:
     ent, pid = _resolve_entity(f.entity, product_id, user)
-    d = add_fact(ent, f.fact, f.fact_type, f.source_url, input_mode=f.input_mode, product_id=pid)
+    try:
+        d = add_fact(ent, f.fact, f.fact_type, f.source_url, input_mode=f.input_mode, product_id=pid)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if not d.get("reused"):  # 以前录过的，不能记成这个人加的
+        audit("fact_added", actor=user, target=d["fact_id"], detail={"product_id": pid})
     d["_id"] = str(d["_id"])
     return d
+
+
+class FactEdit(BaseModel):
+    fact: str | None = None
+    fact_type: str | None = None
+    source_url: str | None = None
+    products: list[str] | None = None
+    product_list_complete: bool | None = None
+
+
+class TriplesEdit(BaseModel):
+    triples: list[dict[str, Any]] | None  # None：不要人工改的，按原文重新拆
+
+
+def _found(doc: dict | None) -> dict:
+    if not doc:
+        raise HTTPException(status_code=404, detail="没有这条数据，可能已经删除")
+    return doc
+
+
+@router.put("/{fact_id}")
+def put_fact(fact_id: str, f: FactEdit, user: dict = Depends(_REVIEW)) -> dict[str, Any]:
+    """改内容，旧内容留在修改记录里。labels_to_review：评测集里有几题的答案引用了改过的事实。"""
+    _found(check_doc("brand_facts", live({"fact_id": fact_id}), user))
+    try:
+        doc = update_fact(fact_id, f.model_dump(exclude_unset=True), user)
+    except DuplicateFact as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return _edited(doc)
+
+
+@router.put("/{fact_id}/triples")
+def put_triples(fact_id: str, t: TriplesEdit, user: dict = Depends(_REVIEW)) -> dict[str, Any]:
+    _found(check_doc("brand_facts", live({"fact_id": fact_id}), user))
+    try:
+        return _edited(update_triples(fact_id, t.triples, user))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+def _edited(doc: dict[str, Any]) -> dict[str, Any]:
+    return {**doc, "_id": str(doc["_id"]), "labels_to_review": len(outdated_items(doc.get("product_id") or BASELINE_PRODUCT_ID))}
+
+
+@router.post("/{fact_id}/review")
+def post_review(fact_id: str, user: dict = Depends(_REVIEW)) -> dict[str, Any]:
+    """已审，保留。"""
+    _found(check_doc("brand_facts", live({"fact_id": fact_id}), user))
+    doc = keep_fact(fact_id, user)
+    return {**doc, "_id": str(doc["_id"])}
+
+
+@router.get("/{fact_id}/history")
+def get_history(fact_id: str, user: dict = Depends(_READ)) -> list[dict[str, Any]]:
+    _found(check_doc("brand_facts", {"fact_id": fact_id}, user))
+    return list(col("fact_history").find(live({"fact_id": fact_id}), {"_id": 0}).sort([("at", -1), ("_id", -1)]))
+
+
+@router.post("/versions")
+def post_version(product_id: str = Query(...), user: dict = Depends(_REVIEW)) -> dict[str, Any]:
+    """把现在的事实存成一个固定版本，评测集的标注和考试改用这一版。"""
+    check_product(product_id, user)
+    try:
+        version = create_version(product_id, user)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {**version, "goldset_items": use_version(product_id, version["version_id"])}
+
+
+@router.get("/versions")
+def get_versions(product_id: str = Query(...), user: dict = Depends(_READ)) -> list[dict[str, Any]]:
+    check_product(product_id, user)
+    return list_versions(product_id)
+
+
+@router.get("/versions/{version_id}")
+def get_one_version(version_id: str, user: dict = Depends(_READ)) -> dict[str, Any]:
+    _found(check_doc("fact_versions", live({"version_id": version_id}), user))
+    return get_version(version_id)
 
 
 @router.post("/import")
@@ -84,10 +179,11 @@ async def post_import(file: UploadFile = File(...), entity: str = "",
         tmp.write(await file.read())
         tmp_path = tmp.name
     try:
-        res = import_document(tmp_path, entity=ent, product_id=pid)
-        audit("document_imported", actor=user, target=file.filename,
-              detail={"entity": ent, "product_id": pid,
-                      "facts": res.get("facts"), "chunks": res.get("chunks")})
+        res = import_document(tmp_path, entity=ent, product_id=pid, filename=file.filename)
+        if not res["reused"]:  # 以前导入过的，不能记成这个人导入的
+            audit("document_imported", actor=user, target=file.filename,
+                  detail={"entity": ent, "product_id": pid,
+                          "candidate_facts": res["candidate_facts"], "chunks": res["chunks"]})
         return res
     finally:
         os.unlink(tmp_path)
@@ -116,7 +212,7 @@ def get_chunks(doc_id: str | None = None, product_id: str = Query(...),
 
 @router.post("/conflict")
 def post_conflict(fact_id: str, user: dict = Depends(_REVIEW)) -> dict:
-    check_doc("brand_facts", {"fact_id": fact_id}, user)
+    _found(check_doc("brand_facts", live({"fact_id": fact_id}), user))
     mark_conflict(fact_id)
     audit("fact_conflict_marked", actor=user, target=fact_id)
     return {"ok": True}
@@ -124,8 +220,10 @@ def post_conflict(fact_id: str, user: dict = Depends(_REVIEW)) -> dict:
 
 @router.post("/resolve")
 def post_resolve(fact_id: str, keep_id: str, user: dict = Depends(_REVIEW)) -> dict:
-    for fid in (fact_id, keep_id):
-        check_doc("brand_facts", {"fact_id": fid}, user)
+    if fact_id == keep_id:
+        raise HTTPException(422, "要选两条不同的事实")
+    for fid in (fact_id, keep_id):  # 要留的那条已经删了还裁决，两条就都不能用了
+        _found(check_doc("brand_facts", live({"fact_id": fid}), user))
     resolve_conflict(fact_id, keep_id)
     audit("fact_conflict_resolved", actor=user, target=fact_id, detail={"keep_id": keep_id})
     return {"ok": True}
@@ -133,8 +231,8 @@ def post_resolve(fact_id: str, keep_id: str, user: dict = Depends(_REVIEW)) -> d
 
 @router.post("/{fact_id}/confirm")
 def post_confirm(fact_id: str, user: dict = Depends(_REVIEW)) -> dict:
-    check_doc("brand_facts", {"fact_id": fact_id}, user)
-    col("brand_facts").update_one({"fact_id": fact_id}, {"$set": {"confirmed": True}})
+    doc = _found(check_doc("brand_facts", live({"fact_id": fact_id}), user))
+    confirm_facts(doc.get("product_id"), [doc])
     audit("fact_confirmed", actor=user, target=fact_id)
     return {"ok": True}
 
@@ -144,12 +242,10 @@ def post_confirm_all(product_id: str = Query(...),
                      user: dict = Depends(_REVIEW)) -> dict:
     """批量确认当前产品全部待确认事实（导入一批后免逐条点）。"""
     check_product(product_id, user)
-    r = col("brand_facts").update_many(
-        live({"product_id": product_id, "confirmed": {"$ne": True}}),
-        {"$set": {"confirmed": True}})
+    done = confirm_facts(product_id, list(col("brand_facts").find(live({"product_id": product_id, "confirmed": {"$ne": True}}))))
     audit("facts_confirmed_all", actor=user, target=product_id,
-          detail={"confirmed": r.modified_count})
-    return {"ok": True, "confirmed": r.modified_count}
+          detail={"confirmed": done})
+    return {"ok": True, "confirmed": done}
 
 
 class AskIn(BaseModel):
@@ -169,7 +265,7 @@ def delete_document(doc_id: str, user: dict = Depends(_REVIEW)) -> dict:
     """软删文档 + 其块 + 由文档产生的事实（级联软删，可恢复）。"""
     from geo.utils.soft_delete import soft_delete_many
     from geo.utils.trash import DOCUMENT_CASCADE
-    check_doc("documents", {"doc_id": doc_id}, user)
+    _found(check_doc("documents", live({"doc_id": doc_id}), user))  # 删过的再删，会带走后来单独恢复的事实
     counts = soft_delete_many(["documents", *DOCUMENT_CASCADE],
                               {"doc_id": doc_id}, actor=user,
                               action="delete_document", target=doc_id)
@@ -179,7 +275,7 @@ def delete_document(doc_id: str, user: dict = Depends(_REVIEW)) -> dict:
 @router.delete("/{fact_id}")
 def delete_fact(fact_id: str, user: dict = Depends(_REVIEW)) -> dict:
     from geo.utils.soft_delete import soft_delete
-    check_doc("brand_facts", {"fact_id": fact_id}, user)
+    _found(check_doc("brand_facts", live({"fact_id": fact_id}), user))
     marked = soft_delete("brand_facts", {"fact_id": fact_id}, actor=user,
                          action="delete_fact", target=fact_id)
     return {"ok": marked > 0}

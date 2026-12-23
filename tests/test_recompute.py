@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib.util
+import random
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from geo.db import col
 from geo.pipeline.run import _score_step
 from geo.questions.ai_gen import batch_add, confirm
 from geo.report import generator
+from geo.utils.product_match import find_mentions
 from geo.utils.snapshots import is_brand_question
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -67,3 +69,17 @@ def test_sample_covers_exclude_words(rows):
     ("建议去星澜湾逛逛", False), ("星澜湾有售，星澜不错", True), ("星澜不错", True), ("", False), (None, False)])
 def test_mentioned(text, want):
     assert recompute.mentioned(text, NAMES, EXCLUDE) is want
+
+
+def test_both_matchers_agree_on_letter_case():
+    """两边各写各的，用随机拼出来的文字对一遍。"""
+    rng = random.Random(7)
+    bits = ["XINGLAN", "Xinglan", "xinglan", "s", "A", "星澜", "湾", " ", "，", "2", "care", "Care", "LAN", "lan", "İ"]
+    names, exclude = ["星澜", "XINGLAN", "LAN"], ["星澜湾", "Xinglan Care"]
+    seen = set()
+    for _ in range(4000):
+        text = "".join(rng.choices(bits, k=5))
+        want = bool(find_mentions(text, names, exclude))
+        assert recompute.mentioned(text, names, exclude) is want, text
+        seen.add(want)
+    assert seen == {True, False}
