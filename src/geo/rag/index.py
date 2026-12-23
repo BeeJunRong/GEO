@@ -1,12 +1,11 @@
-"""RAG 召回：BM25 over 已确认 facts（纯 python，无模型，保底方案 R3）。"""
+"""检索：先用向量，用不了或没命中再用关键词（BM25，纯 python）；开启后改用混合检索（docs/15 §4.1）。"""
 from __future__ import annotations
 
 import math
 import re
 from typing import Any
 
-from ..db import col
-from ..utils.soft_delete import live
+from ..facts.store import usable_facts
 
 
 def _tokens(text: str) -> list[str]:
@@ -56,16 +55,31 @@ def _bm25(query_tokens: list[str], docs_tokens: list[list[str]],
     return scores
 
 
-def retrieve(query: str, top_k: int = 5, entity: str | None = None,
-             min_score: float = 1.0, *, product_id: str) -> list[dict[str, Any]]:
-    """召回显式已确认（confirmed=True）的 facts，BM25 top-k；得分低于阈值视为无召回。"""
-    q: dict[str, Any] = {"confirmed": True, "product_id": product_id}
-    if entity:
-        q["entity"] = entity
-    facts = list(col("brand_facts").find(live(q)))
+def vector_first(query: str, texts: list[str], top_k: int) -> list[tuple[float, int]]:
+    """先用向量，向量用不了或没命中再用关键词。返回 [(分数, 第几条)]，分数没过门槛的不要。"""
+    from . import embed
+    try:
+        vecs = embed.encode([query, *texts])
+        hits = [(s, i) for i, s in enumerate((vecs[1:] @ vecs[0]).tolist()) if s >= 0.35]
+    except Exception:  # noqa: BLE001  # 模型没装或加载失败
+        hits = []
+    if not hits:
+        scores = _bm25(_tokens(query), [_tokens(t) for t in texts])
+        hits = [(s, i) for i, s in enumerate(scores) if s >= 1.0]
+    return sorted(hits, key=lambda x: -x[0])[:top_k]
+
+
+def rank(query: str, texts: list[str], top_k: int) -> list[tuple[float, int]]:
+    """写内容和知识库问答共用的检索。"""
+    from .hybrid import search_or_none  # hybrid 用到本文件的打分函数，放在这里避免循环导入
+    found = search_or_none(query, texts, top_k)
+    return vector_first(query, texts, top_k) if found is None else found
+
+
+def retrieve(query: str, top_k: int = 5, *, product_id: str) -> list[dict[str, Any]]:
+    """召回能用的 facts；都没过门槛就是查不到。"""
+    facts = usable_facts(product_id)
     if not facts:
         return []
-    docs_tokens = [_tokens(f.get("entity", "") + " " + f.get("fact", "")) for f in facts]
-    scores = _bm25(_tokens(query), docs_tokens)
-    ranked = sorted(zip(scores, facts), key=lambda x: -x[0])
-    return [f for s, f in ranked[:top_k] if s >= min_score]
+    texts = [f.get("entity", "") + " " + f.get("fact", "") for f in facts]
+    return [facts[i] for _, i in rank(query, texts, top_k)]

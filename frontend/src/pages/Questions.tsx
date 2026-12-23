@@ -45,6 +45,7 @@ export default function Questions({ role = 'admin', product = '' }: { role?: str
       setMsg(`已加入标准库 ${r.confirmed} 题`);
       setSelected(new Set());
       setVersion('formal');
+      load();
     } catch (e) { setErr(String(e)); } finally { setBusy(false); }
   };
   const delSelected = async () => {
@@ -76,6 +77,7 @@ export default function Questions({ role = 'admin', product = '' }: { role?: str
   return (
     <div>
       <h1 className="page-title">问句集</h1>
+      <div className="page-sub">标准库=评测基线 · 备选库=AI 生成/批量导入的候选题，可批量选择加入标准库或批量删除</div>
       {err && <div className="error">{err}</div>}
       {msg && <div className="ok">{msg}</div>}
 
@@ -104,7 +106,7 @@ export default function Questions({ role = 'admin', product = '' }: { role?: str
                value={gen.brand} onChange={(e) => setGen({ ...gen, brand: e.target.value })} />
         <input placeholder="竞品(可选)" value={gen.competitor} onChange={(e) => setGen({ ...gen, competitor: e.target.value })} />
         <input type="number" placeholder="数量" style={{ width: 80 }} value={gen.count} onChange={(e) => setGen({ ...gen, count: +e.target.value })} />
-        {canAdd && <button className="btn btn-primary" disabled={busy} onClick={doGen}>{busy ? '生成中…' : 'AI 生成'}</button>}
+        <button className="btn btn-primary" disabled={busy} onClick={doGen}>{busy ? '生成中…' : 'AI 生成'}</button>
       </div>
       <div className="muted" style={{ margin: '-4px 0 10px', fontSize: 12 }}>
         输入任意品牌写法（含别名）会自动匹配库中真实产品并按其产品生成；匹配不到会提示先创建产品。
@@ -121,7 +123,7 @@ export default function Questions({ role = 'admin', product = '' }: { role?: str
       <h2>批量导入（进备选库）</h2>
       <div className="toolbar">
         <textarea placeholder="每行一题" style={{ minWidth: 320, minHeight: 60 }} value={batchText} onChange={(e) => setBatchText(e.target.value)} />
-        {canAdd && <button className="btn" disabled={busy} onClick={doBatch}>加入备选库</button>}
+        <button className="btn" disabled={busy} onClick={doBatch}>加入备选库</button>
       </div>
 
       {list.length === 0 ? <div className="empty">暂无问句</div> : (

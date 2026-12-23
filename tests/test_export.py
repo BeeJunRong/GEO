@@ -1,4 +1,4 @@
-"""JSONL 导出必须保留产品隔离，并能直接被独立复算脚本消费。"""
+"""原始数据导出：独立复算脚本读导出文件，算出的数要和系统报表一致。"""
 from __future__ import annotations
 
 import importlib.util
@@ -12,88 +12,111 @@ from fastapi.testclient import TestClient
 from backend.app import app
 from geo.auth.passwords import hash_password
 from geo.db import col
-from geo.scoring.engine import RULE_VERSION
+from geo.questions.ai_gen import batch_add, confirm
+from geo.report import generator
+from geo.report.client import generate_client_report
 
-PID = "p-export"
-OTHER = "p-other-export"
 ROOT = Path(__file__).resolve().parents[1]
-_spec = importlib.util.spec_from_file_location("recompute_export", ROOT / "tools" / "recompute_visibility.py")
+_spec = importlib.util.spec_from_file_location("recompute", ROOT / "tools" / "recompute_visibility.py")
 recompute = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(recompute)
 
+PID, NAMES, EXCLUDE = "p-synthetic", ["星澜", "XINGLAN"], ["星澜湾"]
+URL = f"/api/export/raw?product_id={PID}"
+
 
 @pytest.fixture()
-def client():
+def api(tmp_path, monkeypatch):
+    monkeypatch.setattr(generator, "REPORT_DIR", tmp_path)
     with TestClient(app) as c:
+        def login(name, role, products=(PID,)):
+            col("users").insert_one({"user_id": name, "username": name, "password_hash": hash_password("pw"),
+                                     "role": role, "products": list(products)})
+            token = c.post("/api/auth/login", json={"username": name, "password": "pw"}).json()["token"]
+            return {"Authorization": f"Bearer {token}"}
+        c.login = login
         yield c
 
 
-def _admin_headers(client: TestClient) -> dict[str, str]:
-    col("users").update_one({"username": "admin"}, {"$set": {"password_hash": hash_password("test-admin-pw")}})
-    response = client.post("/api/auth/login", json={"username": "admin", "password": "test-admin-pw"})
-    assert response.status_code == 200, response.text
-    return {"Authorization": f"Bearer {response.json()['token']}"}
+@pytest.fixture()
+def seeded():
+    """合成回答入库，另加几条不该进统计的：没采到、示例、别的平台、别的轮次、已删问句。"""
+    data = recompute.load_rows(ROOT / "tests" / "data" / "visibility_synthetic.jsonl")
+    col("products").insert_one({"product_id": PID, "name": "星澜",
+                                "match": {"names": ["星澜"], "aliases": ["XINGLAN"], "exclude": EXCLUDE}})
+    texts = list(dict.fromkeys(r["questionText"] for r in data))
+    batch_add(items=texts + ["这个问题后来删掉了要不要紧"], product_id=PID)
+    confirm(product_id=PID)
+    ids = {q["text"]: q["question_id"] for q in col("questions").find({"product_id": PID})}
+    gone = ids.pop("这个问题后来删掉了要不要紧")
+    col("questions").update_one({"question_id": gone}, {"$set": {"deleted_at": datetime.now(timezone.utc)}})
+
+    def add(i, qid, answer, **kw):
+        col("eval_snapshots").insert_one({
+            "_id": f"s{i}", "question_id": qid, "question_set_version": "formal", "product_id": PID,
+            "platform": "doubao", "collect_round": 2, "collect_path": "c_web", "scoring_eligible": True,
+            "is_sample": False, "model_or_product_version": "合成", "raw_answer_full": answer, "repeat_idx": 1,
+            "cited_urls": ["https://a.example/1"], "collected_at": datetime(2026, 12, 20, 4),
+            "collect_method": "synthetic", **kw})
+    for i, r in enumerate(data):
+        add(i, ids[r["questionText"]], r["answerText"])
+    first = next(iter(ids.values()))
+    add("empty", first, "  ")
+    add("sample", first, "星澜", is_sample=True)
+    add("other", first, "星澜", platform="deepseek_api", collect_path="official_api")
+    add("round1", first, "星澜", collect_round=1)
+    add("deleted", gone, "星澜")
+    return data
 
 
-def _snapshot(question_id: str, product_id: str, answer: str) -> object:
-    return col("eval_snapshots").insert_one({
-        "question_id": question_id, "question_set_version": "formal", "product_id": product_id,
-        "platform": "doubao", "collect_path": "c_web", "scoring_eligible": True, "is_sample": False,
-        "collect_round": 1, "repeat_idx": 1, "raw_answer_full": answer,
-        "collected_at": datetime.now(timezone.utc), "collect_method": "test",
-        "model_or_product_version": "未验证", "cited_urls": [],
-    }).inserted_id
+def test_recompute_from_export_matches_report(api, seeded, tmp_path):
+    r = api.get(URL, headers=api.login("op", "operator"))
+    assert r.status_code == 200, r.text
+    assert "attachment" in r.headers["content-disposition"]
+    path = tmp_path / "raw.jsonl"
+    path.write_bytes(r.content)
+    rows = recompute.load_rows(path)
+    assert len(rows) == len(seeded)
+
+    free, _ = recompute.split(rows, NAMES, EXCLUDE)
+    ref = recompute.summarize(free, NAMES, EXCLUDE, times=50)
+    generate_client_report("formal", "doubao", product_id=PID)
+    mine = col("report_runs").find_one({"audience": "client"})["summary"]
+    assert mine["k"] > 0
+    assert {k: mine[k] for k in ("k", "n", "k_q", "n_q")} == {k: ref[k] for k in ("k", "n", "k_q", "n_q")}
 
 
-def _seed() -> None:
+def test_rows_carry_full_answer_and_context(api, seeded):
+    rows = [json.loads(x) for x in api.get(URL, headers=api.login("op", "operator")).text.splitlines()]
+    one = next(r for r in rows if r["snapshotId"] == "s0")
+    assert one["answerText"] == seeded[0]["answerText"] and one["questionText"] == seeded[0]["questionText"]
+    assert (one["engine"], one["channel"], one["round"], one["repeat"]) == ("doubao", "c_web", 2, 1)
+    assert one["citedUrls"] == ["https://a.example/1"] and one["model"] == "合成"
+    assert one["collectedAt"] == "2026-12-20T04:00:00+00:00" and one["containsBrandWord"] is False
+
+
+def test_choose_platform_and_round(api, seeded):
+    op = api.login("op", "operator")
+
+    def ids(extra):
+        return [json.loads(x)["snapshotId"] for x in api.get(URL + extra, headers=op).text.splitlines()]
+    assert ids("&platform=deepseek_api") == ["sother"] and ids("&collect_round=1") == ["sround1"]
+
+
+def test_export_permissions_and_audit(api, seeded):
+    assert api.get(URL).status_code == 401
+    for role in ("client", "editor", "annotator", "fact_reviewer"):
+        assert api.get(URL, headers=api.login(role, role)).status_code == 403
+    assert api.get(URL, headers=api.login("op2", "operator", products=["p-other"])).status_code == 403
+    assert col("audit_logs").count_documents({"action": "export_raw"}) == 0
+    assert api.get(URL, headers=api.login("adm", "admin")).status_code == 200
+    log = col("audit_logs").find_one({"action": "export_raw"})
+    assert log["actor"]["username"] == "adm" and log["detail"]["rows"] == len(seeded)
+
+
+def test_nothing_to_export(api):
     col("products").insert_one({"product_id": PID, "name": "星澜"})
-    col("products").insert_one({"product_id": OTHER, "name": "其他产品"})
-    col("questions").insert_many([
-        {"question_id": "q-natural", "question_set_version": "formal", "product_id": PID,
-         "text": "平价眼线笔有哪些推荐", "intent_layer": "A", "contains_brand_word": False, "frozen": True},
-        {"question_id": "q-branded", "question_set_version": "formal", "product_id": PID,
-         "text": "星澜怎么样", "intent_layer": "G", "contains_brand_word": True, "frozen": True},
-        # 同 ID 但属于其他产品，当前产品快照也不能借用它。
-        {"question_id": "q-shared", "question_set_version": "formal", "product_id": OTHER,
-         "text": "其他产品私有问题", "contains_brand_word": False, "frozen": True},
-    ])
-    first = _snapshot("q-natural", PID, "星澜不错")
-    second = _snapshot("q-branded", PID, "星澜是彩妆品牌")
-    _snapshot("q-shared", PID, "不应导出的其他产品问题答案")
-    for snapshot_id, total in ((first, 0.5), (second, 0.7)):
-        col("scores").insert_one({
-            "snapshot_id": snapshot_id, "rule_version": RULE_VERSION, "product_id": PID,
-            "total_score": total, "dimensions": {}, "computed_at": datetime.now(timezone.utc),
-        })
-
-
-def test_export_is_scoped_and_recompute_compatible(client: TestClient) -> None:
-    _seed()
-    headers = _admin_headers(client)
-    response = client.get(f"/api/reports/export?product_id={PID}&version=formal&platform=doubao&collect_round=1",
-                          headers=headers)
-    assert response.status_code == 200, response.text
-    assert response.headers["X-Export-Count"] == "2"
-    rows = [json.loads(line) for line in response.text.splitlines() if line.strip()]
-    assert len(rows) == 2
-    assert all(row["product_id"] == PID for row in rows)
-    assert all({"questionId", "questionText", "engine", "answerText"} <= row.keys() for row in rows)
-    assert "不应导出" not in response.text
-    assert {row["score"]["total_score"] for row in rows} == {0.5, 0.7}
-
-    free, branded = recompute.split(rows, ["星澜"], [])
-    assert len(free) == 1 and len(branded) == 1
-    summary = recompute.summarize(free, ["星澜"], [], times=10)
-    assert (summary["k"], summary["n"]) == (1, 1)
-    assert col("audit_logs").find_one({"action": "data_exported", "target": PID}) is not None
-
-
-def test_export_rejects_cross_product(client: TestClient) -> None:
-    col("users").insert_one({
-        "user_id": "u-export-op", "username": "export-op", "role": "operator",
-        "products": [PID], "password_hash": hash_password("pw"),
-    })
-    login = client.post("/api/auth/login", json={"username": "export-op", "password": "pw"})
-    headers = {"Authorization": f"Bearer {login.json()['token']}"}
-    response = client.get(f"/api/reports/export?product_id={OTHER}", headers=headers)
-    assert response.status_code == 403
+    op = api.login("op", "operator")
+    r = api.get(URL, headers=op)
+    assert r.status_code == 404 and "没有可导出的回答" in r.json()["detail"]
+    assert api.get(URL + "&platform=none", headers=op).status_code == 422

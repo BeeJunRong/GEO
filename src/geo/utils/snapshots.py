@@ -29,7 +29,6 @@ def ensure_snapshot_indexes() -> None:
         partialFilterExpression={
             "repeat_idx": {"$exists": True},
             "collect_round": {"$exists": True},
-            "collect_path": "c_web",
         },
     )
 
@@ -43,12 +42,31 @@ def _rounds(query: dict[str, Any]) -> list[int]:
     return [s.get("collect_round") or 1 for s in col("eval_snapshots").find(query, {"collect_round": 1})]
 
 
-def latest_round(version: str, platform: str, product_id: str, include_sample: bool = False) -> int | None:
-    """已有快照的最新一轮；一条都没有时返回 None。"""
+def _half_rounds(version: str, platform: str, product_id: str) -> set[int]:
+    """只采了一部分的轮次：采集任务（没有 kind）还没结束，或者中途取消了。往采完的一轮里补采后取消，那一轮仍算采完。"""
+    status: dict[int, set[str]] = defaultdict(set)
+    for j in col("collect_jobs").find({"question_set_version": version, "platform": platform, "product_id": product_id,
+                                       "kind": None, "status": {"$ne": "pending"}}, {"collect_round": 1, "status": 1}):
+        status[j["collect_round"]].add(j["status"])
+    return {r for r, s in status.items() if s & {"queued", "running", "paused"} or s == {"cancelled"}}
+
+
+def _with_answers(version: str, platform: str, product_id: str, include_sample: bool = False) -> set[int]:
     query: dict[str, Any] = {"question_set_version": version, "platform": platform, "product_id": product_id}
     if not include_sample:
         query["is_sample"] = {"$ne": True}
-    return max(_rounds(live(query)), default=None)
+    return set(_rounds(live(query)))
+
+
+def latest_round(version: str, platform: str, product_id: str, include_sample: bool = False) -> int | None:
+    """最新的一轮；一条快照都没有时返回 None。只采了一部分的轮次先跳过，全都没采完时才用它。"""
+    rounds = _with_answers(version, platform, product_id, include_sample)
+    return max(rounds - _half_rounds(version, platform, product_id) or rounds, default=None)
+
+
+def finished_rounds(version: str, platform: str, product_id: str) -> list[int]:
+    """采完了的轮次，从早到晚。复测只比这些：拿只采了一部分的轮次去比，结论会错。"""
+    return sorted(_with_answers(version, platform, product_id) - _half_rounds(version, platform, product_id))
 
 
 def next_round(version: str, platform: str, product_id: str) -> int:

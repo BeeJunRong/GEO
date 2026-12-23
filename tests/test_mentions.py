@@ -24,6 +24,13 @@ PID = "p-m"
     ("华为手机很好", ["华为手机"], ["华为"], [("华为手机", 0)]),                     # 剔除词更短，不影响
     ("苹果派好吃", ["苹果"], ["苹果派", "青苹果"], []),
     ("青苹果和苹果", ["苹果"], ["青苹果"], [("苹果", 4)]),
+    ("推荐 Menglii 和 MENGLII", ["MENGLII"], [], [("Menglii", 3), ("MENGLII", 13)]),  # 英文写法不分大小写
+    ("用menglii的人多", ["Menglii"], [], [("menglii", 1)]),
+    ("estimate 和 Estimates", ["Mate"], [], []),                                       # 大小写不同时，不能是别的单词的一部分
+    ("HUAWEIMate 60", ["Mate"], [], [("Mate", 6)]),                                    # 大小写一样的，和以前一样算
+    ("one 和 ONE", ["ONE"], [], [("ONE", 6)]),                                         # 三个字母以内的要完全一样
+    ("Menglii Care 洗衣液", ["MENGLII"], ["menglii care"], []),                        # 剔除词也不分大小写
+    ("Dr.wu 面膜", ["DR.WU"], [], [("Dr.wu", 0)]),
     ("", ["华为"], [], []), (None, ["华为"], [], []), ("任意", [""], [""], []),
 ])
 def test_find_mentions(text, words, exclude, want):
@@ -44,8 +51,9 @@ def test_excluded_word_scores_zero_everywhere():
     assert (back["mentions_brand"], back["brand_rank"], back["mention_spans"]) == (False, None, [])
 
 
-def test_config_change_flips_old_judgement():
+def test_config_change_flips_old_judgement(monkeypatch):
     """改了剔除词，下一次打分把旧回答重判过来；配置没变就不重复打分。"""
+    monkeypatch.setattr("geo.scoring.persist.MAX_TRIES", 1)  # 这里没有模型，不测「没测到就重试」
     col("products").insert_one({"product_id": PID, "name": "华为"})
     col("questions").insert_one({"question_id": "q1", "text": "云存储怎么选", "product_id": PID,
                                  "question_set_version": "formal", "frozen": True})

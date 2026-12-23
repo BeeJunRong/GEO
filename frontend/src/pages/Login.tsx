@@ -37,7 +37,7 @@ export default function Login({ onAuthed }: { onAuthed: (u: AuthUser) => void })
           {busy ? '登录中…' : '登录'}
         </button>
         <div className="muted" style={{ fontSize: 12, textAlign: 'center' }}>
-          管理员账号由后端 .env 首次启动引导创建
+          忘记密码，请联系给你开账号的人
         </div>
       </form>
     </div>

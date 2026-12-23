@@ -7,7 +7,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from geo.publish.records import register_publish
-from geo.utils.soft_delete import live
+from geo.utils.product_match import own
+from geo.utils.soft_delete import audit, live
 
 from ..deps import ADMIN, EDITOR, check_doc, check_product, require_role
 
@@ -24,13 +25,11 @@ class PubIn(BaseModel):
 
 @router.post("")
 def post_publish(p: PubIn, user: dict = Depends(_PUB)) -> dict[str, Any]:
-    draft = check_doc("content_drafts", live({"draft_id": p.draft_id}), user)
-    if not draft:
+    if not check_doc("content_drafts", live({"draft_id": p.draft_id}), user):
         raise HTTPException(status_code=404, detail="草稿不存在或已删除")
-    try:
-        return register_publish(p.draft_id, p.channel, p.published_url, p.owner)
-    except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    rec = register_publish(p.draft_id, p.channel, p.published_url, p.owner)
+    audit("publish_registered", actor=user, target=p.draft_id, detail={"record_id": rec["record_id"], "url": p.published_url})
+    return rec
 
 
 @router.delete("/{record_id}")
@@ -39,8 +38,7 @@ def delete_publish(record_id: str, product_id: str = Query(...),
     from geo.db import col
     check_product(product_id, user)
     from geo.utils.soft_delete import soft_delete
-    marked = soft_delete("publish_records", {"record_id": record_id,
-                                             "product_id": {"$in": [product_id, None]}},
+    marked = soft_delete("publish_records", {"record_id": record_id, "product_id": own(product_id)},
                          actor=user, action="delete_publish", target=record_id)
     return {"ok": marked > 0}
 
@@ -50,7 +48,7 @@ def list_publish(product_id: str = Query(...),
                  user: dict = Depends(_PUB)) -> list[dict[str, Any]]:
     from geo.db import col
     check_product(product_id, user)
-    rs = list(col("publish_records").find(live({"product_id": {"$in": [product_id, None]}}))
+    rs = list(col("publish_records").find(live({"product_id": own(product_id)}))
               .sort("published_at", -1))
     for r in rs:
         r["_id"] = str(r["_id"])

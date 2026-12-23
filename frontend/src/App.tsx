@@ -13,23 +13,27 @@ import Publish from './pages/Publish';
 import Retest from './pages/Retest';
 import Deploy from './pages/Deploy';
 import Inspection from './pages/Inspection';
+import GoldSet from './pages/GoldSet';
+import GoldRuns from './pages/GoldRuns';
+import Verify from './pages/Verify';
 
 export type PageKey =
   | 'dashboard' | 'questions' | 'runs' | 'reports'
   | 'facts' | 'diagnose' | 'content'
-  | 'publish' | 'retest' | 'deploy' | 'inspection';
+  | 'publish' | 'retest' | 'deploy' | 'inspection' | 'verify' | 'goldset' | 'goldruns';
 
 export const PAGE_LABEL: Record<PageKey, string> = {
   dashboard: '仪表盘', questions: '问句集', runs: '评测运行', reports: '报表',
   facts: '知识库', diagnose: '缺口诊断', content: '内容生成',
   publish: '投放登记', retest: '复测对比', deploy: '官网部署', inspection: '打分抽检',
+  verify: '矛盾复核', goldset: '评测集', goldruns: '考试成绩',
 };
 
 // 主导航四组：主栏显组名，子导航显组内页面（角色过滤后无可见页的组整组隐藏）
 export const NAV_GROUPS: { key: string; label: string; pages: PageKey[] }[] = [
   { key: 'overview', label: '概览', pages: ['dashboard'] },
   { key: 'data', label: '数据', pages: ['questions', 'facts'] },
-  { key: 'eval', label: '评测', pages: ['runs', 'reports', 'inspection'] },
+  { key: 'eval', label: '评测', pages: ['runs', 'reports', 'verify', 'inspection', 'goldset', 'goldruns'] },
   { key: 'loop', label: '优化', pages: ['diagnose', 'content', 'publish', 'deploy', 'retest'] },
 ];
 
@@ -53,6 +57,9 @@ export const PAGE_ROLES: Record<PageKey, string[]> = {
   retest: ['admin', 'operator', 'client'],
   deploy: ['admin', 'editor'],
   inspection: ['admin', 'fact_reviewer', 'annotator'],
+  verify: ['admin', 'fact_reviewer'],
+  goldset: ['admin', 'annotator'],
+  goldruns: ['admin', 'annotator'],
 };
 
 export default function App() {
@@ -84,7 +91,7 @@ export default function App() {
       setNoProduct(!ps.length);
       if (ps.length && !ps.some((p: any) => p.product_id === getProduct())) setProduct(ps[0].product_id);
     }).catch(() => {});
-    api.company().then(setCompany).catch(() => {});
+    if (user.role !== 'client') api.company().then(setCompany).catch(() => {});  // 客户没有权限看
   }, [user, rev, product]);
 
   // 角色无权访问当前页时回仪表盘
@@ -94,7 +101,7 @@ export default function App() {
 
   if (!user) return <Login onAuthed={setUser} />;
 
-  const logout = () => { api.logout().catch(() => {}); setUser(null); };
+  const logout = () => { api.logout().catch(() => {}); setUser(null); setCompany(null); };
 
   return (
     <div className="app">
@@ -104,17 +111,20 @@ export default function App() {
       <div className={page === 'facts' ? 'content content-fit' : 'content'}>
         {!product && noProduct && <div className="empty">还没有可用的产品。管理员可以新建产品，或从右上角用户菜单的「回收站」恢复。</div>}
         {product && <Fragment key={`${product}:${rev}`}>
-        {page === 'dashboard' && <Dashboard key={product} onNavigate={setPage} role={user.role} />}
+        {page === 'dashboard' && <Dashboard key={product} onNavigate={setPage} />}
           {page === 'questions' && <Questions key={product} role={user.role} product={product} />}
           {page === 'runs' && <Runs key={product} />}
-          {page === 'reports' && <Reports key={product} role={user.role} />}
+          {page === 'reports' && <Reports key={product} />}
           {page === 'facts' && <Facts key={product} product={product} />}
           {page === 'diagnose' && <Diagnose key={product} />}
-          {page === 'content' && <Content key={product} role={user.role} />}
+          {page === 'content' && <Content key={product} />}
           {page === 'publish' && <Publish key={product} />}
-          {page === 'retest' && <Retest key={product} role={user.role} />}
+          {page === 'retest' && <Retest key={product} />}
           {page === 'deploy' && <Deploy key={product} />}
         {page === 'inspection' && <Inspection key={product} />}
+        {page === 'verify' && <Verify key={product} onNavigate={setPage} />}
+        {page === 'goldset' && <GoldSet key={product} />}
+        {page === 'goldruns' && <GoldRuns key={product} />}
         </Fragment>}
       </div>
     </div>

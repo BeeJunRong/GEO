@@ -43,7 +43,7 @@ def main() -> None:
     print("[import price]", import_document(xp, entity="华为手机", product_id=PID))
 
     for q in ["Mate 60 电池容量和起售价是多少", "华为手机 2024 年营收情况",
-              "科兰黎诞生于哪一年", "逸仙集团的工厂名称是什么", "量子力学是什么"]:
+              "量子力学是什么"]:
         r = answer_question(q, product_id=PID)
         print("=" * 12, q)
         print("mode:", r.get("mode"))

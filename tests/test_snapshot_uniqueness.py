@@ -4,15 +4,14 @@ from __future__ import annotations
 import pytest
 from pymongo.errors import DuplicateKeyError
 
-from geo.collector import doubao
+from geo.collector.answers import Answer, save_answer
 from geo.db import col
-from geo.utils.snapshots import ensure_snapshot_indexes
 
 PID = "p-snapshot-unique"
 
 
 def _product_and_question() -> None:
-    col("products").insert_one({"product_id": PID, "name": "唯一品牌"})
+    col("products").insert_one({"product_id": PID, "name": "唯一品牌", "status": "active"})
     col("questions").insert_one({
         "question_id": "q-unique", "question_set_version": "formal", "product_id": PID,
         "text": "唯一品牌怎么样", "frozen": True,
@@ -20,9 +19,9 @@ def _product_and_question() -> None:
 
 
 def _save() -> dict:
-    return doubao._build_and_save(
+    return save_answer(
         {"question_id": "q-unique", "question_set_version": "formal", "product_id": PID},
-        "唯一品牌不错", [], 1,
+        Answer(text="唯一品牌不错", model="test"), "doubao", 1,
     )
 
 
@@ -42,9 +41,8 @@ def test_duplicate_write_retries_next_repeat(monkeypatch) -> None:
         "platform": "doubao", "collect_path": "c_web", "collect_round": 1, "repeat_idx": 1,
         "raw_answer_full": "旧回答",
     })
-    ensure_snapshot_indexes()
     values = iter([1, 2])
-    monkeypatch.setattr(doubao, "next_repeat_idx", lambda *args, **kwargs: next(values))
+    monkeypatch.setattr("geo.collector.answers.next_repeat_idx", lambda *args, **kwargs: next(values))
 
     saved = _save()
     assert saved["repeat_idx"] == 2

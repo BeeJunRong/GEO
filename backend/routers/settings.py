@@ -9,7 +9,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from geo.db import col
-from geo.llm.client import llm_conf, probe
+from geo.llm.client import LLMError, check_base_url, llm_conf, probe
+from geo.utils.soft_delete import live, soft_delete
 
 from ..deps import ADMIN, ALL_ROLES, STAFF, require_role
 
@@ -40,6 +41,11 @@ def put_llm(b: LlmIn, user: dict = Depends(require_role(ADMIN))) -> dict[str, An
            if v and v.strip()}
     if not upd:
         raise HTTPException(status_code=422, detail="无可更新字段")
+    if "base_url" in upd:
+        try:
+            check_base_url(upd["base_url"])
+        except LLMError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
     upd["updated_at"] = datetime.now(timezone.utc)
     col("settings").update_one({"_id": "llm"}, {"$set": upd}, upsert=True)
     audit("update_llm_settings", actor=user, target="llm",
@@ -92,7 +98,6 @@ def put_company(b: CompanyIn, user: dict = Depends(require_role(ADMIN))) -> dict
 @router.get("/users")
 def list_users(user: dict = Depends(require_role(ADMIN))) -> list[dict[str, Any]]:
     out = []
-    from geo.utils.soft_delete import live
     for u in col("users").find(live({}), {"_id": 0, "password_hash": 0}):
         u["created_at"] = str(u["created_at"]) if u.get("created_at") else None
         out.append(u)
@@ -115,8 +120,7 @@ def post_user(b: UserIn, user: dict = Depends(require_role(ADMIN))) -> dict[str,
         raise HTTPException(status_code=422, detail="用户名与口令必填")
     if b.role not in ALL_ROLES:
         raise HTTPException(status_code=422, detail=f"角色须为 {'/'.join(ALL_ROLES)}")
-    from geo.utils.soft_delete import live
-    if col("users").find_one(live({"username": username})):
+    if col("users").find_one(live({"username": username})):  # 停用的不算，同名可以重新开
         raise HTTPException(status_code=409, detail="用户名已存在")
     doc = {"user_id": f"u-{secrets.token_hex(4)}", "username": username,
            "password_hash": hash_password(password), "role": b.role,
@@ -139,7 +143,6 @@ class UserUpdIn(BaseModel):
 def put_user(user_id: str, b: UserUpdIn, user: dict = Depends(require_role(ADMIN))) -> dict[str, Any]:
     from geo.auth.passwords import hash_password
     from geo.utils.soft_delete import audit
-    from geo.utils.soft_delete import live
     target = col("users").find_one(live({"user_id": user_id}))
     if not target:
         raise HTTPException(status_code=404, detail="用户不存在")
@@ -157,9 +160,9 @@ def put_user(user_id: str, b: UserUpdIn, user: dict = Depends(require_role(ADMIN
         upd["products"] = b.products
     if not upd:
         raise HTTPException(status_code=422, detail="无可更新字段")
-    col("users").update_one(live({"user_id": user_id}), {"$set": upd})
-    if "password_hash" in upd or "role" in upd or "products" in upd:
-        col("sessions").delete_many({"user_id": user_id})  # 权限或口令变化即踢会话
+    col("users").update_one({"user_id": user_id}, {"$set": upd})
+    if "password_hash" in upd:
+        col("sessions").delete_many({"user_id": user_id})  # 改密即踢会话
     audit("update_user", actor=user, target=target["username"],
           detail={"fields": [k for k in upd if k != "password_hash"]})
     return {"ok": True}
@@ -167,17 +170,14 @@ def put_user(user_id: str, b: UserUpdIn, user: dict = Depends(require_role(ADMIN
 
 @router.delete("/users/{user_id}")
 def del_user(user_id: str, user: dict = Depends(require_role(ADMIN))) -> dict[str, Any]:
-    from geo.utils.soft_delete import audit
-    from geo.utils.soft_delete import live
+    """停用：只做标记，之后登不上，列表里也没有。"""
     target = col("users").find_one(live({"user_id": user_id}))
     if not target:
         raise HTTPException(status_code=404, detail="用户不存在")
     if user_id == user["user_id"]:
-        raise HTTPException(status_code=409, detail="不能删除自己")
+        raise HTTPException(status_code=409, detail="不能停用自己")
     if target["role"] == "admin" and col("users").count_documents(live({"role": "admin"})) <= 1:
-        raise HTTPException(status_code=409, detail="不能删除最后一个 admin")
-    from geo.utils.soft_delete import soft_delete
-    soft_delete("users", {"user_id": user_id}, actor=user,
-                action="delete_user", target=target["username"])
+        raise HTTPException(status_code=409, detail="不能停用最后一个 admin")
+    soft_delete("users", {"user_id": user_id}, actor=user, action="delete_user", target=target["username"])
     col("sessions").delete_many({"user_id": user_id})
     return {"ok": True}

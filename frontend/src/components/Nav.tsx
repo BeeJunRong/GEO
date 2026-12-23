@@ -3,17 +3,6 @@ import { api, type AuthUser } from '../api';
 import { NAV_GROUPS, PAGE_LABEL, PAGE_ROLES, type PageKey } from '../App';
 import UserMenu from './UserMenu';
 
-function SettingsIcon() {
-  return (
-    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
-         strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
-      <path d="M4 7h4M12 7h8M4 17h10M18 17h2" />
-      <circle cx="10" cy="7" r="2" />
-      <circle cx="16" cy="17" r="2" />
-    </svg>
-  );
-}
-
 // Apple 双层导航壳：44px 近黑毛玻璃主栏（页面+用户+主题） + 52px parchment 毛玻璃子栏（产品即品类）
 export default function Nav({ page, onNavigate, product, onProduct, role, company,
                               user, onCompany, onLogout, theme, onTheme, rev, onRestored }: {
@@ -85,6 +74,7 @@ export default function Nav({ page, onNavigate, product, onProduct, role, compan
       <div className="gnav" onMouseLeave={() => setOpenGroup(null)}>
         <div className="gnav-brand" onClick={() => onNavigate('dashboard')}>
           <div className="gnav-logo">G</div>
+          <span className="gnav-name">GEO</span>
         </div>
         <nav className="gnav-links">
           {groups.map((g) => (
@@ -119,13 +109,14 @@ export default function Nav({ page, onNavigate, product, onProduct, role, compan
       </div>
 
       <div className="snav">
+        <span className="snav-tag">产品</span>
         <div className="snav-prods">
           {prods.map((p) => (
             <span key={p.product_id} className={`prod-chip${product === p.product_id ? ' active' : ''}`}
                   onClick={() => onProduct(p.product_id)}>
               {p.name}
-              {isAdmin && <button className="mini-act" title="品牌设置" aria-label="品牌设置"
-                     onClick={(e) => { e.stopPropagation(); openEdit(p); }}><SettingsIcon /></button>}
+              {isAdmin && <button className="mini-act" title="品牌配置"
+                     onClick={(e) => { e.stopPropagation(); openEdit(p); }}>✎</button>}
               {isAdmin && <button className="mini-act" title="删除产品"
                      onClick={(e) => { e.stopPropagation(); delProd(p.product_id); }}>×</button>}
             </span>
@@ -161,7 +152,7 @@ export default function Nav({ page, onNavigate, product, onProduct, role, compan
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <input placeholder="产品名称" value={eForm.name} onChange={(e) => setEForm({ ...eForm, name: e.target.value })} />
               <input placeholder="品牌名（多个用、分隔）" value={eForm.names} onChange={(e) => setEForm({ ...eForm, names: e.target.value })} />
-              <input placeholder="别名/写法（如英文名）" value={eForm.aliases} onChange={(e) => setEForm({ ...eForm, aliases: e.target.value })} />
+              <input placeholder="别名/写法（如英文名，不用区分大小写）" value={eForm.aliases} onChange={(e) => setEForm({ ...eForm, aliases: e.target.value })} />
               <input placeholder="剔除词（不算品牌出现的词）" value={eForm.exclude} onChange={(e) => setEForm({ ...eForm, exclude: e.target.value })} />
               <div className="muted" style={{ fontSize: 12 }}>逗号/顿号分隔；其它品牌由 LLM 从回答原文抽取排名（不设竞品名单）。</div>
             </div>

@@ -1,0 +1,11 @@
+server {
+    listen ${PROXY_LISTEN};
+    access_log off;
+    error_log /var/log/nginx/error.log crit;
+    client_max_body_size 50m;
+    location / {
+        proxy_pass http://${PROXY_TARGET};
+        proxy_buffering off;  # 流式回答要边收边发
+        proxy_read_timeout 600s;
+    }
+}

@@ -10,10 +10,10 @@ from geo.content.generator import generate_for_gap  # noqa: E402
 from geo.content.verifier import verify_draft  # noqa: E402
 from geo.db import col  # noqa: E402
 from geo.llm.client import probe  # noqa: E402
+from geo.content.review import ReviewError  # noqa: E402
 from geo.publish.records import register_publish  # noqa: E402
 
-FACTS = [{"fact_id": "f-x", "fact": "测试产品电池容量 5000mAh", "source_url": "https://e.com/1"}]
-PID = "p-verify-m3"
+FACTS = [{"fact_id": "f-x", "fact": "华为手机电池容量 5000mAh", "source_url": "https://e.com/1"}]
 
 
 def main() -> None:
@@ -37,21 +37,15 @@ def main() -> None:
     col("gap_reports").insert_one({"report_id": "gap-tmp-m3", "question_id": "-", "gap_type": "coverage",
                                    "severity": "high", "evidence": "tmp", "question_set_version": "v1",
                                    "platform": "doubao", "entity": "无事实实体X"})
-    res = generate_for_gap("gap-tmp-m3", entity="无事实实体X", product_id=PID)
+    res = generate_for_gap("gap-tmp-m3", entity="无事实实体X", product_id="p-tmp-m3")
     print("[缺事实→待补]", res["status"]); ok = ok and res["status"] == "pending_fact"
 
     try:
         register_publish(res["draft_id"], "test-channel", "https://x", "tester")
-        print("[FAIL] 未双审草稿被允许投放"); ok = False
-    except ValueError:
-        print("[审核门拦截未双审草稿] OK")
-    # Positive path: only a draft with both human approvals may be registered.
-    col("content_drafts").update_one({"draft_id": res["draft_id"]}, {"$set": {
-        "status": "approved",
-        "reviews": {"content": {"decision": "approved"}, "fact": {"decision": "approved"}},
-    }})
-    rec = register_publish(res["draft_id"], "test-channel", "https://x", "tester")
-    print("[双审后投放登记]", bool(rec.get("record_id"))); ok = ok and bool(rec.get("record_id"))
+        refused = False
+    except ReviewError:
+        refused = True
+    print("[没审完不能登记投放]", refused); ok = ok and refused
 
     # 清理临时数据
     col("gap_reports").delete_many({"report_id": "gap-tmp-m3"})

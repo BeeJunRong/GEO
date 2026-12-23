@@ -1,4 +1,4 @@
-// 后端 API 客户端（FastAPI /api）。POST 用 query 参数（与后端路由一致）。
+// 后端 API 客户端（FastAPI /api）。参数放在网址上还是请求体里以后端为准，写接口由 tests/test_frontend_api.py 逐个对。
 const BASE = '/api';
 
 export interface AuthUser { username: string; role: string }
@@ -16,6 +16,11 @@ function setAuth(t: string | null, u: AuthUser | null) {
 export const authHeaders = (extra: Record<string, string> = {}): Record<string, string> =>
   token ? { Authorization: `Bearer ${token}`, ...extra } : extra;
 
+// 内容不合规定时 detail 是一个列表，一项说一个字段
+const detailText = (detail: any): string | undefined => (Array.isArray(detail)
+  ? `提交的内容不对。${detail.map((x) => `${x.loc.slice(-1)}${x.type === 'missing' ? ' 没有填' : `：${x.msg}`}`).join('；')}`
+  : detail);
+
 async function req<T = any>(path: string, opts: RequestInit = {}): Promise<T> {
   const r = await fetch(BASE + path, { ...opts, headers: authHeaders(opts.headers as Record<string, string>) });
   if (r.status === 401) {
@@ -25,28 +30,28 @@ async function req<T = any>(path: string, opts: RequestInit = {}): Promise<T> {
   }
   if (!r.ok) {
     const body = await r.json().catch(() => null);
-    throw new Error(body?.detail || `${r.status} ${path}`);
+    throw new Error(detailText(body?.detail) || `${r.status} ${path}`);
   }
   return (await r.json()) as T;
 }
 
-async function authorizedBlobUrl(path: string): Promise<string> {
+async function saveFile(path: string, name: string) {
   const r = await fetch(BASE + path, { headers: authHeaders() });
-  if (r.status === 401) {
-    if (token) { setAuth(null, null); window.dispatchEvent(new Event('geo-logout')); }
-    throw new Error('401 未登录或会话过期');
+  if (!r.ok) {
+    const body = await r.json().catch(() => null);
+    throw new Error(detailText(body?.detail) || `${r.status} 下载失败`);
   }
-  if (!r.ok) throw new Error(`${r.status} 资源加载失败`);
-  return URL.createObjectURL(await r.blob());
+  const url = URL.createObjectURL(await r.blob());
+  const a = document.createElement('a');
+  a.href = url; a.download = name; a.click();
+  URL.revokeObjectURL(url);
 }
+const jsonBody = (method: string, b: unknown): RequestInit =>
+  ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
 
 let curProduct = '';  // 登录后取产品列表的第一个
-let runContext: { productId: string; version: string; platform: string } | null = null;
 export const setProduct = (id: string) => { curProduct = id; };
 export const getProduct = () => curProduct;
-export const getRunContext = () => runContext?.productId === curProduct
-  ? runContext
-  : { version: 'formal', platform: 'doubao' };
 function withP(path: string): string {
   const sep = path.includes('?') ? '&' : '?';
   return `${path}${sep}product_id=${encodeURIComponent(curProduct)}`;
@@ -54,22 +59,132 @@ function withP(path: string): string {
 
 export interface Question {
   question_id: string; text: string; intent_layer: string;
-  contains_brand_word: boolean; is_time_sensitive: boolean; frozen: boolean;
+  contains_brand_word: boolean; is_time_sensitive: boolean; frozen: boolean; is_control?: boolean;
 }
+export type ReviewStatus = 'draft' | 'approved' | 'withdrawn';
 export interface ReportRun {
-  run_id: string; question_set_version: string; platform: string; language: string;
-  html_path: string; pdf_path: string | null; row_count: number; created_at: string;
-  collect_round?: number; collect_path?: string; product_id?: string;
-  published?: boolean; published_at?: string | null;
+  run_id: string; platform: string; platform_label: string; collect_round?: number; created_at: string;
+  summary?: { k: number; n: number };
+  // 以下只有内部账号能拿到；旧报表没有 audience 和 review，按内部版处理
+  question_set_version?: string; audience?: 'internal' | 'client'; review?: { status: ReviewStatus; note?: string };
+}
+export interface Rate { k: number; n: number; ci: [number, number] | null; unmeasured?: number }
+
+/** 能采集的平台，和后端 collector/platforms.py 一致。 */
+export const PLATFORMS = [['doubao', '豆包（网页）'], ['deepseek_api', 'DeepSeek（官方 API）'], ['qwen_api', '通义千问（官方 API）']];
+
+export interface Comparison {
+  comparison_id?: string; platform_label: string; base_round: number; cur_round: number; created_at: string;
+  common_questions?: number | null; base: Rate; cur: Rate; control?: null | { base: Rate; cur: Rate }; conclusion?: { status: string; text: string };
+  delta_total?: number | null; total_reason?: string | null; review?: { status: ReviewStatus };
+}
+// 取整后变成 0% 或 100% 而实际不是的，留一位小数。算法和后端 utils/stats.py 的 percent 一样，两边要一起改
+export const percent = ({ k, n }: { k: number; n: number }) => {
+  const whole = Math.floor((200 * k + n) / (2 * n));
+  if ((whole === 0 || whole === 100) && k > 0 && k < n) return `${(Math.floor((2000 * k + n) / (2 * n)) / 10).toFixed(1)}%`;
+  return `${whole}%`;
+};
+// 库里存的是 UTC，接口返回时不带时区标记
+export const fmtTime = (s: string) => {
+  const t = s.replace(' ', 'T');
+  return new Date(/Z|[+-]\d\d:\d\d$/.test(t) ? t : `${t}Z`).toLocaleString('zh-CN', { dateStyle: 'short', timeStyle: 'short' });
+};
+// 缺口对应的问题。- 是整套问题一起的缺口；别的查不到原文，就是问题删了
+export const questionText = (id: string, text?: string) => text || (id === '-' ? '（整套问题）' : '（问题已删除）');
+// 没被引用的原因：stage 为 unknown 时表示「无法判断」
+export interface Evidence { text: string; quote?: string; own_quote?: string; url?: string }
+export interface Cause {
+  stage: 'read' | 'answer' | 'usable' | 'external' | 'unknown';
+  reason: string; label: string; advice: string; patchable: boolean; evidence: Evidence[]; checked_at?: string;
+  review?: { ok: boolean; reason: string | null; label: string | null; by: string; at: string }; // 人工抽查
+}
+export interface GenResult { status: 'approved' | 'pending_fact' | 'advice'; draft_id?: string; reasons: string[]; message?: string }
+export type ReviewKind = 'editor' | 'fact';
+export interface Review { by: string; at: string; ok: boolean; note: string }
+export interface Draft {
+  draft_id: string; kind?: 'patch'; status: string; title?: string; question_text?: string; last_reasons?: string[];
+  reviews: Partial<Record<ReviewKind, Review>>; publishable: boolean; block: string; created_at: string;
+}
+export type Pieces = [text: string, changed: boolean][];
+export interface DraftDetail extends Draft {
+  rev: number; summary?: string; body_paragraphs: string[]; page_url?: string; tips?: string[];
+  changes?: { what: string }[]; facts: { fact_id: string; fact: string; source_url?: string }[];
+  rows: { where: string; changed: boolean; before: Pieces; after: Pieces }[];
 }
 export interface TrashItem { kind: string; id: string; title: string; deleted_at: string; deleted_by: string | null }
-export interface RunSummary { [k: string]: unknown }
+// 评测集：答案格式和后端 K2 一致
+export interface GoldClaim {
+  span: string; start: number; end: number; verdict: string;
+  error_type: string | null; fact_id: string | null; time_sensitive: boolean;
+}
+export interface GoldAnswer { mentioned: boolean; recommend: string | null; rank: number | null; facts: GoldClaim[] | null }
+export interface GoldItem {
+  item_id: string; question: string; answer: string; brand: string; facts_version: string | null;
+  brand_match: { names: string[]; aliases: string[]; exclude: string[] };
+  facts: { fact_id: string; fact: string; fact_type: string; product_list_complete: boolean }[] | null;
+}
+export interface GoldProgress {
+  total: number; todo: number; done: number; skipped: number; repeat_left: number; repeat_ready: number; repeat_done: number;
+  repeat_from: string | null; outdated: number; needs_human: number | null; by_human: number; by_ai: number | null;
+}
+export type Agreement = { kind: string; a: { type: string; name: string }; b: { type: string; name: string }; n: number }
+  & Record<string, any>;
+export interface GoldRun {
+  run_id: string; at?: string | null; set?: string | null; llm?: string | null; model?: string | null;
+  claim_mode?: string | null; claim_llm?: string | null; code_version?: string | null; rule_version?: string | null; fact_versions?: string[] | null;
+  n_items?: number | null; n_groups?: number | null; paper_changed: boolean;
+  /** half：AI 标的题里，前三项由人标的有几题。agreement：每组标注者一致率最低的那个考点，只给管理员；没有这一项是没记。 */
+  label_source: {
+    ai?: number; human?: number; half?: number; people?: number; models?: number;
+    agreement?: { type: 'human' | 'ai'; kind: 'repeat' | 'between'; n: number;
+      lowest: { point: string; rate: number; agree: number; n: number } }[];
+  };
+  gate?: { ok: boolean; overridden: boolean; reasons: string[] } | null;
+  points: Record<string, null | {
+    value: number | null; k: number | null; n: number | null; ci: [number, number] | null;
+    unavailable: number | null; change: number | null; not_measured: boolean;
+    contradicted: { k: number; n: number } | null;
+  }>;
+}
+export const FACT_TYPE: Record<string, string> = { spec: '规格', price: '价格', feature: '特点', claim: '说法' };
+/** 一条事实拆出来的要点（三元组）。scope 是只适用于什么情况，rest 是没读懂的条件。 */
+export interface FactPoint {
+  subject: string; attribute: string; value: string; unit: string; polarity: '+' | '-';
+  valid_from: string | null; valid_to: string | null; scope: string[]; rest: string;
+}
+export const pointText = (p: Pick<FactPoint, 'subject' | 'attribute' | 'value' | 'unit'>) => `${p.subject} ${p.attribute} ${p.value}${p.unit}`;
+export const ERROR_TYPE: Record<string, string> = {
+  factual: '和事实不符', outdated: '说的是旧情况', confusion: '和别的产品或品牌弄混了',
+  overclaim: '夸大效果', bad_comparison: '比较不成立', fabricated: '没有的事',
+};
+export type ReviewResult = 'said_wrong' | 'not_wrong' | 'fact_wrong';
+export type ReviewStatusKey = 'pending' | 'waiting' | 'done' | 'closed';
+export interface ReviewItem {
+  review_id: string; status: ReviewStatusKey; current: boolean; platform_label: string; collect_round: number;
+  question: string; answer: string; span: string; start: number; claim: string; category: string; error_type: string; method: string;
+  fact_id: string; fact: string; source_url: string | null;
+  decision: { result: ReviewResult; error_type: string | null; note: string; by: string; at: string } | null;
+}
+export interface FactVersion { version_id: string; created_at: string; created_by: string; count: number }
+export interface RunEstimate {
+  job_id: string; version: string; scope: string; platform_label: string; questions: number; repeats: number; total: number;
+  duration_s: number; duration_basis: 'measured' | 'guess'; cost: number | null;
+  remaining: { day: number; month: number }; problems: string[]; notes: string[];
+}
+export interface RunJob {
+  job_id: string; eval_run_id: string | null; status: string; stage: string | null; platform: string; platform_label: string;
+  kind: 'rescore' | 'retest' | null;  // 空的是采集任务
+  score_done: number | null; score_total: number | null;
+  collect_round: number; total: number; done: number; failed: number; asked: number; failed_asks: number;
+  elapsed_s: number; input_tokens: number; output_tokens: number; search_count: number; captcha?: number; cost: number | null;
+  pause_reason: string | null; error: string | null; confirmed_at: string | null; confirmed_by: string | null;
+}
 export interface RunCurrent {
+  jobs: RunJob[]; worker_alive: boolean;
   current: null | {
     eval_run_id: string; eval_number?: number; status: string; stage?: string;
     chain?: string[]; version: string; platform: string; scope?: string; collect_round: number; repeats?: number;
     started_at: string | null; ended_at: string | null; error: string | null; collect_failures: number;
-    score_invalid?: number; score_summary?: { scored?: number; trace_invalid?: number; path_rejected?: number };
   };
   collect?: { done: number; total: number };
   score?: { done: number; total: number };
@@ -79,7 +194,6 @@ export interface RunCurrent {
 
 export const api = {
   health: () => req<{ mongo: boolean }>('/health'),
-  getRunContext: () => getRunContext(),
   login: async (username: string, password: string): Promise<AuthUser> => {
     const r = await req<{ token: string; username: string; role: string }>(
       '/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -91,45 +205,32 @@ export const api = {
   me: () => req<AuthUser & { products?: string[] }>('/auth/me'),
   questions: (version = 'formal') => req<Question[]>(withP(`/questions?version=${encodeURIComponent(version)}`)),
   reports: () => req<ReportRun[]>(withP('/reports')),
-  reportSummary: (runId: string) => req<any>(`/reports/${encodeURIComponent(runId)}/summary`),
-  publishReport: (runId: string, published = true) =>
-    req(`/reports/${encodeURIComponent(runId)}/publish`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ published }),
-    }),
-  triggerRun: async (version = 'formal', platform = 'doubao', scope = 'standard', repeats = 5) => {
-    const result = await req<RunSummary>(withP(`/runs?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}&scope=${encodeURIComponent(scope)}&repeats=${repeats}`), { method: 'POST' });
-    runContext = { productId: curProduct, version, platform };
-    return result;
-  },
+  runEstimate: (version: string, platform: string, scope: string, repeats: number) =>
+    req<RunEstimate>(withP(`/runs/estimate?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}&scope=${encodeURIComponent(scope)}&repeats=${repeats}`), { method: 'POST' }),
+  runStart: (jobId: string) => req<RunJob>(withP(`/runs?job_id=${encodeURIComponent(jobId)}&confirm=true`), { method: 'POST' }),
+  runJobAction: (jobId: string, action: 'pause' | 'resume' | 'cancel') =>
+    req<RunJob>(`/runs/jobs/${encodeURIComponent(jobId)}/${action}`, { method: 'POST' }),
   runCurrent: () => req<RunCurrent>(withP('/runs/current')),
   // SSE 无法带 Authorization 头，用 ?token=（后端仅对无头的请求读 query）
   runStreamUrl: () => `${BASE}${withP(`/runs/stream?token=${encodeURIComponent(token || '')}`)}`,
   runHistory: () => req<any[]>(withP('/runs')),
-  // 用 Authorization header fetch 后生成 blob URL，避免令牌进入 iframe URL。
-  reportViewBlob: (runId: string) => authorizedBlobUrl(`/reports/${encodeURIComponent(runId)}/view`),
-  downloadReport: async (runId: string, format: 'html' | 'pdf' = 'html') => {
-    const suffix = format === 'pdf' ? '/download/pdf' : '/download';
-    const r = await fetch(`${BASE}/reports/${encodeURIComponent(runId)}${suffix}`, { headers: authHeaders() });
-    if (!r.ok) throw new Error(`${r.status} 下载失败`);
-    const url = URL.createObjectURL(await r.blob());
-    const a = document.createElement('a');
-    a.href = url; a.download = `${runId}.${format}`; a.click();
-    URL.revokeObjectURL(url);
-  },
-  downloadExport: async (version = 'formal', platform = 'doubao', collectRound?: number) => {
-    const round = collectRound == null ? '' : `&collect_round=${encodeURIComponent(collectRound)}`;
-    const path = `/reports/export?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}${round}`;
-    const r = await fetch(`${BASE}${withP(path)}`, { headers: authHeaders() });
-    if (!r.ok) throw new Error(`${r.status} 导出失败`);
-    const url = URL.createObjectURL(await r.blob());
-    const a = document.createElement('a');
-    a.href = url; a.download = 'geo-export.jsonl'; a.click();
-    URL.revokeObjectURL(url);
-  },
+  // 报表在线查看：iframe 不能带 Authorization 头，走 ?token=
+  reportViewUrl: (runId: string) =>
+    `${BASE}/reports/${encodeURIComponent(runId)}/view?token=${encodeURIComponent(token || '')}`,
+  downloadReport: (runId: string) => saveFile(`/reports/${encodeURIComponent(runId)}/download`, `${runId}.html`),
+  // 用已经采到的回答重新打分、出内部报表，不再提问。只排队，进度看 runCurrent
+  makeReport: (platform: string) => req<RunJob>(withP(`/reports?platform=${encodeURIComponent(platform)}`), { method: 'POST' }),
+  makeClientReport: (version: string, platform: string, round?: number) =>
+    req<{ run_id: string; unreviewed: number }>(withP(`/reports/client?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}${round ? `&collect_round=${round}` : ''}`), { method: 'POST' }),
+  reviewReport: (runId: string, status: ReviewStatus, note = '') =>
+    req(`/reports/${encodeURIComponent(runId)}/review`, jsonBody('POST', { status, note })),
+  exportRaw: (version: string, platform: string, round?: number) =>
+    saveFile(withP(`/export/raw?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}${round ? `&collect_round=${round}` : ''}`),
+      `原始回答-${platform}${round ? `-第${round}轮` : ''}.jsonl`),
   // ---- 全功能（docs/14） ----
   facts: (entity?: string) => req(withP(`/facts${entity ? `?entity=${encodeURIComponent(entity)}` : ''}`)),
   addFact: (b: { entity: string; fact: string; fact_type: string; source_url: string }) =>
-    req(withP('/facts'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }),
+    req(withP('/facts'), jsonBody('POST', b)),
   genQuestions: (b: { brand?: string; competitor?: string; count?: number }) =>
     req('/questions/generate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...b, product_id: curProduct }) }),
   batchAddQuestions: (version: string, items: string[]) =>
@@ -139,40 +240,81 @@ export const api = {
   collectStatus: (version = 'formal', round = 1) =>
     req(withP(`/collect/status?version=${encodeURIComponent(version)}&collect_round=${round}`)),
   assistSend: (text: string, keys: string[] = []) =>
-    req<{ queued: number }>(withP('/collect/assist'), {
+    req<{ queued: number }>('/collect/assist', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text, keys }),
     }),
-  gaps: (version = 'formal', platform = 'doubao', round?: number | 'legacy') => {
-    const roundParam = round === 'legacy' ? '&round=legacy' : round != null ? `&round=${round}` : '';
-    return req(withP(`/gaps?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}${roundParam}`));
-  },
+  gaps: (version = 'formal', platform = 'doubao', round?: number) =>
+    req(withP(`/gaps?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}${round != null ? `&round=${round}` : ''}`)),
   gapRounds: (version = 'formal', platform = 'doubao') =>
     req<any[]>(withP(`/gaps/rounds?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}`)),
   gapDetail: (reportId: string) => req<any>(`/gaps/${encodeURIComponent(reportId)}/detail`),
-  // 截图 likewise 使用 header fetch + blob URL，不把令牌放进 img URL。
-  gapShotBlob: (reportId: string) => authorizedBlobUrl(`/gaps/${encodeURIComponent(reportId)}/screenshot`),
+  // 截图 <img> 不能带 Authorization 头，走 ?token=
+  gapShotUrl: (reportId: string) =>
+    `${BASE}/gaps/${encodeURIComponent(reportId)}/screenshot?token=${encodeURIComponent(token || '')}`,
   // 品牌名由后端按当前产品取，前端不传
   genContent: (gapId: string) =>
-    req(withP(`/content/generate?gap_id=${encodeURIComponent(gapId)}`), { method: 'POST' }),
-  drafts: () => req(withP('/content/drafts')),
-  reviewDraft: (draftId: string, reviewType: 'content' | 'fact', decision: 'approved' | 'rejected') =>
-    req(`/content/drafts/${encodeURIComponent(draftId)}/review`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ review_type: reviewType, decision }),
-    }),
+    req<GenResult>(withP(`/content/generate?gap_id=${encodeURIComponent(gapId)}`), { method: 'POST' }),
+  // 查没被引用的原因：要抓网页、调模型，最长一分多钟
+  checkCause: (reportId: string, ownUrl: string) =>
+    req<Cause>(`/gaps/${encodeURIComponent(reportId)}/cause`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ own_url: ownUrl }) }),
+  reviewCause: (reportId: string, seen: string, ok: boolean, reason?: string) =>
+    req<Cause>(`/gaps/${encodeURIComponent(reportId)}/cause/review`, jsonBody('POST', { seen, ok, reason })),
+  patchContent: (gapId: string) =>
+    req<GenResult>(withP(`/content/patch?gap_id=${encodeURIComponent(gapId)}`), { method: 'POST' }),
+  draft: (draftId: string) => req<DraftDetail>(`/content/drafts/${encodeURIComponent(draftId)}`),
+  editDraft: (draftId: string, b: { rev: number; title: string; summary: string; body_paragraphs: string[] }) =>
+    req<{ rev: number }>(`/content/drafts/${encodeURIComponent(draftId)}`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }),
+  reviewDraft: (draftId: string, b: { kind: ReviewKind; ok: boolean; rev: number; note: string }) =>
+    req<{ publishable: boolean }>(`/content/drafts/${encodeURIComponent(draftId)}/review`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }),
+  drafts: () => req<Draft[]>(withP('/content/drafts')),
   pending: () => req(withP('/content/pending')),
   publish: (b: { draft_id: string; channel: string; published_url: string; owner: string }) =>
     req('/publish', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }),
   retest: (version = 'formal', platform = 'doubao', baseline = 'previous') =>
-    req(withP(`/retest?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}&baseline=${baseline}`), { method: 'POST' }),
-  comparisons: () => req(withP('/comparisons')),
+    req<RunJob>(withP(`/retest?version=${encodeURIComponent(version)}&platform=${encodeURIComponent(platform)}&baseline=${baseline}`), { method: 'POST' }),
+  comparisons: () => req<Comparison[]>(withP('/comparisons')),
+  reviewComparison: (id: string, status: ReviewStatus, note = '') =>
+    req(`/comparisons/${encodeURIComponent(id)}/review`, jsonBody('POST', { status, note })),
+  setControls: (ids: string[]) =>
+    req<{ controls: number }>('/retest/controls', jsonBody('PUT', { product_id: curProduct, question_ids: ids })),
   deploy: (draftId: string) => req(`/deploy?draft_id=${encodeURIComponent(draftId)}`, { method: 'POST' }),
   importFact: (file: File, entity = '') => {
     const fd = new FormData();
     fd.append('file', file);
     return req(withP(`/facts/import${entity ? `?entity=${encodeURIComponent(entity)}` : ''}`), { method: 'POST', body: fd });
   },
+  editFact: (factId: string, b: Record<string, unknown>) =>
+    req<{ labels_to_review: number }>(`/facts/${encodeURIComponent(factId)}`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }),
+  saveFactPoints: (factId: string, triples: FactPoint[] | null) =>
+    req<{ labels_to_review: number }>(`/facts/${encodeURIComponent(factId)}/triples`, jsonBody('PUT', { triples })),
+  keepFact: (factId: string) => req(`/facts/${encodeURIComponent(factId)}/review`, { method: 'POST' }),
+  // 两条事实对不上时，定下用哪一条
+  resolveFact: (factId: string, keepId: string) =>
+    req(`/facts/resolve?fact_id=${encodeURIComponent(factId)}&keep_id=${encodeURIComponent(keepId)}`, { method: 'POST' }),
+  factHistory: (factId: string) => req<any[]>(`/facts/${encodeURIComponent(factId)}/history`),
+  factVersions: () => req<FactVersion[]>(withP('/facts/versions')),
+  factVersion: (id: string) => req<FactVersion & { facts: any[] }>(`/facts/versions/${encodeURIComponent(id)}`),
+  saveFactVersion: () =>
+    req<{ version_id: string; count: number; reused: boolean; goldset_items: number }>(withP('/facts/versions'), { method: 'POST' }),
+  // ---- 矛盾复核 ----
+  reviewQueue: (status: ReviewStatusKey) =>
+    req<{ counts: Record<ReviewStatusKey, number>; items: ReviewItem[] }>(withP(`/verify?status=${status}`)),
+  decideReview: (id: string, b: { result: ReviewResult; error_type: string; note: string }) =>
+    req(`/verify/${encodeURIComponent(id)}`, jsonBody('POST', b)),
+  // ---- 评测集 ----
+  goldNext: (mode: 'new' | 'repeat') => req<{ item: GoldItem | null; why: string | null }>(withP(`/goldset/next?mode=${mode}`)),
+  goldSave: (b: { item_id: string; answer: GoldAnswer | null; skipped: boolean; note: string }) =>
+    req('/goldset/labels', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }),
+  goldProgress: () => req<GoldProgress>(withP('/goldset/progress')),
+  goldItems: () => req<{ item_id: string; question: string; labelled: boolean; can_open: boolean; differs: boolean | null; outdated: boolean | null; needs_human?: boolean }[]>(withP('/goldset/items')),
+  goldOpen: (id: string, confirm: boolean) => req(`/goldset/items/${encodeURIComponent(id)}/open?confirm=${confirm}`, { method: 'POST' }),
+  goldAgreement: () => req<Agreement[]>(withP('/goldset/agreement')),
+  goldRuns: () => req<GoldRun[]>(withP('/goldset/runs')),
   confirmFact: (factId: string) => req(`/facts/${encodeURIComponent(factId)}/confirm`, { method: 'POST' }),
   confirmFactsAll: () => req<{ ok: boolean; confirmed: number }>(withP('/facts/confirm_all'), { method: 'POST' }),
   documents: () => req(withP('/facts/documents')),
@@ -214,7 +356,7 @@ export const api = {
     req<{ company_id: string; name: string }>('/settings/company', {
       method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) }),
   users: () => req<any[]>('/settings/users'),
-  userAdd: (b: { username: string; password: string; role: string; products?: string[] }) =>
+  userAdd: (b: { username: string; password: string; role: string; products: string[] }) =>
     req('/settings/users', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }),
   userUpd: (id: string, b: { password?: string; role?: string; products?: string[] }) =>
     req(`/settings/users/${encodeURIComponent(id)}`, {
@@ -234,13 +376,7 @@ export const api = {
       method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ question, product_id: curProduct }),
     }).then(async (resp) => {
-      if (!resp.ok) {
-        const body = await resp.json().catch(() => null);
-        throw new Error(body?.detail || `${resp.status} 问答失败`);
-      }
-      const body = resp.body;
-      if (!body) throw new Error('问答响应没有正文');
-      const reader = body.getReader();
+      const reader = resp.body!.getReader();
       const dec = new TextDecoder();
       let buf = '';
       for (;;) {

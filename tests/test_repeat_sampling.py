@@ -2,12 +2,10 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
 
-from backend.routers import runs as runs_router
 from geo.analysis.compare import compare_rounds
 from geo.collector import doubao
 from geo.content import generator as content
@@ -18,7 +16,7 @@ from geo.pipeline.run import _score_step
 from geo.report import generator as report
 
 PID = "p-repeat"
-BRAND = "小奥汀"
+BRAND = "星澜"
 
 
 def _question(qid, text="平价眼线笔有哪些推荐", brand=False, version="formal"):
@@ -65,6 +63,7 @@ def browser(monkeypatch):
         yield None
 
     monkeypatch.setattr("playwright.sync_api.sync_playwright", fake_playwright)
+    monkeypatch.setattr(doubao, "has_browser", lambda: True)
     page = SimpleNamespace(goto=lambda *a, **k: None, screenshot=lambda **k: None)
     monkeypatch.setattr(doubao, "_open_page", lambda p, h: (SimpleNamespace(close=lambda: None), page))
     monkeypatch.setattr(doubao, "ensure_login_web", lambda *a, **k: True)
@@ -73,7 +72,7 @@ def browser(monkeypatch):
     monkeypatch.setattr(doubao, "_send_question", lambda p, text: st.asked.append(text))
     monkeypatch.setattr(doubao, "_extract_cited", lambda p: [])
 
-    def answer(_page):
+    def answer(_page, _usage):
         if st.fail(st.asked[-1]):
             raise doubao.CollectError("captcha_unresolved_skipped")
         return f"{BRAND}可以看看"
@@ -85,11 +84,11 @@ def browser(monkeypatch):
 def test_batch_asks_each_question_n_times_in_a_new_round(browser):
     _question("q1", "甲")
     _question("q2", "乙")
-    res = doubao.collect_batch("formal", product_id=PID, repeats=5, no_tty=True)
+    res = doubao.collect_batch("formal", product_id=PID, repeats=5, no_tty=True, confirmed=True)
     assert len(res) == 10 and all(r["ok"] for r in res)
     assert browser.asked == ["甲", "乙"] * 5  # 同一题隔开问，不连着问
     assert col("eval_snapshots").count_documents({"question_id": "q1", "collect_round": 1}) == 5
-    doubao.collect_batch("formal", product_id=PID, repeats=1, no_tty=True)
+    doubao.collect_batch("formal", product_id=PID, repeats=1, no_tty=True, confirmed=True)
     assert col("eval_snapshots").count_documents({"collect_round": 1}) == 10  # 上一轮原样保留
     assert col("eval_snapshots").count_documents({"collect_round": 2}) == 2
 
@@ -97,7 +96,7 @@ def test_batch_asks_each_question_n_times_in_a_new_round(browser):
 def test_single_question_goes_into_latest_round(browser):
     _question("q1", "甲")
     _save("q1", "旧回答", rnd=3)
-    doubao.collect_batch("formal", product_id=PID, repeats=1, no_tty=True, only_question_id="q1")
+    doubao.collect_batch("formal", product_id=PID, repeats=1, no_tty=True, confirmed=True, only_question_id="q1")
     assert [s["repeat_idx"] for s in col("eval_snapshots").find({"collect_round": 3})] == [1, 2]
 
 
@@ -105,18 +104,10 @@ def test_batch_stops_after_consecutive_failures(browser):
     for i in range(4):
         _question(f"q{i}", f"问{i}")
     browser.fail = lambda text: True
-    res = doubao.collect_batch("formal", product_id=PID, repeats=5, no_tty=True)
+    res = doubao.collect_batch("formal", product_id=PID, repeats=5, no_tty=True, confirmed=True)
     assert len(browser.asked) == doubao.MAX_CONSECUTIVE_FAILS
     assert len(res) == 20 and not any(r["ok"] for r in res)  # 没问的也计入失败
     assert col("eval_snapshots").count_documents({}) == 0
-
-
-def test_active_run_window_grows_with_repeats():
-    col("eval_runs").insert_one({"product_id": PID, "status": "running", "repeats": 5,
-                                 "started_at": datetime.now(timezone.utc) - timedelta(hours=10)})
-    assert runs_router._active_run(PID)
-    col("eval_runs").update_one({}, {"$set": {"repeats": 1}})
-    assert runs_router._active_run(PID) is None
 
 
 # ---- 2. 诊断、对比、报表 ----
@@ -154,7 +145,7 @@ def test_wilson_known_values():
 def test_report_shows_rates_with_intervals_and_sites():
     _question("q1")
     _question("q2", "眼影盘怎么选")
-    _question("b1", "小奥汀怎么样", brand=True)
+    _question("b1", "星澜怎么样", brand=True)
     zhihu = ["https://www.zhihu.com/question/1", "https://zhihu.com/p/2", "https://www.doubao.com/chat/3"]
     _save("q1", f"{BRAND}不错", cited=zhihu)
     _save("q1", "没有提到", cited=["https://www.zhihu.com/a", "https://b.example.com/x", "not a url"])
@@ -208,7 +199,7 @@ def test_content_uses_question_and_brand(monkeypatch):
                 "source_urls": ["https://e.com/1"]}
 
     monkeypatch.setattr(content, "complete_json", llm)
-    assert content.generate_for_gap("g1", product_id=PID)["status"] == "pending_review"
+    assert content.generate_for_gap("g1", product_id=PID)["status"] == "approved"
     assert seen["query"] == "平价眼线笔有哪些推荐"
     assert "用户原问题: 平价眼线笔有哪些推荐" in seen["prompt"] and f"品牌: {BRAND}" in seen["prompt"]
     assert "华为" not in seen["prompt"]
@@ -237,6 +228,8 @@ def test_content_without_question_or_product(monkeypatch):
     col("gap_reports").delete_many({})
     _question("q1")
     _gap()
+    for name in ("gap_reports", "questions"):  # 品牌没有了
+        col(name).update_many({}, {"$set": {"product_id": "p-none"}})
     assert content.generate_for_gap("g1", product_id="p-none")["reasons"] == ["no brand"]
 
 

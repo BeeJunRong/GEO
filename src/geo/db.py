@@ -57,6 +57,21 @@ COLLECTIONS = {
     "sessions": "sessions",
     "audit_logs": "audit_logs",
     "settings": "settings",
+    # 评测集
+    "gold_items": "gold_items",
+    "gold_labels": "gold_labels",
+    "gold_runs": "gold_runs",
+    # 事实库：修改历史、固定版本
+    "fact_history": "fact_history",
+    "fact_versions": "fact_versions",
+    # 采集任务
+    "collect_jobs": "collect_jobs",
+    "collect_tasks": "collect_tasks",
+    "collect_raw": "collect_raw",  # 接口原始返回，单独放，免得查进度时跟着读出来
+    "collect_limits": "collect_limits",  # 次数计数、浏览器占用、执行进程是否在运行
+    "assist_inputs": "assist_inputs",  # 远程输入：网页写入，执行进程取走就删
+    # 判为「矛盾」的说法，等人复核
+    "review_queue": "review_queue",
 }
 
 

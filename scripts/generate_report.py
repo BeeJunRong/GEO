@@ -1,5 +1,5 @@
 """生成报表脚本。用法：
-python scripts/generate_report.py --version v1 --platform doubao --lang zh [--include-sample] [--pdf]
+python scripts/generate_report.py --product 产品编号 --platform doubao --lang zh [--include-sample] [--pdf]
 """
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from geo.report.generator import generate_report  # noqa: E402
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--version", default="v1")
+    ap.add_argument("--version", default="formal")
     ap.add_argument("--platform", default="doubao")
     ap.add_argument("--lang", default="zh", choices=["zh", "en"])
     ap.add_argument("--product", required=True, help="产品编号 product_id")
