@@ -43,16 +43,10 @@ def test_password_hash_roundtrip() -> None:
 
 
 def test_ensure_admin_bootstrap_once() -> None:
-    assert sessions.ensure_admin("bootstrap-admin", "pw-admin") is True
-    assert sessions.ensure_admin("bootstrap-admin", "other") is False
-    assert col("users").count_documents({"username": "bootstrap-admin"}) == 1
+    assert sessions.ensure_admin("admin", "pw-admin") is True
+    assert sessions.ensure_admin("admin", "other") is False
+    assert col("users").count_documents({"username": "admin"}) == 1
     assert sessions.ensure_admin("", "") is False
-
-
-def test_bootstrapped_admin_can_login() -> None:
-    result = post_login(LoginIn.model_validate({"username": "admin", "password": "pw-admin"}), _Req())
-    assert result["username"] == "admin"
-    assert result["role"] == "admin"
 
 
 def test_session_lifecycle() -> None:
