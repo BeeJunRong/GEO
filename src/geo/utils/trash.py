@@ -18,9 +18,9 @@ PRODUCT_CASCADE = ["questions", "brand_facts", "doc_chunks", "documents", "eval_
                    "retest_comparisons", "report_runs",
                    "fact_history", "fact_versions", "review_queue", "gold_items", "gold_labels", "gold_runs",
                    "collect_jobs", "collect_tasks", "collect_raw", "eval_runs", "diagnose_runs",
-                   "channel_accounts", "publish_tasks"]
-# 发布记录至少留三年（docs/25 §6.1）。彻底删除产品时，按这个时间字段只删更早的
-KEPT = {"publish_records": "published_at", "publish_tasks": "updated_at"}
+                   "channel_accounts", "publish_tasks", "comments", "comment_posts", "reply_answers"]
+# 发布记录和回过的评论至少留三年（docs/25 §6.1）。彻底删除产品时，按这个时间字段只删更早的
+KEPT = {"publish_records": "published_at", "publish_tasks": "updated_at", "comments": "sent_at"}
 KEEP_FOR = timedelta(days=3 * 366)
 DOCUMENT_CASCADE = ["doc_chunks", "brand_facts"]
 LEGACY_WINDOW = timedelta(seconds=60)
@@ -40,7 +40,7 @@ KINDS: dict[str, tuple[str, str, str]] = {
 
 
 def purge_product(product_id: str) -> dict[str, int]:
-    """彻底删除一个产品：先删截图和报表文件，再删记录。只删这两个目录里的文件。三年内的发布记录留着。"""
+    """彻底删除一个产品：先删截图和报表文件，再删记录。只删这两个目录里的文件。三年内的发布记录和回过的评论留着。"""
     from ..collector.doubao import SCREENSHOT_DIR
     from ..report.generator import REPORT_DIR
     mine = {"product_id": product_id}
@@ -50,8 +50,9 @@ def purge_product(product_id: str) -> dict[str, int]:
         if p.is_relative_to(REPORT_DIR.resolve()) or p.is_relative_to(SCREENSHOT_DIR.resolve()):
             p.unlink(missing_ok=True)
     old = datetime.now(timezone.utc) - KEEP_FOR
-    return {name: purge(name, {**mine, KEPT[name]: {"$lt": old}} if name in KEPT else mine)
-            for name in [*PRODUCT_CASCADE, "products"]}
+    kept = {name: {**mine, field: {"$lt": old}} for name, field in KEPT.items()}
+    kept["comments"] = {**mine, "$or": [{"sent_at": None}, {"sent_at": {"$lt": old}}]}  # 没回过的没有理由再留着
+    return {name: purge(name, kept.get(name, mine)) for name in [*PRODUCT_CASCADE, "products"]}
 
 
 class RestoreConflict(ValueError):

@@ -28,6 +28,7 @@ GEO/
 │   ├── report/               # 内部版和客户版报表
 │   ├── diagnosis/ content/   # 缺口诊断、内容生成和审核
 │   ├── publish/              # 发布到客户账号、投放登记（docs/29）
+│   ├── replies/              # 回复自己内容下的评论（docs/30）
 │   ├── evalset/              # 评测集和考试（docs/26）
 │   └── pipeline/run.py       # 固定 DAG 编排（非 Agent）
 ├── backend/                  # 网页接口（FastAPI）
@@ -37,7 +38,7 @@ GEO/
 ├── ops/                      # 安装、发版、备份、告警（docs/28）
 ├── tests/                    # 测试，不连真实数据库
 ├── artifacts/                # 报表/截图产物（reports/、screenshots/）
-└── docs/                     # 设计文档（00–29、adr、附录）
+└── docs/                     # 设计文档（00–30、adr、附录）
 ```
 
 ## 技术栈（已与你确认）

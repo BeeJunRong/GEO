@@ -221,7 +221,7 @@ def board(product_id: Any) -> dict[str, Any]:
     return {
         "platforms": [{"key": p.key, "label": p.label, "way": p.way, "needs_origin": p.needs_origin, "key_fields": p.key_fields}
                       for p in PLATFORMS.values()],
-        "accounts": [{**{k: v for k, v in a.items() if k not in ("day", "last_at", "auto_since")},
+        "accounts": [{**{k: v for k, v in a.items() if k not in ("day", "last_at", "auto_since", "replies")},
                       "day_used": accounts.used_today(a), "platform_label": PLATFORMS[a["platform"]].label,
                       "keys_ok": not PLATFORMS[a["platform"]].key_fields or keys.filled(a)} for a in accs],
         "drafts": drafts, "tasks": shown}

@@ -1,4 +1,4 @@
-"""公众号：只写进草稿箱，由人到公众平台点发布。发布和群发的接口不能接（docs/29 第 2 节）。
+"""公众号：只写进草稿箱，由人到公众平台点发布。发布和群发的接口不能接（docs/29 第 2 节）。留言接口在 replies/weixin.py。
 
 三步：取凭据、上传封面、新增草稿。凭据每次现取，不保存。还没有在真平台上测过。
 """
@@ -29,6 +29,13 @@ def _ask(path: str, want: str, body: Any = None, **kw: Any) -> str:
     return r[want]
 
 
+def get_token(keys: dict[str, str]) -> str:
+    """现取凭据，也放进 keys，报错时才能一起遮住。"""
+    keys["access_token"] = _ask("/cgi-bin/stable_token", "access_token",
+                                {"grant_type": "client_credential", "appid": keys["appid"], "secret": keys["secret"]})
+    return keys["access_token"]
+
+
 @dataclass
 class Weixin(Platform):
     def problem(self, content: dict[str, Any], info: dict[str, Any]) -> str:
@@ -42,9 +49,7 @@ class Weixin(Platform):
         return "" if info["cover_url"] else "没有封面图，写不进公众号的草稿箱。补上封面图网址以后会接着写"
 
     def send(self, content: dict[str, Any], info: dict[str, Any], account: dict[str, Any], keys: dict[str, str]) -> Sent:
-        token = _ask("/cgi-bin/stable_token", "access_token",
-                     {"grant_type": "client_credential", "appid": keys["appid"], "secret": keys["secret"]})
-        keys["access_token"] = token
+        token = get_token(keys)
         cover = fetch_image(info["cover_url"])
         if cover.error:
             raise Refused(f"封面图取不到：{cover.error}")
@@ -58,5 +63,5 @@ class Weixin(Platform):
         return Sent("draft_box", _ask("/cgi-bin/draft/add", "media_id", {"articles": [article]}, params=auth))
 
 
-PLATFORMS = [Weixin("weixin", "公众号", way="draft_box", key_fields=("appid", "secret"), title_max=32, body_max=20000,
+PLATFORMS = [Weixin("weixin", "公众号", way="draft_box", key_fields=("appid", "secret"), title_max=32, body_max=20000, reply_api=True,
                     draft_todo="到公众平台的草稿箱检查一遍，声明用了 AI，点发布，再回来填网址")]

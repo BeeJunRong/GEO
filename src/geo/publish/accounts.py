@@ -104,7 +104,7 @@ def set_enabled(account: dict[str, Any], on: bool, reason: str, user: dict[str, 
                 keys_of(account)
         except KeysError as exc:
             raise PublishError(f"还不能启用：{exc}") from None
-        change = {"enabled": True, "stopped": None}
+        change = {"enabled": True, "stopped": None, "replies.auto.on": False}  # 自动回复要另外由人打开（docs/30 §7）
     else:
         if not reason.strip():
             raise PublishError("停用要写原因")

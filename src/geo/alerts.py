@@ -1,4 +1,4 @@
-"""告警入口：服务不通、备份失败、采集失败、发布出问题，都从这里发出去。
+"""告警入口：服务不通、备份失败、采集失败、发布出问题、评论要马上处理，都从这里发出去。
 
 任何情况下都不抛错：告警发不出去，不能连累正在做的事。没有配置 webhook 时返回 False。
 只用标准库：服务起不来的时候，运维脚本要能直接用机器上的 Python 发（python3 -m geo.alerts 类别 标题 [详情]）。
@@ -22,7 +22,7 @@ log = logging.getLogger(__name__)
 
 WINDOW_S = 30 * 60
 KIND_LABELS = {"service_down": "服务不通", "backup_failed": "备份失败", "collect_failed": "采集失败",
-               "publish_failed": "发布出问题"}
+               "publish_failed": "发布出问题", "comment_urgent": "评论要处理"}
 
 
 def build_payload(url: str, text: str) -> dict:
@@ -55,7 +55,7 @@ def _post(url: str, text: str) -> None:
 
 
 def send_alert(kind: str, title: str, detail: str = "") -> bool:
-    """kind ∈ service_down | backup_failed | collect_failed | publish_failed。发送成功返回 True。
+    """kind ∈ service_down | backup_failed | collect_failed | publish_failed | comment_urgent。发送成功返回 True。
 
     类别和标题都相同算同一件事，30 分钟内只发一次。会变的内容（时间、次数）写在 detail 里。
     """

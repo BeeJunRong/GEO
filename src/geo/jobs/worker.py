@@ -1,4 +1,4 @@
-"""执行采集任务：领一条、问一条、存一条，问完打分、出报表。重新打分、复测对比、写稿、发布到客户账号也在这里做。网页服务只建任务。
+"""执行采集任务：领一条、问一条、存一条，问完打分、出报表。重新打分、复测对比、写稿、发布到客户账号、读留言和给评论分类也在这里做。网页服务只建任务。
 
 可以同时开几个进程；进程中途没了，重新启动就接着问。
 """
@@ -20,6 +20,7 @@ from pymongo.errors import PyMongoError
 from ..collector import api_engines, doubao, manual
 from ..collector.answers import save_answer
 from ..collector.platforms import PLATFORMS, WEB, channel_of
+from .. import replies
 from ..content import generator as drafts
 from ..db import col
 from ..publish import sender
@@ -54,6 +55,24 @@ def heartbeat() -> Iterator[str]:
     t.start()
     try:
         yield worker
+    finally:
+        stop.set()
+        t.join()
+
+
+@contextmanager
+def _replies_beside() -> Iterator[None]:
+    """读留言、分类、自动回复单独一条线：打一轮分要几十分钟，有安全问题的评论不能跟着等。"""
+    stop = threading.Event()
+
+    def go() -> None:
+        while not stop.wait(0 if replies.work_once() else IDLE_S):
+            pass
+
+    t = threading.Thread(target=go, daemon=True)
+    t.start()
+    try:
+        yield
     finally:
         stop.set()
         t.join()
@@ -228,7 +247,7 @@ def run_forever() -> None:
     publish_tasks.ensure_indexes()
     while True:
         try:
-            with heartbeat() as worker:
+            with heartbeat() as worker, _replies_beside():
                 print(f"[worker] 已启动 {worker}")
                 while True:
                     sent = sender.publish_once(worker)  # 先发布：打一轮分可能要几十分钟

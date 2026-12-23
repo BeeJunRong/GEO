@@ -938,9 +938,11 @@ def test_board_says_where_each_draft_went_and_who_is_next(api, keys, platform):
 
 # ---- 不做的事 ----
 
-def test_there_is_no_comment_or_like_feature():
-    paths = " ".join(app.openapi()["paths"]).lower()
-    assert not [w for w in ("comment", "like", "favorite", "favourite", "follow", "reply") if w in paths]
+def test_there_is_no_like_or_outside_comment_feature():
+    """回复自己内容下的评论在 /replies，有哪些接口由 test_replies.py 逐个列出。别处不能有评论的接口。"""
+    paths = [p.lower() for p in app.openapi()["paths"]]
+    assert not [p for p in paths for w in ("like", "favorite", "favourite", "follow", "send_all", "batch_send", "hide") if w in p]
+    assert not [p for p in paths if ("comment" in p or "reply" in p) and not p.startswith("/api/replies/")]
 
 
 def test_code_never_calls_the_publish_or_comment_interfaces():
