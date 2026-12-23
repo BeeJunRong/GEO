@@ -41,7 +41,7 @@ def job_view(job: dict[str, Any]) -> dict[str, Any]:
     """页面上一行任务：状态、进度和采集日志。"""
     log = job["log"] if job["status"] not in store.OPEN and "log" in job else store.summary(job)
     keys = ("job_id", "kind", "status", "stage", "platform", "scope", "repeats", "collect_round", "total", "error",
-            "score_done", "score_total", "confirmed_by", "eval_run_id")
+            "score_done", "score_total", "confirmed_by", "eval_run_id", "manual")
     times = ("confirmed_at", "started_at", "ended_at")
     return {**log, **{k: job.get(k) for k in keys}, "version": job["question_set_version"],
             "platform_label": platform_label(job["platform"]),

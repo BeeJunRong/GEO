@@ -9,6 +9,7 @@ from bson import ObjectId
 from fastapi.testclient import TestClient
 
 from backend.app import app
+from geo.collector import manual
 from geo.db import col
 from geo.facts.store import add_fact
 from geo.facts.versions import fact_marks
@@ -26,6 +27,8 @@ NO_LOG = {
     "POST /api/auth/login": "只建登录会话；密码连续输错另有 login_rate_limited",
     "POST /api/auth/logout": "只删自己的登录会话",
     "POST /api/runs/estimate": "只算预估，草稿一小时后作废；确认开始时记 collect_start",
+    "PUT /api/imports/draft": "只存自己的草稿；确认导入时记 answers_imported",
+    "POST /api/imports/file": "只存自己的草稿；确认导入时记 answers_imported",
     "POST /api/facts/ask": "只问答，不写数据",
     "POST /api/facts/ask/stream": "只问答，不写数据",
     "POST /api/settings/llm/probe": "只测模型通不通，不写数据",
@@ -37,7 +40,7 @@ FACT = {"fact": "星澜咖啡机水箱容量 1.5 升", "fact_type": "spec", "sou
 # 路径里的编号都对应 library() 里放好的数据
 IDS = {"question_id": "q1", "job_id": "", "action": "cancel", "run_id": "r1", "fact_id": "", "doc_id": "d1",
        "report_id": "g1", "draft_id": "dr1", "pending_id": "pf1", "record_id": "pub1", "comparison_id": "c1",
-       "user_id": "u1", "product_id": PID, "item_id": "i1", "review_id": "v1", "snapshot_id": str(SNAP), "site_id": "zhihu"}
+       "user_id": "u1", "product_id": PID, "item_id": "i1", "review_id": "v1", "snapshot_id": str(SNAP), "site_id": "zhihu", "import_id": ""}
 
 # 接口 -> 请求内容。product_id 每次都带
 CALLS: dict[str, dict] = {
@@ -50,6 +53,7 @@ CALLS: dict[str, dict] = {
     "DELETE /api/questions/{question_id}": {},
     "POST /api/runs": {"params": {"job_id": "", "confirm": True}},
     "POST /api/runs/jobs/{job_id}/{action}": {},
+    "POST /api/imports/{import_id}/confirm": {"params": {"rev": 1}},
     "POST /api/reports": {},
     "POST /api/reports/client": {},
     "POST /api/reports/{run_id}/review": {"json": {"status": "approved"}},
@@ -80,6 +84,7 @@ CALLS: dict[str, dict] = {
     "POST /api/publish": {"json": {"draft_id": "dr1", "channel": "官网", "published_url": "https://example.com/a", "owner": "甲"}},
     "DELETE /api/publish/{record_id}": {},
     "POST /api/retest": {},
+    "PUT /api/retest/published/{record_id}/questions": {"json": {"question_ids": ["q1"]}},
     "PUT /api/retest/controls": {"json": {"product_id": PID, "question_ids": ["q1"]}},
     "POST /api/comparisons/{comparison_id}/review": {"json": {"status": "approved"}},
     "DELETE /api/retest/{comparison_id}": {},
@@ -167,7 +172,9 @@ def library():
         **mine, "item_id": "i1", "split": "practice", "group": "g", "question": "咖啡机怎么挑", "answer": answer,
         "brand": "星澜", "facts_version": None})
     job = store.create_draft("formal", "deepseek_api", product_id=PID, repeats=1)["job_id"]
-    return {"job_id": job, "fact_id": fact["fact_id"], "keep_id": other["fact_id"]}
+    typed = manual.save("formal", "doubao", 1, [{"question_id": "q1", "repeat": 1, "text": answer, "urls": "", "no_urls": "none",
+                                                 "asked_at": "2026-12-20 10:00", "asked_by": "甲"}], [], product_id=PID, user={"username": "admin"})
+    return {"job_id": job, "import_id": typed["job_id"], "fact_id": fact["fact_id"], "keep_id": other["fact_id"]}
 
 
 def test_repeating_a_write_that_changes_nothing_is_not_logged_as_new(client, library, tmp_path, monkeypatch):

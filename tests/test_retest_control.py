@@ -168,7 +168,7 @@ def test_client_sees_only_approved_comparisons(api):
     assert review("approved") == 200
     row = seen(cli)[0]
     assert set(row) == {"comparison_id", "platform", "platform_label", "base_round", "cur_round", "created_at",
-                        "conclusion", "base", "cur", "control", "common_questions"}
+                        "conclusion", "base", "cur", "control", "common_questions", "source_note"}
     assert set(row["base"]) == set(row["control"]["cur"]) == {"k", "n", "ci"}
     assert review("withdrawn") == 200 and seen(cli) == []
 

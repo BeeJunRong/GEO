@@ -17,7 +17,7 @@ from typing import Any, ContextManager, Iterator
 
 from pymongo.errors import PyMongoError
 
-from ..collector import api_engines, doubao
+from ..collector import api_engines, doubao, manual
 from ..collector.answers import save_answer
 from ..collector.platforms import PLATFORMS, WEB, channel_of
 from ..db import col
@@ -59,6 +59,8 @@ def heartbeat() -> Iterator[str]:
 def _open(job: dict[str, Any], no_tty: bool) -> ContextManager[Any]:
     """得到提问函数。网页通道在这里打开浏览器并登录，整个任务只开一次。"""
     platform = job["platform"]
+    if job.get("manual"):
+        return nullcontext(lambda task: manual.to_answer(task, job["confirmed_by"]))
     if channel_of(platform) == WEB:
         return doubao.open_session(headless=job["headless"], no_tty=no_tty)
     api_engines.api_key(platform)  # 没有密钥就不用开始
@@ -68,6 +70,8 @@ def _open(job: dict[str, Any], no_tty: bool) -> ContextManager[Any]:
 def _reserve(job: dict[str, Any]) -> str | None:
     """提问前检查限额并占用一次。可以问返回 None，否则返回原因。"""
     platform, job_id = job["platform"], job["job_id"]
+    if job.get("manual"):  # 人已经问过了，不占次数
+        return None if store.begin_ask(job_id, 1, count=0) else "stopped"
     if stop := quota.over_cost(job) or quota.take(platform):
         return stop
     if store.begin_ask(job_id, quota.round_limit(platform) - quota.asked_before(job)):
@@ -83,7 +87,7 @@ def _do_task(job: dict[str, Any], task: dict[str, Any], ask: Any, worker: str) -
     if saved:  # 上次回答已经存下，只差记完成，不再问一遍
         store.complete_task(task, saved, cost.cost_of(platform, saved.get("usage") or {}))
         return True
-    if channel_of(platform) == WEB:
+    if channel_of(platform) == WEB and not job.get("manual"):
         gap = max(4.0, quota.web_gap(platform))
         doubao._human_pause(gap, gap + 5)
     if stop := _reserve(job):
@@ -107,6 +111,8 @@ def _do_task(job: dict[str, Any], task: dict[str, Any], ask: Any, worker: str) -
         usage = getattr(exc, "usage", {})
         fails = store.fail_task(task, worker, str(exc)[:200], round(time.monotonic() - t0, 2), usage,
                                 cost.cost_of(platform, usage))
+        if job.get("manual"):  # 存不下的这一条记成没采到，接着存别的
+            return True
         kind = getattr(exc, "pause", None) or ("failures" if fails >= doubao.MAX_CONSECUTIVE_FAILS else None)
         if kind:
             store.pause(job_id, kind, detail=str(exc)[:200])
@@ -192,7 +198,7 @@ def run_job(job: dict[str, Any], worker: str, no_tty: bool = True) -> bool:
     job_id, platform = job["job_id"], job["platform"]
     worked = False
     if store.has_claimable(job_id):
-        web = channel_of(platform) == WEB
+        web = channel_of(platform) == WEB and not job.get("manual")
         if web and not store.hold_browser(platform, worker):
             return False  # 浏览器正在被另一个进程用
         try:

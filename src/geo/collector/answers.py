@@ -9,7 +9,7 @@ from ..db import col
 from ..scoring.r1 import dim_sentiment  # 只数褒贬词、不看说的是谁，仅留作参考；诊断和报表用打分写回的 recommend
 from ..scoring.r4 import MAX_SPANS
 from ..utils.product_match import brand_config, find_mentions
-from ..utils.snapshots import next_repeat_idx
+from ..utils.snapshots import MANUAL, next_repeat_idx
 from .platforms import WEB, channel_of
 
 
@@ -36,6 +36,7 @@ class Answer:
     raw: dict[str, Any] = field(default_factory=dict)
     cited_urls_status: str | None = None  # ok | unavailable（没拿到来源，不等于没有引用）
     screenshot_path: str | None = None
+    manual: dict[str, Any] = field(default_factory=dict)  # 人工录入的才有：collected_at（提问时间）、asked_by、imported_by、imported_at
 
 
 def _parse_sentiment(evidence: str) -> str:
@@ -79,6 +80,8 @@ def save_answer(q: dict[str, Any], ans: Answer, platform: str, collect_round: in
     }
     if ans.cited_urls_status:
         snap["cited_urls_status"] = ans.cited_urls_status
+    if ans.manual:
+        snap |= {"collect_method": MANUAL, **ans.manual}
     if not task_id:
         snap["_id"] = col("eval_snapshots").insert_one(snap).inserted_id
         return snap

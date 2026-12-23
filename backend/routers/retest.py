@@ -8,12 +8,13 @@ from pydantic import BaseModel
 
 from geo.collector.platforms import platform_label
 from geo.db import col
+from geo.report.effect import published, set_questions
 from geo.report.review import APPROVED
 from geo.utils.product_match import own
 from geo.utils.soft_delete import audit, live
 
 from .. import services
-from ..deps import ADMIN, CLIENT, OPERATOR, check_product, require_role
+from ..deps import ADMIN, CLIENT, OPERATOR, check_doc, check_product, require_role
 from .reports import ReviewIn, apply_review
 
 router = APIRouter(tags=["retest"])
@@ -53,6 +54,29 @@ def put_controls(c: ControlsIn, user: dict = Depends(require_role(ADMIN, OPERATO
     return {"controls": len(set(c.question_ids))}
 
 
+@router.get("/retest/published")
+def get_published(version: str = "formal", product_id: str = Query(...),
+                  user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
+    """发出去的内容：有没有被引用，对应的问题提到率怎么变。"""
+    check_product(product_id, user)
+    return published(version, product_id=product_id)
+
+
+class QuestionsIn(BaseModel):
+    question_ids: list[str]
+
+
+@router.put("/retest/published/{record_id}/questions")
+def put_published_questions(record_id: str, b: QuestionsIn, user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
+    rec = check_doc("publish_records", live({"record_id": record_id}), user)
+    if not rec:
+        raise HTTPException(status_code=404, detail="没有这条投放登记，或者已经删除")
+    try:
+        return {"question_ids": set_questions(rec, b.question_ids, user)}
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 def _for_client(c: dict[str, Any]) -> dict[str, Any]:
     """客户版只有提及率和结论，不带总分、位次等内部数字。"""
     def rate(g: dict[str, Any]) -> dict[str, Any]:
@@ -60,7 +84,7 @@ def _for_client(c: dict[str, Any]) -> dict[str, Any]:
     ctl = c["control"]
     return {**{k: c[k] for k in ("comparison_id", "platform", "base_round", "cur_round", "conclusion")},
             "platform_label": platform_label(c["platform"]), "created_at": c["created_at"],
-            "base": rate(c["base"]), "cur": rate(c["cur"]), "common_questions": c.get("common_questions"),
+            "base": rate(c["base"]), "cur": rate(c["cur"]), "common_questions": c.get("common_questions"), "source_note": c.get("source_note"),
             "control": ctl and {"base": rate(ctl["base"]), "cur": rate(ctl["cur"])}}
 
 

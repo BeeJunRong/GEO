@@ -15,7 +15,7 @@ from ..db import col
 from ..scoring.engine import RULE_VERSION
 from ..scoring.persist import unmeasured
 from ..utils.product_match import brand_config, find_mentions
-from ..utils.snapshots import is_brand_question, round_filter, valid_snapshots
+from ..utils.snapshots import is_brand_question, is_manual, round_filter, valid_snapshots
 from ..utils.stats import mean_score, percent, wilson
 
 
@@ -46,13 +46,18 @@ def is_control(question: dict[str, Any] | None) -> bool:
     return bool((question or {}).get("is_control")) and not is_brand_question(question)
 
 
+def rate(mentions: list[bool]) -> dict[str, Any]:
+    """conclude 要用的三个数：多少条回答、多少条提到、95% 区间。"""
+    return {"n": len(mentions), "k": sum(mentions), "ci": wilson(sum(mentions), len(mentions))}
+
+
 def _group_stats(snaps: list[dict[str, Any]], sc: dict[Any, dict[str, Any]], mentions: list[bool]) -> dict[str, Any]:
     scores = [sc[s["_id"]] for s in snaps if s["_id"] in sc]
     ranks = [s["brand_rank"] for s in snaps if s.get("brand_rank") is not None]
     # 只看真正用来算平均的：没提到品牌的没有说法可核对，怎么打都一样
     ways = {(x.get("claim_mode"), x.get("claim_llm")) for x in scores if x["dimensions"]["mention"]["score"] and not unmeasured(x)}
     return {
-        "n": len(snaps), "k": sum(mentions), "ci": wilson(sum(mentions), len(snaps)),
+        **rate(mentions),
         "avg_total": mean_score([(bool(x["dimensions"]["mention"]["score"]), None if unmeasured(x) else x["total_score"])
                                  for x in scores]),
         "unmeasured": sum(map(unmeasured, scores)),
@@ -71,6 +76,15 @@ def _not_comparable(base: dict[str, Any], cur: dict[str, Any]) -> str | None:
     what = "、".join(name for name, kinds in zip(names, zip(*both)) if len(set(kinds)) > 1)
     mixed = any(len(g["claim_ways"]) > 1 for g in (base, cur))
     return f"打分方式变过，综合分不能比：{what}，{'同一轮里就不一样' if mixed else '两轮不一样'}"
+
+
+def source_note(base: tuple[int, list[dict[str, Any]]], cur: tuple[int, list[dict[str, Any]]]) -> str | None:
+    """两轮的提问方式不同时的提示：一轮人工录入，一轮自动采集。参数是 (第几轮, 快照)。"""
+    by_hand = {no: any(map(is_manual, snaps)) for no, snaps in (base, cur) if snaps}
+    if len(set(by_hand.values())) < 2:
+        return None
+    typed, auto = sorted(by_hand, key=by_hand.get, reverse=True)
+    return f"第 {typed} 轮是人工录入，第 {auto} 轮是自动采集，差别可能来自提问方式"
 
 
 def _moved(base: dict[str, Any], cur: dict[str, Any]) -> bool:
@@ -124,6 +138,7 @@ def compare_rounds(version: str, platform: str, cur_round: int, base_round: int,
         "rule_version": RULE_VERSION, "metric_scope": "non_brand_questions",
         "delta_total": None if reason else d("avg_total"), "total_reason": reason, "delta_mention": d("mention_rate"), "delta_rank": d("avg_rank"),
         "common_questions": len(common),
+        "source_note": source_note((base_round, [s for s, _ in base_pairs]), (cur_round, [s for s, _ in cur_pairs])),
         "base": base, "cur": cur, "control": control, "conclusion": conclude(base, cur, control),
         "review": {"status": "draft", "by": None, "at": None, "note": ""},
         "created_at": datetime.now(timezone.utc),

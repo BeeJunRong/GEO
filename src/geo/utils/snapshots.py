@@ -13,6 +13,8 @@ from typing import Any
 from ..db import col
 from .soft_delete import live
 
+MANUAL = "manual_import"  # collect_method：由人在网页上问完，再录进来的（docs/27 §8）
+
 
 def round_filter(collect_round: int) -> Any:
     """按轮次过滤的查询条件；早期快照可能没有 collect_round，按第 1 轮处理。"""
@@ -48,6 +50,10 @@ def latest_round(version: str, platform: str, product_id: str, include_sample: b
 def finished_rounds(version: str, platform: str, product_id: str) -> list[int]:
     """采完了的轮次，从早到晚。复测只比这些：拿只采了一部分的轮次去比，结论会错。"""
     return sorted(_with_answers(version, platform, product_id) - _half_rounds(version, platform, product_id))
+
+
+def is_manual(snapshot: dict[str, Any]) -> bool:
+    return snapshot.get("collect_method") == MANUAL
 
 
 def next_round(version: str, platform: str, product_id: str) -> int:

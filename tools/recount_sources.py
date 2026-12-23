@@ -18,7 +18,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from recompute_visibility import mentioned  # noqa: E402  # 同样是独立写的，不引用 src/
 
-CHANNEL = {"doubao": "c_web", "deepseek_api": "official_api", "qwen_api": "official_api"}
+CHANNEL = {"doubao": "c_web", "deepseek_api": "official_api", "qwen_api": "official_api", "deepseek_web": "c_web", "qwen_web": "c_web"}
+BY_HAND = ("deepseek_web", "qwen_web")  # 只能手动导入，没导过就不列
 TRACKERS = re.compile(r"^(utm_.*|spm|spm_id_from|vd_source|gclid|fbclid|msclkid|bd_vid)$", re.I)
 URL = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*)://(?:[^/?#]*@)?([^/?#:]+)(?::([0-9]*))?([^?#]*)(?:\?([^#]*))?(?:#(.*))?$", re.S)
 
@@ -81,6 +82,8 @@ def recount(db, product_id, version="formal"):
     platforms, totals = {}, {}
     for platform, channel in CHANNEL.items():
         snaps = [s for s in db["eval_snapshots"].find({**scope, "platform": platform}) if not s.get("deleted_at") and not s.get("is_sample")]
+        if platform in BY_HAND and not snaps:
+            continue
         rnd = last_finished_round(snaps, [j for j in jobs if j["platform"] == platform])
         platforms[platform] = {"round": rnd, "asked": 0, "known": 0}
         for s in snaps:
