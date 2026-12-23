@@ -93,17 +93,45 @@ def review_draft(draft: dict[str, Any], kind: str, ok: bool, note: str, rev: int
     return {key: item_id, "rev": rev, "reviews": saved["reviews"], "publishable": publishable}
 
 
+def last_text(draft: dict[str, Any]) -> dict[str, Any] | None:
+    """没写成的稿，最后一版写成什么样，给人接着改。一版都没有的返回空稿；不能由人接着写的返回 None。"""
+    if draft.get("status") != "failed" or not draft.get("format") or not draft.get("question_text"):
+        return None
+    written = [s["out"] for s in draft.get("steps") or [] if s["step"] in ("write", "revise")]
+    return {k: written[-1][k] for k in FIELDS} if written else {"title": "", "summary": "", "body_paragraphs": []}
+
+
+def _by_hand(draft: dict[str, Any], new: dict[str, Any], rivals: list[str]) -> dict[str, Any]:
+    """没写成的稿由人写完：过了程序检查就算写成。返回要一起存的字段。"""
+    from .generator import pick_facts
+    given, _ = pick_facts(draft["question_text"], draft["product_id"])
+    planned = {i for s in draft.get("steps") or [] if s["step"] == "plan" for i in s["out"]["fact_ids"]}
+    what = {**new, **{k: draft.get(k) for k in ("format", "question_text", "entity")}}
+    # 先按提纲挑的事实查，人用了别的事实再按全部的查，这样「用到的事实」不会多出一堆
+    for facts in filter(None, ([f for f in given if f["fact_id"] in planned], given)):
+        ok, reasons = verify_draft({**what, "used_fact_ids": [f["fact_id"] for f in facts]}, facts, rivals=rivals)
+        if ok:
+            return {"status": "approved", "used_fact_ids": [f["fact_id"] for f in facts], "fact_check_status": "pass", "absolutism_check": "pass",
+                    "source_urls": sorted({f["source_url"] for f in facts if f.get("source_url")})}
+    raise EditRejected("没有保存：" + "；".join(reasons if given else ["没有能用的已确认事实"]))
+
+
 def edit_draft(draft: dict[str, Any], new: dict[str, Any], rev: int, user: dict[str, Any]) -> dict[str, Any]:
     """人工修改内容。重新跑一遍检查；真的改了，两项审核都作废。"""
     from .generator import rivals  # generator 用到本文件，放在这里避免循环导入
-    if draft.get("status") != "approved":
+    unfinished = last_text(draft)
+    if draft.get("status") != "approved" and unfinished is None:
         raise ReviewError("内容还没写成，不能修改")
-    changed = [k for k in FIELDS if (draft.get(k) or "") != (new[k] or "")]
-    if not changed:
+    changed = [k for k in FIELDS if ((unfinished or draft).get(k) or "") != (new[k] or "")]
+    if not changed and unfinished is None:
         return {"draft_id": draft["draft_id"], "rev": draft.get("rev") or 1}
     if not new["body_paragraphs"]:
         raise EditRejected("没有保存：正文不能为空")
-    ids = draft.get("used_fact_ids") or []
+    if unfinished is not None and not new["title"]:
+        raise EditRejected("没有保存：标题不能为空")
+    others = rivals(draft.get("product_id") or "")
+    more = _by_hand(draft, new, others) if unfinished is not None else {}
+    ids = more.get("used_fact_ids") or draft.get("used_fact_ids") or []
     facts = usable_facts(draft.get("product_id"), fact_id={"$in": ids})
     allowed, before = facts, draft.get("before") or {}
     text = changed_text(before, new)  # 改页面时只查改动的部分，新写的内容就是全文
@@ -112,13 +140,13 @@ def edit_draft(draft: dict[str, Any], new: dict[str, Any], rev: int, user: dict[
     cited = {"used_fact_ids": [f["fact_id"] for f in allowed], "question_text": draft.get("question_text"), "entity": draft.get("entity")}
     # 按稿型写的查整篇，字数、是不是罗列、看不看得出是谁写的也要合格；其他的只查这次写的字
     what = {**new, "format": draft["format"]} if draft.get("format") else {"body_paragraphs": [text]}
-    ok, reasons = verify_draft({**what, **cited}, allowed, rivals=rivals(draft.get("product_id") or ""))
+    ok, reasons = verify_draft({**what, **cited}, allowed, rivals=others)
     if not ok:
         raise EditRejected("没有保存：" + "；".join(reasons))
-    done = col("content_drafts").update_one(version_of(draft["draft_id"], rev), {"$set": {
-        **new, **UNREVIEWED, "rev": rev + 1, "tips": tips(text, facts), "edited_by": user["username"],
+    done = col("content_drafts").update_one({**version_of(draft["draft_id"], rev), "status": draft["status"]}, {"$set": {
+        **new, **more, **UNREVIEWED, "rev": rev + 1, "tips": tips(text, facts), "edited_by": user["username"],
         "edited_at": datetime.now(timezone.utc)}})
     if not done.matched_count:
         raise ReviewError("内容刚被别人改过，请刷新后再改")
-    audit("draft_edited", actor=user, target=draft["draft_id"], detail={"fields": changed, "rev": rev + 1})
+    audit("draft_edited", actor=user, target=draft["draft_id"], detail={"fields": changed, "rev": rev + 1, "by_hand": unfinished is not None})
     return {"draft_id": draft["draft_id"], "rev": rev + 1}

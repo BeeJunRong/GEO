@@ -161,6 +161,46 @@ def test_stops_after_two_rounds_and_is_not_a_draft_to_review(seed):
     assert [s["step"] for s in d["steps"]].count("check") == 3  # 三版的意见都留着给人看
 
 
+def test_a_person_can_finish_a_failed_draft(seed):
+    from geo.content.review import EditRejected, ReviewError, edit_draft, last_text, review_draft
+    bad = {**TEXT, "body": [*BODY[:3], BODY[3] + "噪音只有 55 分贝。"]}
+    seed(write=bad, revise=bad)
+    write()
+    d, me = draft(), {"username": "ed", "role": "editor"}
+    left = last_text(d)
+    assert "55" in "".join(left["body_paragraphs"])
+    with pytest.raises(EditRejected, match="55"):  # 原样存不行，数字没有依据
+        edit_draft(d, left, 1, me)
+    fixed = {**left, "body_paragraphs": [p.replace("噪音只有 55 分贝。", "") for p in left["body_paragraphs"]]}
+    assert edit_draft(d, fixed, 1, me)["rev"] == 2
+    d = draft()
+    assert d["status"] == "approved" and d["used_fact_ids"] and not d["publishable"] and last_text(d) is None
+    review_draft(d, "editor", True, "", 2, me)
+    assert review_draft(d, "fact", True, "", 2, {"username": "fa", "role": "fact_reviewer"})["publishable"]
+    col("content_drafts").update_one({}, {"$set": {"status": "pending_fact"}})
+    with pytest.raises(ReviewError):  # 缺事实的要先补资料
+        edit_draft(draft(), left, 2, me)
+
+
+def test_a_person_can_write_from_scratch_when_the_model_gave_nothing(seed):
+    from geo.content.review import EditRejected, edit_draft, last_text
+    seed(plan=LLMError("LLM HTTP 503"))
+    write()
+    d, me = draft(), {"username": "ed", "role": "editor"}
+    assert last_text(d) == {"title": "", "summary": "", "body_paragraphs": []}
+    with pytest.raises(EditRejected):
+        edit_draft(d, {"title": "", "summary": "", "body_paragraphs": BODY}, 1, me)
+    edit_draft(d, {"title": TEXT["title"], "summary": TEXT["summary"], "body_paragraphs": [*BODY, FORMATS["qa"].sign.format(brand=B)]}, 1, me)
+    assert draft()["status"] == "approved" and len(draft()["used_fact_ids"]) == len(FACTS)
+
+
+@pytest.mark.parametrize("out", [[{"kind": "没有依据", "quote": "鼻子敏感的人也少吸一口灰", "why": ["事实里没有"], "fact": "无", "fix": None}],
+                                 {"problems": [{"kind": "没有依据", "quote": "鼻子敏感的人也少吸一口灰", "why": "事实里没有"}, "其他没有"]}])
+def test_critic_answers_in_a_slightly_different_shape_still_count(seed, out):
+    m = seed(critic=[out, OK])
+    assert write()["status"] == "approved" and m.steps == ["plan", "write", "critic", "revise", "critic"]
+
+
 def test_a_fact_the_critic_says_is_missed_is_given_to_the_rewrite(seed):
     plan = {**PLAN, "best": [], "points": [{"say": "吸力", "facts": [1]}, {"say": "价格和集尘", "facts": [2, 3]}]}
     missed = {"problems": [{"kind": "漏了要紧的", "quote": "", "fact": 4, "why": "养猫最怕缠毛", "fix": "放到开头"}]}

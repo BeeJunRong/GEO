@@ -143,6 +143,7 @@ export type Pieces = [text: string, changed: boolean][];
 export interface DraftDetail extends Draft {
   rev: number; summary?: string; body_paragraphs: string[]; page_url?: string; tips?: string[];
   changes?: { what: string }[]; facts: { fact_id: string; fact: string; source_url?: string }[];
+  last_text: { title: string; summary: string; body_paragraphs: string[] } | null; // 没写成的稿，给人接着改
   steps?: DraftStep[]; step_facts: { fact_id: string; fact: string }[]; material?: { total: number; given: number; conflicts: number };
   rows: { where: string; changed: boolean; before: Pieces; after: Pieces }[];
 }

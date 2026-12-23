@@ -82,7 +82,7 @@ def _ask(llm: LLM, step: str, system: str, user: str, read: Callable[[Any], Any]
             why = f"模型服务没有正常回应（{str(exc)[:80]}）"
         except (KeyError, TypeError, ValueError, AttributeError, IndexError):
             why = "模型答的格式不对"
-    raise StepFailed(f"「{step}」这一步没有做成：{why}。请再写一次，还是不行就人工写")
+    raise StepFailed(f"「{step}」这一步没有做成：{why}。请再写一次，还是不行就点「我来写」")
 
 
 def _numbered(facts: list[dict[str, Any]]) -> str:
@@ -200,8 +200,13 @@ def critique(b: Brief, text: dict[str, Any], llm: LLM) -> tuple[list[dict[str, A
 
     def read(out: Any) -> tuple[list[dict[str, Any]], list[str]]:
         must, tips = [], []
-        for p in out["problems"]:
-            kind, quote, n = p["kind"], _text(p.get("quote") or "", 120), _picked([p.get("fact")], b.facts)
+        said = out if isinstance(out, list) and out else out["problems"]  # 有时直接给列表
+        rows = [p for p in _list(said) if isinstance(p, dict) and isinstance(p.get("kind"), str)]
+        if said and not rows:
+            raise ValueError
+        for p in rows:
+            p = {**p, **{k: "；".join(map(str, v)) for k, v in p.items() if k in ("quote", "why", "fix") and isinstance(v, list)}}
+            kind, quote, n = p["kind"].strip(), _text(p.get("quote") or "", 120), _picked(p.get("fact"), b.facts)
             if kind not in KINDS:
                 continue
             needed, quoted, _ = KINDS[kind]

@@ -112,8 +112,14 @@ function DraftModal({ id, onClose, onChanged }: { id: string; onClose: () => voi
           {!done && <>
             <h3>{BUSY.includes(d.status) ? '还在写' : d.status === 'pending_fact' ? '缺关键资料，没有写' : '没写成'}</h3>
             {BUSY.includes(d.status) ? <div className="muted">现在：{d.stage}</div> : d.last_reasons?.map((r, i) => <div key={i} className="note-box">{r}</div>)}
+            {!form && d.last_text && KIND.editor.roles.includes(role) && (
+              <div className="toolbar" style={{ margin: '10px 0 0' }}>
+                <button className="btn btn-primary" onClick={() => setForm({ title: d.last_text!.title, summary: d.last_text!.summary, body: d.last_text!.body_paragraphs.join('\n\n') })}>
+                  {d.last_text.body_paragraphs.length ? '我来改完' : '我来写'}</button>
+                <span className="muted">存下来就进入两人审核</span>
+              </div>)}
           </>}
-          {!done ? null : form ? <>
+          {!done && !form ? null : form ? <>
             <h3>修改内容</h3>
             <div style={{ display: 'grid', gap: 10 }}>
               <label className="muted">标题<input style={{ width: '100%', borderRadius: 12 }} value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} /></label>
@@ -123,7 +129,7 @@ function DraftModal({ id, onClose, onChanged }: { id: string; onClose: () => voi
             <div className="toolbar" style={{ margin: '10px 0 0' }}>
               <button className="btn btn-primary" disabled={busy} onClick={save}>保存</button>
               <button className="btn" disabled={busy} onClick={() => setForm(null)}>不改了</button>
-              <span className="muted">保存后两项审核要重新做。数字必须在引用的事实里。</span>
+              <span className="muted">{done ? '保存后两项审核要重新做。' : '保存后进入两人审核。'}数字必须在已确认的事实里。</span>
             </div>
           </> : <>
             <h3>{isPatch ? '改前和改后' : '全文'}</h3>
@@ -298,7 +304,7 @@ export default function Content({ focus }: { focus: Focus | null }) {
                 {d.status === 'approved' ? <><td>{reviewBadge(d, 'editor')}</td><td>{reviewBadge(d, 'fact')}</td></> : <><td /><td /></>}
                 <td>{d.publishable ? <span className="badge badge-green">可以投放</span> : <span className="muted">{d.block}</span>}</td>
                 <td><div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-                  {(d.status === 'approved' || d.format) && <button className="btn" onClick={() => setOpenId(d.draft_id)}>{d.status === 'approved' ? '查看和审核' : '看过程'}</button>}
+                  {(d.status === 'approved' || d.format) && <button className="btn" onClick={() => setOpenId(d.draft_id)}>{d.status === 'approved' ? '查看和审核' : d.status === 'failed' ? '看过程、自己改' : '看过程'}</button>}
                   {canWrite && options && d.gap_id && d.format && !BUSY.includes(d.status) && d.question_text && (
                     <button className="btn" onClick={() => start({ report_id: d.gap_id!, question_id: '' }, d.question_text!, d.format, d.site)}>再写一次</button>)}
                   {canWrite && <button className="btn" onClick={() => del(() => api.delDraft(d.draft_id))}>删除</button>}
