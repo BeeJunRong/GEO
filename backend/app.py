@@ -16,7 +16,7 @@ from geo.utils.product_match import ProductNotFound
 
 from .routers import (auth, collect, content, deploy, diagnose, export, facts, goldset, health,
                       inspection, products, publish, questions, reports, retest,
-                      runs, settings, trash, verify)
+                      runs, settings, trash, verify, where)
 
 app = FastAPI(title="GEO Platform API", version="0.1.0")
 
@@ -74,6 +74,7 @@ app.include_router(inspection.router, prefix="/api")
 app.include_router(trash.router, prefix="/api")
 app.include_router(goldset.router, prefix="/api")
 app.include_router(verify.router, prefix="/api")
+app.include_router(where.router, prefix="/api")
 app.include_router(export.router, prefix="/api")
 
 

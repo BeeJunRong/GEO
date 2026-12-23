@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, getUser, PLATFORMS, questionText, type Cause, type Draft, type DraftDetail, type GenResult, type Pieces, type ReviewKind } from '../api';
+import { api, getUser, isWeb, PLATFORMS, questionText, type Cause, type Draft, type DraftDetail, type GenResult, type Pieces, type ReviewKind } from '../api';
+import type { Focus } from '../App';
 import { usePlatform } from '../usePlatform';
 
 interface Gap { report_id: string; question_id: string; question_text?: string; cause: Cause }
@@ -13,7 +14,6 @@ const KINDS = Object.keys(KIND) as ReviewKind[];
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 // 接口给的是不带时区的 UTC 时间，补上 Z 才会换成本地时间
 const localTime = (s: string) => new Date(/Z|[+-]\d\d:\d\d$/.test(s) ? s : `${s}Z`).toLocaleString('zh-CN', { dateStyle: 'short', timeStyle: 'short' });
-const isWeb = (u?: string) => /^https?:\/\//i.test(u || '');
 
 const reviewBadge = (d: Draft, k: ReviewKind) => {
   const r = d.reviews[k];
@@ -136,14 +136,14 @@ function DraftModal({ id, onClose, onChanged }: { id: string; onClose: () => voi
   );
 }
 
-export default function Content() {
+export default function Content({ focus }: { focus: Focus | null }) {
   const role = getUser()?.role || '';
   const canWrite = ['admin', 'editor'].includes(role);
   const canView = canWrite || role === 'fact_reviewer';
   const canPending = role !== 'editor'; // 待补事实归运营、审核员和标注员处理
 
   const [gaps, setGaps] = useState<Gap[]>([]);
-  const [platform, setPlatform] = usePlatform();
+  const [platform, setPlatform] = usePlatform(focus?.platform);
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [pending, setPending] = useState<Pending[]>([]);
   const [err, setErr] = useState('');
@@ -152,12 +152,13 @@ export default function Content() {
   const [openId, setOpenId] = useState('');
   const [all, setAll] = useState(false);
 
+  const mine = (g: Gap) => g.question_id === focus?.question_id; // 从「去哪发」带来的问题，排到最前
   const shown = useRef('');
   shown.current = platform;
   const load = () => {
     const fail = (e: unknown) => setErr(errText(e));
     if (canWrite) api.gaps('formal', platform).then((gs: Gap[]) => { // 换了平台，之前的结果就不要了
-      if (shown.current === platform) setGaps([...gs].sort((a, b) => +b.cause.patchable - +a.cause.patchable));
+      if (shown.current === platform) setGaps([...gs].sort((a, b) => +mine(b) - +mine(a) || +b.cause.patchable - +a.cause.patchable));
     }).catch(fail);
     if (canView) api.drafts().then(setDrafts).catch(fail);
     if (canPending) api.pending().then(setPending).catch(fail);
@@ -191,10 +192,12 @@ export default function Content() {
             {PLATFORMS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
           </select>
         </div>
+        {focus && gaps.length > 0 && <div className={gaps.some(mine) ? 'ok' : 'warn'}>{gaps.some(mine)
+          ? '从「去哪发」带来的问题排在最前，点「写一篇新的」开始写。' : '从「去哪发」带来的问题，在这个平台最近一次诊断里没有缺口。换一个平台看，或者先重新诊断。'}</div>}
         {gaps.length === 0 ? <div className="empty">这个平台还没有诊断过，或者最近一次没有缺口</div> : (
           <table><thead><tr><th>问题</th><th>没被引用的原因</th><th>怎么办</th><th /></tr></thead>
             <tbody>{gaps.slice(0, all ? undefined : 20).map((g) => (
-              <tr key={g.report_id}>
+              <tr key={g.report_id} className={mine(g) ? 'row-focus' : undefined}>
                 <td>{questionText(g.question_id, g.question_text)}</td>
                 <td>{g.cause.label}</td>
                 <td className="muted">{g.cause.advice}</td>
