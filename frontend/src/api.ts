@@ -94,9 +94,10 @@ export interface Rate { k: number; n: number; ci: [number, number] | null; unmea
 
 /** 有回答的平台，和后端 collector/platforms.py 一致。 */
 export const PLATFORMS = [['doubao', '豆包（网页）'], ['deepseek_api', 'DeepSeek（官方 API）'], ['qwen_api', '通义千问（官方 API）'],
-  ['deepseek_web', 'DeepSeek（网页）'], ['qwen_web', '通义千问（网页）']];
+  ['deepseek_web', 'DeepSeek（网页）'], ['qwen_web', '通义千问（网页）'],
+  ['wenxin_web', '文心一言（网页）'], ['yuanbao_web', '元宝（网页）'], ['kimi_web', 'Kimi（网页）']];
 /** 能手动导入的：人只能在网页上问。 */
-export const BY_HAND = ['doubao', 'deepseek_web', 'qwen_web'];
+export const BY_HAND = ['doubao', 'deepseek_web', 'qwen_web', 'wenxin_web', 'yuanbao_web', 'kimi_web'];
 
 export interface Comparison {
   comparison_id?: string; platform_label: string; base_round: number; cur_round: number; created_at: string;

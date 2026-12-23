@@ -481,6 +481,15 @@ def test_manual_only_platform_cannot_be_collected(api):
     assert col("eval_snapshots").count_documents({"platform": "deepseek_web", "collect_path": "c_web"}) == 4
 
 
+@pytest.mark.parametrize("platform", ["wenxin_web", "yuanbao_web", "kimi_web"])
+def test_new_web_platforms_can_be_imported(api, platform):
+    assert api.post("/api/runs/estimate", params={"product_id": PID, "platform": platform}).status_code == 422
+    _import(api, platform=platform)
+    assert col("eval_snapshots").count_documents({"platform": platform, "collect_path": "c_web"}) == 4
+    page = open(client_report.generate_client_report("formal", platform, product_id=PID)["html_path"], encoding="utf-8").read()
+    assert "<th>搜到过</th>" in page and "<th>被引用</th>" not in page
+
+
 # ---- 报表和对比看得出来 ----
 
 def test_reports_say_it_was_typed_in(api):

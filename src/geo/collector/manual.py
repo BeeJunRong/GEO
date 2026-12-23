@@ -44,7 +44,8 @@ HEAD = ("题目编号", "AI 平台", "题目", "第几次", "回答全文", "引
 WIDTH = (14, 18, 36, 8, 70, 44, 16, 20, 12)
 QID, WHERE, QUESTION, REPEAT, TEXT, URLS, WHY, AT, BY = HEAD
 REASONS = {"none": "没有引用", "unknown": "没记下来"}
-OWN_HOSTS = (*PLATFORM_HOSTS, "chat.deepseek.com", "tongyi.aliyun.com", "tongyi.com", "qianwen.com", "chat.qwen.ai")
+OWN_HOSTS = (*PLATFORM_HOSTS, "chat.deepseek.com", "tongyi.aliyun.com", "tongyi.com", "qianwen.com", "chat.qwen.ai",
+             "yiyan.baidu.com", "wenxin.baidu.com", "yuanbao.tencent.com", "kimi.com", "kimi.moonshot.cn")  # 不写整个 baidu.com，百家号是真来源
 EXCEL_ERRORS = {"#NAME?", "#VALUE!", "#REF!", "#DIV/0!", "#N/A", "#NUM!", "#NULL!"}
 TIME = re.compile(r"(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?(?:(?:T|\s+|(?<=日))(\d{1,2})[:：](\d{2})(?:[:：](\d{2}))?)?")
 GUIDE = (
