@@ -136,7 +136,7 @@ export default function Questions({ role = 'admin', product = '' }: { role?: str
       <div className="toolbar">
         <input placeholder="品牌写法（自动匹配真实产品）"
                value={gen.brand} onChange={(e) => setGen({ ...gen, brand: e.target.value })} />
-        <input placeholder="竞品(可选)" value={gen.competitor} onChange={(e) => setGen({ ...gen, competitor: e.target.value })} />
+        <input placeholder="竞品(可选，几个用顿号隔开)" value={gen.competitor} onChange={(e) => setGen({ ...gen, competitor: e.target.value })} />
         <input placeholder="目标客户(可选)" value={gen.audience} onChange={(e) => setGen({ ...gen, audience: e.target.value })} />
         <input placeholder="使用场景(可选)" value={gen.scene} onChange={(e) => setGen({ ...gen, scene: e.target.value })} />
         <input type="number" min={1} max={30} placeholder="数量" style={{ width: 80 }} value={gen.count} onChange={(e) => setGen({ ...gen, count: +e.target.value })} />
@@ -144,7 +144,7 @@ export default function Questions({ role = 'admin', product = '' }: { role?: str
       </div>
       <div className="muted" style={{ margin: '-4px 0 10px', fontSize: 12 }}>
         输入任意品牌写法（含别名）会自动匹配库中真实产品并按其产品生成；匹配不到会提示先创建产品。
-        要先填好品类，在顶部品牌名旁边的 ✎ 里填。目标客户写「养宠物的上班族」，使用场景写「小户型、铺了地毯」这样，题目会更具体；填了竞品，出的题里就不会有它。每题都由程序检查，不合格的不进备选库；出 20 题要两三分钟。
+        要先填好品类，在顶部品牌名旁边的 ✎ 里填。目标客户写「养宠物的上班族」，使用场景写「小户型、铺了地毯」这样，题目会更具体；填了竞品，写到它的题不会进备选库，几个竞品用顿号隔开。每题都由程序检查，不合格的不进备选库。@@PAGE@@
       </div>
       {genRes && <GenResult res={genRes} />}
 

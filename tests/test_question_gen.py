@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from itertools import cycle
 from pathlib import Path
 
 import pytest
@@ -156,6 +157,23 @@ def test_wrong_layer_is_corrected_or_kept_out(ask):
     assert ["层" in r["reason"] for r in res["rejected"]] == [True, True]
 
 
+def test_model_layer_is_kept_when_the_question_describes_a_situation(ask):
+    """真模型标对的 B，曾被规则改成 A 或 C。"""
+    res, _ = ask([("小区没电梯买扫地机器人怎么选", "B"), ("地面坑坑洼洼买扫地机器人怎么选", "B"), ("买扫地机器人最该看重的是什么", "A")], count=3)
+    assert _library() == {"小区没电梯买扫地机器人怎么选": "B", "地面坑坑洼洼买扫地机器人怎么选": "B", "买扫地机器人最该看重的是什么": "A"}
+
+
+def test_rivals_typed_with_a_space_are_kept_out(ask):
+    res, _ = ask([("云帚和净小七的扫地机器人哪个好", "D"), ("云帚的扫地机器人售后靠谱不", "E")], [], count=2, competitor="云帚 净小七")
+    assert not _library() and all("竞品名" in r["reason"] for r in res["rejected"])
+
+
+@pytest.mark.parametrize("category", ["扫地机器人 扫地机", "扫地机器人（扫地机）"])
+def test_category_typed_another_way_still_works(ask, category):
+    col("products").update_one({"product_id": PID}, {"$set": {"category": category}})
+    assert ask([("扫地机器人都有哪些种类", "A"), ("家里养猫买什么扫地机好", "B")], count=2)[0]["added"] == 2
+
+
 def test_brand_questions_stay_under_a_fifth(ask):
     ours = [(f"呼噜蓝扫地机器人{x}", "G") for x in ("晚上开着吵不吵", "售后电话好打吗", "能不能自己倒垃圾", "过门槛会不会卡住")]
     res, _ = ask([*GOOD[:6], *ours], [], count=10)
@@ -252,17 +270,24 @@ def test_deleted_question_cannot_be_changed(three, api):
 
 
 def test_layer_follows_when_the_brand_words_change(three, api):
-    """「小蓝」加成别名，带「小蓝」的题就是品牌题；去掉以后重新按规则分。人改过的层不动。"""
-    col("questions").insert_one({"question_id": "q4", "text": "小蓝和别的扫地机器人有什么区别", "product_id": PID, "intent_layer": "D",
-                                 "contains_brand_word": False, "question_set_version": "formal"})
-    from backend.routers.products import _relabel_questions
+    """「小蓝」加成别名，带「小蓝」的题就是品牌题；去掉以后还原，人改过的层不能丢。每次变层都记审计。"""
+    ours = {"product_id": PID, "contains_brand_word": False, "question_set_version": "formal"}
+    col("questions").insert_many([{**ours, "question_id": "q4", "text": "小蓝和别的扫地机器人有什么区别", "intent_layer": "D"},
+                                  {**ours, "question_id": "q5", "text": "家里养猫买小蓝扫地机器人行不行", "intent_layer": "B"},
+                                  {**ours, "question_id": "q6", "text": "两千块的小蓝扫地机器人买哪款", "intent_layer": "G", "contains_brand_word": True}])
+    col("users").insert_one({"user_id": "boss", "username": "boss", "role": "admin", "password_hash": hash_password("pw")})
+    assert api("PUT", "/questions/q5/layer", layer="C").status_code == 200
     layers = lambda: {q["question_id"]: (q["contains_brand_word"], q["intent_layer"]) for q in col("questions").find({"product_id": PID})}  # noqa: E731
-    col("products").update_one({"product_id": PID}, {"$set": {"match.aliases": ["小蓝"]}})
-    _relabel_questions(PID)
-    assert layers() == {"q1": (False, "A"), "q2": (True, "A"), "q4": (True, "G")}  # q2 是不是带品牌名没变，不动
-    col("products").update_one({"product_id": PID}, {"$set": {"match.aliases": []}})
-    _relabel_questions(PID)
-    assert layers()["q4"] == (False, "D")
+    logs = lambda: [(x["target"], x["actor"]["username"], x["detail"]["from"], x["detail"]["to"])  # noqa: E731
+                    for x in col("audit_logs").find({"action": "question_layer_changed"})]
+    rename = lambda aliases: api("PUT", f"/products/{PID}", "boss", match={"names": ["呼噜蓝"], "aliases": aliases, "exclude": []})  # noqa: E731
+
+    assert rename(["小蓝"]).status_code == 200
+    assert layers() == {"q1": (False, "A"), "q2": (True, "A"), "q4": (True, "G"), "q5": (True, "G"), "q6": (True, "G")}  # q2 是不是带品牌名没变，不动
+    assert rename([]).status_code == 200
+    assert layers() == {"q1": (False, "A"), "q2": (True, "A"), "q4": (False, "D"), "q5": (False, "C"), "q6": (False, "C")}  # q6 没有记录，按规则分
+    assert sorted(logs()) == sorted([("q5", "op", "B", "C"), ("q4", "boss", "D", "G"), ("q5", "boss", "C", "G"),
+                                     ("q4", "boss", "G", "D"), ("q5", "boss", "G", "C"), ("q6", "boss", "G", "C")])
 
 
 def test_unsorted_questions_are_their_own_group_in_a_quick_run(ask):
@@ -274,19 +299,27 @@ def test_unsorted_questions_are_their_own_group_in_a_quick_run(ask):
         assert sorted(int(q["question_id"][1:]) < 6 for q in picked) == [False, False, True, True]
 
 
+def test_model_answers_without_thinking_first(ask, monkeypatch):
+    """先思考再写 20 题，380 秒也写不完。只有出题关掉，不看 .env。"""
+    asked = []
+    monkeypatch.setattr("geo.llm.client.complete_json", lambda s, u, **kw: asked.append(kw) or {"questions": [{"text": t, "intent_layer": k} for t, k in GOOD]})
+    assert ai_gen.generate(count=10, product_id=PID)["added"] == 10
+    assert asked == [{"timeout": ai_gen.WAITS[0], "effort": "none"}]
+
+
 def test_first_ask_waits_longer_and_both_fit_in_one_page_request(ask):
-    """真模型写 20 题用过 228 秒，也超过 240 秒失败过。第二次只补几题，少等一些。"""
+    """大半时间在排队，补一题也等过 150 秒以上，所以第二次也不能太短。"""
     _, model = ask([("扫地机器人都有哪些种类", "A")], [("扫地机器人分几种", "A")], count=20)
     nginx = (Path(__file__).resolve().parents[1] / "frontend/nginx.conf").read_text(encoding="utf-8")
     first, second = model.waits
-    assert first >= 360 and first > second >= 120
+    assert first >= 300 and first > second >= 200
     assert first + second < int(re.search(r"proxy_read_timeout (\d+)s", nginx)[1]) - 60
 
 
 @pytest.mark.parametrize("layer", list(LAYERS))
 def test_examples_shown_to_the_model_follow_our_own_rules(layer):
     """例句自己不合格，模型就会照着学错。"""
-    for text, category in zip(ai_gen.EXAMPLES[layer], ("洗衣机", "考勤软件")):
+    for text, category in zip(ai_gen.EXAMPLES[layer], cycle(("洗衣机", "考勤软件"))):
         scope = make_scope(category, [], ["某某"], [])
         assert problem(text, scope, []) is None, text
         assert guess_layer(text, scope.words, layer == "G") in (layer, None), text
