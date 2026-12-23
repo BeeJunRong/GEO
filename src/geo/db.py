@@ -88,6 +88,10 @@ COLLECTIONS = {
     "metric_snapshots": "metric_snapshots",
     # 任务和排期：谁在几号前做什么
     "tasks": "tasks",
+    # 官网：每次检查的结果、从访问日志里数出来的爬虫来访；对外接口的钥匙（只存哈希）
+    "site_checks": "site_checks",
+    "site_visits": "site_visits",
+    "open_keys": "open_keys",
 }
 
 

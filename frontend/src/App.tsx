@@ -13,7 +13,7 @@ import Content from './pages/Content';
 import Publish from './pages/Publish';
 import Replies from './pages/Replies';
 import Retest from './pages/Retest';
-import Deploy from './pages/Deploy';
+import Site from './pages/Site';
 import Inspection from './pages/Inspection';
 import GoldSet from './pages/GoldSet';
 import GoldRuns from './pages/GoldRuns';
@@ -88,7 +88,7 @@ export const PAGE_ROLES: Record<PageKey, string[]> = {
   publish: ['admin', 'operator', 'editor'],
   replies: ['admin', 'operator', 'fact_reviewer', 'editor'],
   retest: ['admin', 'operator', 'client'],
-  deploy: ['admin', 'editor'],
+  deploy: ['admin', 'operator', 'editor'],
   inspection: ['admin', 'fact_reviewer', 'annotator'],
   verify: ['admin', 'fact_reviewer'],
   goldset: ['admin', 'annotator'],
@@ -162,13 +162,13 @@ export default function App() {
         <PageTabs page={page} role={user.role} badges={badges(pending)} onNavigate={go} />
         {!product && noProduct && !['members', 'system', 'trash', 'notify', 'history'].includes(page) && <div className="empty">还没有可用的产品。管理员可以新建产品，或到「设置 › 回收站」恢复。</div>}
         {page === 'members' && <Members />}
-        {page === 'system' && <System role={user.role} company={company} onCompany={setCompany} />}
+        {page === 'system' && <System key={product} role={user.role} company={company} onCompany={setCompany} />}
         {page === 'notify' && <Notify />}
         {page === 'history' && <History />}
         {page === 'trash' && <Trash product={product} onRestored={() => setRev((n) => n + 1)} />}
         {product && <Fragment key={`${product}:${rev}`}>
         {page === 'dashboard' && <Dashboard key={product} onNavigate={go} role={user.role} pending={pending} />}
-          {page === 'questions' && <Questions key={product} role={user.role} product={product} />}
+          {page === 'questions' && <Questions key={product} role={user.role} />}
           {page === 'runs' && <Runs key={product} />}
           {page === 'reports' && <Reports key={product} role={user.role} />}
           {page === 'period' && <Period key={product} role={user.role} />}
@@ -185,7 +185,7 @@ export default function App() {
           {page === 'publish' && <Publish key={product} />}
           {page === 'replies' && <Replies key={product} />}
           {page === 'retest' && <Retest key={product} role={user.role} />}
-          {page === 'deploy' && <Deploy key={product} />}
+          {page === 'deploy' && <Site key={product} role={user.role} onNavigate={go} />}
         {page === 'inspection' && <Inspection key={product} />}
         {page === 'verify' && <Verify key={product} onNavigate={go} />}
         {page === 'goldset' && <GoldSet key={product} />}

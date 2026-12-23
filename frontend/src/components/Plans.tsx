@@ -4,7 +4,7 @@ import { errText } from './ui';
 
 const WEEK = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
 const TEXT: Record<PlanKind, { title: string; empty: string; note: string }> = {
-  collect: { title: '定时采集', empty: '没有定时，都要人来点。平台接好以后才能加。', note: '到点按标准库自动问一轮，问完接着打分、出报表。次数和费用的上限照样管用。' },
+  collect: { title: '定时采集', empty: '没有定时，都要人来点。平台接好以后才能加。', note: '到点按标准库自动问一轮，问完接着打分、出报表。次数和费用的上限照样管用；没有填价格的，费用算不出来，也会照问。' },
   report: { title: '定时出报告', empty: '没有定时，都要人来点', note: '到点出好上一期的草稿，并在通知群里说一声。管理员审核通过后，客户才看得到。' },
 };
 

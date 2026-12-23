@@ -759,3 +759,23 @@ button.badge { border: none; cursor: pointer; font-family: inherit; }
 .plan-form { margin: 0; padding-top: 14px; border-top: 1px solid var(--hairline); }
 .plan-form .error { flex-basis: 100%; margin: 0; }
 @media (max-width: 760px) { .plans li, .machines li { grid-template-columns: 1fr auto; } .plans li small { grid-column: 1 / -1; } }
+
+/* ===== 官网、行业模板 ===== */
+.site-items { list-style: none; margin: 0; padding: 0; }
+.site-items li { display: grid; grid-template-columns: 76px minmax(0, 1fr) auto; gap: 4px 14px; align-items: start; padding: 14px 0; border-top: 1px solid var(--hairline); }
+.site-items li > .badge { justify-self: start; }
+.site-items p { margin: 4px 0 0; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
+.site-fixed { margin-left: 8px; color: var(--num-green); }
+.site-pages { margin: 0 0 18px; }
+.site-pages summary { cursor: pointer; color: var(--muted); margin-bottom: 10px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.chips .btn[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.tpl-list { list-style: none; margin: 0 0 14px; padding: 0; }
+.tpl-list li { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-top: 1px solid var(--hairline); font-size: 14px; }
+.tpl-list label, .tpl-more { display: flex; gap: 8px; align-items: baseline; cursor: pointer; }
+.tpl-list small { flex: none; }
+.tpl-more { margin-bottom: 12px; font-size: 14px; line-height: 1.6; }
+.toolbar.picked { padding: 10px 14px; border-radius: 14px; background: var(--soft); }
+.toolbar.picked form { margin: 0; }
+@media (max-width: 760px) { .site-items li { grid-template-columns: minmax(0, 1fr) auto; } .site-items li > div { grid-column: 1 / -1; grid-row: 2; } }
+td > select { padding: 5px 8px; border: 1px solid var(--hairline); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; font-size: 13px; }

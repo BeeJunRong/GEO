@@ -72,7 +72,7 @@ function withP(path: string): string {
 
 export interface Question {
   question_id: string; text: string; intent_layer: string | null;  // 空的是待分类
-  contains_brand_word: boolean; is_time_sensitive: boolean; frozen: boolean; is_control?: boolean; source?: string;
+  contains_brand_word: boolean; is_time_sensitive: boolean; frozen: boolean; is_control?: boolean; source?: string; group?: string;
 }
 /** 意图层，和后端 questions/rules.py 的 LAYERS 一致。带品牌名的只能是 G，不带的不能是 G。 */
 export const LAYERS: Record<string, string> = {
@@ -100,6 +100,24 @@ export interface PeriodStart { title: string; days: string; plan: string; platfo
 export interface AutoPlatform { id: string; label: string; why: string }
 export type PlanKind = 'collect' | 'report';
 export interface Plan { schedule_id: string; kind: PlanKind; on: boolean; title: string; when: string; repeats: number | null; next_at: string | null; last: { at: string; ok: boolean; text: string } | null }
+/** 行业模板：换上这个品牌的品类和名字以后的样子（docs/31 §6.3） */
+export interface Template {
+  key: string; name: string; note: string; asks: string[]; avoid: { text: string; have: boolean }[];
+  questions: { text: string; layer: string; layer_name: string; have: boolean }[];
+}
+// ---- 官网（docs/31 §6.1、§6.2） ----
+export type SiteState = 'bad' | 'warn' | 'ok' | 'info';
+export interface SiteCheck {
+  domain: string; at: string; by: string | null;
+  items: { key: string; label: string; state: SiteState; text: string; fix: string; was: SiteState | null }[];
+  wrong: { said: string; fact: string; where: string }[];
+  pages: { url: string; status: number | null; error: string; title: string; chars: number }[];
+}
+export interface SiteVisits {
+  at: string; lines: number; first: string | null; last: string | null; absent: string[];
+  bots: { bot: string; owner: string; n: number; paths: { path: string; n: number }[] }[];
+}
+export interface OpenKey { key_id: string; name: string; created_by: string; last_used: string | null }
 export interface Machine { machine_id: string; name: string; online: boolean; last_seen: string | null; created_by: string }
 export interface ShareLink { share_id: string; created_by: string; created_at: string; expires_at: string; views: number; last_view_at: string | null; state: 'open' | 'expired' | 'revoked' }
 export interface AuditPage {
@@ -484,6 +502,12 @@ export const api = {
     req<{ question_id: string; intent_layer: string }>(`/questions/${encodeURIComponent(id)}/layer`, jsonBody('PUT', { product_id: curProduct, layer })),
   batchAddQuestions: (version: string, items: string[]) =>
     req<{ added: number; skipped: number; unsorted: number }>('/questions/batch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ version, items, product_id: curProduct }) }),
+  groupQuestions: (ids: string[], group: string) =>
+    req<{ grouped: number }>('/questions/group', jsonBody('POST', { product_id: curProduct, ids, group })),
+  templates: () => req<{ key: string; name: string; example: string }[]>('/questions/templates'),
+  template: (key: string) => req<Template>(withP(`/questions/templates/${encodeURIComponent(key)}`)),
+  useTemplate: (key: string, questions: string[], avoid: boolean, asks: boolean) =>
+    req<{ added: number; skipped: number; avoid: number; asks: number }>(`/questions/templates/${encodeURIComponent(key)}`, jsonBody('POST', { product_id: curProduct, questions, avoid, asks })),
   confirmQuestions: (ids?: string[], version?: string) =>
     req<{ confirmed: number }>('/questions/confirm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids, version, product_id: curProduct }) }),
   collectStatus: (version = 'formal', round = 1) =>
@@ -579,7 +603,13 @@ export const api = {
   published: () => req<PublishedData>(withP('/retest/published')),
   setPublishedQuestions: (recordId: string, ids: string[]) =>
     req<{ question_ids: string[] }>(`/retest/published/${encodeURIComponent(recordId)}/questions`, jsonBody('PUT', { question_ids: ids })),
-  deploy: (draftId: string) => req<{ rev: number; published: boolean }>(`/deploy?draft_id=${encodeURIComponent(draftId)}`, { method: 'POST' }),
+  site: () => req<{ domains: string[]; check: SiteCheck | null; visits: SiteVisits | null }>(withP('/site')),
+  checkSite: (domain: string) => req<SiteCheck>('/site/check', jsonBody('POST', { product_id: curProduct, domain })),
+  importVisits: (file: File) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return req<SiteVisits>(withP('/site/visits'), { method: 'POST', body: fd });
+  },
   importFact: (file: File, entity = '') => {
     const fd = new FormData();
     fd.append('file', file);
@@ -671,6 +701,9 @@ export const api = {
     req<Plan>('/schedules', jsonBody('POST', { product_id: curProduct, kind: b.kind, every: b.every, at_day: b.at_day, hour: b.hour, platform: b.platform || null, scope: b.scope, repeats: b.repeats })),
   switchPlan: (id: string, on: boolean) => req<Plan>(`/schedules/${encodeURIComponent(id)}`, jsonBody('PUT', { on })),
   delPlan: (id: string) => req(`/schedules/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  openKeys: () => req<OpenKey[]>(withP('/open-keys')),
+  addOpenKey: (name: string) => req<{ key_id: string; token: string }>('/open-keys', jsonBody('POST', { product_id: curProduct, name })),
+  stopOpenKey: (id: string) => req(`/open-keys/${encodeURIComponent(id)}/stop`, { method: 'POST' }),
   machines: () => req<Machine[]>('/machines'),
   addMachine: (name: string) => req<{ machine_id: string; token: string }>('/machines', jsonBody('POST', { name })),
   stopMachine: (id: string) => req(`/machines/${encodeURIComponent(id)}/stop`, { method: 'POST' }),
