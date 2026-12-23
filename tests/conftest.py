@@ -17,6 +17,8 @@ os.environ.update({"ALERT_WEBHOOK_URL": "", "LLM_ALLOWED_HOSTS": "", "GEO_CHANNE
 import mongomock  # noqa: E402
 import pytest  # noqa: E402
 
+from backend.routers import auth as authmod  # noqa: E402
+from geo.auth.sessions import ensure_admin  # noqa: E402
 import geo.db as dbmod  # noqa: E402
 
 
@@ -28,5 +30,29 @@ def _use_fake_db() -> None:
 @pytest.fixture(autouse=True)
 def fake_db():
     _use_fake_db()
+    authmod._fail_counts.clear()
+    ensure_admin("admin", "pw-admin")
     yield
+    authmod._fail_counts.clear()
     _use_fake_db()
+
+
+@pytest.fixture(autouse=True)
+def clear_login_rate_limits():
+    from backend.routers import auth
+
+    auth._fail_counts.clear()
+    yield
+    auth._fail_counts.clear()
+
+
+@pytest.fixture(autouse=True)
+def configure_test_admin():
+    from geo.config import get_settings
+
+    settings = get_settings()
+    previous = settings.admin_username, settings.admin_password
+    settings.admin_username = "admin"
+    settings.admin_password = "test-admin-pw"
+    yield
+    settings.admin_username, settings.admin_password = previous
