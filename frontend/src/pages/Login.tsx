@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { api, type AuthUser } from '../api';
+import art from '../assets/art/login.webp';
 
 export default function Login({ onAuthed }: { onAuthed: (u: AuthUser) => void }) {
   const [username, setUsername] = useState('');
@@ -22,6 +23,11 @@ export default function Login({ onAuthed }: { onAuthed: (u: AuthUser) => void })
 
   return (
     <div className="login-wrap">
+      <div className="login-side">
+        <h1>让 AI 的回答里<br />有你的品牌</h1>
+        <p>看各家 AI 有没有提到你、说得对不对，再一步步补上。</p>
+        <img src={art} alt="" width="1200" height="1100" />
+      </div>
       <form className="login-card" onSubmit={submit}>
         <div className="login-brand">
           <div className="brand-logo">G</div>
