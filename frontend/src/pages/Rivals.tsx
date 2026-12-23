@@ -73,7 +73,7 @@ export default function Rivals({ role, onNavigate }: { role: string; onNavigate:
   return (
     <div>
       {head}
-      <div className="toolbar left">
+      <div className="toolbar">
         {data.platforms.length > 1 && now && <Seg label="哪家 AI" value={now.platform} onChange={setPlatform} options={data.platforms.map((p) => [p.platform, p.label])} />}
         <span style={{ marginLeft: 'auto' }}>{edit}</span>
       </div>

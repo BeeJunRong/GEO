@@ -16,6 +16,7 @@ from ..utils.soft_delete import audit, live
 from .compare import changed_text
 from .redlines import tips
 from .verifier import verify_draft
+from .voice import voice_of
 
 KINDS = {"editor": "内容审核", "fact": "事实审核"}
 UNREVIEWED: dict[str, Any] = {"rev": 1, "reviews": {}, "publishable": False}
@@ -109,7 +110,7 @@ def _by_hand(draft: dict[str, Any], new: dict[str, Any], rivals: list[str]) -> d
     what = {**new, **{k: draft.get(k) for k in ("format", "question_text", "entity")}}
     # 先按提纲挑的事实查，人用了别的事实再按全部的查，这样「用到的事实」不会多出一堆
     for facts in filter(None, ([f for f in given if f["fact_id"] in planned], given)):
-        ok, reasons = verify_draft({**what, "used_fact_ids": [f["fact_id"] for f in facts]}, facts, rivals=rivals)
+        ok, reasons = verify_draft({**what, "used_fact_ids": [f["fact_id"] for f in facts]}, facts, rivals=rivals, avoid=voice_of(draft["product_id"])["avoid"])
         if ok:
             return {"status": "approved", "used_fact_ids": [f["fact_id"] for f in facts], "fact_check_status": "pass", "absolutism_check": "pass",
                     "source_urls": sorted({f["source_url"] for f in facts if f.get("source_url")})}
@@ -140,7 +141,7 @@ def edit_draft(draft: dict[str, Any], new: dict[str, Any], rev: int, user: dict[
     cited = {"used_fact_ids": [f["fact_id"] for f in allowed], "question_text": draft.get("question_text"), "entity": draft.get("entity")}
     # 按稿型写的查整篇，字数、是不是罗列、看不看得出是谁写的也要合格；其他的只查这次写的字
     what = {**new, "format": draft["format"]} if draft.get("format") else {"body_paragraphs": [text]}
-    ok, reasons = verify_draft({**what, **cited}, allowed, rivals=others)
+    ok, reasons = verify_draft({**what, **cited}, allowed, rivals=others, avoid=voice_of(draft.get("product_id"))["avoid"])
     if not ok:
         raise EditRejected("没有保存：" + "；".join(reasons))
     done = col("content_drafts").update_one({**version_of(draft["draft_id"], rev), "status": draft["status"]}, {"$set": {

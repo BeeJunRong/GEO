@@ -34,6 +34,7 @@ NO_LOG = {
     "POST /api/imports/file": "只存自己的草稿；确认导入时记 answers_imported",
     "POST /api/facts/ask": "只问答，不写数据",
     "POST /api/facts/ask/stream": "只问答，不写数据",
+    "POST /api/content/check": "只检查别人写的稿，不写数据",
     "POST /api/settings/llm/probe": "只测模型通不通，不写数据",
 }
 
@@ -55,7 +56,7 @@ def form() -> bytes:
 IDS = {"question_id": "q1", "job_id": "", "action": "cancel", "run_id": "r1", "fact_id": "", "doc_id": "d1",
        "report_id": "g1", "draft_id": "dr1", "pending_id": "pf1", "record_id": "pub1", "comparison_id": "c1",
        "user_id": "u1", "product_id": PID, "item_id": "i1", "review_id": "v1", "snapshot_id": str(SNAP), "account_id": "ca1", "task_id": "pt1", "site_id": "zhihu", "import_id": "",
-       "comment_id": "cm1", "answer_id": "ra1", "post_id": "cp1"}
+       "comment_id": "cm1", "work_id": "t1", "answer_id": "ra1", "post_id": "cp1"}
 
 # 接口 -> 请求内容。product_id 每次都带
 CALLS: dict[str, dict] = {
@@ -96,6 +97,7 @@ CALLS: dict[str, dict] = {
     "POST /api/content/evidence/rewrite": {"json": {"keys": ["e-1"]}},
     "PUT /api/content/drafts/{draft_id}": {"json": {**DRAFT, "title": "星澜咖啡机怎么挑"}},
     "POST /api/content/drafts/{draft_id}/review": {"json": {"kind": "editor", "ok": True, "rev": 1}},
+    "POST /api/content/checklist": {"json": {"keys": ["warranty"]}},
     "DELETE /api/content/{draft_id}": {},
     "DELETE /api/content/pending/{pending_id}": {},
     "POST /api/publish": {"json": {"draft_id": "dr1", "channel": "官网", "published_url": "https://example.com/a", "owner": "甲"}},
@@ -105,6 +107,10 @@ CALLS: dict[str, dict] = {
     "POST /api/publish/accounts/{account_id}/state": {"json": {"enabled": False, "reason": "客户叫停"}},
     "PUT /api/publish/drafts/{draft_id}/info": {"json": INFO},
     "POST /api/publish/tasks": {"json": {"draft_id": "dr1", "rev": 1, "account_id": "ca1"}},
+    "PUT /api/publish/tasks/{task_id}/schedule": {"json": {"not_before": "2099-01-03"}},
+    "PUT /api/products/{product_id}/voice": {"json": {"style": "像朋友说话", "avoid": ["神器"]}},
+    "POST /api/tasks": {"json": {"product_id": PID, "title": "补价格表", "kind": "fact"}},
+    "PUT /api/tasks/{work_id}": {"json": {"status": "done"}},
     "POST /api/publish/tasks/{task_id}/result": {"json": {"result": "cancelled"}},
     "POST /api/replies/paste": {"json": {"account_id": "ca1", "title": "怎么挑", "texts": ["多高？"]}},
     "PUT /api/replies/items/{comment_id}/text": {"json": {"no": 1, "text": "容量是 1.5 升。"}},
@@ -217,6 +223,7 @@ def library():
         **mine, "comment_id": "cm1", "account_id": "ca1", "post_id": "cp1", "key": "k", "platform": "zhihu", "source": "paste", "text": "水箱多大？", "status": "ready",
         "type": "usage", "level": "click", "reply": {"no": 1, "text": "水箱 1.5 升。", "by_ai": True, "answer_id": None, "answer_rev": None,
                                                      "used_fact_ids": list(marks), "fact_marks": marks}})
+    col("tasks").insert_one({**mine, "task_id": "t1", "title": "写一篇", "kind": "write", "status": "todo", "assignee": None, "due": None})
     col("users").insert_one({"user_id": "u1", "username": "yunying", "role": "operator", "password_hash": "x", "products": []})
     col("gold_items").insert_one({
         **mine, "item_id": "i1", "split": "practice", "group": "g", "question": "咖啡机怎么挑", "answer": answer,

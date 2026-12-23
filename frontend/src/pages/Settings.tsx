@@ -57,7 +57,7 @@ export function Members() {
       <div className="page-sub">客户账号只能看到报告。停用的账号马上登不上。</div>
       <div className="card">
       <>
-        <table style={{ fontSize: 12 }}>
+        <table>
           <thead><tr><th>用户名</th><th>角色</th><th>能看的品牌</th><th></th></tr></thead>
           <tbody>
             {usr.map((u) => (
@@ -95,7 +95,7 @@ export function Members() {
         </div>
         {nu.role !== 'admin' && <>
           <Brands prods={prods} value={nu.products} onChange={(products) => setNu({ ...nu, products })} />
-          <div className="muted" style={{ fontSize: 12 }}>一个品牌都没选的账号，登录后什么都看不到。</div>
+          <div className="muted">一个品牌都没选的账号，登录后什么都看不到。</div>
         </>}
       </>
       {msg && <div className="muted" style={{ marginTop: 10 }}>{msg}</div>}
@@ -184,7 +184,7 @@ export function Trash({ product, onRestored }: { product: string; onRestored: ()
           已删产品，以及当前产品下已删的数据。恢复产品或文档时，和它一起删掉的数据也会恢复。
         </div>
         {trash.length === 0 ? <div className="muted">没有已删数据</div> : (
-          <table style={{ fontSize: 12 }}>
+          <table>
             <thead><tr><th>类型</th><th>内容</th><th>删除时间</th><th></th></tr></thead>
             <tbody>
               {trash.map((it) => (

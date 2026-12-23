@@ -77,7 +77,7 @@ def _plan_auto() -> None:
 def _send(task: dict[str, Any], worker: str) -> bool:
     """发一条。返回 False 表示还要等，没有动它。"""
     acc = accounts.find(task["account_id"])
-    if tasks.holding(task, acc)[1] or not col("products").find_one(live({"product_id": task["product_id"]})):
+    if tasks.not_today(task) or tasks.holding(task, acc)[1] or not col("products").find_one(live({"product_id": task["product_id"]})):
         return False
     task = _claim(task, worker)
     if not task:

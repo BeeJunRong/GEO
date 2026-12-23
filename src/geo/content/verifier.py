@@ -127,8 +127,8 @@ def _shape(draft: dict[str, Any], facts: list[dict[str, Any]]) -> list[str]:
 
 
 def verify_draft(draft: dict[str, Any], used_facts: list[dict[str, Any]],
-                 absolutism_words: list[str] | None = None, *, rivals: Iterable[str] = ()) -> tuple[bool, list[str]]:
-    """返回 (合不合格, 哪里不合格)。rivals：回答里出现过的别的品牌名，事实和问题里都没有的不能写。"""
+                 absolutism_words: list[str] | None = None, *, rivals: Iterable[str] = (), avoid: Iterable[str] = ()) -> tuple[bool, list[str]]:
+    """返回 (合不合格, 哪里不合格)。rivals：回答里出现过的别的品牌名，事实和问题里都没有的不能写。avoid：品牌不让用的词。"""
     words = absolutism_words or ABSOLUTISM_WORDS
     reasons: list[str] = []
     used_ids = set(draft.get("used_fact_ids") or [])
@@ -151,6 +151,8 @@ def verify_draft(draft: dict[str, Any], used_facts: list[dict[str, Any]],
     hits = [w for w in words if w in plain]
     if hits:
         reasons.append(f"命中绝对化用语: {hits}")
+    if unwanted := [w for w in avoid if w in body]:
+        reasons.append(f"用了品牌不让用的词: {unwanted}")
     if leaked := _quotes(_LEAK, body, facts_text):
         reasons.append(f"有不该写给读者看的话，删掉，缺的资料不用在稿子里提: {leaked[:4]}")
     if faked := _quotes(_FAKE_USER, body, facts_text):

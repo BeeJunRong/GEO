@@ -8,7 +8,6 @@ import Questions from './pages/Questions';
 import Runs from './pages/Runs';
 import Reports from './pages/Reports';
 import Facts from './pages/Facts';
-import Diagnose from './pages/Diagnose';
 import Where from './pages/Where';
 import Content from './pages/Content';
 import Publish from './pages/Publish';
@@ -22,6 +21,10 @@ import Verify from './pages/Verify';
 import Answers from './pages/Answers';
 import Visibility from './pages/Visibility';
 import Rivals from './pages/Rivals';
+import Tasks from './pages/Tasks';
+import Topics from './pages/Topics';
+import Missing from './pages/Missing';
+import Brand from './pages/Brand';
 import { Members, System, Trash } from './pages/Settings';
 
 const PAGE_ART = import.meta.glob<string>('./assets/art/page-*.webp', { eager: true, query: '?url', import: 'default' });
@@ -30,27 +33,27 @@ export type PageKey =
   | 'dashboard' | 'questions' | 'runs' | 'reports'
   | 'facts' | 'diagnose' | 'where' | 'content'
   | 'publish' | 'replies' | 'retest' | 'deploy' | 'inspection' | 'verify' | 'goldset' | 'goldruns'
-  | 'answers' | 'visibility' | 'rivals' | 'members' | 'system' | 'trash';
+  | 'tasks' | 'brand' | 'missing' | 'answers' | 'visibility' | 'rivals' | 'members' | 'system' | 'trash';
 /** 跳到别的页面时带着哪个问题，写稿时还带着稿型和要发的网站。 */
-export interface Focus { question_id?: string; platform?: string; show?: AnswerShow; format?: string; site?: string }
+export interface Focus { question_id?: string; draft_id?: string; platform?: string; show?: AnswerShow; format?: string; site?: string }
 
 export const PAGE_LABEL: Record<PageKey, string> = {
-  dashboard: '首页', questions: '问题', runs: '采集', reports: '诊断报告',
+  dashboard: '今天', questions: '问题', runs: '采集', reports: '诊断报告',
   facts: '知识库', diagnose: '选题', where: '来源', content: '稿件',
   publish: '发布', replies: '评论', retest: '优化效果', deploy: '官网', inspection: '打分抽检',
   verify: '说错的', goldset: '评测集', goldruns: '考试成绩',
-  answers: '回答', visibility: '可见度', rivals: '竞品', members: '成员', system: '公司和接口', trash: '回收站',
+  tasks: '任务', brand: '品牌', missing: '缺什么资料', answers: '回答', visibility: '可见度', rivals: '竞品', members: '成员', system: '公司和接口', trash: '回收站',
 };
 
 /** 左侧菜单：最多 7 项、只有一层；每项里最多 6 个标签，一个标签只回答一个问题（docs/31 §1）。 */
 export type MenuKey = 'home' | 'watch' | 'analyze' | 'improve' | 'report' | 'brand' | 'setup';
 export const MENU: { key: MenuKey; label: string; pages: PageKey[] }[] = [
-  { key: 'home', label: '首页', pages: ['dashboard'] },
+  { key: 'home', label: '首页', pages: ['dashboard', 'tasks'] },
   { key: 'watch', label: '监测', pages: ['answers', 'questions', 'runs'] },
   { key: 'analyze', label: '分析', pages: ['visibility', 'rivals', 'where', 'verify'] },
   { key: 'improve', label: '优化', pages: ['diagnose', 'content', 'publish', 'replies', 'deploy'] },
   { key: 'report', label: '报告', pages: ['reports', 'retest'] },
-  { key: 'brand', label: '品牌资料', pages: ['facts'] },
+  { key: 'brand', label: '品牌资料', pages: ['brand', 'facts', 'missing'] },
   { key: 'setup', label: '设置', pages: ['members', 'system', 'inspection', 'goldset', 'goldruns', 'trash'] },
 ];
 /** 合成一个标签的几页，点进去再选。 */
@@ -72,9 +75,12 @@ export const PAGE_ROLES: Record<PageKey, string[]> = {
   runs: ['admin', 'operator'],
   reports: ALL,
   facts: STAFF,
-  diagnose: ['admin', 'operator'],
+  diagnose: ['admin', 'operator', 'editor'],
   where: ['admin', 'operator', 'editor'],
-  content: ['admin', 'operator', 'fact_reviewer', 'annotator', 'editor'],
+  content: ['admin', 'fact_reviewer', 'editor'],
+  tasks: STAFF,
+  brand: STAFF,
+  missing: STAFF,
   publish: ['admin', 'operator', 'editor'],
   replies: ['admin', 'operator', 'fact_reviewer', 'editor'],
   retest: ['admin', 'operator', 'client'],
@@ -93,7 +99,7 @@ export const PAGE_ROLES: Record<PageKey, string[]> = {
 
 /** 还没有自己的图的页面，先借用意思相近的。 */
 const ART: Partial<Record<PageKey, string>> = {
-  answers: 'replies', visibility: 'reports', rivals: 'retest', members: 'inspection', system: 'deploy', trash: 'facts',
+  tasks: 'questions', brand: 'deploy', missing: 'facts', answers: 'replies', visibility: 'reports', rivals: 'retest', members: 'inspection', system: 'deploy', trash: 'facts',
 };
 
 export default function App() {
@@ -158,12 +164,15 @@ export default function App() {
           {page === 'runs' && <Runs key={product} />}
           {page === 'reports' && <Reports key={product} role={user.role} />}
           {page === 'facts' && <Facts key={product} product={product} />}
-          {page === 'diagnose' && <Diagnose key={product} onNavigate={go} />}
+          {page === 'diagnose' && <Topics key={product} focus={focus} onNavigate={go} />}
+          {page === 'tasks' && <Tasks key={product} onNavigate={go} />}
+          {page === 'brand' && <Brand key={product} onNavigate={go} onSaved={() => setRev((n) => n + 1)} />}
+          {page === 'missing' && <Missing key={product} onNavigate={go} />}
           {page === 'answers' && <Answers key={product} focus={focus} />}
           {page === 'visibility' && <Visibility key={product} onNavigate={go} />}
           {page === 'rivals' && <Rivals key={product} role={user.role} onNavigate={go} />}
           {page === 'where' && <Where key={product} focus={focus} onNavigate={go} />}
-          {page === 'content' && <Content key={product} focus={focus} role={user.role} />}
+          {page === 'content' && <Content key={product} focus={focus} onNavigate={go} />}
           {page === 'publish' && <Publish key={product} />}
           {page === 'replies' && <Replies key={product} />}
           {page === 'retest' && <Retest key={product} role={user.role} />}

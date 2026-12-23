@@ -77,7 +77,7 @@ function Cell({ p, c, sites, onWrite }: { p: WherePlatform; c: WhereCell; sites:
                 <td><Pages pages={s.pages} /></td>
                 <td><CanPublish profile={site.profile} /></td>
                 <td><Formats profile={site.profile} />
-                  {onWrite && c.gap && site.profile && site.profile.publish !== 'no' && (
+                  {onWrite && site.profile && site.profile.publish !== 'no' && (
                     <div><button className="src-toggle" onClick={() => onWrite(site.profile!)}>写一篇发这里</button></div>)}</td>
               </tr>
             );
@@ -164,19 +164,6 @@ export default function Where({ focus, onNavigate }: { focus: Focus | null; onNa
   const sites = new Map(data.sites.map((s) => [s.site, s]));
   const searched = platforms.filter((p) => p.sources === 'searched').map((p) => p.label).join('、');
   const found = data.sites.some((s) => Object.keys(s.times).length);
-  const undiagnosed = platforms.filter((p) => p.asked && p.diagnosed_round !== p.round);
-
-  /** 能写稿的平台；写不了时说明原因。先挑没有提到我们的平台。 */
-  const writing = (q: WhereData['questions'][number]): { platform?: string; why?: string } => {
-    const gaps = platforms.filter((p) => q.platforms[p.platform].gap);
-    const best = gaps.find((p) => q.platforms[p.platform].asked && !q.platforms[p.platform].mentioned) || gaps[0];
-    if (!q.text) return { why: '问题已经找不到了' };
-    if (best) return { platform: best.platform };
-    if (!platforms.some((p) => q.platforms[p.platform].asked)) return { why: '还没有回答，先去采集' };
-    if (undiagnosed.some((p) => q.platforms[p.platform].asked)) return { why: '先做诊断才能写稿' };
-    return { why: '最近一次诊断没有发现缺口' };
-  };
-
   return (
     <div>
       {head}
@@ -184,10 +171,6 @@ export default function Where({ focus, onNavigate }: { focus: Focus | null; onNa
         {platforms.map((p) => <div key={p.platform}><b>{p.label}</b>　{noData(p) || `第 ${p.round} 轮，${p.asked} 条回答，${p.known} 条有来源信息`}{!!p.whose && !!(p.whose.own + p.whose.article + p.whose.rival) && <span className="muted">。其中 {p.whose.own} 条{VERB[p.sources]}了我们官网，{p.whose.article} 条{VERB[p.sources]}了我们发的文章，{p.whose.rival} 条{VERB[p.sources]}了竞品官网</span>}</div>)}
         <div className="muted">每家 AI 各看自己最近采完的一轮，不同 AI 的数不能比较，也不能相加。{searched && `${searched}只给搜到的网页，搜到不等于回答引用了它。`}</div>
       </div>
-      {undiagnosed.length > 0 && <div className="warn">
-        {undiagnosed.map((p) => `${p.label}第 ${p.round} 轮`).join('、')}还没有诊断，查不出缺口就不能写稿。请运营或管理员到「报告 › 诊断报告」选这个平台，点「重新打分并出报表」，会一起做诊断。
-      </div>}
-
       <h2>来源网站</h2>
       {!found && <div className="empty" style={{ marginBottom: 14 }}>还没有查到来源网站，原因见上面每家 AI 的说明。下面是已经登记的网站。</div>}
       <div className="table-scroll"><table className="where-table">
@@ -217,19 +200,17 @@ export default function Where({ focus, onNavigate }: { focus: Focus | null; onNa
         const full = cells.every((c) => c.mentioned === c.asked);
         const [label, badge] = !asked ? ['还没有回答', 'badge-gray'] : !hit ? ['没有提到我们', 'badge-red'] : full ? ['都提到了', 'badge-green'] : ['有时提到', 'badge-amber'];
         const shown = open.includes(q.question_id);
-        const { platform, why } = writing(q);
         return (
           <div key={q.question_id} id={`where-${q.question_id}`} className="card where-q">
             <div className="where-q-head">
               <button className="where-q-title" aria-expanded={shown} onClick={() => setOpen(shown ? open.filter((x) => x !== q.question_id) : [...open, q.question_id])}>
                 {shown ? '▾' : '▸'} {questionText(q.question_id, q.text)}</button>
               <span className={`badge ${badge}`}>{label}</span>
-              {why && <span className="muted">{why}</span>}
-              <button className="btn btn-primary" disabled={!canWrite || !platform} title={!canWrite ? '写稿由编辑或管理员来做' : why}
-                      onClick={() => onNavigate('content', { question_id: q.question_id, platform })}>去写稿</button>
+              <button className="btn btn-primary" disabled={!canWrite || !q.text} title={canWrite ? undefined : '写稿由编辑或管理员来做'}
+                      onClick={() => onNavigate('content', { question_id: q.question_id })}>去写稿</button>
             </div>
             {shown && platforms.map((p, i) => <Cell key={p.platform} p={p} c={cells[i]} sites={sites} onWrite={canWrite && q.text
-              ? (s) => onNavigate('content', { question_id: q.question_id, platform: p.platform, site: s.site_id, format: s.formats[0] }) : undefined} />)}
+              ? (s) => onNavigate('content', { question_id: q.question_id, site: s.site_id, format: s.formats[0] }) : undefined} />)}
           </div>
         );
       })}

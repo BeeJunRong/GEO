@@ -23,6 +23,7 @@ from .formats import FORMATS
 from .redlines import tips
 from .review import UNREVIEWED
 from .verifier import verify_draft
+from .voice import voice_of
 
 FACT_LIMIT, TEXT_LIMIT = 60, 8000  # 给定提纲这一步的事实：最多多少条、合计多少字
 MAX_REVISE = 2                     # 最多按意见改几轮（M3-R2）
@@ -80,12 +81,24 @@ def rivals(product_id: str) -> list[str]:
 
 
 # ---- 排队 ----
-def queue_draft(gap_id: str, fmt: str = "qa", site: str = "", entity: str | None = None, *, product_id: str,
-                actor: dict[str, Any] | None = None) -> dict[str, Any]:
-    """排队写一篇。明摆着写不了的（没有问题、没有品牌名、一条事实都没有）直接说明，不排队。"""
-    gap = col("gap_reports").find_one(live({"report_id": gap_id, "product_id": own(product_id)}))
-    if not gap:
+def _gap_for(gap_id: str | None, question_id: str | None, product_id: str) -> dict[str, Any]:
+    """写哪个问题。给了问题就用它最近一次的缺口；还没诊断过的问题也能写。"""
+    if not question_id:
+        if gap := col("gap_reports").find_one(live({"report_id": gap_id, "product_id": own(product_id)})):
+            return gap
         raise ValueError("缺口不存在")
+    q = col("questions").find_one(live({"question_id": question_id, "product_id": own(product_id)}))
+    if not q:
+        raise ValueError("题库里没有这个问题")
+    gaps = col("gap_reports").find(live({"question_id": question_id, "product_id": own(product_id)})).sort("created_at", -1).limit(1)
+    return next(iter(gaps), None) or {"report_id": None, **{k: q.get(k) for k in ("question_id", "product_id", "question_set_version")}}
+
+
+def queue_draft(gap_id: str | None, fmt: str = "qa", site: str = "", entity: str | None = None, *, product_id: str,
+                actor: dict[str, Any] | None = None, question_id: str | None = None) -> dict[str, Any]:
+    """排队写一篇。明摆着写不了的（没有问题、没有品牌名、一条事实都没有）直接说明，不排队。"""
+    gap = _gap_for(gap_id, question_id, product_id)
+    gap_id = gap["report_id"]
     entity, question = entity or _brand_name(product_id), _question_text(gap)
     doc = {"draft_id": f"d-{uuid.uuid4().hex[:8]}", "gap_id": gap_id, "entity": entity, "question_id": gap.get("question_id"),
            "question_text": question, "product_id": product_id, "format": fmt, "site": site, "prompt_version": FORMATS[fmt].version,
@@ -144,7 +157,8 @@ def _write(d: dict[str, Any], worker: str) -> dict[str, Any]:
     product = col("products").find_one({"product_id": pid}) or {}
     site = col("site_profiles").find_one({"_id": d["site"]}) or {}
     facts, material = pick_facts(question, pid)
-    brief = writer.Brief(question, d["entity"], product.get("category") or "", fmt, site.get("name") or "", facts, evidence.known(pid))
+    voice = voice_of(pid)
+    brief = writer.Brief(question, d["entity"], product.get("category") or "", fmt, site.get("name") or "", facts, evidence.known(pid), **voice)
     gap = {"report_id": d["gap_id"], "question_id": d["question_id"]}
 
     def begin(step: str, n: int = 0) -> None:
@@ -169,7 +183,7 @@ def _write(d: dict[str, Any], worker: str) -> dict[str, Any]:
         used = [f for f in facts if f["fact_id"] in outline["fact_ids"]]
         content = {**text, "used_fact_ids": [f["fact_id"] for f in used],
                    "source_urls": sorted({f["source_url"] for f in used if f.get("source_url")})}
-        _, rules = verify_draft({**content, "format": fmt, "question_text": question, "entity": d["entity"]}, used, rivals=others)
+        _, rules = verify_draft({**content, "format": fmt, "question_text": question, "entity": d["entity"]}, used, rivals=others, avoid=voice["avoid"])
         must, advice = writer.critique(brief, text, complete_json)
         if n:  # 漏了哪条事实只在第一版说一次，不然每一轮都能再想起一条，永远改不完
             advice += [p["why"] for p in must if p.get("fact_id")]

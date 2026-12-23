@@ -93,7 +93,7 @@ export default function Answers({ focus }: { focus: Focus | null }) {
   return (
     <div>
       {head}
-      <form className="toolbar left" onSubmit={(e) => { e.preventDefault(); set({ text: typed.trim() }); }}>
+      <form className="toolbar" onSubmit={(e) => { e.preventDefault(); set({ text: typed.trim() }); }}>
         <select aria-label="哪家 AI" value={data.platform} onChange={(e) => set({ platform: e.target.value, round: 0 })}>
           {data.platforms.map((p) => <option key={p.platform} value={p.platform}>{p.label}</option>)}</select>
         <select aria-label="第几轮" value={data.round ?? 0} onChange={(e) => set({ round: Number(e.target.value) })}>

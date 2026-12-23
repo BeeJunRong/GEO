@@ -1,4 +1,5 @@
 import Moved from '../components/Moved';
+import Setup from '../components/Setup';
 import { useEffect, useState } from 'react';
 import { api, getProduct, getUser, fmtTime, percent, type ReportRun, type Question, type WhereData,
   type PublishedData, type ReviewItem, type Comparison } from '../api';
@@ -172,6 +173,7 @@ function StaffHome({ onNavigate, role, pending }: { onNavigate: (p: PageKey) => 
   const { writing, toReview, toPublish } = pending;
   const clientWaiting = (reports ?? []).filter((r) => r.audience === 'client' && r.review?.status === 'draft').length;
   const todo = ([
+    ['tasks', pending.tasks, '件分给你的任务该做完了', '今天到期或者过期了'],
     ['replies', pending.comments, '条评论要人处理', '转人工、发送失败或结果不明'],
     ['content', toReview, '篇稿等审核', '编辑和事实两道审核'],
     ['publish', toPublish, '个发布任务等人处理', '点发布、核对结果'],
@@ -216,7 +218,6 @@ function StaffHome({ onNavigate, role, pending }: { onNavigate: (p: PageKey) => 
   return (
     <div className="dash">
       {err && <div className="error">加载失败：{err}（请确认后端已启动）</div>}
-      <Moved role={role} onNavigate={onNavigate} />
 
       <section className="dash-hero">
         <div className="dash-hero-text">
@@ -246,6 +247,8 @@ function StaffHome({ onNavigate, role, pending }: { onNavigate: (p: PageKey) => 
         </div>
         {series.length > 0 && <Bars3D series={series} cited={cited?.hits || 0} />}
       </section>
+      <Moved role={role} onNavigate={onNavigate} />
+      <Setup role={role} onNavigate={onNavigate} />
 
       {now && (
         <ul className="dash-kpi">

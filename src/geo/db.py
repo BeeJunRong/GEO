@@ -83,6 +83,8 @@ COLLECTIONS = {
     "site_profiles": "site_profiles",
     # 每家 AI 每一轮的汇总数，能从回答和打分重算出来
     "metric_snapshots": "metric_snapshots",
+    # 任务和排期：谁在几号前做什么
+    "tasks": "tasks",
 }
 
 

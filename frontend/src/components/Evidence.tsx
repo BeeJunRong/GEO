@@ -4,7 +4,7 @@ import { api, getUser, type EvidenceImport, type EvidenceRow, type FormRow } fro
 const STATE: Record<EvidenceRow['state'], [string, string]> = {
   todo: ['待客户补', 'badge-gray'], wait: ['待确认', 'badge-amber'], ready: ['可以重写', 'badge-green'],
 };
-const FOUND: Record<string, string> = { draft: '写稿时发现', patch: '改页面时发现', acc: '打分时发现' };
+const FOUND: Record<string, string> = { checklist: '资料清单里没有', draft: '写稿时发现', patch: '改页面时发现', acc: '打分时发现' };
 const RESULT: Record<FormRow['state'], [string, string]> = {
   new: ['会导入', 'badge-green'], dup: ['已经有了', 'badge-gray'], empty: ['没有填', 'badge-gray'],
   unknown: ['编号不认识', 'badge-red'], bad: ['不能导入', 'badge-red'],
@@ -45,7 +45,7 @@ export default function Evidence({ refresh, onRewrite }: { refresh: number; onRe
   });
   const rewrite = (keys: string[]) => act(async () => {
     const r = await api.rewriteEvidence(keys);
-    setMsg([r.queued ? `${r.queued} 篇已经排队重写，进度看「写好的内容」。` : '没有排队重写。',
+    setMsg([r.queued ? `${r.queued} 篇已经排队重写，进度看「优化 › 稿件」。` : '没有排队重写。',
       ...r.skipped.map((s) => `${s.question ? `「${s.question}」` : ''}${s.why}`)].join('\n'));
     onRewrite();
   });
@@ -53,7 +53,7 @@ export default function Evidence({ refresh, onRewrite }: { refresh: number; onRe
   const n = preview?.res.counts.new || 0;
 
   return <>
-    <h2>缺证据清单</h2>
+    <h2>要客户补的</h2>
     <div className="muted" style={{ marginBottom: 12 }}>写稿、改页面和打分时发现缺的资料，影响问题多的排在前面。导出表格给客户填，填好再导回来，确认后重写对应的稿。</div>
     {err && <div className="error">{err}</div>}
     {msg && <div className="card draft-text" style={{ marginBottom: 14 }}>{msg}</div>}
@@ -71,7 +71,7 @@ export default function Evidence({ refresh, onRewrite }: { refresh: number; onRe
           <tr key={r.key}>
             <td>{r.need}<div className="muted">{FOUND[r.source || 'draft']}</div></td>
             <td className="muted">{r.why}</td>
-            <td><details><summary>{r.count} 个</summary>{r.questions.map((q, i) => <div key={i} className="muted">{q.text || '找不到原来的问题'}</div>)}</details></td>
+            <td>{!r.count ? <span className="muted">—</span> : <details><summary>{r.count} 个</summary>{r.questions.map((q, i) => <div key={i} className="muted">{q.text || '找不到原来的问题'}</div>)}</details>}</td>
             <td><span className={`badge ${STATE[r.state][1]}`}>{STATE[r.state][0]}</span></td>
             <td><div className="row-acts" style={{ justifyContent: 'flex-end' }}>
               {canRewrite && r.state === 'ready' && <button className="btn" disabled={busy} onClick={() => rewrite([r.key])}>重写</button>}

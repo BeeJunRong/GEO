@@ -23,6 +23,8 @@ const PATHS: Record<PageKey | MenuKey, string> = {
   publish: 'M21 3L3 10l7 3 3 7zM10 13l5-5',
   replies: 'M4 5h16v11H11l-5 4v-4H4zM8 9h8M8 12h5',
   deploy: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18',
+  tasks: 'M4 6h2M4 12h2M4 18h2M9 6h11M9 12h11M9 18h11',
+  missing: 'M6 3h9l4 4v14H6zM12 10v4M12 17h.01',
   answers: 'M4 4h16v13H12l-5 4v-4H4zM8 8.5h8M8 12.5h5',
   visibility: 'M4 20V4M4 20h16M7 15l4-5 3 3 5-7',
   rivals: 'M7 20V10M12 20V4M17 20v-7M4 20h16',
