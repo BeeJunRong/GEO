@@ -17,6 +17,8 @@ os.environ.update({"ALERT_WEBHOOK_URL": "", "LLM_ALLOWED_HOSTS": ""})
 import mongomock  # noqa: E402
 import pytest  # noqa: E402
 
+from backend.routers import auth as authmod  # noqa: E402
+from geo.auth.sessions import ensure_admin  # noqa: E402
 import geo.db as dbmod  # noqa: E402
 
 
@@ -28,7 +30,10 @@ def _use_fake_db() -> None:
 @pytest.fixture(autouse=True)
 def fake_db():
     _use_fake_db()
+    authmod._fail_counts.clear()
+    ensure_admin("admin", "pw-admin")
     yield
+    authmod._fail_counts.clear()
     _use_fake_db()
 
 
