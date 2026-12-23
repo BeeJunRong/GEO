@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, type AuthUser } from '../api';
 import { NAV_GROUPS, PAGE_LABEL, PAGE_ROLES, type PageKey } from '../App';
 import UserMenu from './UserMenu';
+import Icon from './icons';
 
 const CATEGORY_HINT = '品类，例如 扫地机器人、扫地机';
 
@@ -16,7 +17,7 @@ function SettingsIcon() {
   );
 }
 
-// Apple 双层导航壳：44px 近黑毛玻璃主栏（页面+用户+主题） + 52px parchment 毛玻璃子栏（产品即品类）
+// 外框：左侧分组菜单 + 顶栏（产品、主题、用户）
 export default function Nav({ page, onNavigate, product, onProduct, role, company,
                               user, onCompany, onLogout, theme, onTheme, rev, onRestored }: {
   page: PageKey; onNavigate: (p: PageKey) => void; product: string; onProduct: (id: string) => void;
@@ -78,47 +79,24 @@ export default function Nav({ page, onNavigate, product, onProduct, role, compan
   // 角色可见页面 → 组内可见页；组无可见页则整组隐藏
   const groupPages = (pages: PageKey[]) => pages.filter((k) => PAGE_ROLES[k].includes(role));
   const groups = NAV_GROUPS.map((g) => ({ ...g, pages: groupPages(g.pages) })).filter((g) => g.pages.length > 0);
-  const activeGroup = groups.find((g) => g.pages.includes(page)) || groups[0];
-  const [openGroup, setOpenGroup] = useState<string | null>(null);
-  const drop = groups.find((g) => g.key === openGroup);
 
   return (
     <>
-      <div className="gnav" onMouseLeave={() => setOpenGroup(null)}>
-        <div className="gnav-brand" onClick={() => onNavigate('dashboard')}>
-          <div className="gnav-logo">G</div>
-        </div>
-        <nav className="gnav-links">
+      <aside className="side">
+        <button className="side-brand" onClick={() => onNavigate('dashboard')}><span className="side-logo" aria-hidden="true">G</span>GEO</button>
+        <nav aria-label="页面">
           {groups.map((g) => (
-            <span key={g.key} className={`gnav-link${activeGroup?.key === g.key ? ' active' : ''}`}
-                  onMouseEnter={() => setOpenGroup(g.pages.length > 1 ? g.key : null)}
-                  onClick={() => onNavigate(g.pages[0])}>
-              {g.label}
-            </span>
-          ))}
-        </nav>
-        <div className="gnav-right">
-          <button className="gnav-icon" title={theme === 'dark' ? '切到浅色' : '切到深色'} onClick={onTheme}>
-            {theme === 'dark' ? '☀' : '☾'}
-          </button>
-          <UserMenu user={user} company={company} onCompany={onCompany} onLogout={onLogout}
-                    product={product} onRestored={onRestored} />
-        </div>
-        {/* 悬停展开面板（apple.com 式）：鼠标在组名/面板上时显示组内页面，离开即收起 */}
-        {drop && (
-          <div className="gnav-panel">
-            <div className="gnav-panel-col">
-              <div className="gnav-panel-head">{drop.label}</div>
-              {drop.pages.map((k) => (
-                <span key={k} className={`gnav-panel-item${page === k ? ' active' : ''}`}
-                      onClick={() => { onNavigate(k); setOpenGroup(null); }}>
-                  {PAGE_LABEL[k]}
-                </span>
+            <div className="side-group" key={g.key}>
+              <div className="side-head">{g.label}</div>
+              {g.pages.map((k) => (
+                <button key={k} className="side-item" aria-current={page === k ? 'page' : undefined} onClick={() => onNavigate(k)}>
+                  <Icon name={k} />{PAGE_LABEL[k]}
+                </button>
               ))}
             </div>
-          </div>
-        )}
-      </div>
+          ))}
+        </nav>
+      </aside>
 
       <div className="snav">
         <div className="snav-prods">
@@ -135,6 +113,13 @@ export default function Nav({ page, onNavigate, product, onProduct, role, compan
           {isAdmin && <button className="prod-add" onClick={() => setShowProd(true)}>＋ 新建产品</button>}
         </div>
         {company?.name && <span className="snav-company">{company.name}</span>}
+        <div className="snav-right">
+          <button className="snav-icon" title={theme === 'dark' ? '切到浅色' : '切到深色'} onClick={onTheme}>
+            {theme === 'dark' ? '☀' : '☾'}
+          </button>
+          <UserMenu user={user} company={company} onCompany={onCompany} onLogout={onLogout}
+                    product={product} onRestored={onRestored} />
+        </div>
       </div>
 
       {showProd && (
