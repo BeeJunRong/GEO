@@ -17,8 +17,10 @@ function latestPair(reports: ReportRun[]): [ReportRun?, ReportRun?] {
   const current = reports[0];
   if (!current) return [];
   const version = current.question_set_version || 'formal';
+  const audience = current.audience || 'internal';
   const previous = reports.find((r) => r.run_id !== current.run_id
-    && r.platform === current.platform && (r.question_set_version || 'formal') === version);
+    && r.platform === current.platform && (r.question_set_version || 'formal') === version
+    && (r.audience || 'internal') === audience);
   return [current, previous];
 }
 
@@ -88,8 +90,8 @@ function StaffHome({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
         </section>
         <section className="dashboard-card primary">
           <div className="k">上一份同口径报表 · 提及率</div>
-          <div className="v">{rateText(previous?.summary)}</div>
-          <div className="note">第 {previous?.collect_round ?? '—'} 轮</div>
+          <div className="v">{previous ? rateText(previous.summary) : '暂无上一轮'}</div>
+          <div className="note">{previous ? `第 ${previous.collect_round ?? '—'} 轮` : '还只有一份同口径报表'}</div>
         </section>
         <section className="dashboard-card secondary">
           <div className="k">较上一份报表的数值变化</div>
@@ -98,8 +100,8 @@ function StaffHome({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
         </section>
         <section className="dashboard-card secondary">
           <div className="k">最新报表 · 样本量</div>
-          <div className="v sample-value">{current?.summary ? `${current.summary.n} 条回答` : '—'}</div>
-          <div className="note">{current?.summary ? `${current.summary.k} 个回答提到品牌` : '暂无数据'}</div>
+          <div className="v sample-value">{current?.summary?.n ? `${current.summary.n} 条回答` : '—'}</div>
+          <div className="note">{current?.summary?.n ? `${current.summary.k} 个回答提到品牌` : '暂无数据'}</div>
         </section>
         <section className="dashboard-card tertiary">
           <div className="k">标准库问句</div><div className="v">{qCount ?? '…'}</div>

@@ -245,6 +245,17 @@ def _reliability(rows: list[dict[str, Any]]) -> dict[str, int]:
                  for r in rows if r["score"])
 
 
+def build_report_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """内部报表的概览汇总：顶层 k/n 是不含品牌名问题的主指标。"""
+    def group(group_rows: list[dict[str, Any]]) -> dict[str, int]:
+        rel = _reliability(group_rows)
+        return {"k": rel["k"], "n": rel["n"], "k_q": rel["k_q"], "n_q": rel["n_q"]}
+
+    natural = group([r for r in rows if not is_brand_question(r["question"])])
+    branded = group([r for r in rows if is_brand_question(r["question"])])
+    return {**natural, "natural": natural, "branded": branded}
+
+
 def _human_category(score: dict[str, Any]) -> str | None:
     """人工抽检认定的推荐档位；标了不一致但没写正确档位时返回 None。"""
     review = score["manual_review"]
@@ -503,6 +514,7 @@ def generate_report(
                      or latest_round(question_set_version, platform, product_id, include_sample) or 1)
     rows = collect_run_data(question_set_version, platform, include_sample=include_sample,
                             product_id=product_id, collect_round=collect_round)
+    summary = build_report_summary(rows)
     html_str = render_html(rows, lang, brand_name, include_sample,
                            question_counts(question_set_version, product_id, rows), collect_round,
                            _other_platforms(question_set_version, platform, product_id))
@@ -530,6 +542,7 @@ def generate_report(
         "pdf_path": str(pdf_path) if pdf_path else None,
         "pdf_note": pdf_note,
         "row_count": len(rows),
+        "summary": summary,
         "collect_round": collect_round,
         "product_id": product_id,
         "created_at": datetime.now(timezone.utc),
@@ -540,5 +553,6 @@ def generate_report(
         "pdf_path": str(pdf_path) if pdf_path else None,
         "pdf_note": pdf_note,
         "row_count": len(rows),
+        "summary": summary,
         "language": lang,
     }
