@@ -13,6 +13,8 @@ from fastapi.testclient import TestClient
 from backend.app import app
 from geo.auth import sessions
 from geo.auth.passwords import hash_password
+from geo.collector import doubao
+from geo.collector.answers import save_answer
 from geo.collector.platforms import channel_of
 from geo.db import col
 from geo.publish import sites
@@ -76,7 +78,7 @@ def _row(qid, platform, *urls, status=None):
 def test_counts_are_answers_not_links():
     rows = [_row("q1", DB, "https://a.example/1", "http://m.a.example/1#x", "https://a.example/2"),
             _row("q1", DB, "https://a.example/1?utm_source=k", "https://b.example/9"),
-            _row("q1", DB)]
+            _row("q1", DB, status="ok")]
     got = cited_by_question(rows)
     assert got == {("q1", DB): {"asked": 3, "known": 3, "sites": [
         {"site": "a.example", "times": 2, "pages": [{"url": "https://a.example/1", "times": 2}, {"url": "https://a.example/2", "times": 1}]},
@@ -89,6 +91,29 @@ def test_answers_without_source_info_are_not_no_citation():
     assert (got["q1", DB]["asked"], got["q1", DB]["known"], got["q1", DB]["sites"][0]["times"]) == (2, 1, 1)
     assert got["q2", DB] == {"asked": 1, "known": 0, "sites": []}  # 看不出
     assert got["q3", DB] == {"asked": 1, "known": 1, "sites": []}  # 真的没有引用
+
+
+def test_doubao_without_links_is_unknown(api, monkeypatch):
+    """用采集真正的存法。豆包页面上没抓到来源，分不清是没引用还是没抓到，不能写成「有来源信息、没有引用」。"""
+    _question("q1")
+    q = col("questions").find_one({"question_id": "q1"})
+    for links in ([], [], ["https://www.doubao.com/thread/1"], ["https://a.example/1"]):
+        doubao._build_and_save(q, "都不错。", links, 1)
+    monkeypatch.setattr(doubao, "_reset_conversation", lambda p: None)
+    monkeypatch.setattr(doubao, "_send_question", lambda p, text: None)
+    monkeypatch.setattr(doubao, "_extract_answer", lambda p, usage: "都不错。")
+    monkeypatch.setattr(doubao, "_screenshot", lambda *a: None)
+    for links in ([], ["https://a.example/1"]):  # 任务里采的走这一条
+        monkeypatch.setattr(doubao, "_extract_cited", lambda p, links=links: links)
+        save_answer(q, doubao._ask(None, {"question_id": "q1", "text": "问", "collect_round": 1}), DB, 1)
+    assert [s.get("cited_urls_status") for s in col("eval_snapshots").find().sort("repeat_idx", 1)] == [
+        "unavailable", "unavailable", "unavailable", "ok", "unavailable", "ok"]
+    col("eval_snapshots").update_many({}, {"$unset": {"cited_urls_status": ""}})  # 以前采的都没有这个字段，也要一样
+    got = _where(api)
+    assert [(p["asked"], p["known"]) for p in got["platforms"] if p["platform"] == DB] == [(6, 2)]
+    c = got["questions"][0]["platforms"][DB]
+    assert (c["asked"], c["known"], [(s["site"], s["times"]) for s in c["sites"]]) == (6, 2, [("a.example", 2)])
+    assert recount.differences(got, recount.recount(col("eval_snapshots").database, PID)) == []
 
 
 def test_platforms_and_questions_are_kept_apart():
@@ -154,10 +179,11 @@ def test_longest_suffix_wins():
 
 def test_domains_are_tidied_and_belong_to_one_site():
     p = sites.save(_form(domains=[" https://www.A.example/x?y=1 ", "a.example", "m.b.example"]), USER)
+    assert p["rev"] == 1
     assert p["domains"] == ["a.example", "b.example"]
-    with pytest.raises(sites.SiteTaken, match="b.example.*甲社区"):
+    with pytest.raises(sites.SiteConflict, match="b.example.*甲社区"):
         sites.save(_form(name="乙", domains=["c.example", "b.example"]), USER)
-    assert sites.save(_form(domains=["a.example"]), USER, p["site_id"])["domains"] == ["a.example"]  # 改自己的不算重复
+    assert sites.save(_form(domains=["a.example"]), USER, p["site_id"], 1)["domains"] == ["a.example"]  # 改自己的不算重复
     sites.save(_form(name="乙", domains=["b.example"]), USER)
 
 
@@ -169,13 +195,28 @@ def test_wrong_input_is_refused(bad):
     assert not col("site_profiles").find_one({"updated_by": "小周"})
 
 
+@pytest.mark.parametrize("suffix", ["com.cn", "https://www.com.cn/x", "net.cn", "gov.cn", "bj.cn", "hk.cn", "公司.cn", "co.uk", "com.hk", "co.jp", "or.jp"])
+def test_a_public_suffix_is_not_a_site(suffix):
+    """登记了它，下面所有网站都会算到这一条头上。"""
+    with pytest.raises(ValueError, match="很多不同的网站"):
+        sites.save(_form(domains=["a.example", suffix]), USER)
+    zhihu = next(p for p in sites.load() if p["site_id"] == "zhihu")
+    with pytest.raises(ValueError, match="很多不同的网站"):
+        sites.save({**{k: zhihu[k] for k in sites.FIELDS}, "domains": [suffix]}, USER, "zhihu", zhihu["rev"])
+
+
+@pytest.mark.parametrize("domain", ["sina.com.cn", "k.sina.com.cn", "sina.cn", "36kr.com", "com.example", "t.cn", "m.cn", "bbc.co.uk", "people.cn", "jd.hk", "例子.cn", "baike.com"])
+def test_real_sites_can_still_be_registered(domain):
+    assert sites.save(_form(domains=[domain]), USER)["domains"] == [domain]
+
+
 def test_two_people_adding_the_same_site_at_once(monkeypatch):
     """查的时候还没有，写的时候已经被别人登记了，也不能存成两份。"""
     sites.load()
     before = sites.load()
     sites.save(_form(), USER)
     monkeypatch.setattr(sites, "load", lambda: before)
-    with pytest.raises(sites.SiteTaken):
+    with pytest.raises(sites.SiteConflict):
         sites.save(_form(name="甲社区二号"), USER)
     assert col("site_profiles").count_documents({"domains": "a.example"}) == 1
 
@@ -267,6 +308,23 @@ def test_questions_that_never_mention_us_come_first(api):
     assert [q["platforms"][DB]["mentioned"] for q in got] == [0, 1, 1, 0]
 
 
+def test_searched_is_not_called_cited(api):
+    """通义给的是搜到的网页，不是回答引用的（docs/27 §6.3），接口要说清楚，页面照着写。"""
+    assert {p["platform"]: p["sources"] for p in _where(api)["platforms"]} == {DB: "cited", DS: "cited", QW: "searched"}
+
+
+def test_sites_are_not_ranked_by_adding_platforms_up(api):
+    """每家各按自己的次数排，再轮流往下取。加起来排的话，通义搜到的 c 会排到 DeepSeek 引用最多的 a 前面。"""
+    _question("q1")
+    for urls in (["a", "b"], ["a", "b"], ["a", "d"]):
+        _answer("q1", DS, [f"https://{h}.example/1" for h in urls])
+    for urls in (["c", "e", "b"], ["c", "e", "b"], ["c", "e"], ["c"], ["c"]):
+        _answer("q1", QW, [f"https://{h}.example/1" for h in urls])
+    listed = _where(api)["sites"]
+    assert [s["site"][0] for s in listed if s["times"]] == ["a", "c", "b", "e", "d"]
+    assert [s["name"] for s in listed[5:]] == sorted(["知乎", "什么值得买", "百度百科"])
+
+
 def test_registered_domains_are_one_site(api):
     _question("q1")
     _answer("q1", DB, ["https://zhuanlan.zhihu.com/p/1", "https://www.zhihu.com/question/2"])
@@ -304,7 +362,7 @@ def test_who_can_see_and_change(api):
     for i, (role, (see, change)) in enumerate(want.items()):
         assert api("GET", f"/where?product_id={PID}", role).status_code == see, role
         assert api("POST", "/where/sites", role, json={**form, "domains": [f"a{i}.example"]}).status_code == change, role
-        assert api("PUT", "/where/sites/zhihu", role, json={**form, "domains": ["zhihu.com"], "how": role}).status_code == change, role
+        assert api("PUT", "/where/sites/zhihu", role, json={**form, "domains": ["zhihu.com"], "how": role, "rev": i}).status_code == change, role
     with TestClient(app) as c:
         assert c.get(f"/api/where?product_id={PID}").status_code == 401
     for role in ("operator", "editor"):
@@ -316,20 +374,56 @@ def test_changes_are_logged_with_before_and_after(api):
             "rule_checked_on": "2026-12-23", "owner": "小周"}
     made = api("POST", "/where/sites", json=form).json()
     assert {k: made[k] for k in form} == form and made["updated_by"] == "u-operator"
-    changed = api("PUT", f"/where/sites/{made['site_id']}", "admin", json={**form, "publish": "no"}).json()
+    changed = api("PUT", f"/where/sites/{made['site_id']}", "admin", json={**form, "publish": "no", "rev": 1}).json()
     assert (changed["publish"], changed["updated_by"]) == ("no", "u-admin")
-    assert api("PUT", f"/where/sites/{made['site_id']}", json={**form, "publish": "no"}).json()["updated_by"] == "u-admin"  # 没有改动，不算改过
+    assert api("PUT", f"/where/sites/{made['site_id']}", json={**form, "publish": "no", "rev": 2}).json()["updated_by"] == "u-admin"  # 没有改动，不算改过
     logs = list(col("audit_logs").find({"action": {"$regex": "^site_profile"}}))
     assert [(x["action"], x["actor"]["username"], x["target"]) for x in logs] == [
         ("site_profile_added", "u-operator", made["site_id"]), ("site_profile_changed", "u-admin", made["site_id"])]
     assert logs[1]["detail"] == {"name": "甲社区", "before": {"publish": "limited"}, "after": {"publish": "no"}}
 
 
+def test_a_stale_page_cannot_wipe_what_others_found(api):
+    """管理员的页面开着没动，运营先填了查到的规则；管理员再存，不能把它冲掉。"""
+    def profile():
+        return next(s["profile"] for s in _where(api)["sites"] if s["site"] == "zhihu")
+
+    def form(p, **kw):
+        return {**{k: p[k] for k in (*sites.FIELDS, "rev")}, **kw}
+    page = profile()
+    found = {"publish": "no", "how": "品牌号不能发", "rule_url": "https://a.example/rule", "rule_checked_on": "2026-12-23"}
+    first = api("PUT", "/where/sites/zhihu", json=form(page, **found))
+    assert first.status_code == 200 and first.json()["rev"] == page["rev"] + 1
+    late = api("PUT", "/where/sites/zhihu", "admin", json=form(page, owner="小周"))
+    assert late.status_code == 409 and "知乎" in late.json()["detail"] and "u-operator" in late.json()["detail"]
+    now = profile()
+    assert {k: now[k] for k in found} == found and now["owner"] == ""
+    assert api("PUT", "/where/sites/zhihu", "admin", json=form(now, owner="小周")).status_code == 200  # 看过新内容就能改
+    now = profile()
+    assert {k: now[k] for k in found} == found and now["owner"] == "小周"
+    assert col("audit_logs").count_documents({"action": "site_profile_changed"}) == 2
+    body = form(now, owner="小王")
+    del body["rev"]
+    assert api("PUT", "/where/sites/zhihu", json=body).status_code == 422  # 不带版本就不知道旧不旧
+
+
+def test_two_people_changing_the_same_site_at_once(monkeypatch):
+    """查的时候还是旧的，写的时候已经被别人改了，也不能存进去。"""
+    before = sites.load()
+    zhihu = {k: next(p for p in before if p["site_id"] == "zhihu")[k] for k in sites.FIELDS}
+    sites.save({**zhihu, "publish": "no"}, USER, "zhihu", 0)
+    monkeypatch.setattr(sites, "load", lambda: before)
+    with pytest.raises(sites.SiteConflict):
+        sites.save({**zhihu, "owner": "小周"}, USER, "zhihu", 0)
+    now = col("site_profiles").find_one({"_id": "zhihu"})
+    assert (now["publish"], now["owner"], now["rev"]) == ("no", "", 1)
+
+
 def test_refused_changes_say_why(api):
     form = {"name": "甲社区", "domains": ["a.example"]}
     r = api("POST", "/where/sites", json={**form, "domains": ["www.zhihu.com"]})
     assert r.status_code == 409 and "知乎" in r.json()["detail"]
-    assert api("PUT", "/where/sites/no-such", json=form).status_code == 404
+    assert api("PUT", "/where/sites/no-such", json={**form, "rev": 0}).status_code == 404
     for bad in ({"domains": ["zhihu"]}, {"rule_url": "javascript:alert(1)"}, {"publish": "maybe"}, {"formats": ["poem"]}, {"rule_checked_on": "昨天"}):
         assert api("POST", "/where/sites", json={**form, **bad}).status_code == 422, bad
     assert col("site_profiles").count_documents({"updated_by": {"$ne": None}}) == 0

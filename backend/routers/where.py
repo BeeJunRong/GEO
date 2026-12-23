@@ -36,11 +36,15 @@ class SiteIn(BaseModel):
     owner: str = ""
 
 
-def _save(s: SiteIn, user: dict[str, Any], site_id: str | None = None) -> dict[str, Any]:
+class SiteEdit(SiteIn):
+    rev: int  # 看到的是第几版
+
+
+def _save(s: SiteIn, user: dict[str, Any], site_id: str | None = None, rev: int = 0) -> dict[str, Any]:
     """网站资料所有品牌共用，所以不带 product_id。"""
     try:
-        saved = sites.save(s.model_dump(mode="json"), user, site_id)
-    except sites.SiteTaken as exc:
+        saved = sites.save(s.model_dump(mode="json", exclude={"rev"}), user, site_id, rev)
+    except sites.SiteConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -55,5 +59,5 @@ def post_site(s: SiteIn, user: dict = Depends(_EDIT)) -> dict[str, Any]:
 
 
 @router.put("/sites/{site_id}")
-def put_site(site_id: str, s: SiteIn, user: dict = Depends(_EDIT)) -> dict[str, Any]:
-    return _save(s, user, site_id)
+def put_site(site_id: str, s: SiteEdit, user: dict = Depends(_EDIT)) -> dict[str, Any]:
+    return _save(s, user, site_id, s.rev)

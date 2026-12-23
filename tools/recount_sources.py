@@ -92,11 +92,12 @@ def recount(db, product_id, version="formal"):
             c["asked"] += 1
             platforms[platform]["asked"] += 1
             c["mentioned"] += mentioned(s["raw_answer_full"], words, match.get("exclude") or [])
-            if s.get("cited_urls_status") == "unavailable":
+            seen = [x for x in map(split_url, s.get("cited_urls") or []) if x]
+            status = s.get("cited_urls_status")
+            if status == "unavailable" or not status and not seen:  # 没拿到来源，或者早期没记状态、也没有链接：看不出有没有引用
                 continue
             c["known"] += 1
             platforms[platform]["known"] += 1
-            seen = [x for x in map(split_url, s.get("cited_urls") or []) if x]
             for site in {site_name(main, owners) for _, main, _ in seen}:
                 c["sites"][site] = c["sites"].get(site, 0) + 1
                 totals.setdefault(site, {}).setdefault(platform, 0)
@@ -146,8 +147,10 @@ def main(argv=None):
     for platform, p in mine["platforms"].items():
         print(f"{platform}：第 {p['round']} 轮，{p['asked']} 条回答，{p['known']} 条有来源信息" if p["round"] else f"{platform}：没有采完的一轮")
     if not a.api:
-        for site, times in sorted(mine["sites"].items(), key=lambda x: (-sum(x[1].values()), x[0])):
-            print(f"  {site}：{'，'.join(f'{k} {n}' for k, n in times.items())}")
+        for platform in CHANNEL:  # 各平台分开列：通义是搜到的网页，别的是引用的网页，不能加在一起排
+            print(f"{platform}{'搜到' if platform == 'qwen_api' else '引用'}过的网站：")
+            for n, site in sorted((-times[platform], site) for site, times in mine["sites"].items() if platform in times):
+                print(f"  {site}：{-n}")
         return 0
     with open(a.api, encoding="utf-8") as f:
         wrong = differences(json.load(f), mine)

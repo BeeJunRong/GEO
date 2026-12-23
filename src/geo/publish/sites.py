@@ -20,8 +20,14 @@ FORMATS = ("qa", "compare", "product", "social")  # 问答、选购对比、产�
 FIELDS = ("name", "domains", "publish", "how", "formats", "ad_label", "rule_url", "rule_checked_on", "owner")
 
 
-class SiteTaken(ValueError):
-    """这个域名已经登记在别的网站下。"""
+# 公共后缀：下面是很多不同的网站，登记了会把它们全算到一条头上。不是完整名单，冷门的国家后缀可能漏掉
+PUBLIC_SUFFIX = re.compile(
+    r"(com|net|org|gov|edu|ac|co|mil)\.[a-z]{2}|(or|ne|go)\.(jp|kr|th)|"
+    r"(公司|网络|bj|sh|tj|cq|he|sx|nm|ln|jl|hl|js|zj|ah|fj|jx|sd|ha|hb|hn|gd|gx|hi|sc|gz|yn|xz|sn|gs|qh|nx|xj|tw|hk|mo)\.cn")
+
+
+class SiteConflict(ValueError):
+    """和别人存的冲突：域名已经登记在别的网站下，或者这个网站刚被别人改过。"""
 
 
 def load() -> list[dict[str, Any]]:
@@ -39,7 +45,7 @@ def load() -> list[dict[str, Any]]:
             except DuplicateKeyError:
                 pass  # 别人同时打开页面，已经导入了
         have = list(col("site_profiles").find())
-    return [{"site_id": p.pop("_id"), **p} for p in have]
+    return [{"site_id": p.pop("_id"), "rev": 0, **p} for p in have]  # 初始内容没有 rev，算第 0 版
 
 
 def finder(profiles: list[dict[str, Any]]) -> Callable[[str], str | None]:
@@ -59,6 +65,8 @@ def clean_domain(raw: str) -> str:
     host = main_site(raw if "://" in raw else f"https://{raw}")
     if not host or not re.fullmatch(r"[\w-]+(\.[\w-]+)+", host):
         raise ValueError(f"「{raw}」不能当域名登记，要写成 zhihu.com 这样")
+    if PUBLIC_SUFFIX.fullmatch(host):
+        raise ValueError(f"「{host}」下面有很多不同的网站，不能整个登记，要写到具体的网站，例如 sina.com.cn")
     return host
 
 
@@ -74,8 +82,12 @@ def _clean(form: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def save(form: dict[str, Any], user: dict[str, Any], site_id: str | None = None) -> dict[str, Any] | None:
-    """新增或修改一个网站，记审计。要改的网站不存在时返回 None；没有改动就不算改过。"""
+def save(form: dict[str, Any], user: dict[str, Any], site_id: str | None = None,
+         rev: int = 0) -> dict[str, Any] | None:
+    """新增或修改一个网站，记审计。要改的网站不存在时返回 None；没有改动就不算改过。
+
+    rev 是改的人看到的第几版。中间被别人改过就不存，不然会把别人填的内容冲掉。
+    """
     form = _clean(form)
     current = {p["site_id"]: p for p in load()}
     old = current.get(site_id) if site_id else None
@@ -83,16 +95,20 @@ def save(form: dict[str, Any], user: dict[str, Any], site_id: str | None = None)
         return None
     for p in current.values():
         if p["site_id"] != site_id and (same := [d for d in form["domains"] if d in p["domains"]]):
-            raise SiteTaken(f"{'、'.join(same)} 已经登记在「{p['name']}」下，请直接改那一条")
+            raise SiteConflict(f"{'、'.join(same)} 已经登记在「{p['name']}」下，请直接改那一条")
     changed = [k for k in FIELDS if not old or old[k] != form[k]]
     if not changed:
         return old
     new_id = site_id or f"s-{uuid.uuid4().hex[:8]}"
-    doc = {**form, "updated_by": user["username"], "updated_at": now()}
+    doc = {**form, "rev": rev + 1, "updated_by": user["username"], "updated_at": now()}
     try:
-        col("site_profiles").update_one({"_id": new_id}, {"$set": doc}, upsert=not old)
+        if not old:
+            col("site_profiles").insert_one({"_id": new_id, **doc})
+        elif not col("site_profiles").update_one({"_id": new_id, "rev": rev or None}, {"$set": doc}).matched_count:
+            who = (col("site_profiles").find_one({"_id": new_id}) or {}).get("updated_by") or "别人"
+            raise SiteConflict(f"没有保存：「{old['name']}」刚被 {who} 改过，请关掉重新打开，看过新内容再改")
     except DuplicateKeyError:
-        raise SiteTaken("这个域名刚被别人登记了，请刷新后再改") from None
+        raise SiteConflict("这个域名刚被别人登记了，请刷新后再改") from None
     audit("site_profile_changed" if old else "site_profile_added", actor=user, target=new_id,
           detail={"name": form["name"], **({"before": {k: old[k] for k in changed}} if old else {}), "after": {k: form[k] for k in changed}})
     return {"site_id": new_id, **doc}

@@ -158,9 +158,9 @@ def test_report_shows_rates_with_intervals_and_sites():
     assert "1/4 = 25.0%（4.6%–69.9%）" in html      # 按回答数
     assert "1/2 = 50.0%（9.5%–90.5%）" in html      # 按问句数
     assert "<td>2</td><td>1</td></tr>" in html       # 每题 2 次，1 题前后不一致
-    assert "<tr><td>zhihu.com</td><td>2/4</td><td>0/1</td></tr>" in html
+    assert "<tr><td>zhihu.com</td><td>2/2</td><td>0/0</td></tr>" in html  # 只数抓到了来源的回答
     assert "doubao.com" not in html
-    assert "带引用链接的回答：2/5" in html
+    assert "带引用链接的回答：2/2" in html and "另有 3 条没拿到来源数据" in html
 
 
 def test_report_uses_latest_round_only():

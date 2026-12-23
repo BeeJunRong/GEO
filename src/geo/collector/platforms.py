@@ -9,10 +9,11 @@ API = "official_api"  # 和 docs/02 的字段取值一致
 CHANNELS = (WEB, API)
 CHANNEL_LABELS = {WEB: "网页", API: "官方 API"}
 
+# sources：存下来的来源是什么。cited 是回答引用的网页，searched 只是搜到的网页，不等于引用了（docs/27 §6.3）
 PLATFORMS: dict[str, dict[str, str]] = {
-    "doubao": {"name": "豆包", "collect_path": WEB},
-    "deepseek_api": {"name": "DeepSeek", "collect_path": API},
-    "qwen_api": {"name": "通义千问", "collect_path": API},
+    "doubao": {"name": "豆包", "collect_path": WEB, "sources": "cited"},
+    "deepseek_api": {"name": "DeepSeek", "collect_path": API, "sources": "cited"},
+    "qwen_api": {"name": "通义千问", "collect_path": API, "sources": "searched"},
 }
 
 

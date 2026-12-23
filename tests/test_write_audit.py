@@ -96,7 +96,7 @@ CALLS: dict[str, dict] = {
     "POST /api/goldset/items/{item_id}/open": {"params": {"confirm": True}},
     "POST /api/verify/{review_id}": {"json": {"result": "not_wrong"}},
     "POST /api/where/sites": {"json": {"name": "甲社区", "domains": ["a.example"]}},
-    "PUT /api/where/sites/{site_id}": {"json": {"name": "知乎", "domains": ["zhihu.com"], "publish": "limited"}},
+    "PUT /api/where/sites/{site_id}": {"json": {"name": "知乎", "domains": ["zhihu.com"], "publish": "limited", "rev": 0}},
 }
 
 

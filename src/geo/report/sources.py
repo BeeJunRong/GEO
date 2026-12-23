@@ -33,8 +33,12 @@ def _hosts(row: dict[str, Any]) -> set[str]:
 
 
 def has_source_info(row: dict[str, Any]) -> bool:
-    """通道不返回来源时，采集会记 unavailable；这样的回答不能当成「没有引用」。"""
-    return row["snapshot"].get("cited_urls_status") != "unavailable"
+    """这条回答拿没拿到来源信息；没拿到的不能当成「没有引用」。docs/05 §9。
+
+    早期的网页快照没记状态，一个来源链接都没有时，分不清是没引用还是没抓到，不算。
+    """
+    status = row["snapshot"].get("cited_urls_status")
+    return status == "ok" if status else bool(_hosts(row))
 
 
 def count_sites(rows: list[dict[str, Any]]) -> tuple[Counter, int]:

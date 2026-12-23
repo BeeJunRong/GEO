@@ -34,7 +34,7 @@ class Answer:
     usage: dict[str, Any] = field(default_factory=dict)  # input_tokens / output_tokens / search_count；网页只有 captcha
     latency_s: float = 0.0
     raw: dict[str, Any] = field(default_factory=dict)
-    cited_urls_status: str | None = None  # ok | unavailable（通道没给来源，不等于没有引用）
+    cited_urls_status: str | None = None  # ok | unavailable（没拿到来源，不等于没有引用）
     screenshot_path: str | None = None
 
 

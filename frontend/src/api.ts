@@ -113,19 +113,22 @@ export interface DraftDetail extends Draft {
   changes?: { what: string }[]; facts: { fact_id: string; fact: string; source_url?: string }[];
   rows: { where: string; changed: boolean; before: Pieces; after: Pieces }[];
 }
-// 去哪发：每家 AI 引用过的网站和网页（docs/05 §13）
+// 去哪发：每家 AI 引用或搜到的网站和网页（docs/05 §13）
 export type PublishKey = 'yes' | 'limited' | 'no' | 'unknown';
 export interface SiteForm {
   name: string; domains: string[]; publish: PublishKey; how: string; formats: string[]; ad_label: string;
   rule_url: string; rule_checked_on: string | null; owner: string;
 }
-export interface SiteProfile extends SiteForm { site_id: string; updated_by: string | null; updated_at: string | null }
-/** known 是有来源信息的回答数；times 是有几条回答引用过，不是链接数。 */
+/** rev 是第几版。改的时候带上看到的那一版，免得冲掉别人刚填的。 */
+export interface SiteProfile extends SiteForm { site_id: string; rev: number; updated_by: string | null; updated_at: string | null }
+/** known 是有来源信息的回答数；times 是有几条回答引用（或搜到）过，不是链接数。 */
 export interface WhereCell {
   asked: number; known: number; mentioned: number; gap: boolean;
   sites: { site: string; times: number; pages: { url: string; times: number }[] }[];
 }
+/** sources：cited 是回答引用的网页，searched 只是搜到的网页，两种数不能放在一起比。 */
 export interface WherePlatform {
+  sources: 'cited' | 'searched';
   platform: string; label: string; state: 'ok' | 'partial' | 'none'; round: number | null; asked: number; known: number;
   diagnosed_round: number | null;
 }
@@ -329,7 +332,7 @@ export const api = {
   where: () => req<WhereData>(withP('/where')),
   addSite: (b: { name: string; domains: string[]; publish: PublishKey; how: string; formats: string[]; ad_label: string; rule_url: string; rule_checked_on: string | null; owner: string }) =>
     req<SiteProfile>('/where/sites', jsonBody('POST', b)),
-  updSite: (id: string, b: { name: string; domains: string[]; publish: PublishKey; how: string; formats: string[]; ad_label: string; rule_url: string; rule_checked_on: string | null; owner: string }) =>
+  updSite: (id: string, b: { rev: number; name: string; domains: string[]; publish: PublishKey; how: string; formats: string[]; ad_label: string; rule_url: string; rule_checked_on: string | null; owner: string }) =>
     req<SiteProfile>(`/where/sites/${encodeURIComponent(id)}`, jsonBody('PUT', b)),
   // ---- 矛盾复核 ----
   reviewQueue: (status: ReviewStatusKey) =>

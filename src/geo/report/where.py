@@ -1,4 +1,4 @@
-"""去哪发：每个问题在每家 AI 上引用过哪些网站和网页，这些网站能不能发。docs/05 §13。"""
+"""去哪发：每个问题在每家 AI 上引用或搜到了哪些网站和网页，这些网站能不能发。docs/05 §13。"""
 from __future__ import annotations
 
 from collections import Counter, defaultdict
@@ -26,6 +26,16 @@ def _gaps(scope: dict[str, Any]) -> tuple[int | None, set[str]]:
     last = next(iter(diagnose_runs(scope)), {})
     found = col("gap_reports").find(live({**scope, "diagnose_number": last.get("diagnose_number")}), {"question_id": 1})
     return last.get("collect_round"), {g["question_id"] for g in found}
+
+
+def _in_turn(listed: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """每个平台各按自己的次数排，再轮流往下取。有的平台记引用、有的记搜到，次数不能加在一起排。"""
+    best: dict[str, tuple[int, int]] = {}  # 网站 -> 它排得最靠前的 (名次, 第几个平台)
+    for i, p in enumerate(PLATFORMS):
+        mine = sorted((s for s in listed if s["times"].get(p)), key=lambda s: (-s["times"][p], s["name"]))
+        for rank, s in enumerate(mine):
+            best[s["site"]] = min(best.get(s["site"], (rank, i)), (rank, i))
+    return sorted(listed, key=lambda s: (best.get(s["site"], (len(listed), 0)), s["name"]))
 
 
 def where_to_publish(version: str, *, product_id: str) -> dict[str, Any]:
@@ -56,7 +66,8 @@ def where_to_publish(version: str, *, product_id: str) -> dict[str, Any]:
             for s in cells[qid][p]["sites"]:
                 totals[s["site"]][p] += s["times"]
         platforms.append({
-            "platform": p, "label": platform_label(p), "round": done[-1] if done else None, "diagnosed_round": diagnosed,
+            "platform": p, "label": platform_label(p), "sources": PLATFORMS[p]["sources"],
+            "round": done[-1] if done else None, "diagnosed_round": diagnosed,
             "state": "ok" if done else "partial" if latest_round(version, p, product_id) else "none",
             "asked": len(rows), "known": sum(c["known"] for c in cited.values())})
 
@@ -68,5 +79,5 @@ def where_to_publish(version: str, *, product_id: str) -> dict[str, Any]:
     listed = [{"site": s, "name": named[s]["name"] if s in named else s, "times": totals.get(s, {}), "profile": named.get(s)}
               for s in {**totals, **named}]
     return {"platforms": platforms,
-            "sites": sorted(listed, key=lambda s: (-sum(s["times"].values()), s["name"])),
+            "sites": _in_turn(listed),
             "questions": [{"question_id": qid, "text": questions[qid], "platforms": cells[qid]} for qid in sorted(cells, key=order)]}
