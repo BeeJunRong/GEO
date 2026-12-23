@@ -25,6 +25,26 @@ _spec = importlib.util.spec_from_file_location("recount_sources", ROOT / "tools"
 recount = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(recount)
 
+REAL_SEED = sites.SEED
+
+
+@pytest.fixture(autouse=True)
+def small_seed(monkeypatch):
+    """用 3 个网站的小样本，真的那份以后还会加网站。"""
+    monkeypatch.setattr(sites, "SEED", ROOT / "tests" / "data" / "site_profiles_small.json")
+
+
+def test_real_seed_is_usable(monkeypatch):
+    """随程序发的那份：每条都存得进去，编号和域名不重复，规则有出处的写了哪天查的。"""
+    seeds = json.loads(REAL_SEED.read_text(encoding="utf-8"))
+    monkeypatch.setattr(sites, "SEED", REAL_SEED)
+    assert len(sites.load()) == len(seeds) == len({s["site_id"] for s in seeds})
+    for s in seeds:
+        assert sites._clean(s)["domains"] == s["domains"], s["name"]
+        assert s["publish"] in sites.PUBLISH and set(s["formats"]) <= set(sites.FORMATS)
+        assert bool(s["rule_url"]) == bool(s["rule_checked_on"]), s["name"]
+
+
 PID, AT = "p-xl", datetime(2026, 12, 20, tzinfo=timezone.utc)
 DB, DS, QW = "doubao", "deepseek_api", "qwen_api"
 
