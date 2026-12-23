@@ -17,7 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from geo.collector.doubao import DEFAULT_REPEATS  # noqa: E402
-from geo.collector.platforms import PLATFORMS  # noqa: E402
+from geo.collector.platforms import AUTO  # noqa: E402
 from geo.jobs.store import SCOPES, JobError  # noqa: E402
 from geo.jobs.worker import collect_now  # noqa: E402
 
@@ -25,7 +25,7 @@ from geo.jobs.worker import collect_now  # noqa: E402
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--version", default="formal")
-    ap.add_argument("--platform", default="doubao", choices=list(PLATFORMS))
+    ap.add_argument("--platform", default="doubao", choices=AUTO)
     ap.add_argument("--product", default=None, help="产品编号 product_id（--inspect 时可不填）")
     ap.add_argument("--question", default=None, help="仅采集某 question_id")
     ap.add_argument("--scope", default="standard", choices=SCOPES,

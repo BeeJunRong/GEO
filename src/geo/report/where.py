@@ -41,6 +41,9 @@ def where_to_publish(version: str, *, product_id: str) -> dict[str, Any]:
     for p in PLATFORMS:
         mine = {**scope, "platform": p}
         done = finished_rounds(version, p, product_id)
+        latest = latest_round(version, p, product_id)
+        if PLATFORMS[p].get("manual") and not latest:  # 只能手动导入的，没导过就不列
+            continue
         rows = _rows(mine, done[-1]) if done else []
         cited = cited_by_question(rows, site_of)
         mentioned = Counter(r["snapshot"]["question_id"] for r in rows
@@ -57,7 +60,7 @@ def where_to_publish(version: str, *, product_id: str) -> dict[str, Any]:
                 totals[s["site"]][p] += s["times"]
         platforms.append({
             "platform": p, "label": platform_label(p), "round": done[-1] if done else None, "diagnosed_round": diagnosed,
-            "state": "ok" if done else "partial" if latest_round(version, p, product_id) else "none",
+            "state": "ok" if done else "partial" if latest else "none",
             "asked": len(rows), "known": sum(c["known"] for c in cited.values())})
 
     def order(qid: str) -> tuple[bool, float]:

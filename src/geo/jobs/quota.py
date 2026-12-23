@@ -91,11 +91,11 @@ def _this_round(job: dict[str, Any]) -> list[dict[str, Any]]:
     """和这个任务算同一轮的查询条件：自己平台的这一轮，加上别的平台 7 天内最近的一轮。
 
     单轮上限是几个平台合计的（docs/27 第 4 节）。各平台的轮次编号互不相干，所以别的平台按时间算。
-    命令行可以往一轮里补采，所以一轮可能有几个任务。
+    命令行可以往一轮里补采，所以一轮可能有几个任务。手动导入的没有提问，不算。
     """
     base = {k: job[k] for k in ("product_id", "question_set_version")}
     rounds = {job["platform"]: job["collect_round"]} if job["collect_round"] else {}
-    for j in col("collect_jobs").find({**base, "kind": None, "platform": {"$ne": job["platform"]}, "$or": [
+    for j in col("collect_jobs").find({**base, "kind": None, "manual": None, "platform": {"$ne": job["platform"]}, "$or": [
             {"confirmed_at": {"$gte": _now() - ROUND_SPAN}}, {"open_key": {"$ne": None}}]}):
         rounds[j["platform"]] = max(rounds.get(j["platform"], 0), j["collect_round"])
     return [{**base, "platform": p, "collect_round": r} for p, r in rounds.items()]

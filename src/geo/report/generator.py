@@ -24,7 +24,7 @@ from ..scoring.engine import RULE_VERSION
 from ..scoring.lexicon import RS_CATEGORY_SCORES, RS_NOT_MENTIONED
 from ..scoring.persist import reviewed, unmeasured
 from ..utils.product_match import product_name
-from ..utils.snapshots import is_brand_question, latest_round, round_filter, valid_snapshots
+from ..utils.snapshots import is_brand_question, is_manual, latest_round, round_filter, valid_snapshots
 from ..utils.soft_delete import live
 from ..utils.stats import mean_score, ppi_helps, ppi_rate, tally, wilson
 from ..verify import queue
@@ -284,6 +284,17 @@ def _recommend_check(rows: list[dict[str, Any]]) -> dict[str, Any]:
     return {**ppi_rate(model, judged, human), "reason": None}
 
 
+def manual_note(rows: list[dict[str, Any]]) -> str:
+    """这一轮是人工录入的：谁导的、哪天导的。自动采集的返回空。"""
+    snaps = [r["snapshot"] for r in rows if is_manual(r["snapshot"])]
+    if not snaps:
+        return ""
+    who = "、".join(sorted({s.get("imported_by") or "未知" for s in snaps}))
+    days = "、".join(sorted({str(d) for s in snaps if (d := to_day(s.get("imported_at")))}))
+    return (f"人工录入：由人在网页上提问，再把回答录进系统。{who} 在 {days} 导入，{len(snaps)} 条回答。"
+            "和自动采集的轮次对比时，差别可能来自提问方式。")
+
+
 def render_html(rows: list[dict[str, Any]], language: str, brand_name: str, include_sample: bool,
                 counts: dict[str, int], collect_round: int | None = None,
                 others: list[tuple[str, int, list[dict[str, Any]]]] | None = None) -> str:
@@ -407,6 +418,7 @@ def render_html(rows: list[dict[str, Any]], language: str, brand_name: str, incl
             f"<td>{e(L['not_measured']) if partial else sc.get('total_score', '')}</td><td>{e(str(s.get('_id','')))}</td></tr>"
         )
 
+    by_hand = f"<div class='wm'>{e(note)}</div>" if (note := manual_note(rows)) else ""
     platform = str(rows[0]["snapshot"].get("platform", "")) if rows else ""
     partial_n = st["avg_score_missing"] + bst["avg_score_missing"]
     watermark = (
@@ -430,6 +442,7 @@ th{{background:#f5f5f5}}
 {e(L['round'])}: {collect_round or '-'} |
 {e(L['collected'])}: {e(period)} |
 {e(L['generated_at'])}: {now}</div>
+{by_hand}
 <h2>{e(L['overview'])}</h2>
 <table><tr><th>{e(L['group'])}</th><th>{e(L['total_questions'])}</th><th>{e(L['answered'])}</th><th>{e(L['avg_score'])}</th><th>{e(L['mr'])}</th>
 <th>{e(L['pr'])}</th><th>{e(L['rs'])}</th><th>{e(L['acc'])}</th></tr>
@@ -531,6 +544,7 @@ def generate_report(
         "pdf_note": pdf_note,
         "row_count": len(rows),
         "collect_round": collect_round,
+        "manual": any(is_manual(r["snapshot"]) for r in rows),
         "product_id": product_id,
         "created_at": datetime.now(timezone.utc),
     })

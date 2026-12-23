@@ -25,7 +25,7 @@ def _row(s: dict[str, Any], q: dict[str, Any] | None) -> dict[str, Any]:
         "snapshotId": str(s["_id"]), "channel": s["collect_path"], "questionSet": s["question_set_version"],
         "round": s.get("collect_round") or 1, "repeat": s.get("repeat_idx") or 1,
         "containsBrandWord": is_brand_question(q), "model": s.get("model_or_product_version") or "未知",
-        "collectedAt": _utc(s.get("collected_at")),
+        "collectedAt": _utc(s.get("collected_at")), "collectMethod": s.get("collect_method"),
         "citedUrls": s.get("cited_urls") or [], "citedUrlsStatus": s.get("cited_urls_status"),
     }
 

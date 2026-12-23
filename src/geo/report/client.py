@@ -13,7 +13,7 @@ from typing import Any
 from ..collector.platforms import API, PLATFORMS, channel_of, platform_label
 from ..db import col
 from ..utils.product_match import brand_config, find_mentions, product_name
-from ..utils.snapshots import is_brand_question, latest_round
+from ..utils.snapshots import is_brand_question, is_manual, latest_round
 from ..utils.soft_delete import audit, live
 from ..utils.stats import per_hundred, percent, tally, wilson
 from ..verify import queue
@@ -185,13 +185,15 @@ def _branded_html(s: dict[str, int], brand: str) -> str:
 
 
 def _notes_html(s: dict[str, int], total: int, period: str, platform: str, collect_round: int,
-                words: list[str], exclude: list[str]) -> str:
+                words: list[str], exclude: list[str], by_hand: bool) -> str:
     def quoted(names: list[str]) -> str:
         return html.escape("".join(f"「{w}」" for w in names))
 
     engine = html.escape(_engine(platform))
     if channel_of(platform) == API:
         how = f"通过{engine}官方接口提问。在它的 App 或网页里直接问，回答可能不一样。"
+    elif by_hand:
+        how = f"人工录入，由人在{engine}网页版里提问，再把回答录进系统。"
     else:
         how = f"在{engine}网页版里逐个提问。"
     notes = [
@@ -221,9 +223,10 @@ def render(rows: list[dict[str, Any]], *, brand: str, words: list[str], exclude:
     natural = [r for r in rows if not is_brand_question(r["question"])]
     s = count(natural)
     branded = count([r for r in rows if is_brand_question(r["question"])])
-    e, period = html.escape, _period(rows)
+    e, period, by_hand = html.escape, _period(rows), any(is_manual(r["snapshot"]) for r in rows)
     title = f"{e(brand)} · AI 回答提及报告"
-    meta = " · ".join(filter(None, [platform_label(platform), f"{period}采集" if period else "", f"第 {collect_round} 轮"]))
+    meta = " · ".join(filter(None, [platform_label(platform), f"{period}采集" if period else "", f"第 {collect_round} 轮",
+                                 "人工录入" if by_hand else ""]))
     page = f"""<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{title}</title><style>{CSS}</style></head><body><main>
 <div class="brand">{title}</div>
@@ -233,7 +236,7 @@ def render(rows: list[dict[str, Any]], *, brand: str, words: list[str], exclude:
 {client_html(reviewed, answered=bool(rows))}
 {_sources_html(natural, own_sites)}
 {_branded_html(branded, brand)}
-{_notes_html(s, total_questions, period, platform, collect_round, words, exclude)}
+{_notes_html(s, total_questions, period, platform, collect_round, words, exclude, by_hand)}
 </main></body></html>"""
     return page, s
 
@@ -265,6 +268,7 @@ def generate_client_report(version: str, platform: str, *, product_id: str, coll
         "question_set_version": version, "platform": platform, "language": "zh", "brand": brand,
         "include_sample": False, "html_path": str(path), "pdf_path": None, "row_count": len(rows),
         "collect_round": collect_round, "product_id": product_id, "summary": summary,
+        "manual": any(is_manual(r["snapshot"]) for r in rows),
         "created_at": datetime.now(timezone.utc),
     })
     audit("create_client_report", actor=actor, target=run_id, detail={"platform": platform, "round": collect_round})

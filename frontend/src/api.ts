@@ -65,17 +65,22 @@ export type ReviewStatus = 'draft' | 'approved' | 'withdrawn';
 export interface ReportRun {
   run_id: string; platform: string; platform_label: string; collect_round?: number; created_at: string;
   summary?: { k: number; n: number };
+  manual?: boolean;  // 这一轮是人工录入的。早期报表没有存
   // 以下只有内部账号能拿到；旧报表没有 audience 和 review，按内部版处理
   question_set_version?: string; audience?: 'internal' | 'client'; review?: { status: ReviewStatus; note?: string };
 }
 export interface Rate { k: number; n: number; ci: [number, number] | null; unmeasured?: number }
 
-/** 能采集的平台，和后端 collector/platforms.py 一致。 */
-export const PLATFORMS = [['doubao', '豆包（网页）'], ['deepseek_api', 'DeepSeek（官方 API）'], ['qwen_api', '通义千问（官方 API）']];
+/** 有回答的平台，和后端 collector/platforms.py 一致。 */
+export const PLATFORMS = [['doubao', '豆包（网页）'], ['deepseek_api', 'DeepSeek（官方 API）'], ['qwen_api', '通义千问（官方 API）'],
+  ['deepseek_web', 'DeepSeek（网页）'], ['qwen_web', '通义千问（网页）']];
+/** 能手动导入的：人只能在网页上问。 */
+export const BY_HAND = ['doubao', 'deepseek_web', 'qwen_web'];
 
 export interface Comparison {
   comparison_id?: string; platform_label: string; base_round: number; cur_round: number; created_at: string;
   common_questions?: number | null; base: Rate; cur: Rate; control?: null | { base: Rate; cur: Rate }; conclusion?: { status: string; text: string };
+  source_note?: string | null;  // 两轮的提问方式不同时的提示
   delta_total?: number | null; total_reason?: string | null; review?: { status: ReviewStatus };
 }
 // 取整后变成 0% 或 100% 而实际不是的，留一位小数。算法和后端 utils/stats.py 的 percent 一样，两边要一起改
@@ -202,6 +207,7 @@ export interface RunJob {
   collect_round: number; total: number; done: number; failed: number; asked: number; failed_asks: number;
   elapsed_s: number; input_tokens: number; output_tokens: number; search_count: number; captcha?: number; cost: number | null;
   pause_reason: string | null; error: string | null; confirmed_at: string | null; confirmed_by: string | null;
+  manual?: boolean | null;  // 手动导入的
 }
 export interface RunCurrent {
   jobs: RunJob[]; worker_alive: boolean;
@@ -214,6 +220,33 @@ export interface RunCurrent {
   score?: { done: number; total: number };
   diagnose?: null | { diagnose_run_id: string; status: string; gaps?: number; facts?: number };
   report?: { new_count: number; last_created_at: string | null };
+}
+
+// 手动导入回答（docs/27 §8）
+export interface ImportRow {
+  key: string | null; line: number | null; question_id: string; question: string; repeat: number; text: string;
+  urls: string; no_urls: '' | 'none' | 'unknown'; asked_at: string; asked_by: string; problems: string[];
+}
+export interface ImportView {
+  job_id: string | null; rev: number; platform: string; platform_label: string; repeats: number; total: number; filled: number; problems: number;
+  questions: { question_id: string; text: string }[]; missing: { question_id: string; question: string; repeat: number }[]; notes: string[]; rows: ImportRow[];
+}
+// 发出去的内容（docs/09 §2.1）
+export interface PublishedCited {
+  platform: string; label: string; round: number; manual: boolean; asked: number; known: number; hits: number;
+  state: 'cited' | 'not_cited' | 'searched' | 'not_searched' | 'unknown';
+  questions: { question_id: string; text: string; hits: number; asked: number }[];
+}
+export interface PublishedChange {
+  platform: string; label: string; base: (Rate & { round: number }) | null; cur: (Rate & { round: number }) | null;
+  control: null | { base: Rate; cur: Rate }; source_note: string | null; conclusion: { status: string; text: string };
+}
+export interface PublishedItem {
+  record_id: string; title: string; channel: string; site: string | null; owner: string; url: string; published_at: string;
+  question_ids: string[]; cited: PublishedCited[]; change: PublishedChange[];
+}
+export interface PublishedData {
+  records: PublishedItem[]; overall: PublishedChange[]; min_answers: number; spent_controls: { question_id: string; text: string }[];
 }
 
 export const api = {
@@ -237,6 +270,20 @@ export const api = {
   runCurrent: () => req<RunCurrent>(withP('/runs/current')),
   // SSE 无法带 Authorization 头，用 ?token=（后端仅对无头的请求读 query）
   runStreamUrl: () => `${BASE}${withP(`/runs/stream?token=${encodeURIComponent(token || '')}`)}`,
+  // ---- 手动导入回答 ----
+  importTemplate: (platform: string, repeats: number, name: string) =>
+    saveFile(withP(`/imports/template?platform=${encodeURIComponent(platform)}&repeats=${repeats}`), name),
+  importDraft: (platform: string, repeats: number) =>
+    req<ImportView>(withP(`/imports/draft?platform=${encodeURIComponent(platform)}&repeats=${repeats}`)),
+  importSave: (platform: string, repeats: number, rows: Omit<ImportRow, 'line' | 'question' | 'problems'>[], drop: string[]) =>
+    req<ImportView>('/imports/draft', jsonBody('PUT', { product_id: curProduct, platform, repeats, rows, drop })),
+  importFile: (platform: string, file: File) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return req<ImportView>(withP(`/imports/file?platform=${encodeURIComponent(platform)}`), { method: 'POST', body: fd });
+  },
+  importConfirm: (id: string, rev: number) =>
+    req<RunJob>(withP(`/imports/${encodeURIComponent(id)}/confirm?rev=${rev}`), { method: 'POST' }),
   runHistory: () => req<any[]>(withP('/runs')),
   // 报表在线查看：iframe 不能带 Authorization 头，走 ?token=
   reportViewUrl: (runId: string) =>
@@ -305,6 +352,9 @@ export const api = {
     req(`/comparisons/${encodeURIComponent(id)}/review`, jsonBody('POST', { status, note })),
   setControls: (ids: string[]) =>
     req<{ controls: number }>('/retest/controls', jsonBody('PUT', { product_id: curProduct, question_ids: ids })),
+  published: () => req<PublishedData>(withP('/retest/published')),
+  setPublishedQuestions: (recordId: string, ids: string[]) =>
+    req<{ question_ids: string[] }>(`/retest/published/${encodeURIComponent(recordId)}/questions`, jsonBody('PUT', { question_ids: ids })),
   deploy: (draftId: string) => req(`/deploy?draft_id=${encodeURIComponent(draftId)}`, { method: 'POST' }),
   importFact: (file: File, entity = '') => {
     const fd = new FormData();

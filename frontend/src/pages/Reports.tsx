@@ -99,7 +99,7 @@ export default function Reports() {
                 <tr key={r.run_id} title={r.run_id}>
                   <td>{forClient ? '客户版' : '内部版'}</td>
                   <td>{r.platform_label}{version(r) !== 'formal' && <span className="muted">（{version(r) === 'candidate' ? '备选库' : version(r)}）</span>}</td>
-                  <td>{r.collect_round ? `第 ${r.collect_round} 轮` : '—'}</td>
+                  <td>{r.collect_round ? `第 ${r.collect_round} 轮` : '—'}{r.manual && <span className="muted">（人工录入）</span>}</td>
                   <td className="muted">{fmtTime(r.created_at)}</td>
                   <td>{forClient
                     ? <span className={`badge ${STATUS[status][0]}`} title={r.review?.note}>{STATUS[status][1]}</span>

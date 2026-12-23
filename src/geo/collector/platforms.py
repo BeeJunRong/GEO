@@ -4,16 +4,24 @@
 """
 from __future__ import annotations
 
+from typing import Any
+
 WEB = "c_web"
 API = "official_api"  # 和 docs/02 的字段取值一致
 CHANNELS = (WEB, API)
 CHANNEL_LABELS = {WEB: "网页", API: "官方 API"}
 
-PLATFORMS: dict[str, dict[str, str]] = {
-    "doubao": {"name": "豆包", "collect_path": WEB},
-    "deepseek_api": {"name": "DeepSeek", "collect_path": API},
-    "qwen_api": {"name": "通义千问", "collect_path": API},
+# sources：存下来的来源是什么。cited 是回答引用的网页，searched 只是搜到的网页，不等于引用了（docs/27 §6.3）
+# manual：没有自动采集，只能由人问完再录进来（docs/27 §8）
+PLATFORMS: dict[str, dict[str, Any]] = {
+    "doubao": {"name": "豆包", "collect_path": WEB, "sources": "cited"},
+    "deepseek_api": {"name": "DeepSeek", "collect_path": API, "sources": "cited"},
+    "qwen_api": {"name": "通义千问", "collect_path": API, "sources": "searched"},
+    "deepseek_web": {"name": "DeepSeek", "collect_path": WEB, "sources": "cited", "manual": True},
+    "qwen_web": {"name": "通义千问", "collect_path": WEB, "sources": "searched", "manual": True},
 }
+AUTO = tuple(p for p, x in PLATFORMS.items() if not x.get("manual"))  # 能自动采集的
+BY_HAND = tuple(p for p, x in PLATFORMS.items() if x["collect_path"] == WEB)  # 能手动导入的：人只能在网页上问
 
 
 def channel_of(platform: str) -> str:
