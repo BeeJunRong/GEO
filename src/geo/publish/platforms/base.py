@@ -51,6 +51,7 @@ class Platform:
     body_max: int | None = None
     limit_note: str = ""              # 字数是从哪里看来的
     draft_todo: str = ""              # 进了草稿箱以后，人要做什么
+    reply_api: bool = False           # 有没有官方的留言接口，见 docs/30
 
     def problem(self, content: dict[str, Any], info: dict[str, Any]) -> str:
         """这篇为什么不能发到这个平台；可以发时返回空串。"""

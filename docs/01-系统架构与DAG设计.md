@@ -33,6 +33,7 @@
       │                              │（缺事实→待补事实队列，人工）
       ▼                              ▼
 [P] 发布、投放登记 ──► publish_tasks、publish_records（`29`）
+[R] 评论回复 ──► comments、comment_posts、reply_answers（`30`）
       │
       ▼
 [T] 复测（由人触发，沿用同版本问句集重新采集）──► 对比上期 scores
@@ -51,6 +52,7 @@
 | G 缺口诊断 | `brand_facts` + `scores` | `gap_reports` | (report_id) | 可重跑 |
 | N 内容生成 | `gap_reports` + `brand_facts` | `content_drafts` | (gap_id, attempt) | 校验不过→重生成(有上限)→待补事实 |
 | P 发布、投放登记 | `content_drafts` | `publish_tasks`、`publish_records` | (draft_id, rev, account_id) | 结果不明的不自动重发，见 `29` §5 |
+| R 评论回复 | 公众号留言、粘贴的评论、`reply_answers`、`brand_facts` | `comments`、`comment_posts` | (account_id, key) | 结果不明的不自动重发，见 `30` §6 |
 | T 复测 | `questions`(同版本) | 新一轮 `eval_snapshots`/`scores` | (collect_round+1) | 可重跑 |
 
 ## 4. 三条采集路径分离（禁止混算）

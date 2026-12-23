@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   api, fmtTime, getUser, type PublishBoard, type PublishDraft, type PublishInfo, type PublishPackage, type PublishResult, type PublishStatus,
   type PublishTask,
 } from '../api';
 import ChannelAccounts, { WAY } from '../components/ChannelAccounts';
+import CopyField from '../components/CopyField';
 
 interface Rec { record_id: string; draft_id: string; channel: string; published_url: string; published_at: string; owner: string }
 
@@ -104,21 +105,6 @@ function SendModal({ d, board, onClose, onChanged }: { d: PublishDraft; board: P
       </div>
     </div>
   );
-}
-
-function CopyField({ name, text, rows, note }: { name: string; text: string; rows: number; note: string }) {
-  const box = useRef<HTMLTextAreaElement>(null);
-  const [done, setDone] = useState('');
-  const copy = async () => {
-    box.current?.select();
-    try { await navigator.clipboard.writeText(text); setDone('复制好了'); }
-    catch { setDone(document.execCommand('copy') ? '复制好了' : '浏览器不让复制，文字已经选中，请按 Ctrl+C'); } // 没有 https 时只能用旧办法
-  };
-  return <>
-    <div className="toolbar" style={{ margin: '12px 0 6px' }}><b>{name}</b><button type="button" className="btn" onClick={copy}>复制{name}</button>
-      <span className="muted">{done || note}</span></div>
-    <textarea ref={box} aria-label={name} readOnly rows={rows} value={text} />
-  </>;
 }
 
 /** 填结果，或者看备稿。 */

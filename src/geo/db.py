@@ -73,6 +73,10 @@ COLLECTIONS = {
     # 发布：渠道账号（不含密钥）、发布任务
     "channel_accounts": "channel_accounts",
     "publish_tasks": "publish_tasks",
+    # 评论回复：评论（正文已遮住个人信息）、评论在哪条内容下面、标准答案
+    "comments": "comments",
+    "comment_posts": "comment_posts",
+    "reply_answers": "reply_answers",
     # 判为「矛盾」的说法，等人复核
     "review_queue": "review_queue",
 }

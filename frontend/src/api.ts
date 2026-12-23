@@ -135,6 +135,34 @@ export interface PublishTask {
 export interface PublishBoard {
   platforms: ChannelPlatform[]; accounts: ChannelAccount[]; drafts: PublishDraft[]; tasks: PublishTask[]; worker_alive: boolean;
 }
+export type CommentTab = 'now' | 'wait' | 'done';
+export type CommentStatus = 'new' | 'ready' | 'sending' | 'human' | 'failed' | 'unknown' | 'replied' | 'ignored' | 'closed';
+export type CommentResult = 'replied' | 'not_sent' | 'ignored' | 'human' | 'again' | 'closed' | 'wrong';
+export interface Stopped { reason: string; by: string; at: string }
+export interface CommentItem {
+  comment_id: string; text: string; at: string; status: CommentStatus; status_label: string; type_label: string; level_label: string; why: string[];
+  due_at: string | null; overdue: boolean; reason: string; account: string | null; platform_label: string; post: { title?: string; url?: string };
+  reply: { no: number; text: string; by_ai: boolean; answer_id: string | null; answer_rev: number | null; edited_by?: string | null } | null;
+  can_send: boolean; auto_wait: string; choices: CommentResult[];
+  sent_by: string | null; sent_at: string | null; auto: boolean; platform_says: string; wrong: { by: string; at: string; note: string } | null;
+}
+export interface ReplyAccount {
+  account_id: string; name: string; platform_label: string; enabled: boolean; reply_api: boolean; read: boolean; limits: Record<string, number>;
+  auto: { on: boolean; permit: string; operator: string; by: string | null; at: string | null; stopped: Stopped | null };
+  duty: { by: string; until: string } | null; read_at: string | null; read_note: string; auto_today: number; click_today: number;
+}
+export interface ReplyBoard {
+  accounts: ReplyAccount[]; counts: Record<CommentTab, number>; items: CommentItem[]; worker_alive: boolean;
+  stopped_posts: { post_id: string; title: string; account: string | null; reason: string; at: string }[];
+  limit_fields: { key: string; label: string; low: number; high: number; default: number }[];
+}
+export interface AnswerText {
+  type: string; question: string; about: string; text: string; used_fact_ids: string[]; valid_from: string; valid_to: string;
+}
+export interface ReplyAnswer extends AnswerText {
+  answer_id: string; rev: number; type_label: string; block: string; stopped: Stopped | null;
+  reviews: Partial<Record<ReviewKind, Review>>; facts: { fact_id: string; fact: string }[];
+}
 export interface PublishPackage {
   title: string; summary: string; body: string; title_len: number; body_len: number; title_max: number | null; body_max: number | null;
   limit_note: string; todo: string[]; warnings: string[];
@@ -314,6 +342,28 @@ export const api = {
   publishPackage: (taskId: string) => req<PublishPackage>(`/publish/tasks/${encodeURIComponent(taskId)}/package`),
   publishResult: (taskId: string, result: PublishResult, url = '', note = '') =>
     req(`/publish/tasks/${encodeURIComponent(taskId)}/result`, jsonBody('POST', { result, url, note })),
+  replyBoard: (tab: CommentTab) => req<ReplyBoard>(withP(`/replies/board?tab=${tab}`)),
+  pasteComments: (b: { account_id: string; title: string; url: string; texts: string[] }) =>
+    req<{ added: number; same: number }>('/replies/paste', jsonBody('POST', b)),
+  replyText: (id: string) => req<{ text: string; no: number }>(`/replies/items/${encodeURIComponent(id)}/text`),
+  editReply: (id: string, no: number, text: string) => req(`/replies/items/${encodeURIComponent(id)}/text`, jsonBody('PUT', { no, text })),
+  sendReply: (id: string, no: number) => req<{ status: CommentStatus }>(`/replies/items/${encodeURIComponent(id)}/send`, jsonBody('POST', { no })),
+  commentResult: (id: string, result: CommentResult, note = '') =>
+    req(`/replies/items/${encodeURIComponent(id)}/result`, jsonBody('POST', { result, note })),
+  replyAnswers: () => req<{ answers: ReplyAnswer[]; types: { key: string; label: string }[] }>(withP('/replies/answers')),
+  addAnswer: (b: { type: string; question: string; about: string; text: string; used_fact_ids: string[]; valid_from: string; valid_to: string }) =>
+    req<{ answer_id: string }>('/replies/answers', jsonBody('POST', { ...b, product_id: curProduct })),
+  editAnswer: (id: string, b: { rev: number; type: string; question: string; about: string; text: string; used_fact_ids: string[]; valid_from: string; valid_to: string }) =>
+    req(`/replies/answers/${encodeURIComponent(id)}`, jsonBody('PUT', b)),
+  reviewAnswer: (id: string, b: { kind: ReviewKind; ok: boolean; rev: number; note: string }) =>
+    req(`/replies/answers/${encodeURIComponent(id)}/review`, jsonBody('POST', b)),
+  stopAnswer: (id: string, reason: string) => req(`/replies/answers/${encodeURIComponent(id)}/stop`, jsonBody('POST', { reason })),
+  replySettings: (accountId: string, b: { read?: boolean; limits?: Record<string, number> }) =>
+    req(`/replies/accounts/${encodeURIComponent(accountId)}`, jsonBody('PUT', b)),
+  autoReply: (accountId: string, b: { on: boolean; permit?: string; operator?: string; reason?: string }) =>
+    req(`/replies/accounts/${encodeURIComponent(accountId)}/auto`, jsonBody('POST', b)),
+  replyDuty: (accountId: string) => req(`/replies/accounts/${encodeURIComponent(accountId)}/duty`, { method: 'POST' }),
+  resumePost: (postId: string) => req(`/replies/posts/${encodeURIComponent(postId)}/resume`, { method: 'POST' }),
   publish: (b: { draft_id: string; channel: string; published_url: string; owner: string }) =>
     req('/publish', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }),
   retest: (version = 'formal', platform = 'doubao', baseline = 'previous') =>

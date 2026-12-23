@@ -10,6 +10,7 @@ import Facts from './pages/Facts';
 import Diagnose from './pages/Diagnose';
 import Content from './pages/Content';
 import Publish from './pages/Publish';
+import Replies from './pages/Replies';
 import Retest from './pages/Retest';
 import Deploy from './pages/Deploy';
 import Inspection from './pages/Inspection';
@@ -20,12 +21,12 @@ import Verify from './pages/Verify';
 export type PageKey =
   | 'dashboard' | 'questions' | 'runs' | 'reports'
   | 'facts' | 'diagnose' | 'content'
-  | 'publish' | 'retest' | 'deploy' | 'inspection' | 'verify' | 'goldset' | 'goldruns';
+  | 'publish' | 'replies' | 'retest' | 'deploy' | 'inspection' | 'verify' | 'goldset' | 'goldruns';
 
 export const PAGE_LABEL: Record<PageKey, string> = {
   dashboard: '仪表盘', questions: '问句集', runs: '评测运行', reports: '报表',
   facts: '知识库', diagnose: '缺口诊断', content: '内容生成',
-  publish: '发布', retest: '复测对比', deploy: '官网部署', inspection: '打分抽检',
+  publish: '发布', replies: '评论', retest: '复测对比', deploy: '官网部署', inspection: '打分抽检',
   verify: '矛盾复核', goldset: '评测集', goldruns: '考试成绩',
 };
 
@@ -34,7 +35,7 @@ export const NAV_GROUPS: { key: string; label: string; pages: PageKey[] }[] = [
   { key: 'overview', label: '概览', pages: ['dashboard'] },
   { key: 'data', label: '数据', pages: ['questions', 'facts'] },
   { key: 'eval', label: '评测', pages: ['runs', 'reports', 'verify', 'inspection', 'goldset', 'goldruns'] },
-  { key: 'loop', label: '优化', pages: ['diagnose', 'content', 'publish', 'deploy', 'retest'] },
+  { key: 'loop', label: '优化', pages: ['diagnose', 'content', 'publish', 'replies', 'deploy', 'retest'] },
 ];
 
 export const ROLE_LABEL: Record<string, string> = {
@@ -54,6 +55,7 @@ export const PAGE_ROLES: Record<PageKey, string[]> = {
   diagnose: ['admin', 'operator'],
   content: ['admin', 'operator', 'fact_reviewer', 'annotator', 'editor'],
   publish: ['admin', 'operator', 'editor'],
+  replies: ['admin', 'operator', 'fact_reviewer', 'editor'],
   retest: ['admin', 'operator', 'client'],
   deploy: ['admin', 'editor'],
   inspection: ['admin', 'fact_reviewer', 'annotator'],
@@ -119,6 +121,7 @@ export default function App() {
           {page === 'diagnose' && <Diagnose key={product} />}
           {page === 'content' && <Content key={product} />}
           {page === 'publish' && <Publish key={product} />}
+          {page === 'replies' && <Replies key={product} />}
           {page === 'retest' && <Retest key={product} />}
           {page === 'deploy' && <Deploy key={product} />}
         {page === 'inspection' && <Inspection key={product} />}
