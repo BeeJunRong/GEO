@@ -1,127 +1,349 @@
 import { useEffect, useState } from 'react';
-import { api, getUser, fmtTime, percent, type ReportRun } from '../api';
-import type { PageKey } from '../App';
+import { api, getProduct, getUser, fmtTime, percent, type ReportRun, type Question, type WhereData, type Draft,
+  type PublishBoard, type PublishedData } from '../api';
+import { PAGE_ROLES, type PageKey } from '../App';
+import Icon from '../components/icons';
+import { Bars3D, Radar, Ring, Spark, Trend, type Axis } from './dashboardCharts';
+import { combined, first, last, moved, range, seriesOf, whole, type Series } from './dashboardData';
 
-type Summary = { k: number; n: number };
-
-const rateText = (summary?: Summary) => summary?.n ? percent(summary) : '无数据';
-const deltaText = (current?: Summary, previous?: Summary) => {
-  if (!current?.n || !previous?.n) return '—';
-  const delta = current.k / current.n - previous.k / previous.n;
-  const arrow = delta > 0 ? '↑ +' : delta < 0 ? '↓ ' : '→ ';
-  return `${arrow}${(Math.abs(delta) * 100).toFixed(1)}%`;
-};
-
-// 只比较同一平台、同题库的相邻报表，避免把不同口径的数据放在一起比。
-function latestPair(reports: ReportRun[]): [ReportRun?, ReportRun?] {
-  const current = reports[0];
-  if (!current) return [];
-  const version = current.question_set_version || 'formal';
-  const audience = current.audience || 'internal';
-  const previous = reports.find((r) => r.run_id !== current.run_id
-    && r.platform === current.platform && (r.question_set_version || 'formal') === version
-    && (r.audience || 'internal') === audience);
-  return [current, previous];
-}
+const LAYERS: Record<string, string> = { A: '品类发现', B: '场景需求', C: '推荐排行', D: '对比', E: '口碑', F: '事实核验' };
 
 export default function Dashboard({ onNavigate, role: roleProp }: {
   onNavigate: (p: PageKey) => void; role?: string;
 }) {
-  const role = roleProp ?? getUser()?.role;
-  return role === 'client' ? <ClientHome onNavigate={onNavigate} /> : <StaffHome onNavigate={onNavigate} />;
+  const role = roleProp ?? getUser()?.role ?? '';
+  return role === 'client' ? <ClientHome onNavigate={onNavigate} /> : <StaffHome onNavigate={onNavigate} role={role} />;
 }
 
-// 客户首页：每个 AI 平台最近一份审核通过的报告
+/** 当前产品的名字，拿不到就叫「品牌」。 */
+function useBrand() {
+  const [brand, setBrand] = useState('品牌');
+  useEffect(() => {
+    api.products().then((list) => {
+      const name = list.find((p: any) => p.product_id === getProduct())?.name;
+      if (name) setBrand(name);
+    }).catch(() => {});
+  }, []);
+  return brand;
+}
+
+const trendWord = (s: Series) => (moved(s) > 0 ? '比开始时高' : moved(s) < 0 ? '比开始时低' : '没有测出变化');
+
+function PlatformCards({ series }: { series: Series[] }) {
+  return (
+    <section className="dash-ai">
+      {series.map((s) => {
+        const [lo, hi] = range(last(s));
+        return (
+          <article className="dash-card" key={s.platform} style={{ ['--c' as string]: s.color }}>
+            <header>
+              <div className="dash-name"><span className="dash-av" aria-hidden="true">{s.label.slice(0, 1)}</span><h2>{s.label}</h2></div>
+              <span className={`dash-say${moved(s) > 0 ? ' up' : ''}`}>{trendWord(s)}</span>
+            </header>
+            <div className="dash-mid">
+              <div className="dash-big">{percent(last(s))}</div>
+              <Spark values={s.points.map((p) => p.k / p.n)} color={s.color} />
+            </div>
+            <div className="dash-range"><i style={{ width: `${whole(last(s))}%` }} /><u style={{ left: `${lo}%`, width: `${hi - lo}%` }} /></div>
+            <p className="muted">第 {last(s).round} 轮，{last(s).n} 个回答里 {last(s).k} 个提到，可能范围 {Math.round(lo)}% 到 {Math.round(hi)}%</p>
+          </article>
+        );
+      })}
+    </section>
+  );
+}
+
+// 客户首页：只用审核通过的报告
 function ClientHome({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
   const [list, setList] = useState<ReportRun[] | null>(null);
   const [err, setErr] = useState('');
+  const brand = useBrand();
   useEffect(() => { api.reports().then(setList).catch((e) => setErr(String(e))); }, []);
-  const latest = (list ?? []).filter((r, i, all) => all.findIndex((x) => x.platform === r.platform) === i);
+  const series = seriesOf(list ?? []);
+  const now = combined(series, last);
+  const start = series.some((s) => s.points.length > 1) ? combined(series, first) : null;
+  const lead = series[0];
 
   return (
-    <div>
-      <h1 className="page-title">最新报告</h1>
-      <div className="page-sub">AI 回答里提到品牌的比例。每个平台单独统计，不能相加</div>
+    <div className="dash">
       {err && <div className="error">加载失败：{err}</div>}
-      {list && !latest.length && <div className="empty">还没有可以查看的报告，出具后会显示在这里</div>}
-      <div className="cards">
-        {latest.map((r) => (
-          <div className="card" key={r.run_id}>
-            <div className="k">{r.platform_label}</div>
-            <div className="v">{r.summary?.n ? percent(r.summary) : '没有数据'}</div>
-            <div className="muted">{r.summary?.n ? `${r.summary.n} 个回答里 ${r.summary.k} 个提到` : ''}</div>
-            <div className="muted">{fmtTime(r.created_at)}</div>
-          </div>
-        ))}
-      </div>
-      {latest.length > 0 && <button className="btn btn-primary" onClick={() => onNavigate('reports')}>查看完整报告</button>}
+      {list && !series.length && <div className="empty">还没有可以查看的报告，出具后会显示在这里</div>}
+      {lead && now && (
+        <>
+          <section className="dash-client">
+            <div className="dash-client-top">
+              <div>
+                <h1>现在问{lead.label.replace(/（.*）/, '')}，10 次里约有 {(lead.points[lead.points.length - 1].k / last(lead).n * 10).toFixed(1)} 次提到{brand}</h1>
+                <p>用买家常问的问题反复提问，数出来的。AI 的回答每次都会变，这是抽样得到的比例。</p>
+              </div>
+              <div className="dash-client-score">
+                <Ring value={whole(now)} light label={`综合得分 ${whole(now)}`} />
+                综合得分{start ? `，开始时 ${whole(start)}` : ''}
+              </div>
+            </div>
+            <ul>
+              {series.map((s) => {
+                const v = (last(s).k / last(s).n) * 10;
+                return (
+                  <li key={s.platform}>
+                    <strong>{s.label}</strong>
+                    <div className="dash-dots" role="img" aria-label={`10 次里约 ${v.toFixed(1)} 次`}>
+                      {Array.from({ length: 10 }, (_, i) => (
+                        <span key={i}><i style={{ width: `${Math.max(0, Math.min(1, v - i)) * 100}%` }} /></span>
+                      ))}
+                    </div>
+                    <em>10 次里约 <b>{v.toFixed(1)}</b> 次</em>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+          <PlatformCards series={series} />
+          {series.some((s) => s.points.length > 1) && (
+            <section className="dash-card"><header><h2>各轮走势</h2></header><Trend series={series} /></section>
+          )}
+          <p className="muted">
+            综合得分是各平台提到次数相加再除以回答总数（{now.k} ÷ {now.n}），只用来看大趋势；各平台的数据来源不同，比高低请看每家自己的数。
+            最近一份报告：{fmtTime((list ?? []).map((r) => r.created_at).sort().pop()!)}
+          </p>
+          <div className="toolbar"><button className="btn btn-primary" onClick={() => onNavigate('reports')}>查看完整报告</button></div>
+        </>
+      )}
     </div>
   );
 }
 
-function StaffHome({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
+interface Extra {
+  questions: Question[] | null; where: WhereData | null; drafts: Draft[] | null; publish: PublishBoard | null;
+  comments: number | null; conflicts: number | null; published: PublishedData | null;
+}
+
+function StaffHome({ onNavigate, role }: { onNavigate: (p: PageKey) => void; role: string }) {
   const [mongo, setMongo] = useState<boolean | null>(null);
-  const [qCount, setQCount] = useState<number | null>(null);
   const [reports, setReports] = useState<ReportRun[] | null>(null);
+  const [extra, setExtra] = useState<Extra>({ questions: null, where: null, drafts: null, publish: null, comments: null, conflicts: null, published: null });
   const [err, setErr] = useState('');
+  const brand = useBrand();
+  const can = (page: PageKey) => PAGE_ROLES[page].includes(role);
 
   useEffect(() => {
-    (async () => {
-      try {
-        const [health, questions, reportList] = await Promise.all([api.health(), api.questions(), api.reports()]);
-        setMongo(health.mongo); setQCount(questions.length); setReports(reportList);
-      } catch (e) { setErr(String(e)); }
-    })();
+    Promise.all([api.health(), api.reports()])
+      .then(([health, list]) => { setMongo(health.mongo); setReports(list); })
+      .catch((e) => setErr(String(e)));
+    // 其余几样按角色去拿，拿不到就不显示那一块，不挡着整页
+    const put = <K extends keyof Extra>(key: K, job: Promise<Extra[K]>) =>
+      job.then((value) => setExtra((x) => ({ ...x, [key]: value }))).catch(() => {});
+    put('questions', api.questions());
+    if (can('where')) put('where', api.where());
+    if (can('content')) put('drafts', api.drafts());
+    if (can('publish')) put('publish', api.publishBoard());
+    if (can('replies')) put('comments', api.replyBoard('now').then((b) => b.counts.now));
+    if (can('verify')) put('conflicts', api.reviewQueue('pending').then((q) => q.counts.pending));
+    if (role === 'admin' || role === 'operator') put('published', api.published());
   }, []);
 
-  const [current, previous] = latestPair(reports ?? []);
-  const waiting = reports?.filter((r) => r.audience === 'client' && r.review?.status === 'draft').length;
+  const staffReports = (reports ?? []).filter((r) => (r.audience || 'internal') === 'internal');
+  const series = seriesOf(staffReports);
+  const now = combined(series, last);
+  const start = series.some((s) => s.points.length > 1) ? combined(series, first) : null;
+  const up = series.filter((s) => moved(s) > 0).map((s) => s.label);
+  const down = series.filter((s) => moved(s) < 0).map((s) => s.label);
+  const flat = series.filter((s) => s.points.length > 1 && !moved(s)).map((s) => s.label);
+
+  // 每个问题各平台提到几次
+  const gaps = (extra.where?.questions ?? []).map((q) => {
+    const cells = Object.values(q.platforms).filter((c) => c.asked > 0);
+    return { ...q, asked: cells.reduce((a, c) => a + c.asked, 0), hit: cells.reduce((a, c) => a + c.mentioned, 0), gap: cells.some((c) => c.gap) };
+  }).filter((q) => q.asked > 0);
+  const axes: Axis[] = Object.keys(LAYERS).flatMap((layer) => {
+    const ids = new Set((extra.questions ?? []).filter((q) => q.intent_layer === layer).map((q) => q.question_id));
+    const hits = gaps.filter((q) => ids.has(q.question_id));
+    const asked = hits.reduce((a, q) => a + q.asked, 0);
+    return asked ? [{ name: LAYERS[layer], value: Math.round((hits.reduce((a, q) => a + q.hit, 0) / asked) * 100) }] : [];
+  });
+
+  const writing = extra.drafts?.filter((d) => d.status !== 'approved').length ?? null;
+  const toReview = extra.drafts?.filter((d) => d.status === 'approved' && !d.publishable).length ?? null;
+  const toPublish = extra.publish?.tasks.filter((t) => ['waiting', 'draft_box', 'unknown', 'failed'].includes(t.status)).length ?? null;
+  const clientWaiting = (reports ?? []).filter((r) => r.audience === 'client' && r.review?.status === 'draft').length;
+  const todo = ([
+    ['replies', extra.comments, '条评论要人处理', '转人工、发送失败或结果不明'],
+    ['content', toReview, '篇稿等审核', '编辑和事实两道审核'],
+    ['publish', toPublish, '个发布任务等人处理', '点发布、核对结果'],
+    ['verify', extra.conflicts, '处说法和资料对不上', '核对后定哪个对'],
+    ['reports', can('reports') ? clientWaiting : null, '份客户版报告等审核', '通过后客户才能看到'],
+  ] as [PageKey, number | null, string, string][]).filter(([page, n]) => n && can(page));
+  const todoTotal = todo.reduce((a, [, n]) => a + (n ?? 0), 0);
+
+  const cited = extra.published?.records.reduce((a, r) => a + r.cited.reduce((b, c) => b + c.hits, 0), 0) ?? null;
+  const asked = series.reduce((a, s) => a + last(s).n, 0);
+  const roundRates = [...new Set(series.flatMap((s) => s.points.map((p) => p.round)))].sort((a, b) => a - b)
+    .map((round) => series.map((s) => s.points.find((p) => p.round === round)))
+    .filter((all) => all.every(Boolean))
+    .map((all) => all.reduce((a, p) => a + p!.k, 0) / all.reduce((a, p) => a + p!.n, 0));
+
+  const chain = ([
+    ['questions', '出题', extra.questions?.length ?? null, '个问题', false],
+    ['runs', '拿回答', asked || null, '个回答', false],
+    ['reports', '打分', series.length ? Math.max(...series.map((s) => last(s).round)) : null, '轮', false],
+    ['diagnose', '缺口', extra.where ? gaps.filter((q) => q.gap).length : null, '题要补', false],
+    ['where', '去哪发', extra.where?.sites.length ?? null, '个网站', false],
+    ['content', '写稿', writing, '篇在写', false],
+    ['content', '审核', toReview, '篇等审', !!toReview],
+    ['publish', '发布', toPublish, '个等人', !!toPublish],
+    ['replies', '评论', extra.comments, '条等回', !!extra.comments],
+    ['retest', '盯结果', extra.published?.records.length ?? null, '篇在跟', false],
+  ] as [PageKey, string, number | null, string, boolean][]).filter(([page]) => can(page));
+
+  const [sitePlatform, setSitePlatform] = useState('');
+  const platform = extra.where?.platforms.find((p) => p.platform === sitePlatform)
+    ?? extra.where?.platforms.find((p) => p.known > 0);
+  const sites = platform ? [...(extra.where?.sites ?? [])].filter((s) => s.times[platform.platform])
+    .sort((a, b) => b.times[platform.platform] - a.times[platform.platform]).slice(0, 6) : [];
 
   return (
-    <div>
-      <h1 className="page-title">仪表盘</h1>
-      <div className="page-sub">当前产品的概况，产品在顶部切换</div>
+    <div className="dash">
       {err && <div className="error">加载失败：{err}（请确认后端已启动）</div>}
-      <div className="dashboard-grid">
-        <section className="dashboard-card hero">
-          <div className="k">最新报告 · 提及率</div>
-          <div className="v">{rateText(current?.summary)}</div>
-          <div className="note">第 {current?.collect_round ?? '—'} 轮 · {current?.platform_label ?? '—'}</div>
+
+      <section className="dash-hero">
+        <div className="dash-hero-text">
+          {now ? (
+            <>
+              <h1>
+                <span>{series.length > 1 ? `${series.length} 家合起来，` : `${series[0].label}，`}</span><span>AI 提到{brand}</span>
+                <span>{start ? <>从 {whole(start)}% 到 </> : '的比例是 '}<b className="grad">{whole(now)}%</b></span>
+              </h1>
+              <p className="muted">
+                {up.length ? `${up.join('、')}比开始时高。` : ''}{down.length ? `${down.join('、')}比开始时低。` : ''}
+                {flat.length ? `${flat.join('、')}还没有测出变化。` : ''}{!start ? '只测过一轮，复测后才能比。' : ''}
+              </p>
+              <div className="dash-score">
+                <Ring value={whole(now)} label={`综合得分 ${whole(now)}，满分 100`} />
+                <div className="muted"><strong>综合得分（满分 100）</strong>各平台提到次数相加，除以回答总数：{now.k} ÷ {now.n}</div>
+              </div>
+            </>
+          ) : (
+            <>
+              <h1>{reports ? `还没有${brand}的测量结果` : '正在读数据'}</h1>
+              <p className="muted">跑完一轮评测并出报表后，这里显示各家 AI 提到品牌的情况。</p>
+              {reports && can('runs') && <button className="btn btn-primary" onClick={() => onNavigate('runs')}>去评测运行</button>}
+            </>
+          )}
+        </div>
+        {series.length > 0 && <Bars3D series={series} />}
+      </section>
+
+      {now && (
+        <ul className="dash-kpi">
+          <li><b>{whole(now)}%</b><span>综合提及率</span><Spark values={roundRates} color="var(--accent)" /></li>
+          {cited != null && <li><b>{cited}</b><span>次回答引用了发出去的内容</span></li>}
+          {extra.published && <li><b>{extra.published.records.length}</b><span>篇内容发出去了</span></li>}
+          <li><b>{todoTotal}</b><span>件事等人处理</span></li>
+        </ul>
+      )}
+
+      {series.length > 0 && (
+        <div className={axes.length >= 3 ? 'dash-two' : ''}>
+          <section className="dash-card">
+            <header><div><h2>各轮走势</h2><p className="muted">每家单独看，浅色带是{series[0].label}的可能范围</p></div></header>
+            <Trend series={series} />
+          </section>
+          {axes.length >= 3 && (
+            <section className="dash-card">
+              <header><div><h2>品牌体检图</h2><p className="muted">按问题类型，各平台合起来提到品牌的比例</p></div></header>
+              <Radar axes={axes} />
+            </section>
+          )}
+        </div>
+      )}
+
+      {series.length > 0 && <PlatformCards series={series} />}
+
+      <section className="dash-card">
+        <header><div><h2>做到哪一步了</h2><p className="muted">橙色的要人处理</p></div></header>
+        <ol className="dash-chain">
+          {chain.map(([page, name, n, unit, warn]) => (
+            <li key={name} className={warn ? 'warn-step' : ''}>
+              <button onClick={() => onNavigate(page)}>
+                <b><Icon name={page} /></b><span>{name}</span><small className="muted">{n == null ? '—' : `${n} ${unit}`}</small>
+              </button>
+            </li>
+          ))}
+        </ol>
+      </section>
+
+      <div className="dash-two even">
+        <section className="dash-card">
+          <header><h2>要处理的事</h2></header>
+          {!todo.length && <div className="empty">现在没有要人处理的事</div>}
+          <ul className="dash-todo">
+            {todo.map(([page, n, what, note]) => (
+              <li key={what}>
+                <span className="tile"><Icon name={page} /></span>
+                <div><strong>{n} {what}</strong><small className="muted">{note}</small></div>
+                <button className="btn" onClick={() => onNavigate(page)}>去处理</button>
+              </li>
+            ))}
+          </ul>
         </section>
-        <section className="dashboard-card primary">
-          <div className="k">上一份同口径报表 · 提及率</div>
-          <div className="v">{previous ? rateText(previous.summary) : '暂无上一轮'}</div>
-          <div className="note">{previous ? `第 ${previous.collect_round ?? '—'} 轮` : '还只有一份同口径报表'}</div>
-        </section>
-        <section className="dashboard-card secondary">
-          <div className="k">较上一份报表的数值变化</div>
-          <div className="v delta-value">{deltaText(current?.summary, previous?.summary)}</div>
-          <div className="note">仅展示数值差异，不代表效果提升</div>
-        </section>
-        <section className="dashboard-card secondary">
-          <div className="k">最新报表 · 样本量</div>
-          <div className="v sample-value">{current?.summary?.n ? `${current.summary.n} 条回答` : '—'}</div>
-          <div className="note">{current?.summary?.n ? `${current.summary.k} 个回答提到品牌` : '暂无数据'}</div>
-        </section>
-        <section className="dashboard-card tertiary">
-          <div className="k">标准库问句</div><div className="v">{qCount ?? '…'}</div>
-        </section>
-        <section className="dashboard-card tertiary">
-          <div className="k">报表数</div><div className="v">{reports?.length ?? '…'}</div>
-        </section>
-        <section className="dashboard-card tertiary">
-          <div className="k">等待审核的客户版</div><div className="v">{waiting ?? '…'}</div>
-        </section>
-        <section className="dashboard-card tertiary">
-          <div className="k">数据库</div>
-          <div className="v status-value">{mongo === null ? '…' : mongo ? '✓ 正常' : '! 断开'}</div>
-        </section>
+        {extra.where && (
+          <section className="dash-card">
+            <header>
+              <div>
+                <h2>AI 爱看哪些网站</h2>
+                <p className="muted">
+                  {!platform ? '还没有带来源的回答' : platform.sources === 'searched'
+                    ? `${platform.known} 个回答里搜到过它的有几个，搜到不等于引用` : `${platform.known} 个带来源的回答里引用过它的有几个`}
+                </p>
+              </div>
+              <div className="dash-seg" role="group" aria-label="选一个平台">
+                {extra.where.platforms.filter((p) => p.known > 0).map((p) => (
+                  <button key={p.platform} aria-pressed={p === platform} onClick={() => setSitePlatform(p.platform)}>{p.label}</button>
+                ))}
+              </div>
+            </header>
+            <ul className="dash-sites">
+              {platform && sites.map((s) => (
+                <li key={s.site}>
+                  <span>{s.name}</span>
+                  <div><i style={{ width: `${(s.times[platform.platform] / sites[0].times[platform.platform]) * 100}%` }} /></div>
+                  <b>{s.times[platform.platform]}</b>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
       </div>
-      <div className="toolbar">
-        <button className="btn btn-primary" onClick={() => onNavigate('runs')}>去评测运行</button>
-        <button className="btn" onClick={() => onNavigate('reports')}>查看报表</button>
-      </div>
-      <p className="muted">全流程（采集→打分→诊断→报表）在「评测运行」一键触发；这里只显示已入库的数据。</p>
+
+      {gaps.length > 0 && (
+        <section className="dash-card">
+          <header><div><h2>这些问题最该补内容</h2><p className="muted">格子里是「提到次数 / 问的次数」</p></div></header>
+          <div className="table-scroll">
+            <table>
+              <thead><tr><th>用户会问</th>{extra.where!.platforms.map((p) => <th key={p.platform}>{p.label}</th>)}<th /></tr></thead>
+              <tbody>
+                {[...gaps].sort((a, b) => a.hit / a.asked - b.hit / b.asked).slice(0, 6).map((q) => (
+                  <tr key={q.question_id}>
+                    <td>{q.text}</td>
+                    {extra.where!.platforms.map((p) => {
+                      const c = q.platforms[p.platform];
+                      return <td key={p.platform}>{c?.asked
+                        ? <span className={`dash-cell h${c.mentioned ? Math.ceil((c.mentioned / c.asked) * 3) : 0}`}>{c.mentioned}/{c.asked}</span>
+                        : <span className="muted">—</span>}</td>;
+                    })}
+                    <td>{can('where') && <button className="btn" onClick={() => onNavigate('where')}>去补</button>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      <p className="muted">
+        数据库{mongo === null ? '…' : mongo ? '正常' : '断开'} · 问句 {extra.questions?.length ?? '…'} · 报表 {reports?.length ?? '…'}。
+        综合得分只看大趋势，各平台的数据来源不同，比高低请看每家自己的数。
+      </p>
     </div>
   );
 }

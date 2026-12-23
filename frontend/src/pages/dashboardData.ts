@@ -1,0 +1,52 @@
+// 仪表盘的算术：只用已入库的报表，不发请求。
+import type { ReportRun } from '../api';
+
+export interface Point { round: number; k: number; n: number }
+export interface Series { platform: string; label: string; color: string; points: Point[] }
+
+const COLORS = ['var(--c1)', 'var(--c2)', 'var(--c3)', 'var(--c4)', 'var(--c5)'];
+const ORDER = ['doubao', 'deepseek', 'qwen'];
+const rank = (p: string) => { const i = ORDER.findIndex((x) => p.startsWith(x)); return i < 0 ? ORDER.length : i; };
+
+/** 每个平台每一轮取最新的一份正式题报表。颜色跟着平台走，不跟着名次走。 */
+export function seriesOf(reports: ReportRun[]): Series[] {
+  const newest = [...reports]
+    .filter((r) => (r.question_set_version || 'formal') === 'formal' && r.summary?.n && r.collect_round != null)
+    .sort((a, b) => b.created_at.localeCompare(a.created_at));
+  const by = new Map<string, { label: string; rounds: Map<number, Point> }>();
+  for (const r of newest) {
+    const s = by.get(r.platform) ?? { label: r.platform_label, rounds: new Map<number, Point>() };
+    const round = r.collect_round as number;
+    if (!s.rounds.has(round)) s.rounds.set(round, { round, k: r.summary!.k, n: r.summary!.n });
+    by.set(r.platform, s);
+  }
+  return [...by.keys()].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b)).map((platform, i) => ({
+    platform, label: by.get(platform)!.label, color: COLORS[i % COLORS.length],
+    points: [...by.get(platform)!.rounds.values()].sort((a, b) => a.round - b.round),
+  }));
+}
+
+export const first = (s: Series) => s.points[0];
+export const last = (s: Series) => s.points[s.points.length - 1];
+export const whole = (p: { k: number; n: number }) => Math.round((p.k / p.n) * 100);
+
+/** 95% 的可能范围（Wilson），返回百分数。 */
+export function range({ k, n }: { k: number; n: number }): [number, number] {
+  const z = 1.96, p = k / n, d = 1 + (z * z) / n;
+  const c = (p + (z * z) / (2 * n)) / d, h = (z * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n))) / d;
+  return [(c - h) * 100, (c + h) * 100];
+}
+
+/** 两头的可能范围不重叠才算变了：1 变高，-1 变低，0 没有测出变化。 */
+export function moved(s: Series): -1 | 0 | 1 {
+  if (s.points.length < 2) return 0;
+  const a = range(first(s)), b = range(last(s));
+  return b[0] > a[1] ? 1 : b[1] < a[0] ? -1 : 0;
+}
+
+/** 综合得分：各平台提到次数相加，除以回答总数。只看大趋势，比高低看每家自己的数。 */
+export function combined(series: Series[], pick: (s: Series) => Point) {
+  const k = series.reduce((sum, s) => sum + pick(s).k, 0);
+  const n = series.reduce((sum, s) => sum + pick(s).n, 0);
+  return n ? { k, n } : null;
+}
