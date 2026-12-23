@@ -13,8 +13,9 @@ function RowForm({ view, row, busy, onSave, onClose }:
   const set = (part: Partial<ImportRow>) => setR({ ...r, ...part });
   const known = view.questions.some((q) => q.question_id === row.question_id);
   return (
-    <div className="modal-mask" onClick={onClose}>
-      <div className="modal modal-wide" onClick={(e) => e.stopPropagation()}>
+    // 点弹窗外面不关：拖选文字时容易滑出去，贴好的回答会丢
+    <div className="modal-mask">
+      <div className="modal modal-wide">
         <div className="modal-head">{known ? `${row.question} · 第 ${row.repeat} 次` : `第 ${row.line} 行`}</div>
         <div className="fact-edit">
           {row.problems.map((p) => <div className="error" key={p}>{p}</div>)}
@@ -84,7 +85,7 @@ export default function ManualImport({ onDone }: { onDone: () => Promise<unknown
   useEffect(() => { if (open) load(platform, repeats); }, [open, platform]);
 
   const pick = (p: string) => { setPlatform(p); share(p); };
-  const changeRepeats = (n: number) => (view?.rows.length
+  const changeRepeats = (n: number) => (view?.job_id
     ? doing(async () => show(await api.importSave(platform, n, [], []))) : load(platform, n));
   const upload = (file?: File) => {
     if (!file || (view?.rows.length && !window.confirm(`页面上已经填了 ${view.rows.length} 条，用这个文件换掉吗？`))) return;

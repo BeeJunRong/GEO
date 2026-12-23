@@ -50,6 +50,17 @@ def test_not_sure_so_kept_apart(url):
     assert page_key(url) and page_key(url) != page_key(A)
 
 
+@pytest.mark.parametrize("a,b,same", [
+    ("https://a.example/词条/除湿机", "https://a.example/%E8%AF%8D%E6%9D%A1/%e9%99%a4%e6%b9%bf%e6%9c%ba", True),
+    ("https://a.example/s?k=除湿机", "https://a.example/s?k=%E9%99%A4%E6%B9%BF%E6%9C%BA", True),
+    ("https://a.example/#/词条", "https://a.example/#/%E8%AF%8D%E6%9D%A1", True),
+    ("https://a.example/除湿机", "https://a.example/%B3%FD%CA%AA%BB%FA", False),  # GBK 的写法，认不准
+    ("https://a.example/a/b", "https://a.example/a%2Fb", False), ("https://a.example/s?k=a&b=1", "https://a.example/s?k=a%26b=1", False)])
+def test_chinese_and_percent_writing(a, b, same):
+    assert (page_key(a) == page_key(b)) is same
+    assert (recount.split_url(a) == recount.split_url(b)) is same
+
+
 def test_mobile_home_page_is_not_the_home_page():
     assert page_key("https://m.a.example/") != page_key("https://a.example/")
     assert page_key("http://a.example") == page_key("https://www.a.example/")

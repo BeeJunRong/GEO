@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 from collections import Counter, defaultdict
 from typing import Any, Callable
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 PLATFORM_HOSTS = ("doubao.com",)  # 平台自己的页面链接，不算引用来源
 MIN_ASKED = 3  # 少于 3 次看不出是否反复出现，不判
@@ -80,6 +80,12 @@ def _tracking(param: str) -> bool:
     return name in TRACKING or name.startswith("utm_")
 
 
+def _percent(text: str) -> str:
+    """中文统一写成 %E9%99%A4 这样，大小写也统一。% 写法不解开：%2F 和 / 不是一回事。"""
+    text = "".join(c if c.isascii() else quote(c, errors="replace") for c in text)
+    return re.sub(r"%[0-9a-fA-F]{2}", lambda m: m[0].upper(), text)
+
+
 def page_key(url: str) -> tuple[str, ...] | None:
     """两个网址的这个值一样，就当成同一个网页；不算来源的返回 None。拿不准的差别都留着，不合并。"""
     if not (host := site(url)):
@@ -91,8 +97,8 @@ def page_key(url: str) -> tuple[str, ...] | None:
     return ("" if u.scheme in ("http", "https") else u.scheme,
             main_site(url) if path else host,  # 手机版首页的内容常常不一样，不合并
             "" if port == {"http": "80", "https": "443"}.get(u.scheme) else port,
-            path, "&".join(p for p in u.query.split("&") if p and not _tracking(p)),
-            "" if ANCHOR.fullmatch(anchor) else anchor)
+            _percent(path), _percent("&".join(p for p in u.query.split("&") if p and not _tracking(p))),
+            "" if ANCHOR.fullmatch(anchor) else _percent(anchor))
 
 
 def _cited(rows: list[dict[str, Any]], site_of: Callable[[str], str | None]) -> dict[str, Any]:

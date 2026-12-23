@@ -26,7 +26,7 @@ from ..ingest.parsers import UnreadableFile
 from ..jobs import store
 from ..jobs.store import JobError
 from ..report.sources import PLATFORM_HOSTS
-from ..utils.snapshots import MANUAL, finished_rounds
+from ..utils.snapshots import MANUAL, finished_rounds, last_started
 from ..utils.soft_delete import live
 from .answers import Answer
 from .platforms import platform_label
@@ -244,6 +244,7 @@ def _check(job: dict[str, Any]) -> tuple[dict[str, Any], dict[tuple[str, int], d
     repeats, rows = job["repeats"], job["rows"]
     here = platform_label(job["platform"])
     stored = _stored({k: job[k] for k in ("question_set_version", "platform", "product_id")})
+    last, began, ended = last_started(job["question_set_version"], job["platform"], job["product_id"]) or (0, None, None)
     same: dict[tuple, list[dict[str, Any]]] = defaultdict(list)
     for r in rows:
         same[r["question_id"], r["repeat"]].append(r)
@@ -277,6 +278,8 @@ def _check(job: dict[str, Any]) -> tuple[dict[str, Any], dict[tuple[str, int], d
             problems.append("没有填提问人")
         if at and (old := stored.get((qid, r["text"], at))):
             problems.append(f"第 {old} 轮里已经有一模一样的回答，不用再导")
+        elif at and began and at < began:  # 编号要按时间先后排，不然复测对比会把前后弄反
+            problems.append(f"提问时间比第 {last} 轮还早（那一轮从 {began.astimezone(CN):%Y-%m-%d %H:%M} 开始问）。轮次按时间先后排，不能再补更早的回答")
         if not problems:
             ready[qid, n] = {"text": r["text"], "cited_urls": urls, "cited_urls_status": status, "collected_at": at, "asked_by": r["asked_by"]}
         shown.append({**{k: r[k] for k in ("key", "line", "question_id", "repeat", "text", "urls", "no_urls", "asked_at", "asked_by")},
@@ -284,6 +287,8 @@ def _check(job: dict[str, Any]) -> tuple[dict[str, Any], dict[tuple[str, int], d
 
     twice = [qid for (qid, _), n in Counter((r["question_id"], r["text"]) for r in rows if r["text"]).items() if n > 1 and qid in texts]
     notes = [*job["notes"], *(f"「{texts[q][:40]}」有两次以上的回答一字不差，请看一眼是不是贴重了" for q in twice)]
+    if mixed := sum(a["collected_at"] < ended for a in ready.values()) if ended else 0:
+        notes.append(f"有 {mixed} 条是第 {last} 轮还没问完时问的，两轮的时间交叉，比前后变化时不准")
     missing = [{"question_id": q, "question": t, "repeat": n} for q, t in texts.items() for n in range(1, repeats + 1) if not same.get((q, n))]
     return {"job_id": job["job_id"], "rev": job["rev"], "version": job["question_set_version"], "platform": job["platform"],
             "platform_label": here, "repeats": repeats, "questions": job["questions"], "total": len(texts) * repeats,

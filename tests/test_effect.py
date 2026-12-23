@@ -64,6 +64,14 @@ def test_same_article_is_found_whatever_was_added_to_the_link():
     assert _seen(rec, rnd=1) is None  # 发布前问的一条都不算
 
 
+@pytest.mark.parametrize("ours", ["https://a.example/item/除湿机/77?k=静音", "https://a.example/item/%E9%99%A4%E6%B9%BF%E6%9C%BA/77?k=%E9%9D%99%E9%9F%B3"])
+def test_chinese_in_the_link_can_be_written_two_ways(ours):
+    _publish(url=ours)
+    _ask("q1", 2, AFTER, urls=["https://a.example/item/除湿机/77?k=静音", "https://a.example/item/%e9%99%a4%E6%B9%BF%E6%9C%BA/77?k=%E9%9D%99%E9%9F%B3&utm_source=x",
+                               "https://a.example/item/加湿器/77?k=静音"])
+    assert _seen(_one())["hits"] == 2
+
+
 def test_answers_asked_before_publishing_are_left_out_of_a_mixed_round():
     _publish()
     _ask("q1", 1, BEFORE, urls=[PAGE] * 5)
@@ -214,6 +222,24 @@ def test_overall_puts_all_written_questions_together():
     assert (c["question_ids"], c["cur"]["round"], c["cur"]["k"], c["cur"]["n"]) == (["q1", "q2"], 3, 10, 20)
 
 
+@pytest.mark.parametrize("ids", [[], ["gone"], ["q5"]], ids=["不对应任何问题", "问题删了", "只有含品牌名的问题"])
+def test_an_old_article_without_usable_questions_does_not_move_the_start(ids):
+    """一个能比的问题都没有的旧内容，不能决定拿哪一轮当前一轮。"""
+    col("questions").insert_one({"question_id": "gone", "text": "删掉的", "question_set_version": "formal", "product_id": PID, "deleted_at": OUT})
+    _publish()
+    _rounds()
+    _publish("old", "https://b.example/0", at=OUT - timedelta(days=30), question_ids=ids)
+    [c] = published("formal", product_id=PID)["overall"]
+    assert (c["conclusion"]["status"], c["base"]["round"], c["cur"]["round"]) == ("changed", 1, 2)
+
+
+def test_only_articles_without_questions():
+    _publish(question_ids=[])
+    _rounds()
+    [c] = published("formal", product_id=PID)["overall"]
+    assert c["conclusion"]["status"] == "no_question"
+
+
 # ---- 接口 ----
 
 @pytest.fixture
@@ -242,6 +268,19 @@ def test_questions_can_be_picked_by_hand(api):
     assert put("pub1", ["没有这题"]).status_code == 422
     assert put("none", ["q1"]).status_code == 404
     assert put("ys", ["q1"]).status_code in (403, 404)
+
+
+def test_deleted_question_does_not_lock_the_article(api):
+    """对应的问题删了，页面上去不掉它；再保存时去掉，不能一直报错。"""
+    _publish(question_ids=["q1", "q2"])
+    col("questions").update_one({"question_id": "q1"}, {"$set": {"deleted_at": OUT}})
+    h = api.login("op", "operator")
+
+    def put(ids):
+        return api.put("/api/retest/published/pub1/questions", json={"question_ids": ids}, headers=h)
+    assert put(["q1", "q2", "q3"]).json() == {"question_ids": ["q2", "q3"]}
+    assert _one()["question_ids"] == ["q2", "q3"]
+    assert put(["q1", "q2"]).status_code == 422  # 已经去掉了，再选就是选了不存在的题
 
 
 def test_only_staff_who_run_retests_can_see_it(api):

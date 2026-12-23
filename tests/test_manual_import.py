@@ -194,6 +194,48 @@ def test_same_file_twice_is_not_stored_twice(api):
     assert col("eval_snapshots").count_documents({}) == 4
 
 
+def _other(tag):
+    return {k: (v[0] + tag, *v[1:]) for k, v in FULL.items()}
+
+
+def test_answers_older_than_the_last_round_are_blocked(api):
+    """轮次编号就是时间先后。先导新的、再补旧的，复测对比会把前后弄反。"""
+    _import(api, at="2026-12-20 10:05")
+    view = _upload(api, _bytes(_fill(_template(api), _other("旧"), "2026-12-11 09:00"))).json()
+    assert view["problems"] == 4 and all("比第 1 轮还早" in r["problems"][0] and "2026-12-20 10:05" in r["problems"][0] for r in view["rows"])
+    assert _confirm(api, view).status_code == 409
+    # 只有一行写错日期的，只说那一行
+    wb = _fill(_template(api), _other("新"), "2026-12-21 09:00")
+    wb[manual.SHEET].cell(2, 8).value = "2026-12-02 09:00"
+    assert [(r["line"], len(r["problems"])) for r in _upload(api, _bytes(wb)).json()["rows"] if r["problems"]] == [(2, 1)]
+    # 时间不比上一轮早的、别的平台的，都不受影响
+    assert _import(api, _other("同时"), at="2026-12-20 10:05")["collect_round"] == 2
+    assert _import(api, _other("旧"), platform="deepseek_web", at="2026-12-11 09:00")["collect_round"] == 1
+
+
+def test_older_than_an_automatic_round_is_blocked_too(api):
+    """自动采的轮次也算；取消了的一轮不算，它不会被拿去比。"""
+    def auto(rnd, day, **kw):
+        col("eval_snapshots").insert_one({"question_id": "q1", "question_set_version": "formal", "platform": DB, "product_id": PID, "repeat_idx": 1,
+                                          "raw_answer_full": "自动采的", "collected_at": datetime(2026, 12, day), "collect_method": "playwright_c_web", **kw} | ({"collect_round": rnd} if rnd else {}))
+    auto(None, 5)  # 早期快照没有轮次，算第 1 轮
+    auto(2, 22)
+    col("collect_jobs").insert_one({"job_id": "j", "status": "cancelled", "question_set_version": "formal", "platform": DB, "product_id": PID, "collect_round": 2})
+    assert "比第 1 轮还早" in _one(api, asked_at="2026-12-01 10:00")
+    assert _one(api, asked_at="2026-12-20 10:05") == ""
+
+
+def test_times_mixed_with_the_last_round_are_mentioned(api):
+    wb = _fill(_template(api), FULL, "2026-12-20 10:05")
+    wb[manual.SHEET].cell(2, 8).value = "2026-12-10 10:05"
+    _confirm(api, _upload(api, _bytes(wb)).json())
+    _run()
+    view = _upload(api, _bytes(_fill(_template(api), _other("中"), "2026-12-15 09:00"))).json()
+    assert view["problems"] == 0 and any("第 1 轮" in n and "交叉" in n for n in view["notes"])
+    view = _upload(api, _bytes(_fill(_template(api), _other("后"), "2026-12-21 09:00"))).json()
+    assert not view["notes"]
+
+
 def test_new_round_never_lands_in_an_old_one(api, monkeypatch):
     """自动采过两轮之后再导入，接着往下排；之后也不能往人工录入的那一轮里补采。"""
     for r in (1, 2):
@@ -376,6 +418,15 @@ def test_page_can_finish_what_the_file_started(api):
     assert r["filled"] == 4 and next(x["text"] for x in r["rows"] if x["key"] == old["key"]) == "改过的"
 
 
+def test_repeats_can_change_when_nothing_is_filled(api):
+    """传了一份没填的表格，草稿里一行都没有，也要能改每题几次。"""
+    _upload(api, _bytes(_template(api)))
+    r = api.put("/api/imports/draft", json={"product_id": PID, "platform": DB, "repeats": 5, "rows": []}).json()
+    assert (r["repeats"], r["total"], r["rows"]) == (5, 10, [])
+    back = api.get("/api/imports/draft", params={"product_id": PID, "platform": DB, "repeats": 2}).json()
+    assert (back["repeats"], back["total"], back["job_id"]) == (5, 10, r["job_id"])
+
+
 def test_draft_follows_the_question_bank(api):
     view = _upload(api, _bytes(_fill(_template(api), FULL))).json()
     _question("q3", "咖啡机多少钱")
@@ -443,6 +494,18 @@ def test_reports_say_it_was_typed_in(api):
     assert {r["manual"] for r in col("report_runs").find()} == {True}
     raw = api.get("/api/export/raw", params={"product_id": PID, "platform": DB}, headers=_login(api, "ad", "admin", []))
     assert '"collectMethod": "manual_import"' in raw.text
+
+
+def test_client_report_does_not_call_searched_pages_cited(api):
+    """通义给的是搜到的网页，docs/27 §6.3。"""
+    def page(platform):
+        _import(api, platform=platform)
+        return open(client_report.generate_client_report("formal", platform, product_id=PID)["html_path"], encoding="utf-8").read()
+    qw = page("qwen_web")
+    assert "a.example" in qw and "<th>搜到过</th>" in qw and "不等于回答引用了" in qw
+    assert not [w for w in ("被引用", "参考了", "参考的", "参考链接") if w in qw]
+    ds = page("deepseek_web")
+    assert "<th>被引用</th>" in ds and "搜到" not in ds
 
 
 def test_automatic_round_is_not_marked(api, monkeypatch):

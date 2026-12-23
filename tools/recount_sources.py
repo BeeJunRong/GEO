@@ -24,6 +24,15 @@ TRACKERS = re.compile(r"^(utm_.*|spm|spm_id_from|vd_source|gclid|fbclid|msclkid|
 URL = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*)://(?:[^/?#]*@)?([^/?#:]+)(?::([0-9]*))?([^?#]*)(?:\?([^#]*))?(?:#(.*))?$", re.S)
 
 
+def spell(text):
+    """中文写成 % 编码，已经是 % 编码的统一成大写。"""
+    out = []
+    for piece in re.split(r"(%[0-9A-Fa-f]{2})", text):
+        out.append(piece.upper() if re.fullmatch(r"%[0-9A-Fa-f]{2}", piece)
+                   else re.sub(r"[^\x00-\x7f]", lambda m: "".join(f"%{b:02X}" for b in m[0].encode("utf-8", "replace")), piece))
+    return "".join(out)
+
+
 def split_url(url):
     """(不带 www. 的域名, 归并手机版以后的域名, 网页的标识)；不算来源的返回 None。"""
     m = URL.match(url)
@@ -48,7 +57,7 @@ def split_url(url):
     web = scheme in ("http", "https")
     if (scheme, port) in (("http", "80"), ("https", "443")):
         port = ""
-    return host, main, " ".join(["web" if web else scheme, main if path else host, port, path, "&".join(kept), anchor])
+    return host, main, " ".join(["web" if web else scheme, main if path else host, port, spell(path), spell("&".join(kept)), spell(anchor)])
 
 
 def site_name(main, owners):

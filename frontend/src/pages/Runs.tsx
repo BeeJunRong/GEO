@@ -67,7 +67,7 @@ function JobCard({ job, busy, act }: { job: RunJob; busy: boolean; act: (a: 'pau
   const reporting = job.stage === 'report' && job.status === 'running';
   const waiting = job.status === 'running' && !job.stage && job.done + job.failed >= job.total;  // 同一平台有别的打分没做完
   const cancel = () => {
-    if (window.confirm(job.manual ? '取消这次导入？要用的话再导一次。' : `取消这次采集？已经采到的 ${job.done} 条回答会留着，剩下的不再问。`)) act('cancel');
+    if (window.confirm(job.manual ? '取消这次导入？填好的回答不会留在草稿里：用表格导的，要重新传一次文件；在页面上贴的，要一条条重新贴。' : `取消这次采集？已经采到的 ${job.done} 条回答会留着，剩下的不再问。`)) act('cancel');
   };
   return (
     <div className="card run-job">
