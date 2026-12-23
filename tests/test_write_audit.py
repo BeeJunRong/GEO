@@ -37,7 +37,7 @@ FACT = {"fact": "星澜咖啡机水箱容量 1.5 升", "fact_type": "spec", "sou
 # 路径里的编号都对应 library() 里放好的数据
 IDS = {"question_id": "q1", "job_id": "", "action": "cancel", "run_id": "r1", "fact_id": "", "doc_id": "d1",
        "report_id": "g1", "draft_id": "dr1", "pending_id": "pf1", "record_id": "pub1", "comparison_id": "c1",
-       "user_id": "u1", "product_id": PID, "item_id": "i1", "review_id": "v1", "snapshot_id": str(SNAP)}
+       "user_id": "u1", "product_id": PID, "item_id": "i1", "review_id": "v1", "snapshot_id": str(SNAP), "site_id": "zhihu"}
 
 # 接口 -> 请求内容。product_id 每次都带
 CALLS: dict[str, dict] = {
@@ -95,6 +95,8 @@ CALLS: dict[str, dict] = {
     "POST /api/goldset/labels": {"json": {"item_id": "i1", "answer": {"mentioned": False}}},
     "POST /api/goldset/items/{item_id}/open": {"params": {"confirm": True}},
     "POST /api/verify/{review_id}": {"json": {"result": "not_wrong"}},
+    "POST /api/where/sites": {"json": {"name": "甲社区", "domains": ["a.example"]}},
+    "PUT /api/where/sites/{site_id}": {"json": {"name": "知乎", "domains": ["zhihu.com"], "publish": "limited", "rev": 0}},
 }
 
 

@@ -1,0 +1,38 @@
+[
+  {
+    "site_id": "zhihu",
+    "name": "知乎",
+    "domains": ["zhihu.com"],
+    "publish": "unknown",
+    "how": "",
+    "formats": ["qa", "compare"],
+    "ad_label": "",
+    "rule_url": "",
+    "rule_checked_on": null,
+    "owner": ""
+  },
+  {
+    "site_id": "smzdm",
+    "name": "什么值得买",
+    "domains": ["smzdm.com"],
+    "publish": "unknown",
+    "how": "",
+    "formats": ["compare"],
+    "ad_label": "",
+    "rule_url": "",
+    "rule_checked_on": null,
+    "owner": ""
+  },
+  {
+    "site_id": "baidu-baike",
+    "name": "百度百科",
+    "domains": ["baike.baidu.com"],
+    "publish": "unknown",
+    "how": "",
+    "formats": ["product"],
+    "ad_label": "",
+    "rule_url": "",
+    "rule_checked_on": null,
+    "owner": ""
+  }
+]

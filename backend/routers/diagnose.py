@@ -11,6 +11,7 @@ from geo.db import col
 from geo.content.patch import ADVICE, TEXT_REASONS
 from geo.diagnosis.cause import LABELS, REASONS, cause_view, check_gap, resident, review_cause
 from geo.diagnosis.engine import run_diagnosis
+from geo.runs.trace import diagnose_runs
 from geo.utils.soft_delete import audit, live
 
 from ..deps import ADMIN, EDITOR, OPERATOR, check_doc, check_product, require_role
@@ -43,15 +44,10 @@ def get_gap_rounds(version: str = "formal", platform: str = "doubao",
     check_product(product_id, user)
     scope = {"question_set_version": version, "platform": platform, "product_id": product_id}
     out = [{"diagnose_number": d["diagnose_number"], "diagnose_run_id": d["diagnose_run_id"], "gaps": d.get("gaps", 0),
-            "collect_round": d.get("collect_round")} for d in _diagnose_runs(scope)]
+            "collect_round": d.get("collect_round")} for d in diagnose_runs(scope)]
     if n := col("gap_reports").count_documents(live({**scope, "diagnose_number": None})):  # 早期的缺口没记是第几次
         out.append({"diagnose_number": None, "diagnose_run_id": None, "gaps": n, "collect_round": None})
     return out
-
-
-def _diagnose_runs(scope: dict[str, Any]) -> list[dict[str, Any]]:
-    """做完的诊断，新的在前。最新一次可能没有缺口，所以不能从缺口里找。"""
-    return list(col("diagnose_runs").find(live({**scope, "status": "finished"})).sort("diagnose_number", -1))
 
 
 @router.get("/gaps")
@@ -63,7 +59,7 @@ def get_gaps(version: str = "formal", platform: str = "doubao", round: int | Non
     q: dict[str, Any] = {"question_set_version": version, "platform": platform,
                          "product_id": product_id}
     if round is None:
-        round = next((d["diagnose_number"] for d in _diagnose_runs(q)), None)
+        round = next((d["diagnose_number"] for d in diagnose_runs(q)), None)
     q["diagnose_number"] = round or None
     gs = list(col("gap_reports").find(live(q), {"own_page": 0}))  # 页面正文太长，列表不带
     qtexts = {d["question_id"]: d.get("text", "")

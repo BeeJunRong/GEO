@@ -8,6 +8,7 @@ import Runs from './pages/Runs';
 import Reports from './pages/Reports';
 import Facts from './pages/Facts';
 import Diagnose from './pages/Diagnose';
+import Where from './pages/Where';
 import Content from './pages/Content';
 import Publish from './pages/Publish';
 import Retest from './pages/Retest';
@@ -19,12 +20,14 @@ import Verify from './pages/Verify';
 
 export type PageKey =
   | 'dashboard' | 'questions' | 'runs' | 'reports'
-  | 'facts' | 'diagnose' | 'content'
+  | 'facts' | 'diagnose' | 'where' | 'content'
   | 'publish' | 'retest' | 'deploy' | 'inspection' | 'verify' | 'goldset' | 'goldruns';
+/** 跳到别的页面时带着哪个问题。 */
+export interface Focus { question_id: string; platform?: string }
 
 export const PAGE_LABEL: Record<PageKey, string> = {
   dashboard: '仪表盘', questions: '问句集', runs: '评测运行', reports: '报表',
-  facts: '知识库', diagnose: '缺口诊断', content: '内容生成',
+  facts: '知识库', diagnose: '缺口诊断', where: '去哪发', content: '内容生成',
   publish: '投放登记', retest: '复测对比', deploy: '官网部署', inspection: '打分抽检',
   verify: '矛盾复核', goldset: '评测集', goldruns: '考试成绩',
 };
@@ -34,7 +37,7 @@ export const NAV_GROUPS: { key: string; label: string; pages: PageKey[] }[] = [
   { key: 'overview', label: '概览', pages: ['dashboard'] },
   { key: 'data', label: '数据', pages: ['questions', 'facts'] },
   { key: 'eval', label: '评测', pages: ['runs', 'reports', 'verify', 'inspection', 'goldset', 'goldruns'] },
-  { key: 'loop', label: '优化', pages: ['diagnose', 'content', 'publish', 'deploy', 'retest'] },
+  { key: 'loop', label: '优化', pages: ['diagnose', 'where', 'content', 'publish', 'deploy', 'retest'] },
 ];
 
 export const ROLE_LABEL: Record<string, string> = {
@@ -52,6 +55,7 @@ export const PAGE_ROLES: Record<PageKey, string[]> = {
   reports: ALL,
   facts: STAFF,
   diagnose: ['admin', 'operator'],
+  where: ['admin', 'operator', 'editor'],
   content: ['admin', 'operator', 'fact_reviewer', 'annotator', 'editor'],
   publish: ['admin', 'editor'],
   retest: ['admin', 'operator', 'client'],
@@ -66,7 +70,9 @@ export default function App() {
   const [user, setUser] = useState<AuthUser | null>(getUser());
   const [page, setPage] = useState<PageKey>('dashboard');
   const [product, setProductState] = useState(getProduct());
-  const setProduct = (id: string) => { setProductState(id); setApiProduct(id); };
+  const [focus, setFocus] = useState<Focus | null>(null);
+  const go = (to: PageKey, on?: Focus) => { setFocus(on ?? null); setPage(to); };
+  const setProduct = (id: string) => { setFocus(null); setProductState(id); setApiProduct(id); };
   const [rev, setRev] = useState(0);  // 恢复数据后加一，让页面和产品列表重新取数
   const [noProduct, setNoProduct] = useState(false);
   const [company, setCompany] = useState<any | null>(null);
@@ -105,24 +111,25 @@ export default function App() {
 
   return (
     <div className="app">
-      <Nav page={page} onNavigate={setPage} product={product} onProduct={setProduct} rev={rev} onRestored={() => setRev((n) => n + 1)}
+      <Nav page={page} onNavigate={go} product={product} onProduct={setProduct} rev={rev} onRestored={() => setRev((n) => n + 1)}
            role={user.role} company={company} user={user} onCompany={setCompany}
            onLogout={logout} theme={theme} onTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')} />
       <div className={page === 'facts' ? 'content content-fit' : 'content'}>
         {!product && noProduct && <div className="empty">还没有可用的产品。管理员可以新建产品，或从右上角用户菜单的「回收站」恢复。</div>}
         {product && <Fragment key={`${product}:${rev}`}>
-        {page === 'dashboard' && <Dashboard key={product} onNavigate={setPage} />}
+        {page === 'dashboard' && <Dashboard key={product} onNavigate={go} />}
           {page === 'questions' && <Questions key={product} role={user.role} product={product} />}
           {page === 'runs' && <Runs key={product} />}
           {page === 'reports' && <Reports key={product} />}
           {page === 'facts' && <Facts key={product} product={product} />}
-          {page === 'diagnose' && <Diagnose key={product} />}
-          {page === 'content' && <Content key={product} />}
+          {page === 'diagnose' && <Diagnose key={product} onNavigate={go} />}
+          {page === 'where' && <Where key={product} focus={focus} onNavigate={go} />}
+          {page === 'content' && <Content key={product} focus={focus} />}
           {page === 'publish' && <Publish key={product} />}
           {page === 'retest' && <Retest key={product} />}
           {page === 'deploy' && <Deploy key={product} />}
         {page === 'inspection' && <Inspection key={product} />}
-        {page === 'verify' && <Verify key={product} onNavigate={setPage} />}
+        {page === 'verify' && <Verify key={product} onNavigate={go} />}
         {page === 'goldset' && <GoldSet key={product} />}
         {page === 'goldruns' && <GoldRuns key={product} />}
         </Fragment>}

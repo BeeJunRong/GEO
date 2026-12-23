@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from geo.report.sources import count_sites, resident_sites, site
+from geo.report.sources import count_sites, has_source_info, resident_sites, site
 
 
 def _row(qid, *hosts, status=None):
@@ -29,7 +29,7 @@ def test_resident_needs_four_of_five():
 @pytest.mark.parametrize("asked,need", [(3, 3), (4, 4), (5, 4), (6, 5), (10, 8)])
 def test_threshold_is_eighty_percent_rounded_up(asked, need):
     def sites(times):
-        rows = [_row("q", "a.example")] * times + [_row("q")] * (asked - times)
+        rows = [_row("q", "a.example")] * times + [_row("q", status="ok")] * (asked - times)
         return resident_sites(rows)[0]["sites"]
     assert sites(need) == [("a.example", need)] and sites(need - 1) == []
 
@@ -51,6 +51,14 @@ def test_answers_without_source_info_are_left_out():
     assert resident_sites(rows)[0]["asked"] == 3
     assert resident_sites(rows)[0]["sites"] == [("a.example", 3)]
     assert resident_sites([_row("q1", status="unavailable")] * 5) == []
+
+
+def test_old_answers_with_no_status_and_no_links_are_unknown():
+    """早期的网页快照没记来源状态：一个来源链接都没有时，分不清是没引用还是没抓到。平台自己的链接不当来源。"""
+    known = [_row("q1", "a.example"), _row("q1", status="ok"), _row("q1", "a.example", status="ok")]
+    unknown = [_row("q1"), _row("q1", "www.doubao.com"), _row("q1", status="unavailable")]
+    assert [has_source_info(r) for r in known + unknown] == [True] * 3 + [False] * 3
+    assert resident_sites(known + unknown)[0]["asked"] == 3
 
 
 def test_count_sites():

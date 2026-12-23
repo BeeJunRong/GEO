@@ -72,6 +72,8 @@ COLLECTIONS = {
     "assist_inputs": "assist_inputs",  # 远程输入：网页写入，执行进程取走就删
     # 判为「矛盾」的说法，等人复核
     "review_queue": "review_queue",
+    # 网站资料表：哪些网站能发、怎么发，所有品牌共用
+    "site_profiles": "site_profiles",
 }
 
 
