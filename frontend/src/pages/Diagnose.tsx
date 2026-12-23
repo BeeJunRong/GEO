@@ -37,6 +37,7 @@ export default function Diagnose() {
   const [platform, setPlatform] = usePlatform();
   const [err, setErr] = useState('');
   const [detail, setDetail] = useState<any | null>(null);
+  const [shotUrl, setShotUrl] = useState('');
   const [ownUrl, setOwnUrl] = useState('');
   const [checking, setChecking] = useState(false);
   const [detailErr, setDetailErr] = useState('');
@@ -57,11 +58,22 @@ export default function Diagnose() {
   };
   // 评测运行异步产出缺口：每 5s 自动刷新，新缺口实时出现
   useEffect(() => { load(); const t = setInterval(load, 5000); return () => clearInterval(t); }, [platform, round]);
+  useEffect(() => () => {
+    if (shotUrl.startsWith('blob:')) URL.revokeObjectURL(shotUrl);
+  }, [shotUrl]);
 
+  const closeDetail = () => {
+    if (shotUrl.startsWith('blob:')) URL.revokeObjectURL(shotUrl);
+    setDetail(null); setShotUrl('');
+  };
   const open = async (id: string) => {
-    setErr(''); setDetailErr(''); setRight(null);
-    try { const d = await api.gapDetail(id); setDetail(d); setOwnUrl(d.own_url || ''); }
-    catch (e) { setErr(errText(e)); }
+    closeDetail(); setErr(''); setDetailErr(''); setRight(null);
+    try {
+      const d = await api.gapDetail(id); setDetail(d); setOwnUrl(d.own_url || '');
+      if (d.snapshot?.screenshot_url) {
+        try { setShotUrl(await api.gapShotBlob(id)); } catch { setShotUrl(''); }
+      }
+    } catch (e) { setErr(errText(e)); }
   };
   const check = async () => {
     const id = detail.report_id;
@@ -128,7 +140,7 @@ export default function Diagnose() {
       )}
 
       {detail && cause && (
-        <div className="modal-mask" onClick={() => setDetail(null)}>
+        <div className="modal-mask" onClick={closeDetail}>
           <div className="modal modal-wide" style={{ width: 860 }} onClick={(e) => e.stopPropagation()}>
             <div className="modal-head">{questionText(detail.question_id, detail.question?.text)}</div>
             <div className="muted" style={{ fontSize: 13 }}>
@@ -188,11 +200,12 @@ export default function Diagnose() {
 
             <h3>截图</h3>
             {detail.snapshot?.screenshot_url ? (
-              <img src={api.gapShotUrl(detail.report_id)} alt="采集时的页面截图"
+              shotUrl ? <img src={shotUrl} alt="采集时的页面截图"
                    style={{ maxWidth: '100%', borderRadius: 8, border: '1px solid var(--hairline)' }} />
+                : <div className="muted">截图加载中…</div>
             ) : <div className="muted">这次采集没有截图</div>}
             <div style={{ marginTop: 14, textAlign: 'right' }}>
-              <button className="btn" onClick={() => setDetail(null)}>关闭</button>
+              <button className="btn" onClick={closeDetail}>关闭</button>
             </div>
           </div>
         </div>

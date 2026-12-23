@@ -35,7 +35,6 @@ export default function Inspection() {
   return (
     <div>
       <h1 className="page-title">打分抽检</h1>
-      <div className="page-sub">按 snapshot_id 稳定哈希抽 10%；人工核对受控 LLM 档位/抽取名单与原文一致性（机器分值不被回填覆盖）</div>
       {err && <div className="error">{err}</div>}
 
       {stats.map((s) => (

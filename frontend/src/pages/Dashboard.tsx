@@ -2,8 +2,31 @@ import { useEffect, useState } from 'react';
 import { api, getUser, fmtTime, percent, type ReportRun } from '../api';
 import type { PageKey } from '../App';
 
-export default function Dashboard({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
-  return getUser()?.role === 'client' ? <ClientHome onNavigate={onNavigate} /> : <StaffHome onNavigate={onNavigate} />;
+type Summary = { k: number; n: number };
+
+const rateText = (summary?: Summary) => summary?.n ? percent(summary) : '无数据';
+const deltaText = (current?: Summary, previous?: Summary) => {
+  if (!current?.n || !previous?.n) return '—';
+  const delta = current.k / current.n - previous.k / previous.n;
+  const arrow = delta > 0 ? '↑ +' : delta < 0 ? '↓ ' : '→ ';
+  return `${arrow}${(Math.abs(delta) * 100).toFixed(1)}%`;
+};
+
+// 只比较同一平台、同题库的相邻报表，避免把不同口径的数据放在一起比。
+function latestPair(reports: ReportRun[]): [ReportRun?, ReportRun?] {
+  const current = reports[0];
+  if (!current) return [];
+  const version = current.question_set_version || 'formal';
+  const previous = reports.find((r) => r.run_id !== current.run_id
+    && r.platform === current.platform && (r.question_set_version || 'formal') === version);
+  return [current, previous];
+}
+
+export default function Dashboard({ onNavigate, role: roleProp }: {
+  onNavigate: (p: PageKey) => void; role?: string;
+}) {
+  const role = roleProp ?? getUser()?.role;
+  return role === 'client' ? <ClientHome onNavigate={onNavigate} /> : <StaffHome onNavigate={onNavigate} />;
 }
 
 // 客户首页：每个 AI 平台最近一份审核通过的报告
@@ -43,14 +66,13 @@ function StaffHome({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
   useEffect(() => {
     (async () => {
       try {
-        setMongo((await api.health()).mongo);
-        setQCount((await api.questions()).length);
-        setReports(await api.reports());
-      } catch (e) {
-        setErr(String(e));
-      }
+        const [health, questions, reportList] = await Promise.all([api.health(), api.questions(), api.reports()]);
+        setMongo(health.mongo); setQCount(questions.length); setReports(reportList);
+      } catch (e) { setErr(String(e)); }
     })();
   }, []);
+
+  const [current, previous] = latestPair(reports ?? []);
   const waiting = reports?.filter((r) => r.audience === 'client' && r.review?.status === 'draft').length;
 
   return (
@@ -58,33 +80,46 @@ function StaffHome({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
       <h1 className="page-title">仪表盘</h1>
       <div className="page-sub">当前产品的概况，产品在顶部切换</div>
       {err && <div className="error">加载失败：{err}（请确认后端已启动）</div>}
-      <div className="cards">
-        <div className="card">
+      <div className="dashboard-grid">
+        <section className="dashboard-card hero">
+          <div className="k">最新报告 · 提及率</div>
+          <div className="v">{rateText(current?.summary)}</div>
+          <div className="note">第 {current?.collect_round ?? '—'} 轮 · {current?.platform_label ?? '—'}</div>
+        </section>
+        <section className="dashboard-card primary">
+          <div className="k">上一份同口径报表 · 提及率</div>
+          <div className="v">{rateText(previous?.summary)}</div>
+          <div className="note">第 {previous?.collect_round ?? '—'} 轮</div>
+        </section>
+        <section className="dashboard-card secondary">
+          <div className="k">较上一份报表的数值变化</div>
+          <div className="v delta-value">{deltaText(current?.summary, previous?.summary)}</div>
+          <div className="note">仅展示数值差异，不代表效果提升</div>
+        </section>
+        <section className="dashboard-card secondary">
+          <div className="k">最新报表 · 样本量</div>
+          <div className="v sample-value">{current?.summary ? `${current.summary.n} 条回答` : '—'}</div>
+          <div className="note">{current?.summary ? `${current.summary.k} 个回答提到品牌` : '暂无数据'}</div>
+        </section>
+        <section className="dashboard-card tertiary">
+          <div className="k">标准库问句</div><div className="v">{qCount ?? '…'}</div>
+        </section>
+        <section className="dashboard-card tertiary">
+          <div className="k">报表数</div><div className="v">{reports?.length ?? '…'}</div>
+        </section>
+        <section className="dashboard-card tertiary">
+          <div className="k">等待审核的客户版</div><div className="v">{waiting ?? '…'}</div>
+        </section>
+        <section className="dashboard-card tertiary">
           <div className="k">数据库</div>
-          <div className={`v ${mongo === null ? '' : mongo ? 'v-ok' : 'v-bad'}`}>
-            {mongo === null ? '…' : mongo ? '正常' : '断开'}
-          </div>
-        </div>
-        <div className="card">
-          <div className="k">标准库问句</div>
-          <div className="v">{qCount ?? '…'}</div>
-        </div>
-        <div className="card">
-          <div className="k">报表数</div>
-          <div className="v">{reports?.length ?? '…'}</div>
-        </div>
-        <div className="card">
-          <div className="k">等待审核的客户版</div>
-          <div className="v">{waiting ?? '…'}</div>
-        </div>
+          <div className="v status-value">{mongo === null ? '…' : mongo ? '✓ 正常' : '! 断开'}</div>
+        </section>
       </div>
       <div className="toolbar">
         <button className="btn btn-primary" onClick={() => onNavigate('runs')}>去评测运行</button>
         <button className="btn" onClick={() => onNavigate('reports')}>查看报表</button>
       </div>
-      <p className="muted">
-        全流程（采集→打分→诊断→报表）在「评测运行」一键触发；这里只显示已入库的数据。
-      </p>
+      <p className="muted">全流程（采集→打分→诊断→报表）在「评测运行」一键触发；这里只显示已入库的数据。</p>
     </div>
   );
 }
