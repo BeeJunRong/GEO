@@ -121,6 +121,7 @@ def test_all_facts_go_to_the_outline_when_there_are_few(seed):
 
 def test_what_is_left_out_is_counted(seed, monkeypatch):
     monkeypatch.setattr(generator, "FACT_LIMIT", 3)
+    monkeypatch.setattr(generator, "rank", lambda q, texts, k: [(1.0, 3), (0.9, 0)])  # 不看这台机器装没装向量模型
     m = seed()
     write()
     assert draft()["material"] == {"total": 4, "given": 3, "conflicts": 0}
