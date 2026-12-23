@@ -31,7 +31,7 @@ export function usePending(role: string, product: string, page: PageKey): Pendin
     if (can('publish')) put(api.publishBoard().then((b) => ({
       toPublish: b.tasks.filter((t) => ['waiting', 'draft_box', 'unknown', 'failed'].includes(t.status)).length,
     })));
-    if (can('replies')) put(api.replyBoard('now').then((b) => ({ comments: b.counts.now })));
+    if (can('replies') && role !== 'fact_reviewer') put(api.replyBoard('now').then((b) => ({ comments: b.counts.now })));
     if (role === 'admin') put(api.periods().then((l) => ({ periods: l.filter((r) => r.review?.status === 'draft').length })));
     if (can('verify')) put(api.reviewQueue('pending').then((q) => ({ conflicts: q.counts.pending })));
     return () => { live = false; };

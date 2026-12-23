@@ -779,3 +779,5 @@ button.badge { border: none; cursor: pointer; font-family: inherit; }
 .toolbar.picked form { margin: 0; }
 @media (max-width: 760px) { .site-items li { grid-template-columns: minmax(0, 1fr) auto; } .site-items li > div { grid-column: 1 / -1; grid-row: 2; } }
 td > select { padding: 5px 8px; border: 1px solid var(--hairline); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; font-size: 13px; }
+/* 手机上，宽的表格自己左右滑，不把整页撑宽 */
+@media (max-width: 760px) { .content table { display: block; overflow-x: auto; } }
