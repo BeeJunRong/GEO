@@ -26,6 +26,8 @@ from ..db import col
 from ..publish import links, sender
 from ..publish import tasks as publish_tasks
 from ..runs.trace import finish_eval_run
+from ..scoring.persist import carry_over
+from ..scoring.r4 import RULE_VERSION
 from ..utils.product_match import ProductNotFound, brand_config
 from ..utils.snapshots import latest_round
 from ..utils.soft_delete import live
@@ -272,6 +274,8 @@ def run_forever() -> None:
     cost.round_cap(), cost.month_cap()
     store.ensure_indexes()
     publish_tasks.ensure_indexes()
+    if n := carry_over():
+        print(f"[worker] {n} 条旧版规则的分数已换算成 {RULE_VERSION}，没有调用模型")
     while True:
         try:
             with heartbeat() as worker, _replies_beside():

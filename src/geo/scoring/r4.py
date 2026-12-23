@@ -1,4 +1,4 @@
-"""r4 打分引擎（现行 r4.7；ADR-001/002、docs/04 §3）。
+"""r4 打分引擎（现行 r4.8；ADR-001/002、docs/04 §3）。
 
 维度：mention 0.35 / rank_pr 0.25（PR=1/log2(rank+1)）/ recommend 0.25（rubric rs2）/ acc 0.15。
 总分 = Σ(参与维度×权重)/Σ(参与维度权重)。没测到的维度不出现在 dimensions 里，不当 0 分也不当满分。
@@ -12,6 +12,8 @@ r4.5：拆不成要点的说法，再和资料逐句对照（sentences.py），�
 r4.6：英文写法不分大小写；推荐分档升为 rs2；规则说不准有没有某个产品时，完整的产品清单总会给模型看。
 r4.7：抽取说明写清每类包含什么；片段对原文时不看空格和 Markdown 符号，给了说法却一条都用不了、判到一半模型服务断了，都记没测到；
       退回的原文片段没说是谁时不判；产品简称和全名算同一个产品，拿不准仍判查不到。
+r4.8：按意图层配置 MR/PR/RS/ACC 权重；N/A 不进入归一化，核心指标缺失时标记 insufficient_data；
+      F 层单独作为常识基线，不进入品牌综合分。分层配置见 scoring/layers.py。
 """
 from __future__ import annotations
 
@@ -29,6 +31,7 @@ from .claims import UNVERIFIED, Verdict, claim_llm_on, judge_claim, to_day
 from .extract_steps import claim_mode, extract_claims
 from .lexicon import (ACC_CATEGORY_KEYWORDS, ACC_EXCLUSIVE, RUBRIC_VERSION,
                       RS_CATEGORY_SCORES, RS_NOT_MENTIONED, recommend_by_lexicon)
+from .layers import layer_config, normalize_layer_score
 from ..collector.platforms import CHANNELS
 from ..llm.client import LLMError, llm_conf, service_failures
 from ..utils.product_match import find_mentions, match_key
@@ -36,7 +39,7 @@ from .r1 import TraceabilityError, _check_traceability
 
 log = logging.getLogger(__name__)
 
-RULE_VERSION = "r4.7"
+RULE_VERSION = "r4.8"
 
 MAX_SPANS = 20  # 快照上最多留多少个命中片段
 NAMELESS = "模型写的说法和回答对不上，原文这一段又没说是谁"  # 这样的说法没有拿去判，复核队列靠这句话认出来
@@ -121,14 +124,28 @@ def _say_rules_only() -> None:
 def score_snapshot(snapshot: dict[str, Any], brand_word: str,
                    fact_entries: list[dict[str, Any]] | None = None,
                    llm_enabled: bool = True,
-                   brand_match: dict[str, Any] | None = None) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, Any]]:
+                   brand_match: dict[str, Any] | None = None,
+                   intent_layer: str | None = None) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, Any]]:
     """返回 (scores 文档, acc 待补事实列表, 快照回写字段)。缺追溯字段作废（TraceabilityError）。
 
     brand_match（B3 产品即品牌）：{names, aliases, exclude}；缺省退化为只用 brand_word。
+    intent_layer 缺省时保留原全局权重，便于历史调用兼容。
     """
     _check_traceability(snapshot)
     if snapshot.get("collect_path") not in CHANNELS or not snapshot.get("scoring_eligible", False):
         raise ValueError("通道不明或 scoring_eligible=false 的快照禁止进入评分（A-04）")
+
+    cfg = layer_config(intent_layer)
+    weights = cfg["weights"]
+    na_metrics = cfg["na_metrics"]
+
+    def make_dim(metric: str, score: float, **kwargs: Any) -> dict[str, Any]:
+        return {
+            "score": score,
+            "weight": weights.get(metric, 0.0),
+            "status": "n/a" if metric in na_metrics else "ok",
+            **kwargs,
+        }
 
     base = llm_conf()[0] if llm_enabled else ""
     llm_on = bool(base)
@@ -153,8 +170,8 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
         where = f"，共 {len(spans)} 处，首处「…{_squeeze(answer[max(0, at - 10):at + len(hit) + 10])}…」"
     else:
         where = ""
-    dims["mention"] = {"score": 1.0 if mentioned else 0.0, "weight": WEIGHTS["mention"],
-                       "evidence": f"答案{'含' if mentioned else '不含'}目标品牌「{hit or variants[0]}」{where}"}
+    dims["mention"] = make_dim("mention", 1.0 if mentioned else 0.0,
+                               evidence=f"答案{'含' if mentioned else '不含'}目标品牌「{hit or variants[0]}」{where}")
 
     # ---- 受控抽取：品牌名单 + 事实点（事实点可换成三步抽取）----
     brands: list[str] = []
@@ -179,12 +196,12 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
     # ---- rank_pr：没测到就不放这一维，不能补一个位次 ----
     rank = _brand_in_order(variants, brands)
     if not mentioned:
-        dims["rank_pr"] = {"score": 0.0, "weight": WEIGHTS["rank_pr"], "rank": 0, "rank_method": "rule",
-                           "order": [], "evidence": f"未提及目标品牌「{brand_word}」，位次分=0"}
+        dims["rank_pr"] = make_dim("rank_pr", 0.0, rank=0, rank_method="rule",
+                                   order=[], evidence=f"未提及目标品牌「{brand_word}」，位次分=0")
     elif rank:
-        dims["rank_pr"] = {"score": _pr(rank), "weight": WEIGHTS["rank_pr"], "rank": rank,
-                           "rank_method": "llm_extract", "order": brands,
-                           "evidence": f"答案品牌出现顺序={brands}，'{brand_word}'位次={rank}，PR=1/log2({rank}+1)={_pr(rank)}"}
+        dims["rank_pr"] = make_dim("rank_pr", _pr(rank), rank=rank,
+                                   rank_method="llm_extract", order=brands,
+                                   evidence=f"答案品牌出现顺序={brands}，'{brand_word}'位次={rank}，PR=1/log2({rank}+1)={_pr(rank)}")
 
     # ---- recommend（固定 rubric 分档）：模型和词表都读不出来时，不放这一维 ----
     if not mentioned:
@@ -205,10 +222,10 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
             except LLMError:
                 pass
     if category:
-        dims["recommend"] = {"score": RS_CATEGORY_SCORES.get(category, 0.0), "weight": WEIGHTS["recommend"],
-                             "category": category, "method": method, "rubric_version": RUBRIC_VERSION,
-                             "evidence": (f"rubric({RUBRIC_VERSION}) 判 {category}（依据「{basis}」）"
-                                          if method == "llm_rubric" else basis)}
+        dims["recommend"] = make_dim("recommend", RS_CATEGORY_SCORES.get(category, 0.0),
+                                     category=category, method=method, rubric_version=RUBRIC_VERSION,
+                                     evidence=(f"rubric({RUBRIC_VERSION}) 判 {category}（依据「{basis}」）"
+                                               if method == "llm_rubric" else basis))
 
     # ---- acc（LLM 抽点 + 逐项比较；无点/全未核实→跳过该维）----
     acc_items: list[dict[str, Any]] = []
@@ -239,12 +256,11 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
             acc_pending.append({"entity": brand_word, "source": "acc",
                                 "need": f"AI 回答里说「{f['claim']}」，实际情况是什么", "why": f"知识库里没有「{f['category']}」这类资料，没法判断说得对不对"})
     if (n_sup + n_con) > 0:
-        dims["acc"] = {"score": round(n_sup / (n_sup + n_con), 4), "weight": WEIGHTS["acc"],
-                       "evidence": f"事实点 {len(acc_items)} 条：支持{n_sup}/反驳{n_con}/未核实{len(acc_items)-n_sup-n_con}"}
+        dims["acc"] = make_dim("acc", round(n_sup / (n_sup + n_con), 4),
+                               evidence=f"事实点 {len(acc_items)} 条：支持{n_sup}/反驳{n_con}/未核实{len(acc_items)-n_sup-n_con}")
 
-    # ---- 总分：参与维度归一化 ----
-    wsum = sum(d["weight"] for d in dims.values())
-    total = round(sum(d["score"] * d["weight"] for d in dims.values()) / wsum, 4)
+    # ---- 分层权重、N/A 和核心指标覆盖校验 ----
+    normalized = normalize_layer_score(dims, intent_layer)
 
     doc: dict[str, Any] = {
         "snapshot_id": snapshot.get("_id"),
@@ -257,15 +273,23 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
         "llm_mode": "on" if llm_on else "off",
         "claim_mode": mode,
         "claim_llm": "on" if claim_llm else "off",
+        "intent_layer": intent_layer,
+        "layer_weights": weights,
         "dimensions": dims,
-        # 三个状态和 acc_risk 每次都写：重新打分是覆盖更新，只在有的时候写会留下旧标记
+        # 三个状态和 acc_risk 每次都写：重新打分是覆盖更新，只在有的时候写会留下旧标记。
+        # 状态只说测没测到，和这一层拿不拿它算分无关（那个看 dimensions 里的 status）：不算分的题，说错了也要进复核队列
         "rank_status": "ok" if "rank_pr" in dims else "unavailable",
         "recommend_status": "ok" if "recommend" in dims else "unavailable",
         "acc_status": "ok" if facts_ok else "unavailable",  # 没测到时 acc_items 一定是空的
         "llm_down": service_failures()[0] > down_before,
         "acc_items": acc_items,
         "acc_risk": acc_risk,
-        "total_score": total,
+        "total_score": normalized["total_score"],
+        "layer_score": normalized["layer_score"],
+        "score_scope": normalized["score_scope"],
+        "score_status": normalized["score_status"],
+        "coverage": normalized["coverage"],
+        "core_missing": normalized["core_missing"],
         "sample_flag": _sample_flag(snapshot.get("_id")),
         "computed_at": datetime.now(timezone.utc),
     }

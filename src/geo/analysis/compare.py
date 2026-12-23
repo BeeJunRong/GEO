@@ -13,7 +13,7 @@ from typing import Any
 from ..collector.platforms import channel_of
 from ..db import col
 from ..scoring.engine import RULE_VERSION
-from ..scoring.persist import unmeasured
+from ..scoring.persist import score_pairs, unmeasured
 from ..utils.product_match import brand_config, find_mentions
 from ..utils.snapshots import is_brand_question, is_core, is_manual, round_filter, same_questions, valid_snapshots
 from ..utils.stats import mean_score, percent, wilson
@@ -61,8 +61,7 @@ def _group_stats(snaps: list[dict[str, Any]], sc: dict[Any, dict[str, Any]], men
     ways = {(x.get("claim_mode"), x.get("claim_llm")) for x in scores if x["dimensions"]["mention"]["score"] and not unmeasured(x)}
     return {
         **rate(mentions),
-        "avg_total": mean_score([(bool(x["dimensions"]["mention"]["score"]), None if unmeasured(x) else x["total_score"])
-                                 for x in scores]),
+        "avg_total": mean_score(score_pairs(scores)),
         "unmeasured": sum(map(unmeasured, scores)),
         "claim_ways": [list(w) for w in sorted(ways, key=str)],
         "mention_rate": round(sum(mentions) / len(snaps), 4) if snaps else None,

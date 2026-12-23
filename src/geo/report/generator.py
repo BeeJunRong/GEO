@@ -19,10 +19,12 @@ from typing import Any
 from ..collector.platforms import PLATFORMS, channel_of
 from ..config import get_settings
 from ..db import col
+from ..questions.rules import LAYERS
 from ..scoring.claims import to_day
 from ..scoring.engine import RULE_VERSION
+from ..scoring.layers import BUSINESS_WEIGHTS, LAYER_WEIGHTS, METRICS
 from ..scoring.lexicon import RS_CATEGORY_SCORES, RS_NOT_MENTIONED
-from ..scoring.persist import reviewed, unmeasured
+from ..scoring.persist import reviewed, score_pairs, unmeasured
 from ..utils.product_match import product_name
 from ..utils.snapshots import STRATEGIES, group_of, is_manual, latest_round, round_filter, valid_snapshots
 from ..utils.soft_delete import live
@@ -79,12 +81,11 @@ LABELS: dict[str, dict[str, str]] = {
         "rs": "推荐强度 RS",
         "acc": "准确率 ACC",
         "acc_note": "全部跳过",
-        "formula": "GEO综合分 = 0.35·MR + 0.25·PR + 0.25·RS + 0.15·ACC；哪一项没有可核对的内容或没测到，就跳过那一项，按剩下的权重重新算（例如缺 ACC 时除以 0.85）。汇总时，没提到品牌的回答算 0 分。",
+        "formula": "GEO综合分按问题类型用不同的权重，依次是 MR/PR/RS/ACC（%，— 表示这一类不看这一项）：{weights}。没有分类的题用 35/25/25/15。哪一项没有可核对的内容或没测到，就跳过那一项，按剩下的权重重新算；这一类最看重的那一项缺了，就不出分。事实核验问的是常识，不算进综合分。汇总时，没提到品牌的回答算 0 分。",
         "unmeasured": "{n} 条回答有没测到的项，综合分的平均不用它们，按测到的回答估计。",
         "dimensions": f"维度汇总（{RULE_VERSION}）",
         "dimension": "维度",
         "score": "得分",
-        "weight": "权重",
         "evidence": "口径与参与题数",
         "per_question": "问句级明细",
         "question": "问句",
@@ -142,12 +143,11 @@ LABELS: dict[str, dict[str, str]] = {
         "rs": "RS Recommend",
         "acc": "ACC Accuracy",
         "acc_note": "all skipped",
-        "formula": "GEO = 0.35·MR + 0.25·PR + 0.25·RS + 0.15·ACC; a dimension that has nothing to check or was not measured is skipped and the remaining weights are renormalized (/0.85 without ACC). Answers that do not mention the brand score 0.",
+        "formula": "The GEO score weighs MR/PR/RS/ACC by question type (%, — means not used): {weights}. Questions without a type use 35/25/25/15. A dimension that has nothing to check or was not measured is skipped and the remaining weights are renormalized; without the core dimension of its type an answer gets no score. General-knowledge questions (F) are left out. Answers that do not mention the brand score 0.",
         "unmeasured": "{n} answers have unmeasured dimensions; the average score is estimated from the measured ones.",
         "dimensions": f"Dimensions ({RULE_VERSION})",
         "dimension": "Dimension",
         "score": "Score",
-        "weight": "Weight",
         "evidence": "Definition & coverage",
         "per_question": "Per-question Detail",
         "question": "Question",
@@ -233,7 +233,7 @@ def _stats(rows: list[dict[str, Any]]) -> dict[str, Any]:
     acc = round(n_sup / (n_sup + n_con), 4) if (n_sup + n_con) else None
     return {
         "scored": len(scored),
-        "avg_score": mean_score([(m, None if unmeasured(s) else s["total_score"]) for m, s in zip(mentioned, scores)]),
+        "avg_score": mean_score(score_pairs(scores)),
         "mr": round(sum(mentioned) / len(scores), 4) if scores else None,
         "pr": dim_avg("rank_pr"), "rs": dim_avg("recommend"), "acc": acc,
         "pr_missing": sum("rank_pr" not in s["dimensions"] for s in scores),
@@ -251,14 +251,61 @@ def _reliability(rows: list[dict[str, Any]]) -> dict[str, int]:
                  for r in rows if r["score"])
 
 
+def _row_layer(row: dict[str, Any]) -> str | None:
+    return (row.get("question") or {}).get("intent_layer") or (row.get("score") or {}).get("intent_layer")
+
+
+def _is_baseline_row(row: dict[str, Any]) -> bool:
+    return (row.get("score") or {}).get("score_scope") == "common_sense_baseline"
+
+
+def _mentions(row: dict[str, Any]) -> bool:
+    return bool((row["score"]["dimensions"].get("mention") or {}).get("score"))
+
+
+def layer_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """各类问题的层内分，和按 BUSINESS_WEIGHTS 合起来的品牌综合分。F 层是常识题，单独列。"""
+    rows = [r for r in rows if group_of(r["question"]) not in APART]  # 另两种问法单独出数，不混进来
+    brand_rows = [r for r in rows if not _is_baseline_row(r)]
+    layers: dict[str, Any] = {}
+    for layer in sorted(BUSINESS_WEIGHTS):
+        group_rows = [r for r in brand_rows if _row_layer(r) == layer]
+        scored = [r for r in group_rows if r.get("score")]
+        valid = [r for r in scored if r["score"].get("score_status") == "ok"
+                 and r["score"].get("layer_score") is not None]
+        ok = {id(r) for r in valid}
+        score = mean_score([(_mentions(r), r["score"]["layer_score"] if id(r) in ok else None) for r in scored])
+        layers[layer] = {
+            "n": len(group_rows),
+            "valid_n": len(valid),
+            "score": score,
+            "coverage": round(sum(r["score"].get("coverage") or 0 for r in valid) / len(valid), 4) if valid else 0.0,
+            "status": "ok" if score is not None else ("insufficient_data" if group_rows else "no_data"),
+            "core_missing": sorted({m for r in scored for m in r["score"].get("core_missing", [])}),
+        }
+
+    present = [layer for layer in BUSINESS_WEIGHTS if layers[layer]["n"]]
+    missing = [layer for layer in present if layers[layer]["score"] is None]
+    composite = None
+    if present and not missing:
+        composite = round(sum(BUSINESS_WEIGHTS[x] * layers[x]["score"] for x in present) / sum(BUSINESS_WEIGHTS[x] for x in present), 4)
+
+    baseline_rows = [r for r in rows if _is_baseline_row(r)]
+    return {
+        "layers": layers, "composite": composite,
+        "composite_status": "insufficient_data" if missing else "ok" if present else "no_data", "composite_missing": missing,
+        "common_sense_baseline": {"n": len(baseline_rows), "score": mean_score([(_mentions(r), None if unmeasured(r["score"]) else r["score"]["total_score"]) for r in baseline_rows])},
+    }
+
+
 def build_report_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
-    """内部报表的概览汇总：顶层 k/n 是主指标，只算不含品牌名的自然原题。"""
+    """内部报表的概览汇总：顶层 k/n 是主指标，只算不含品牌名的自然原题；另有分层分和综合分。"""
     def group(group_rows: list[dict[str, Any]]) -> dict[str, int]:
         rel = _reliability(group_rows)
         return {"k": rel["k"], "n": rel["n"], "k_q": rel["k_q"], "n_q": rel["n_q"]}
 
     each = {k: group([r for r in rows if group_of(r["question"]) == k]) for k in ("natural", "branded", *APART)}
-    return {**each["natural"], **each}
+    return {**each["natural"], **each, **layer_summary(rows)}
 
 
 def _human_category(score: dict[str, Any]) -> str | None:
@@ -391,16 +438,19 @@ def render_html(rows: list[dict[str, Any]], language: str, brand_name: str, incl
         return f"；{n} 条没测到{what}，不计入平均" if n else ""
 
     dim_defs = [
-        ("MR 提及率", "mr", 0.35, "提及品牌的回答数/有效回答数"),
-        ("PR 位次分", "pr", 0.25, "PR=1/log2(rank+1)，未提及=0" + missing("pr_missing", "位次")),
-        ("RS 推荐强度", "rs", 0.25, "rubric rs2：首选1/一般推荐0.7/备选0.4/中性0.2/负面0；未提及=0"
+        ("MR 提及率", "mr", "提及品牌的回答数/有效回答数"),
+        ("PR 位次分", "pr", "PR=1/log2(rank+1)，未提及=0" + missing("pr_missing", "位次")),
+        ("RS 推荐强度", "rs", "rubric rs2：首选1/一般推荐0.7/备选0.4/中性0.2/负面0；未提及=0"
          + missing("rs_missing", "推荐态度")),
-        ("ACC 准确率", "acc", 0.15, f"不含品牌名：{acc_ev(st)}；含品牌名：{acc_ev(bst)}"),
+        ("ACC 准确率", "acc", f"不含品牌名：{acc_ev(st)}；含品牌名：{acc_ev(bst)}"),
     ]
     dim_rows = "".join(
-        f"<tr><td>{e(name)}</td><td>{e(show(st, key))}</td><td>{e(show(bst, key))}</td><td>{w}</td><td>{e(ev)}</td></tr>"
-        for name, key, w, ev in dim_defs
+        f"<tr><td>{e(name)}</td><td>{e(show(st, key))}</td><td>{e(show(bst, key))}</td><td>{e(ev)}</td></tr>"
+        for name, key, ev in dim_defs
     )
+    # 五类题的权重各不相同，写一个数会误导，放到说明里一类一类写
+    weights_text = "；".join(f"{LAYERS[x][0]}：" + "/".join(f"{w[m] * 100:.0f}" if m in w else "—" for m in METRICS)
+                            for x, w in LAYER_WEIGHTS.items())
 
     q_rows = ""
     def order(r: dict[str, Any]) -> tuple:
@@ -465,7 +515,7 @@ th{{background:#f5f5f5}}
 <th>{e(L['pr'])}</th><th>{e(L['rs'])}</th><th>{e(L['acc'])}</th></tr>
 {overview_rows}</table>
 <p class="meta">{e(L['group_note'])}</p>
-<p class="meta">{e(L['formula'])}{e(L['unmeasured'].format(n=partial_n)) if partial_n else ''}</p>
+<p class="meta">{e(L['formula'].format(weights=weights_text))}{e(L['unmeasured'].format(n=partial_n)) if partial_n else ''}</p>
 <h2>{e(L['reliability'])}</h2>
 <table><tr><th>{e(L['group'])}</th><th>{e(L['mr_answers'])}</th><th>{e(L['mr_questions'])}</th><th>{e(L['repeats'])}</th><th>{e(L['unstable'])}</th></tr>
 {rel_rows}</table>
@@ -476,7 +526,7 @@ th{{background:#f5f5f5}}
 {resident_html}
 <p class="meta">{e(L['resident_note'])}</p>
 <h2>{e(L['dimensions'])}</h2>
-<table><tr><th>{e(L['dimension'])}</th><th>{e(L['score'])} · {e(L['natural'])}</th><th>{e(L['score'])} · {e(L['branded'])}</th><th>{e(L['weight'])}</th><th>{e(L['evidence'])}</th></tr>
+<table><tr><th>{e(L['dimension'])}</th><th>{e(L['score'])} · {e(L['natural'])}</th><th>{e(L['score'])} · {e(L['branded'])}</th><th>{e(L['evidence'])}</th></tr>
 {dim_rows}</table>
 <h2>{e(L['rec_check'])}</h2>
 <p>{e(rec_text)}</p>

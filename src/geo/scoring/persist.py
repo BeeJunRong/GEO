@@ -1,7 +1,7 @@
 """r4 打分结果落库：scores upsert + 快照回写 + 矛盾进复核队列 + ACC 待补事实入 pending_facts（幂等）。"""
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Iterable
 
 from ..content import evidence
 from ..db import col
@@ -12,7 +12,10 @@ from ..llm.client import llm_conf
 from ..utils.product_match import match_key, product_name
 from ..utils.soft_delete import live
 from ..verify import queue
-from .r4 import _brand_variants, score_snapshot
+from .layers import GLOBAL_WEIGHTS, apply_layer
+from .r4 import RULE_VERSION, _brand_variants, score_snapshot
+
+SAME_METRICS = "r4.7"  # 指标算法和现行规则一样的上一版，分数可以直接换算。以后改了指标的算法，要一起改掉
 
 MAX_TRIES = 3  # 没测到的最多打几次：多半是模型一时超时，但有的回答怎么问都抽不出来。没配模型、模型连不上的不算次数
 
@@ -29,8 +32,49 @@ def load_scoring_inputs(product_id: str) -> tuple[str, list[dict[str, Any]], dic
 
 
 def unmeasured(score: dict[str, Any]) -> bool:
-    """位次、推荐、事实点里有没测到的。这时总分只剩一部分，不能和完整的一起平均。"""
-    return any(score.get(f"{k}_status") == "unavailable" for k in ("rank", "recommend", "acc"))
+    """总分能不能和别的一起平均：核心指标缺了，或者算分的项里有没测到的，都不能。"""
+    weights = score.get("layer_weights") or GLOBAL_WEIGHTS
+    return score.get("score_status") == "insufficient_data" or any(STATUS[k] in weights for k in _lost(score))
+
+
+STATUS = {"rank": "rank_pr", "recommend": "recommend", "acc": "acc"}  # 状态字段的前缀 -> 指标名
+
+
+def _lost(score: dict[str, Any]) -> list[str]:
+    """没测到的项，不管这一层拿不拿它算分。"""
+    return [k for k in STATUS if score.get(f"{k}_status") == "unavailable"]
+
+
+def score_pairs(scores: Iterable[dict[str, Any]]) -> list[tuple[bool, float | None]]:
+    """给 mean_score 用的 [(提没提到品牌, 总分)]。常识题（F 层）单独看，不混进品牌的平均分。"""
+    return [(bool((s["dimensions"].get("mention") or {}).get("score")), None if unmeasured(s) else s["total_score"])
+            for s in scores if s.get("score_scope") != "common_sense_baseline"]
+
+
+def relayer(score: dict[str, Any], intent_layer: str | None) -> None:
+    """题目换了类型：指标已经测好，只重算权重，不问模型。"""
+    col("scores").update_one({"_id": score["_id"]}, {"$set": apply_layer(score["dimensions"], intent_layer)})
+
+
+def carry_over(product_id: str | None = None) -> int:
+    """r4.8 只改了权重，指标的算法和 r4.7 一样：把 r4.7 的分数换算过来，不再问一遍模型。返回换算了几条。
+
+    旧的那份留着不动，退回旧版还能用。该重打的（回答更新、品牌或事实改过）换算后照样会重打。
+    """
+    mine = {"product_id": product_id} if product_id else {}
+    have = set(col("scores").distinct("snapshot_id", {"rule_version": RULE_VERSION, **mine}))
+    old = [s for s in col("scores").find({"rule_version": SAME_METRICS, **mine}) if s["snapshot_id"] not in have]
+    if not old:
+        return 0
+    keys = ("question_id", "question_set_version", "product_id")
+    layers = {tuple(q.get(k) for k in keys): q.get("intent_layer") for q in col("questions").find(mine)}
+    asked = {s["_id"]: tuple(s.get(k) for k in keys)
+             for s in col("eval_snapshots").find(mine, {k: 1 for k in keys})}
+    for s in old:
+        doc = {**s, **apply_layer(s["dimensions"], layers.get(asked.get(s["snapshot_id"]))), "rule_version": RULE_VERSION}
+        doc.pop("_id")
+        col("scores").update_one({"snapshot_id": s["snapshot_id"], "rule_version": RULE_VERSION}, {"$setOnInsert": doc}, upsert=True)
+    return len(old)
 
 
 def reviewed(score: dict[str, Any]) -> bool:
@@ -49,7 +93,7 @@ def needs_scoring(snapshot: dict[str, Any], prev: dict[str, Any] | None, key: st
         return True
     if marks is not None and any(marks.get(fid) != mark for fid, mark in prev.get("cited_facts") or []):
         return True
-    if unmeasured(prev) and prev.get("tries", 1) < MAX_TRIES and (prev.get("llm_mode") != "off" or llm_conf()[0]):
+    if _lost(prev) and prev.get("tries", 1) < MAX_TRIES and (prev.get("llm_mode") != "off" or llm_conf()[0]):
         return True  # 上次没配模型、现在还是没配，再打也一样
     at, collected = prev.get("computed_at"), snapshot.get("collected_at")
     return bool(at and collected and at < collected)
@@ -61,11 +105,12 @@ def scoring_key(brand_word: str, brand_match: dict[str, Any] | None) -> str:
 
 def score_and_store(snapshot: dict[str, Any], brand_word: str,
                     fact_entries: list[dict[str, Any]], llm_enabled: bool = True,
-                    brand_match: dict[str, Any] | None = None) -> dict[str, Any]:
+                    brand_match: dict[str, Any] | None = None,
+                    intent_layer: str | None = None) -> dict[str, Any]:
     """打分并落库，返回 score 文档。异常由调用方按 TraceabilityError/ValueError 分类处理。"""
     doc, acc_pending, writeback = score_snapshot(snapshot, brand_word,
                                                  fact_entries=fact_entries, llm_enabled=llm_enabled,
-                                                 brand_match=brand_match)
+                                                 brand_match=brand_match, intent_layer=intent_layer)
     queue.sync({**snapshot, **writeback}, doc, fact_entries)
     marks = fact_marks(fact_entries)
     # 复核队列里还开着的也算：有的这次没有重新判，它对的事实改了，同样要重新打分
