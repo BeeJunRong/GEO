@@ -42,7 +42,7 @@ export default function UserMenu({ user, company, onCompany, onLogout, product, 
   const [prods, setProds] = useState<any[]>([]);
   const [nu, setNu] = useState({ username: '', password: '', role: 'operator', products: [] as string[] });
   const [edit, setEdit] = useState<{ user_id: string; username: string; products: string[] } | null>(null);
-  const [lf, setLf] = useState({ base_url: '', model: '', api_key: '' });
+  const [lf, setLf] = useState({ base_url: '', model: '', api_key: '', api_key_masked: '' });
   const [trash, setTrash] = useState<TrashItem[]>([]);
   const loadTrash = () => { api.trash().then(setTrash).catch((e) => setMsg(String(e))); };
   useEffect(() => { if (open && tab === 'trash') loadTrash(); }, [product, open]);
@@ -60,7 +60,7 @@ export default function UserMenu({ user, company, onCompany, onLogout, product, 
     if (t === 'trash') loadTrash();
     if (t === 'users') { loadUsers(); api.products().then(setProds).catch(() => {}); }
     if (t === 'api') api.settingsLlm()
-      .then((c) => setLf({ base_url: c.base_url || '', model: c.model || '', api_key: '' })).catch(() => {});
+      .then((c) => setLf({ base_url: c.base_url || '', model: c.model || '', api_key: '', api_key_masked: c.api_key_masked || '' })).catch(() => {});
   };
 
   const saveCo = async () => {
@@ -110,10 +110,10 @@ export default function UserMenu({ user, company, onCompany, onLogout, product, 
 
   return (
     <div className="user-menu" ref={root}>
-      <span className="user-chip" onClick={() => setOpen(!open)}>
+      <span className="user-chip" onClick={() => setOpen(!open)} title={user.username}>
+        <span className="uava">{user.username.slice(0, 1)}</span>
         <span className="uname">{user.username}</span>
-        <span className="urole">{ROLE_LABEL[user.role] || user.role}</span>
-        <span className="urole">▾</span>
+        <span className="uchev">▾</span>
       </span>
       {open && (
         <div className="um-panel">
@@ -190,6 +190,7 @@ export default function UserMenu({ user, company, onCompany, onLogout, product, 
             )}
             {tab === 'api' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div className="muted">当前 Key：{lf.api_key_masked || '未设置'}</div>
                 <input placeholder="base_url（如 http://127.0.0.1:8082/v1）" value={lf.base_url}
                        onChange={(e) => setLf({ ...lf, base_url: e.target.value })} />
                 <input placeholder="model" value={lf.model}

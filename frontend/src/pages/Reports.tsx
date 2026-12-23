@@ -8,8 +8,8 @@ const STATUS = {
 } as const;
 
 // 内部版由评测运行自动产出；客户版从内部版生成，管理员审核通过后客户才看得到。
-export default function Reports() {
-  const role = getUser()?.role ?? '';
+export default function Reports({ role: roleProp }: { role?: string } = {}) {
+  const role = roleProp ?? getUser()?.role ?? '';
   const isClient = role === 'client';
   const canMake = role === 'admin' || role === 'operator';
   const [list, setList] = useState<ReportRun[] | null>(null);
@@ -18,6 +18,7 @@ export default function Reports() {
   const [warn, setWarn] = useState('');
   const [busy, setBusy] = useState(false);
   const [view, setView] = useState<ReportRun | null>(null);
+  const [viewUrl, setViewUrl] = useState('');
   const [platform, setPlatform] = usePlatform();
   const [clicked, setClicked] = useState(0);
 
@@ -30,6 +31,9 @@ export default function Reports() {
   };
   // 评测运行异步产出报表：每 5s 自动刷新，新报表实时出现
   useEffect(() => { load(); const t = setInterval(load, 5000); return () => clearInterval(t); }, []);
+  useEffect(() => () => {
+    if (viewUrl.startsWith('blob:')) URL.revokeObjectURL(viewUrl);
+  }, [viewUrl]);
 
   const act = async (fn: () => Promise<unknown>, done = '') => {
     setErr(''); setMsg(''); setWarn(''); setBusy(true);
@@ -49,7 +53,18 @@ export default function Reports() {
   };
   const version = (r: ReportRun) => r.question_set_version || 'formal';
 
-  const open = (r: ReportRun) => <button className="btn" onClick={() => setView(r)}>查看</button>;
+  const closeView = () => {
+    if (viewUrl.startsWith('blob:')) URL.revokeObjectURL(viewUrl);
+    setView(null); setViewUrl('');
+  };
+  const openView = async (r: ReportRun) => {
+    closeView(); setErr('');
+    try {
+      const url = await api.reportViewBlob(r.run_id);
+      setView(r); setViewUrl(url);
+    } catch (e) { setErr(String(e)); }
+  };
+  const open = (r: ReportRun) => <button className="btn" onClick={() => openView(r)}>查看</button>;
   const save = (r: ReportRun) => <button className="btn" onClick={() => act(() => api.downloadReport(r.run_id))}>下载</button>;
 
   return (
@@ -124,15 +139,15 @@ export default function Reports() {
         </table></div>
       )}
       {view && (
-        <div className="modal-mask" onClick={() => setView(null)}>
+        <div className="modal-mask" onClick={closeView}>
           <div className="modal" style={{ width: '92vw', maxWidth: 1200, height: '88vh', display: 'flex', flexDirection: 'column' }}
                onClick={(e) => e.stopPropagation()}>
             <div className="modal-head">
               {view.platform_label}{view.collect_round ? ` · 第 ${view.collect_round} 轮` : ''}
-              <button className="btn" style={{ float: 'right' }} onClick={() => setView(null)}>关闭</button>
+              <button className="btn" style={{ float: 'right' }} onClick={closeView}>关闭</button>
             </div>
             {/* 没给 allow-scripts，报表里万一混进脚本也不会执行 */}
-            <iframe title="报表" sandbox="allow-same-origin" src={api.reportViewUrl(view.run_id)}
+            <iframe title="报表" sandbox="allow-same-origin" src={viewUrl}
                     style={{ flex: 1, width: '100%', border: '1px solid #ddd', borderRadius: 8, background: '#fff' }} />
           </div>
         </div>

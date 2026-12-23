@@ -136,8 +136,8 @@ function DraftModal({ id, onClose, onChanged }: { id: string; onClose: () => voi
   );
 }
 
-export default function Content() {
-  const role = getUser()?.role || '';
+export default function Content({ role: roleProp }: { role?: string } = {}) {
+  const role = roleProp ?? getUser()?.role ?? '';
   const canWrite = ['admin', 'editor'].includes(role);
   const canView = canWrite || role === 'fact_reviewer';
   const canPending = role !== 'editor'; // 待补事实归运营、审核员和标注员处理
