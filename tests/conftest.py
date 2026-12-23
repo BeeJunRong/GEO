@@ -30,3 +30,12 @@ def fake_db():
     _use_fake_db()
     yield
     _use_fake_db()
+
+
+@pytest.fixture(autouse=True)
+def reset_login_failures():
+    from backend.routers import auth
+
+    auth._fail_counts.clear()
+    yield
+    auth._fail_counts.clear()
