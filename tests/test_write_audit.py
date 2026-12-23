@@ -45,6 +45,7 @@ CALLS: dict[str, dict] = {
     "POST /api/questions/generate": {"json": {"product_id": PID}},
     "POST /api/questions/batch": {"json": {"product_id": PID, "items": ["咖啡机多久清洗一次比较好"]}},
     "POST /api/questions/confirm": {"json": {"product_id": PID, "ids": ["q2"]}},
+    "PUT /api/questions/{question_id}/layer": {"json": {"product_id": PID, "layer": "B"}},
     "POST /api/questions/batch_delete": {"json": {"product_id": PID, "ids": ["q1"]}},
     "DELETE /api/questions/{question_id}": {},
     "POST /api/runs": {"params": {"job_id": "", "confirm": True}},
@@ -114,7 +115,7 @@ def test_every_write_route_is_listed():
 def client(tmp_path, monkeypatch):
     """要用模型的步骤换成假的：这里只看有没有留日志。"""
     monkeypatch.setattr(generator, "REPORT_DIR", tmp_path)
-    monkeypatch.setattr("geo.questions.ai_gen.complete_json", lambda *a, **k: {"questions": [{"text": "家用咖啡机哪种好用"}]})
+    monkeypatch.setattr("geo.questions.ai_gen.complete_json", lambda *a, **k: {"questions": [{"text": "一个人住买什么咖啡机好用"}]})
     monkeypatch.setattr("backend.routers.facts.import_document", lambda *a, **k: {"candidate_facts": 1, "chunks": 1, "reused": False})
     monkeypatch.setattr("backend.routers.diagnose.run_diagnosis", lambda *a, **k: {"diagnose_run_id": "dg2"})
     monkeypatch.setattr("backend.routers.diagnose.check_gap", lambda *a: {"stage": "unknown", "reason": "no_own_page", "evidence": []})
@@ -131,7 +132,7 @@ def client(tmp_path, monkeypatch):
 def library():
     """每类数据各放一条。返回路径和参数里要用的编号。"""
     mine = {"product_id": PID, "created_at": AT}
-    col("products").insert_many([{"product_id": PID, "name": "星澜"}, {"product_id": BASELINE_PRODUCT_ID, "name": "晴川"}])
+    col("products").insert_many([{"product_id": PID, "name": "星澜", "category": "咖啡机"}, {"product_id": BASELINE_PRODUCT_ID, "name": "晴川"}])
     formal = {**mine, "question_set_version": "formal", "frozen": True, "intent_layer": "A"}
     col("questions").insert_many([
         {**formal, "question_id": "q1", "text": "咖啡机怎么挑"},

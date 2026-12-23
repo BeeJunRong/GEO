@@ -3,6 +3,8 @@ import { api, type AuthUser } from '../api';
 import { NAV_GROUPS, PAGE_LABEL, PAGE_ROLES, type PageKey } from '../App';
 import UserMenu from './UserMenu';
 
+const CATEGORY_HINT = '品类，例如 扫地机器人、扫地机';
+
 // Apple 双层导航壳：44px 近黑毛玻璃主栏（页面+用户+主题） + 52px parchment 毛玻璃子栏（产品即品类）
 export default function Nav({ page, onNavigate, product, onProduct, role, company,
                               user, onCompany, onLogout, theme, onTheme, rev, onRestored }: {
@@ -15,7 +17,7 @@ export default function Nav({ page, onNavigate, product, onProduct, role, compan
   const [prods, setProds] = useState<any[]>([]);
   const [showProd, setShowProd] = useState(false);
   const [pname, setPname] = useState('');
-  const [pcat, setPcat] = useState('其他');
+  const [pcat, setPcat] = useState('');
   const [editProd, setEditProd] = useState<any | null>(null);
   const [eForm, setEForm] = useState({ name: '', category: '', names: '', aliases: '', exclude: '' });
 
@@ -25,7 +27,7 @@ export default function Nav({ page, onNavigate, product, onProduct, role, compan
   const openEdit = (p: any) => {
     const m = p.match || {};
     setEForm({
-      name: p.name || '', category: p.category || '其他',
+      name: p.name || '', category: p.category === '其他' ? '' : p.category || '',
       names: (m.names || []).join('、'), aliases: (m.aliases || []).join('、'),
       exclude: (m.exclude || []).join('、'),
     });
@@ -36,7 +38,7 @@ export default function Nav({ page, onNavigate, product, onProduct, role, compan
     if (!editProd) return;
     try {
       await api.updateProduct(editProd.product_id, {
-        name: eForm.name.trim() || undefined, category: eForm.category || undefined,
+        name: eForm.name.trim() || undefined, category: eForm.category.trim() || '其他',
         match: { names: splitList(eForm.names), aliases: splitList(eForm.aliases), exclude: splitList(eForm.exclude) },
       });
       setEditProd(null); loadProds();
@@ -55,8 +57,8 @@ export default function Nav({ page, onNavigate, product, onProduct, role, compan
   const doCreate = async () => {
     if (!pname.trim()) return;
     try {
-      const p = await api.createProduct({ name: pname.trim(), category: pcat });
-      setShowProd(false); setPname('');
+      const p = await api.createProduct({ name: pname.trim(), category: pcat.trim() || undefined });
+      setShowProd(false); setPname(''); setPcat('');
       loadProds();
       if (p?.product_id) onProduct(p.product_id);
     } catch { /* noop */ }
@@ -132,11 +134,8 @@ export default function Nav({ page, onNavigate, product, onProduct, role, compan
             <div className="modal-head">新建产品</div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <input placeholder="产品名称" value={pname} onChange={(e) => setPname(e.target.value)} />
-              <select value={pcat} onChange={(e) => setPcat(e.target.value)}>
-                <option value="其他">其他</option>
-                <option value="手机">手机</option>
-                <option value="汽车">汽车</option>
-              </select>
+              <input placeholder={CATEGORY_HINT} value={pcat} onChange={(e) => setPcat(e.target.value)} />
+              <div className="muted" style={{ fontSize: 12 }}>AI 出题要用品类，写具体一点；没填不能出题。有几种叫法都写上，用顿号隔开。</div>
             </div>
             <div style={{ marginTop: 16, textAlign: 'right' }}>
               <button className="btn" onClick={() => setShowProd(false)}>取消</button>{' '}
@@ -151,6 +150,8 @@ export default function Nav({ page, onNavigate, product, onProduct, role, compan
             <div className="modal-head">品牌配置 · {editProd.product_id}</div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <input placeholder="产品名称" value={eForm.name} onChange={(e) => setEForm({ ...eForm, name: e.target.value })} />
+              <input placeholder={CATEGORY_HINT} value={eForm.category} onChange={(e) => setEForm({ ...eForm, category: e.target.value })} />
+              <div className="muted" style={{ fontSize: 12 }}>AI 出题要用品类，写具体一点；没填不能出题。有几种叫法都写上，用顿号隔开。</div>
               <input placeholder="品牌名（多个用、分隔）" value={eForm.names} onChange={(e) => setEForm({ ...eForm, names: e.target.value })} />
               <input placeholder="别名/写法（如英文名，不用区分大小写）" value={eForm.aliases} onChange={(e) => setEForm({ ...eForm, aliases: e.target.value })} />
               <input placeholder="剔除词（不算品牌出现的词）" value={eForm.exclude} onChange={(e) => setEForm({ ...eForm, exclude: e.target.value })} />

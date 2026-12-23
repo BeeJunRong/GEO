@@ -587,6 +587,23 @@ def test_no_browser_means_no_doubao(env, monkeypatch):
     assert not estimate(store.create_draft("formal", API, product_id=PID))["problems"]  # 接口不受影响
 
 
+@pytest.mark.parametrize("platform,env_name,name,other", [
+    (API, "DEEPSEEK_API_KEY", "DeepSeek", "qwen_api"), ("qwen_api", "DASHSCOPE_API_KEY", "通义千问", API)])
+def test_missing_key_is_said_before_starting(env, monkeypatch, platform, env_name, name, other):
+    """以前没有填密钥时 problems 是空的，确认以后才暂停。要写明是哪一家，不能带出别家密钥的值。"""
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "value-one")
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "value-two")
+    monkeypatch.setenv(env_name, "  ")
+    e = estimate(store.create_draft("formal", platform, product_id=PID))
+    [said] = e["problems"]
+    assert name in said and env_name in said and "不能开始" in said
+    assert "value-" not in str(e)
+    assert not estimate(store.create_draft("formal", other, product_id=PID))["problems"]  # 填了的那家不受影响
+    with pytest.raises(JobError, match=env_name):
+        worker.collect_now("formal", platform, product_id=PID, confirmed=True)
+    assert not env.asked
+
+
 def test_has_browser_looks_for_the_real_file(monkeypatch, tmp_path):
     exe = tmp_path / "chrome"
 

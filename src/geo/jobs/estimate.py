@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..collector import doubao
-from ..collector.platforms import API, CHANNEL_LABELS, WEB, channel_of, platform_label
+from ..collector import api_engines, doubao
+from ..collector.platforms import API, CHANNEL_LABELS, PLATFORMS, WEB, channel_of, platform_label
 from ..db import col
 from . import cost, quota
 from .store import PAUSE_REASONS, open_job
@@ -38,6 +38,8 @@ def estimate(job: dict[str, Any]) -> dict[str, Any]:
     problems, notes = [], []
     if channel_of(platform) == WEB and not doubao.has_browser():
         problems.append("这台机器不能采豆包：没有可用的浏览器")
+    if channel_of(platform) == API and not api_engines.has_key(platform):
+        problems.append(f"没有填「{PLATFORMS[platform]['name']}」的接口密钥，不能开始。请管理员填到 .env 的 {api_engines.ENGINES[platform].key_env} 里，再重启服务")
     if not total:
         problems.append("这个题库里没有可以采集的问句")
     if (before := quota.asked_before(job, planned=True)) + total > limit:

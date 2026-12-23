@@ -73,13 +73,16 @@ def create_product(p: ProdIn, user: dict = Depends(require_role(ADMIN))) -> dict
 
 
 def _relabel_questions(product_id: str) -> None:
-    """品牌写法改了，重算每题是否含品牌名（报表按它分组）。人工标注的基线题集不动。"""
+    """品牌写法改了，重算每题是否含品牌名（报表按它分组），层跟着变：带品牌名的只能是 G。人工标注的基线题集不动。"""
+    from geo.questions.rules import category_names, guess_layer
     from geo.utils.product_match import brand_config, find_mentions
     words, exclude = brand_config(product_id)
+    kinds = category_names((col("products").find_one({"product_id": product_id}) or {}).get("category"))
     for q in col("questions").find({"product_id": product_id, "brand_baseline": None}):
         has = bool(find_mentions(q.get("text"), words, exclude))
         if has != bool(q.get("contains_brand_word")):
-            col("questions").update_one({"_id": q["_id"]}, {"$set": {"contains_brand_word": has}})
+            layer = guess_layer(q["text"], kinds, has) if has or q.get("intent_layer") == "G" else q.get("intent_layer")
+            col("questions").update_one({"_id": q["_id"]}, {"$set": {"contains_brand_word": has, "intent_layer": layer}})
 
 
 class ProdUpdIn(BaseModel):

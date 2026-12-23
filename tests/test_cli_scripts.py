@@ -48,7 +48,8 @@ def test_readme_steps_find_the_seeded_questions(run):
     assert "示例" in html and "拍照" in html
 
 
-def test_collect_only_questions_without_the_brand(run):
+def test_collect_only_questions_without_the_brand(run, monkeypatch):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")  # 没有密钥时不给看预估，直接说没填
     run("seed_questions.py")
     args = ("run_collect.py", "--product", PID, "--platform", "deepseek_api", "--scope", "no_brand")
     n = col("questions").count_documents({"product_id": PID, "contains_brand_word": {"$ne": True}})

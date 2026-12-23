@@ -80,7 +80,7 @@ def _pick_questions(version: str, product_id: str, scope: str, only: str | None)
     if scope == "quick":
         by_layer: dict[str, list] = defaultdict(list)
         for q in qs:
-            by_layer[q.get("intent_layer") or "A"].append(q)
+            by_layer[q.get("intent_layer") or ""].append(q)  # 待分类的单独算一类
         qs = [q for layer in sorted(by_layer)
               for q in random.sample(by_layer[layer], min(QUICK_K, len(by_layer[layer])))]
     if scope == "no_brand":

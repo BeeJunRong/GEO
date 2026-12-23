@@ -58,8 +58,16 @@ function withP(path: string): string {
 }
 
 export interface Question {
-  question_id: string; text: string; intent_layer: string;
-  contains_brand_word: boolean; is_time_sensitive: boolean; frozen: boolean; is_control?: boolean;
+  question_id: string; text: string; intent_layer: string | null;  // 空的是待分类
+  contains_brand_word: boolean; is_time_sensitive: boolean; frozen: boolean; is_control?: boolean; source?: string;
+}
+/** 意图层，和后端 questions/rules.py 的 LAYERS 一致。带品牌名的只能是 G，不带的不能是 G。 */
+export const LAYERS: Record<string, string> = {
+  A: '品类发现', B: '场景需求', C: '推荐排行', D: '对比', E: '口碑', F: '事实核验', G: '品牌守卫',
+};
+export interface GenQuestions {
+  asked: number; added: number; missing: number; not_given: number; rejected: { text: string; reason: string }[];
+  brand_ratio: number; warnings: string[]; matched_product?: { product_id: string; name: string };
 }
 export type ReviewStatus = 'draft' | 'approved' | 'withdrawn';
 export interface ReportRun {
@@ -258,10 +266,12 @@ export const api = {
   facts: (entity?: string) => req(withP(`/facts${entity ? `?entity=${encodeURIComponent(entity)}` : ''}`)),
   addFact: (b: { entity: string; fact: string; fact_type: string; source_url: string }) =>
     req(withP('/facts'), jsonBody('POST', b)),
-  genQuestions: (b: { brand?: string; competitor?: string; count?: number }) =>
-    req('/questions/generate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...b, product_id: curProduct }) }),
+  genQuestions: (b: { brand?: string; competitor?: string; audience?: string; scene?: string; count?: number }) =>
+    req<GenQuestions>('/questions/generate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...b, product_id: curProduct }) }),
+  setLayer: (id: string, layer: string) =>
+    req<{ question_id: string; intent_layer: string }>(`/questions/${encodeURIComponent(id)}/layer`, jsonBody('PUT', { product_id: curProduct, layer })),
   batchAddQuestions: (version: string, items: string[]) =>
-    req('/questions/batch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ version, items, product_id: curProduct }) }),
+    req<{ added: number; skipped: number; unsorted: number }>('/questions/batch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ version, items, product_id: curProduct }) }),
   confirmQuestions: (ids?: string[], version?: string) =>
     req<{ confirmed: number }>('/questions/confirm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids, version, product_id: curProduct }) }),
   collectStatus: (version = 'formal', round = 1) =>

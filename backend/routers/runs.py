@@ -78,7 +78,7 @@ def _current_payload(product_id: str) -> dict[str, Any]:
         from collections import defaultdict
         by_layer: dict[str, int] = defaultdict(int)
         for q in qs:
-            by_layer[q.get("intent_layer") or "A"] += 1
+            by_layer[q.get("intent_layer") or ""] += 1
         total_q = sum(min(2, n) for n in by_layer.values())
     else:
         total_q = len(qs)
