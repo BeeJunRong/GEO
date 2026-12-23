@@ -37,8 +37,8 @@ def health() -> dict:
 def user_from_request(request: Request) -> dict | None:
     header = request.headers.get("Authorization", "")
     token = header[7:] if header.startswith("Bearer ") else ""
-    if not token:
-        # EventSource（SSE）无法带 Header，仅流式端点用 ?token=
+    if not token and request.url.path == "/api/runs/stream":
+        # EventSource 无法带 Header；query token 仅允许用于运行进度 SSE。
         token = request.query_params.get("token", "")
     return get_session(token)
 
@@ -71,8 +71,13 @@ def check_doc(collection: str, query: dict, user: dict) -> dict | None:
 
 
 def check_product(product_id: str, user: dict) -> None:
-    """产品隔离（docs/21 §2 P0）：非 admin 需在其授权 products 列表内。"""
+    """产品隔离：先检查授权，再确认产品存在且未软删除。"""
     if user["role"] == ADMIN:
         return
     if product_id not in (user.get("products") or []):
         raise HTTPException(status_code=403, detail="无权访问该产品")
+    from geo.db import col
+    from geo.utils.soft_delete import live
+    product = col("products").find_one(live({"product_id": product_id}), {"product_id": 1})
+    if not product:
+        raise HTTPException(status_code=404, detail="产品不存在或已删除")

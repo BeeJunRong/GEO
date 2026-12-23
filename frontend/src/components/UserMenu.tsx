@@ -29,8 +29,9 @@ export default function UserMenu({ user, company, onCompany, onLogout, product, 
   useEffect(() => { api.me().then(setMe).catch(() => {}); }, []);
 
   const [usr, setUsr] = useState<any[]>([]);
-  const [nu, setNu] = useState({ username: '', password: '', role: 'operator' });
-  const [lf, setLf] = useState({ base_url: '', model: '', api_key: '' });
+  const [productOptions, setProductOptions] = useState<any[]>([]);
+  const [nu, setNu] = useState({ username: '', password: '', role: 'operator', products: [] as string[] });
+  const [lf, setLf] = useState({ base_url: '', model: '', api_key: '', api_key_masked: '' });
   const [trash, setTrash] = useState<TrashItem[]>([]);
   const loadTrash = () => { api.trash().then(setTrash).catch((e) => setMsg(String(e))); };
   useEffect(() => { if (open && tab === 'trash') loadTrash(); }, [product, open]);
@@ -45,9 +46,12 @@ export default function UserMenu({ user, company, onCompany, onLogout, product, 
   const openTab = (t: Tab) => {
     setTab(t); setMsg('');
     if (t === 'trash') loadTrash();
-    if (t === 'users') api.users().then(setUsr).catch(() => {});
+    if (t === 'users') {
+      api.users().then(setUsr).catch(() => {});
+      api.products().then(setProductOptions).catch(() => {});
+    }
     if (t === 'api') api.settingsLlm()
-      .then((c) => setLf({ base_url: c.base_url || '', model: c.model || '', api_key: '' })).catch(() => {});
+      .then((c) => setLf({ base_url: c.base_url || '', model: c.model || '', api_key: '', api_key_masked: c.api_key_masked || '' })).catch(() => {});
   };
 
   const saveCo = async () => {
@@ -57,8 +61,9 @@ export default function UserMenu({ user, company, onCompany, onLogout, product, 
   const addUser = async () => {
     if (!nu.username.trim() || !nu.password) { setMsg('用户名与口令必填'); return; }
     try {
-      await api.userAdd({ username: nu.username.trim(), password: nu.password, role: nu.role });
-      setNu({ username: '', password: '', role: 'operator' }); setMsg('账号已创建');
+      await api.userAdd({ username: nu.username.trim(), password: nu.password, role: nu.role,
+        products: nu.role === 'admin' ? undefined : nu.products });
+      setNu({ username: '', password: '', role: 'operator', products: [] }); setMsg('账号已创建');
       api.users().then(setUsr).catch(() => {});
     } catch (e) { setMsg(String(e)); }
   };
@@ -93,10 +98,9 @@ export default function UserMenu({ user, company, onCompany, onLogout, product, 
 
   return (
     <div className="user-menu" ref={root}>
-      <span className="user-chip" onClick={() => setOpen(!open)}>
-        <span className="uname">{user.username}</span>
-        <span className="urole">{ROLE_LABEL[user.role] || user.role}</span>
-        <span className="urole">▾</span>
+      <span className="user-chip" onClick={() => setOpen(!open)} title={user.username}>
+        <span className="uava">{user.username.slice(0, 1)}</span>
+        <span className="uchev">▾</span>
       </span>
       {open && (
         <div className="um-panel">
@@ -136,7 +140,7 @@ export default function UserMenu({ user, company, onCompany, onLogout, product, 
                       <tr key={u.user_id}>
                         <td>{u.username}</td>
                         <td>{ROLE_LABEL[u.role] || u.role}</td>
-                        <td className="muted">{(u.products || []).length || '全部'}</td>
+                        <td className="muted">{u.role === 'admin' ? '全部' : `${(u.products || []).length} 个`}</td>
                         <td style={{ whiteSpace: 'nowrap' }}>
                           <button className="btn" onClick={() => resetPw(u.user_id, u.username)}>重置口令</button>{' '}
                           <button className="btn" onClick={() => delUsr(u.user_id, u.username)}>删除</button>
@@ -145,20 +149,31 @@ export default function UserMenu({ user, company, onCompany, onLogout, product, 
                     ))}
                   </tbody>
                 </table>
-                <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
-                  <input placeholder="新用户" value={nu.username} style={{ flex: 1 }}
+                <div style={{ display: 'flex', gap: 8, marginTop: 6, flexWrap: 'wrap' }}>
+                  <input placeholder="新用户" value={nu.username} style={{ flex: '1 1 130px', minWidth: 0 }}
                          onChange={(e) => setNu({ ...nu, username: e.target.value })} />
-                  <input placeholder="口令" type="password" value={nu.password} style={{ flex: 1 }}
+                  <input placeholder="口令" type="password" value={nu.password} style={{ flex: '1 1 130px', minWidth: 0 }}
                          onChange={(e) => setNu({ ...nu, password: e.target.value })} />
                   <select value={nu.role} onChange={(e) => setNu({ ...nu, role: e.target.value })}>
                     {Object.entries(ROLE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                   </select>
+                  {nu.role !== 'admin' && <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <span className="muted">授权产品</span>
+                    {productOptions.map((p) => <label key={p.product_id} style={{ display: 'flex', gap: 3, alignItems: 'center' }}>
+                      <input type="checkbox" checked={nu.products.includes(p.product_id)}
+                        onChange={(e) => setNu({ ...nu, products: e.target.checked
+                          ? [...nu.products, p.product_id]
+                          : nu.products.filter((id) => id !== p.product_id) })} />
+                      {p.name}
+                    </label>)}
+                  </div>}
                   <button className="btn" style={{ whiteSpace: 'nowrap' }} onClick={addUser}>新增</button>
                 </div>
               </>
             )}
             {tab === 'api' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div className="muted">当前 Key：{lf.api_key_masked || '未设置'}</div>
                 <input placeholder="base_url（如 http://127.0.0.1:8082/v1）" value={lf.base_url}
                        onChange={(e) => setLf({ ...lf, base_url: e.target.value })} />
                 <input placeholder="model" value={lf.model}

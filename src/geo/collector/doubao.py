@@ -19,11 +19,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from pymongo.errors import DuplicateKeyError
+
 from ..db import col
 from ..scoring.r1 import dim_sentiment  # 采集期临时提示（r4 打分回写覆盖）
 from ..scoring.r4 import MAX_SPANS
 from ..utils.product_match import brand_config, find_mentions
-from ..utils.snapshots import latest_round, next_repeat_idx, next_round
+from ..utils.snapshots import ensure_snapshot_indexes, latest_round, next_repeat_idx, next_round
 from ..utils.soft_delete import live
 
 ENTRY_URL = "https://www.doubao.com/chat/"
@@ -433,13 +435,23 @@ def _build_and_save(q: dict[str, Any], raw: str, cited: list[str], collect_round
         "cited_urls": cited,
         "screenshot_path": str(shot_path) if shot_path else None,
         "collect_round": collect_round,
-        "repeat_idx": next_repeat_idx(q["question_id"], q["question_set_version"], PLATFORM,
-                                      collect_round, product_id),
         "is_sample": False,
         "product_id": product_id,
     }
-    snap["_id"] = col("eval_snapshots").insert_one(snap).inserted_id
-    return snap
+    # The unique index is the final guard; retry allocation if another writer wins the race.
+    for _attempt in range(3):
+        ensure_snapshot_indexes()
+        snap.pop("_id", None)
+        snap["repeat_idx"] = next_repeat_idx(
+            q["question_id"], q["question_set_version"], PLATFORM, collect_round, product_id,
+            collect_path="c_web",
+        )
+        try:
+            snap["_id"] = col("eval_snapshots").insert_one(snap).inserted_id
+            return snap
+        except DuplicateKeyError:
+            continue
+    raise CollectError("repeat_idx_conflict")
 
 
 def collect_batch(question_set_version: str = "formal", collect_round: int | None = None,
@@ -455,6 +467,8 @@ def collect_batch(question_set_version: str = "formal", collect_round: int | Non
     """
     from playwright.sync_api import sync_playwright
 
+    if question_set_version == "candidate":
+        raise ValueError("candidate 是备选题池，确认后进入 formal 才能采集")
     brand_config(product_id)  # 产品不存在就别打开浏览器
     if no_tty is None:
         # Web 触发（uvicorn 无 TTY）自动走登录等待+远程输入泵；CLI 有 TTY 才用回车交互
@@ -479,6 +493,8 @@ def collect_batch(question_set_version: str = "formal", collect_round: int | Non
             qs.extend(random.sample(items, min(quick_k, len(items))))
     if only_question_id:
         qs = [q for q in qs if q["question_id"] == only_question_id]
+    if not qs:
+        raise ValueError(f"没有可采集的冻结问句：version={question_set_version}, product_id={product_id}")
     if collect_round is None:
         latest = latest_round(question_set_version, PLATFORM, product_id) if only_question_id else None
         collect_round = latest or next_round(question_set_version, PLATFORM, product_id)

@@ -15,7 +15,6 @@ export default function Deploy() {
   return (
     <div>
       <h1 className="page-title">官网部署</h1>
-      <div className="page-sub">部署 approved 草稿；当前为 DryRun 占位（真实目标待 M4-R1）</div>
       {err && <div className="error">{err}</div>}
       {msg && <div className="card">{msg}</div>}
       <div className="toolbar">

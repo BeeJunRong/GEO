@@ -32,7 +32,7 @@ def _collect_items(product_id: str) -> list[tuple[str, dict]]:
         items.append((c["text"], {"doc_id": c["doc_id"],
                                   "filename": docs.get(c["doc_id"], {}).get("filename"),
                                   "locator": c["locator"], "excerpt": c["text"][:200]}))
-    for f in col("brand_facts").find(live({"confirmed": {"$ne": False}, "product_id": product_id})):
+    for f in col("brand_facts").find(live({"confirmed": True, "product_id": product_id})):
         items.append((f["fact"], {"doc_id": None, "filename": "事实条目",
                                   "locator": f["fact_id"], "excerpt": f["fact"][:200],
                                   "source_url": f.get("source_url")}))

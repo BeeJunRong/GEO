@@ -82,9 +82,14 @@ def generate_for_gap(gap_id: str, entity: str | None = None,
         draft["fact_check_status"] = "pass" if ok else "fail"
         draft["absolutism_check"] = "pass" if not any("绝对化" in r for r in reasons) else "fail"
         if ok:
-            draft["status"] = "approved"
+            # Machines may pass fact checks, but publication still requires two human reviews.
+            draft["status"] = "pending_review"
+            draft["reviews"] = {
+                "content": {"decision": "pending"},
+                "fact": {"decision": "pending"},
+            }
             col("content_drafts").insert_one(draft)
-            return {"status": "approved", "draft_id": draft["draft_id"], "reasons": []}
+            return {"status": "pending_review", "draft_id": draft["draft_id"], "reasons": []}
         last_reasons = reasons
 
     # 仍不过 → 待补事实/人工，不产脏草稿

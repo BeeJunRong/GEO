@@ -10,7 +10,6 @@
 from __future__ import annotations
 
 import html
-import math
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
@@ -20,6 +19,7 @@ from urllib.parse import urlsplit
 from ..config import get_settings
 from ..db import col
 from ..scoring.engine import RULE_VERSION
+from ..stats import wilson
 from ..utils.product_match import product_name
 from ..utils.snapshots import is_brand_question, latest_round, round_filter, valid_snapshots
 from ..utils.soft_delete import live
@@ -54,13 +54,13 @@ LABELS: dict[str, dict[str, str]] = {
         "round": "采集轮次",
         "collected": "采集日期",
         "repeat_no": "第几次",
-        "avg_score": "GEO综合分",
+        "avg_score": "GEO诊断指数（非主指标）",
         "mr": "提及率 MR",
         "pr": "位次分 PR",
         "rs": "推荐强度 RS",
         "acc": "准确率 ACC",
         "acc_note": "全部跳过",
-        "formula": "GEO综合分 = 0.35·MR + 0.25·PR + 0.25·RS + 0.15·ACC；单题缺 ACC 事实点时该维度跳过、按参与权重归一化（/0.85）。",
+        "formula": "GEO诊断指数 = 0.35·MR + 0.25·PR + 0.25·RS + 0.15·ACC；仅内部诊断，不作对外主指标；单题缺 ACC 事实点时该维度跳过、按参与权重归一化（/0.85）。",
         "dimensions": f"维度汇总（{RULE_VERSION}）",
         "dimension": "维度",
         "score": "得分",
@@ -78,9 +78,14 @@ LABELS: dict[str, dict[str, str]] = {
         "watermark_sample": "示例数据，非真实采集结果",
         "generated_at": "生成时间",
         "platform": "平台",
+        "channel": "采集通道",
+        "stability": "平均稳定性（按问句）",
+        "intent": "意图层",
+        "intent_breakdown": "意图层分层明细",
+        "intent_note": "同层分别按回答数和问句数给 k/n 与 Wilson 区间；不同通道/引擎不得合并为主率。",
         "version": "问句集版本",
         "brand": "品牌",
-        "llm_pending": "LLM 结论撰写待端点验证（R-05），当前为规则化摘要。",
+        "llm_pending": "当前为规则化摘要。总分仅作诊断指数；PR/RS 含模型辅助，人工一致率未达标前不得对外承诺；ACC 请同时查看支持/反驳/未核实覆盖。",
     },
     "en": {
         "title": "GEO Evaluation Report",
@@ -105,13 +110,13 @@ LABELS: dict[str, dict[str, str]] = {
         "round": "Round",
         "collected": "Collected",
         "repeat_no": "Repeat",
-        "avg_score": "GEO Score",
+        "avg_score": "GEO diagnostic index (not primary)",
         "mr": "MR Mention",
         "pr": "PR Rank",
         "rs": "RS Recommend",
         "acc": "ACC Accuracy",
         "acc_note": "all skipped",
-        "formula": "GEO = 0.35·MR + 0.25·PR + 0.25·RS + 0.15·ACC; per-question ACC skipped when no facts (normalized by participating weights, /0.85).",
+        "formula": "GEO diagnostic index = 0.35·MR + 0.25·PR + 0.25·RS + 0.15·ACC; diagnostic only, not a primary external metric; per-question ACC skipped when no facts (normalized by participating weights, /0.85).",
         "dimensions": f"Dimensions ({RULE_VERSION})",
         "dimension": "Dimension",
         "score": "Score",
@@ -129,9 +134,14 @@ LABELS: dict[str, dict[str, str]] = {
         "watermark_sample": "SAMPLE DATA - not real collection",
         "generated_at": "Generated",
         "platform": "Platform",
+        "channel": "Collection channel",
+        "stability": "Mean stability (by question)",
+        "intent": "Intent layer",
+        "intent_breakdown": "Intent-layer breakdown",
+        "intent_note": "Each layer reports k/n and Wilson intervals by answer and by question; never merge channels/engines into a primary rate.",
         "version": "Question Set",
         "brand": "Brand",
-        "llm_pending": "LLM conclusion pending endpoint verification (R-05); rule-based summary shown.",
+        "llm_pending": "Rule-based summary. Total score is diagnostic only; PR/RS use model assistance and must not be externally promised before review agreement; show ACC supported/contradicted/unverified coverage.",
     },
 }
 
@@ -204,17 +214,6 @@ def _stats(rows: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float] | None:
-    """比例 k/n 的 95% Wilson 区间；没有样本时返回 None。"""
-    if n <= 0:
-        return None
-    p = k / n
-    mid = p + z * z / (2 * n)
-    half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))
-    d = 1 + z * z / n
-    return max(0.0, (mid - half) / d), min(1.0, (mid + half) / d)
-
-
 def _reliability(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """提及率的样本量：按回答数和按问句数各算一次，另给重复次数和不一致的问句数。"""
     by_q: dict[Any, list[bool]] = {}
@@ -223,11 +222,14 @@ def _reliability(rows: list[dict[str, Any]]) -> dict[str, Any]:
             hit = bool((r["score"].get("dimensions", {}).get("mention") or {}).get("score"))
             by_q.setdefault(r["snapshot"].get("question_id"), []).append(hit)
     times = [len(v) for v in by_q.values()]
+    stability = (round(sum(max(sum(v) / len(v), 1 - sum(v) / len(v)) for v in by_q.values()) / len(by_q), 4)
+                 if by_q else None)
     return {
         "k": sum(sum(v) for v in by_q.values()), "n": sum(times),
         "k_q": sum(any(v) for v in by_q.values()), "n_q": len(by_q),
         "min_rep": min(times, default=0), "max_rep": max(times, default=0),
         "unstable": sum(any(v) and not all(v) for v in by_q.values()),
+        "stability": stability,
     }
 
 
@@ -285,6 +287,21 @@ def render_html(rows: list[dict[str, Any]], language: str, brand_name: str, incl
         f"<td>{x['unstable']}</td></tr>"
         for key, x in (("natural", rel), ("branded", brel))
     )
+
+    intent_groups: dict[tuple[str, bool], list[dict[str, Any]]] = {}
+    for r in rows:
+        q = r["question"] or {}
+        key = (str(q.get("intent_layer") or "未标注"), is_brand_question(q))
+        intent_groups.setdefault(key, []).append(r)
+    intent_rows = ""
+    for (layer, branded_flag), group in sorted(intent_groups.items()):
+        rel_i = _reliability(group)
+        stability_txt = f"{rel_i['stability']:.1%}" if rel_i["stability"] is not None else L["no_data"]
+        intent_rows += (
+            f"<tr><td>{e(layer)}</td><td>{e(L['branded'] if branded_flag else L['natural'])}</td>"
+            f"<td>{rel_i['n']}</td><td>{e(rate(rel_i['k'], rel_i['n']))}</td>"
+            f"<td>{e(rate(rel_i['k_q'], rel_i['n_q']))}</td><td>{e(stability_txt)}</td></tr>"
+        )
 
     (site_n, cite_n), (site_b, cite_b) = _sites(natural), _sites(branded)
     top = sorted(set(site_n) | set(site_b), key=lambda h: (-site_n[h], -site_b[h], h))[:TOP_SITES]
@@ -360,6 +377,7 @@ th{{background:#f5f5f5}}
 {watermark}
 <h1>{e(L['title'])} · {e(brand_name)}</h1>
 <div class="meta">{e(L['platform'])}: {e(str(rows[0]['snapshot'].get('platform','') if rows else ''))} |
+{e(L['channel'])}: {e(str(rows[0]['snapshot'].get('collect_path','') if rows else ''))} |
 {e(L['version'])}: {e(str(rows[0]['snapshot'].get('question_set_version','') if rows else ''))} |
 {e(L['round'])}: {collect_round or '-'} |
 {e(L['collected'])}: {e(period)} |
@@ -374,6 +392,12 @@ th{{background:#f5f5f5}}
 <table><tr><th>{e(L['group'])}</th><th>{e(L['mr_answers'])}</th><th>{e(L['mr_questions'])}</th><th>{e(L['repeats'])}</th><th>{e(L['unstable'])}</th></tr>
 {rel_rows}</table>
 <p class="meta">{e(L['reliability_note'])}</p>
+<p class="meta">{e(L['stability'])}: {e(L['natural'])} {e(str(rel['stability'] if rel['stability'] is not None else L['no_data']))} |
+{e(L['branded'])} {e(str(brel['stability'] if brel['stability'] is not None else L['no_data']))}</p>
+<h2>{e(L['intent_breakdown'])}</h2>
+<table><tr><th>{e(L['intent'])}</th><th>{e(L['group'])}</th><th>{e(L['answered'])}</th><th>{e(L['mr_answers'])}</th><th>{e(L['mr_questions'])}</th><th>{e(L['stability'])}</th></tr>
+{intent_rows}</table>
+<p class="meta">{e(L['intent_note'])}</p>
 <h2>{e(L['sites'])}</h2>
 {sites_html}
 <h2>{e(L['dimensions'])}</h2>
@@ -385,7 +409,7 @@ th{{background:#f5f5f5}}
 {q_rows}</table>
 <h2>{e(L['conclusion'])}</h2>
 <p>{e(L['llm_pending'])}</p>
-<p>规则摘要：不含品牌名的问句 {counts['natural']} 条，有效回答 {st['scored']} 条，GEO综合分 {show(st, 'avg_score')}（MR={show(st, 'mr')}、PR={show(st, 'pr')}、RS={show(st, 'rs')}、ACC={show(st, 'acc')}）。含品牌名的问句 {counts['branded']} 条，有效回答 {bst['scored']} 条，单列参考。</p>
+<p>规则摘要：不含品牌名的问句 {counts['natural']} 条，有效回答 {st['scored']} 条，{e(L['avg_score'])} {show(st, 'avg_score')}（MR={show(st, 'mr')}、PR={show(st, 'pr')}、RS={show(st, 'rs')}、ACC={show(st, 'acc')}）。含品牌名的问句 {counts['branded']} 条，有效回答 {bst['scored']} 条，单列参考。</p>
 </body></html>"""
 
 
@@ -443,6 +467,8 @@ def generate_report(
         "run_id": run_id,
         "question_set_version": question_set_version,
         "platform": platform,
+        "collect_path": "c_web",
+        "rule_version": RULE_VERSION,
         "language": lang,
         "brand": brand_name,
         "include_sample": include_sample,
@@ -452,6 +478,9 @@ def generate_report(
         "row_count": len(rows),
         "collect_round": collect_round,
         "product_id": product_id,
+        "published": False,
+        "published_at": None,
+        "published_by": None,
         "created_at": datetime.now(timezone.utc),
     })
     return {

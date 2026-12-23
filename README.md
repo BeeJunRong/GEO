@@ -1,23 +1,17 @@
 # GEO 平台（生成式引擎优化）
 
-面向真实客户的 GEO 评测与内容优化平台。**固定工作流（DAG），规则打分，全程可追溯。**
+面向真实客户的 GEO 评测与内容优化平台。**固定工作流（DAG），规则可追溯打分（受控 LLM 仅产中间量），全程可追溯。**
 
-## 当前阶段：M0–M4 已实现并验证（M4 真实部署/复测采集待 R-1 与登录）
+## 当前阶段：基础原型已落地，PRD P0/P1 验收尚未全部通过
 
-- 设计文档见 [`docs/`](docs/)（M0 蓝图 + M1 细化 `04`/`05`）。
-- M1 核心**已落地并本地验证**：问句集 v1 入库（30 题）、规则打分引擎（单测 PASS）、报表生成（HTML，中英）、追溯守卫 / A-04 路径守卫。
-- **豆包采集器代码已写但「未验证」**：需真实登录 + 选择器实测（R-01/R-02/R-03），不可声称可用。
-- PDF 转换**已验证**（playwright chromium 就绪，`--pdf` 产出 ok）。
-- **Web 前后端已落地并验证**：FastAPI 后端（:8010）+ React+Vite+TS 前端（`tsc -b && vite build` 通过）；详见 `docs/13`。
-- **M2 已实现并验证**：品牌事实库（录入幂等/冲突标记/url 必填）+ 缺口诊断（规则化三类型、可追溯、幂等）；在 28 个真实快照上产出 33 条缺口；`scripts/verify_m2.py` PASS。
-- **M3 已实现并验证**：内容生成（缺事实不生成 + LLM 单次 + 有界重生成）+ 事实校验（数字↔fact_id/来源/绝对化）+ 待补事实队列 + 投放登记；`scripts/verify_m3.py` PASS；真实 LLM 端到端生成 `approved`（draft `d-d42ee142`）；LLM 探活可达（HTTP 200）。
-- **M4 已实现并验证**：对比上期 delta（`analysis/compare`）+ 官网部署 `SiteAdapter`（DryRun 占位，幂等）+ 定时复测 wiring（`scheduler/retest`）；`scripts/verify_m4.py` PASS。**真实部署待 M4-R1（目标站点/凭据/方式）；真实复测采集需豆包登录。**
-- **Web 全功能（docs/14）已实现**：知识库/采集（弹浏览器+无 TTY 登录）/缺口诊断/内容生成/投放登记/复测对比/官网部署 全部前端可操作；后端 routers 全 200；前端 `tsc -b && vite build` 通过；dev :5173 代理 :8010 通。
-- **知识库导入+RAG（docs/15）已实现并验证**：PDF/Word/Excel 导入→`documents`+`doc_chunks`+候选事实（人工确认）；RAG BM25 召回已确认事实喂内容生成；缺召回→待补队列（铁律）；`verify_m5.py` PASS；前端知识库页含导入/文档列表/候选确认。
-- **知识库问答（docs/16）已实现并验证**：BM25 召回 `doc_chunks`，回答附来源（文档+定位符+摘录）回溯；无召回→"知识库无相关内容"（不挂来源）；`verify_m6.py` PASS；**生成式模式已启用**（`GEO_QA_MODE=generative`，第三处 LLM 已批准，失败回退抽取式）；已用**真实手册 PDF（逸仙集团）**验证问答+回溯。LLM 端点 probe 200 + JSON OK。**召回已升级本地 embedding**（sentence-transformers `bge-small-zh-v1.5`，向量优先、BM25 保底；`verify_m6` PASS）。
-- **删除/流式/设置（docs/17）已实现并验证**：全实体删除（文档/事实/问句/报表/草稿/待补/投放/对比；文档级联 chunks+候选事实；快照/评分保留）；知识库问答 **SSE 流式**逐字输出（实测 58 delta）；侧栏左下角**设置**面板查看 LLM 配置（key 掩码，只读）。
-- **问句集 AI 生成+批量（docs/18）已实现并验证**：`/questions/generate`（LLM 单次→v2 draft+品牌词≤20%/意图层覆盖警告）、`/batch`、`/confirm`；问句集**只负责生成/加入/确认**（不打快速/全量标签）；**快速=运行时在意图层 A-G 分层随机抽固定题数**（`quick_k`，默认 2/层），**标准=全量**；scope 选择在「评测运行」。实测生成 4 草稿。
-- **公司/产品多作用域（docs/19）已实现**：companies/products 集合+迁移回填 product_id；工作台=产品切换器（概述上方，真实产品树+「新建产品」）；**全产品作用域**：问句/采集/快照/打分/报表/诊断/内容/问答 均按 product_id 隔离，切换产品全系统生效。
+- 设计文档见 [`docs/`](docs/)；PRD 包与实现文档的状态口径需要按 `docs/11`、`docs/12` 逐项验收。
+- 固定 DAG 已落地：采集→打分→诊断→报表；Web 仅保留全流程「运行」入口。有采集失败时运行状态为 `partial_failed`，不再伪装成完全成功。
+- 本地自动化验证可执行：`.venv/bin/python -m pytest tests/ -q` 与 `npm --prefix frontend run build`。这只代表当前工作区的单测/构建，不代表真实环境集成或 GitHub CI 通过。
+- **豆包真实采集仍需登录、选择器和合规实测**（R-01/R-02/R-03），不可仅凭代码存在声称可用。
+- 内容生成后进入 `pending_review`；内容编辑与事实审核员双通过后才可投放/部署。部署当前仍是 DryRun，真实目标站点待 M4-R1。
+- 报表已标注综合分为诊断指数，并增加采集通道、意图层明细、平均稳定性和模型辅助/ACC 限制说明；报表页有结构化概要，自然层复测已做 Wilson 区间重叠判定。管理员/运营可导出当前产品最新轮次 JSONL 供独立复算；完整分层主视图、其他率区间、API 通道和锚点/对照比较仍未完成。
+- 知识库导入/RAG/问答、软删/RBAC/产品作用域有代码和单元测试；真实 Mongo、LLM、PDF/Word/Excel 和流式问答的集成验收需单独记录。
+- P2 断言/三元组/金标准/核验质量报告仍是规划，当前 ACC 不是已通过金标准验证的事实核验系统。
 
 ## 目录结构
 
@@ -34,23 +28,23 @@ GEO/
 │   ├── config.py / db.py     # 配置 + MongoDB 访问
 │   ├── questions/seed.py     # 问句集入库（幂等）
 │   ├── collector/doubao.py   # 豆包采集（⚠️ 未验证）
-│   ├── scoring/engine.py     # 规则打分（r1）
+│   ├── scoring/engine.py     # 当前打分 facade（r4.2；r1 仅历史对照）
 │   ├── report/generator.py   # 报表 HTML→PDF
 │   └── pipeline/run.py       # 固定 DAG 编排（非 Agent）
 ├── scripts/                  # seed_questions / run_collect / run_score / generate_report / run_pipeline / verify_m1
 ├── tests/test_scoring.py     # 打分引擎单测
 ├── artifacts/                # 报表/截图产物（reports/、screenshots/）
-└── docs/                     # 设计文档（00–12 + 附录）
+└── docs/                     # 设计文档（00–25 + PRD 包 + ADR + 附录）
 ```
 
 ## 技术栈（已与你确认）
 
-- Python 3.11+（本机实测 3.15.2）
-- MongoDB 9.0（本机已运行，库名 `geo`，连接走 `.env`/配置文件）
+- Python 3.11+（实际运行环境以 `.venv` 为准）
+- MongoDB：远程实例，库名 `geo`，连接走 `.env`；不要假设本机有 mongod
 - Playwright（C 端网页采集）
-- APScheduler 或系统计划任务（定时复测）
-- 报表先输出 HTML 再转 PDF
-- LLM：本地端点（仅「内容生成」「报表结论撰写」两处单次调用）
+- 定时复测：目前只有函数/CLI 入口，尚未接入真正的 APScheduler/系统计划任务
+- 报表先输出 HTML 再转 PDF（PDF 需浏览器环境实测）
+- LLM：按 ADR 白名单调用（内容生成、报表结论、问答、问句生成、打分侧受控抽取）；密钥走 `.env`
 
 ## 铁律（项目级强制）
 
@@ -65,36 +59,36 @@ GEO/
 
 ```bash
 # 0. 依赖（playwright 浏览器需单独下载）
-pip install -r requirements.txt
-python -m playwright install chromium
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m playwright install chromium
 
 # 1. 配置：复制 .env.example 为 .env，填 MONGO_URI（含凭据）与 LLM_API_KEY
-#    本机 MongoDB 已开启鉴权，MONGO_URI 形如 mongodb://user:pass@127.0.0.1:27017/geo?authSource=admin
+#    使用实际远程 Mongo 连接串，不要假设本机有 mongod
 
-# 2. 问句集 v1 入库（幂等）
-python scripts/migrate_products.py     # 建默认公司和产品；没有产品时采集、打分、报表都会报错
-python scripts/seed_questions.py
+# 2. 问句集 formal 入库（幂等）
+.venv/bin/python scripts/migrate_products.py     # 建默认公司和产品；没有产品时采集、打分、报表都会报错
+.venv/bin/python scripts/seed_questions.py
 
 # 3. 本地验证（不依赖豆包登录）
-python scripts/verify_m1.py          # 入库+打分+追溯守卫+A-04 守卫
-python tests/test_scoring.py         # 打分引擎单测
+.venv/bin/python scripts/verify_m1.py          # 入库+打分+追溯守卫+A-04 守卫
+.venv/bin/python -m pytest tests/test_scoring.py -q
 
 # 4. 采集（⚠️ 未验证：需交互登录 + 选择器实测 R-01/R-02）
-python scripts/run_collect.py --product p-huawei-phone --version v1 --question q-0001
+.venv/bin/python scripts/run_collect.py --product p-huawei-phone --version formal --question q-0001
 
 # 5. 打分 + 报表
-python scripts/run_score.py --product p-huawei-phone --version v1
-python scripts/generate_report.py --product p-huawei-phone --version v1 --platform doubao --lang zh
+.venv/bin/python scripts/run_score.py --product p-huawei-phone --version formal
+.venv/bin/python scripts/generate_report.py --product p-huawei-phone --version formal --platform doubao --lang zh
 
 # 5a. 独立复算提及率（不依赖系统代码；输入为回答 JSONL，每行含 questionId/questionText/engine/answerText）
-python -I tools/recompute_visibility.py tests/data/visibility_synthetic.jsonl 星澜 XINGLAN --exclude 星澜湾
+.venv/bin/python -I tools/recompute_visibility.py tests/data/visibility_synthetic.jsonl 星澜 XINGLAN --exclude 星澜湾
 
 # 6. 一键编排（固定 DAG）
-python scripts/run_pipeline.py --product p-huawei-phone --version v1 --platform doubao
+.venv/bin/python scripts/run_pipeline.py --product p-huawei-phone --version formal --platform doubao
 
 # 示例演示（报表带水印，标注示例数据）
-python scripts/seed_sample_demo.py
-python scripts/generate_report.py --product p-huawei-phone --version v1 --platform doubao --lang zh --include-sample
+.venv/bin/python scripts/seed_sample_demo.py
+.venv/bin/python scripts/generate_report.py --product p-huawei-phone --version formal --platform doubao --lang zh --include-sample
 ```
 
 > 铁律：示例数据均标注「示例数据，非真实采集结果」；豆包采集在真实登录跑通并确认选择器前，状态为「未验证」。
@@ -104,16 +98,16 @@ python scripts/generate_report.py --product p-huawei-phone --version v1 --platfo
 > 国内网络注意：PyPI 官方源不稳，用清华源；npm 用 npmmirror；playwright 下载用 npmmirror 镜像。
 
 ```bash
-# 后端（FastAPI，:8010；端口 8000 被其他服务占用）
-.\.venv\Scripts\python -m pip install -i https://pypi.tuna.tsinghua.edu.cn/simple -r requirements.txt
-.\.venv\Scripts\python -m playwright install chromium   # 设 PLAYWRIGHT_DOWNLOAD_HOST=https://cdn.npmmirror.com/binaries/playwright
-.\.venv\Scripts\python -m uvicorn backend.app:app --host 127.0.0.1 --port 8010
+# 后端（FastAPI，:8010； Linux/macOS 当前环境）
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m playwright install chromium
+.venv/bin/python -m uvicorn backend.app:app --host 127.0.0.1 --port 8010
 
 # 前端（React+Vite+TS；dev 端口 5173，/api 代理到 8010）
 cd frontend
-npm install --registry=https://registry.npmmirror.com
-npm run dev        # 或 npm run build（构建已验证）
+npm ci
+npm run dev        # 或 npm run build
 ```
 
 - 后端探活：`http://127.0.0.1:8010/api/health`；文档 `http://127.0.0.1:8010/docs`。
-- 首期内网**无鉴权**（W-04）；对外暴露前需加鉴权（见 `docs/13` §9）。
+- 业务接口已要求登录（未登录 401）；客户“仅已发布报表”已按 `published` 字段实现，真实环境细粒度权限仍需继续验收（见 `docs/21`）。

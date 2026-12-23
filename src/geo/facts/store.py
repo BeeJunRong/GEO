@@ -22,7 +22,7 @@ def _numbers(text: str) -> set[str]:
 def add_fact(entity: str, fact: str, fact_type: str, source_url: str,
              input_mode: str = "manual", collected_at: Any = None,
              *, product_id: str) -> dict[str, Any]:
-    """录入事实卡。幂等：同 entity+fact 不重复。冲突：同 entity+fact_type 数字集不相交则标记。"""
+    """录入待确认事实卡。幂等：同 entity+fact 不重复；冲突：同 entity+fact_type 数字集不相交则标记。"""
     if fact_type not in FACT_TYPES:
         raise ValueError(f"fact_type 必须∈{sorted(FACT_TYPES)}，收到 {fact_type}")
     if not source_url or not source_url.strip():
@@ -50,6 +50,7 @@ def add_fact(entity: str, fact: str, fact_type: str, source_url: str,
         "collected_at": collected_at or datetime.now(timezone.utc),
         "conflict_flag": conflict,
         "input_mode": input_mode, "product_id": product_id,
+        "confirmed": False,
         "created_at": datetime.now(timezone.utc),
     }
     coll.insert_one(doc)

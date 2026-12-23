@@ -38,11 +38,12 @@ def get_session(token: str) -> dict[str, Any] | None:
     doc = col("sessions").find_one({"token_hash": hashlib.sha256(token.encode()).hexdigest()})
     if not doc or _as_utc(doc["expires_at"]) < _now():
         return None
-    user = col("users").find_one({"user_id": doc["user_id"]})
+    from ..utils.soft_delete import live
+    user = col("users").find_one(live({"user_id": doc["user_id"]}))
     if not user:
         return None
     return {"user_id": user["user_id"], "username": user.get("username"),
-            "role": doc["role"], "products": user.get("products") or [],
+            "role": user.get("role", doc["role"]), "products": user.get("products") or [],
             "session_id": str(doc["_id"])}
 
 
@@ -54,7 +55,8 @@ def ensure_admin(username: str, password: str) -> bool:
     """按 .env ADMIN_* 首启引导 admin；已存在则跳过。返回是否新建。"""
     if not username or not password:
         return False
-    if col("users").find_one({"username": username}):
+    from ..utils.soft_delete import live
+    if col("users").find_one(live({"username": username})):
         return False
     from .passwords import hash_password
     col("users").insert_one({

@@ -42,14 +42,16 @@ class AssistIn(BaseModel):
 
 
 @router.post("/assist")
-def post_assist(b: AssistIn, user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
-    """远程输入（noVNC 键盘不可用的替代）：入队，采集在登录/校验等待循环里送入页面。"""
+def post_assist(b: AssistIn, product_id: str = Query(...),
+                user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
+    """远程输入必须按当前产品授权，避免一个产品的操作影响另一个产品的采集。"""
+    check_product(product_id, user)
     from geo.collector.assist import push_key, push_text
     if b.text:
         push_text(b.text)
     for k in b.keys:
         push_key(k)
-    return {"queued": (1 if b.text else 0) + len(b.keys)}
+    return {"queued": (1 if b.text else 0) + len(b.keys), "product_id": product_id}
 
 
 @router.get("/status")

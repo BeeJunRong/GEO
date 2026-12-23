@@ -46,9 +46,9 @@ def test_generate_auto_match_and_contains(monkeypatch) -> None:
                                 {"$set": {"password_hash": hash_password("pw-tm")}})
         t = c.post("/api/auth/login", json={"username": "admin", "password": "pw-tm"}).json()["token"]
         h = {"Authorization": f"Bearer {t}"}
-        # 输入别名写法 → 自动切到真实产品（即使请求体带了别的 product_id）
+        # 当前产品内使用别名，不能静默改写到其他 product_id
         r = c.post("/api/questions/generate", headers=h,
-                   json={"brand": "ondine", "count": 3, "product_id": "p-huawei-phone"})
+                   json={"brand": "ondine", "count": 3, "product_id": PID})
         assert r.status_code == 200, r.text
         body = r.json()
         assert body["matched_product"] == {"product_id": PID, "name": "小奥汀"}
@@ -57,6 +57,10 @@ def test_generate_auto_match_and_contains(monkeypatch) -> None:
         assert len(cb) == 3
         assert cb["Ondine 眼线笔好用吗"] is True  # 别名写法命中按规则计（不信 LLM 标志）
         assert cb["有什么平价彩妆推荐"] is False
+        # 输入其他产品的别名必须拒绝，不能跨当前作用域写入
+        cross = c.post("/api/questions/generate", headers=h,
+                       json={"brand": "ondine", "count": 1, "product_id": "p-huawei-phone"})
+        assert cross.status_code == 422
         # 匹配不到真实产品 → 422 中文指引
         r2 = c.post("/api/questions/generate", headers=h,
                     json={"brand": "绝不存在品牌zz", "product_id": PID})

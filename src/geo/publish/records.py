@@ -6,10 +6,13 @@ from datetime import datetime, timezone
 from typing import Any
 
 from ..db import col
+from ..content.review import ensure_publishable
+from ..utils.soft_delete import live
 
 
 def register_publish(draft_id: str, channel: str, published_url: str, owner: str) -> dict[str, Any]:
-    draft = col("content_drafts").find_one({"draft_id": draft_id}) or {}
+    draft = col("content_drafts").find_one(live({"draft_id": draft_id}))
+    ensure_publishable(draft)
     rec = {
         "record_id": f"pub-{uuid.uuid4().hex[:8]}",
         "draft_id": draft_id,

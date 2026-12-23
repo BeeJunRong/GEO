@@ -31,7 +31,7 @@ def trigger_run(version: str, platform: str = "doubao", brand: str | None = None
     return run_pipeline(version=version, platform=platform, do_collect=True, do_score=True,
                         do_diagnose=True, do_report=True, brand=brand, product_id=product_id,
                         scope=scope, collect_round=collect_round, headless=headless,
-                        repeats=repeats)
+                        repeats=repeats, make_pdf=True)
 
 
 def start_run(version: str, platform: str = "doubao", brand: str | None = None,
@@ -54,9 +54,12 @@ def start_run(version: str, platform: str = "doubao", brand: str | None = None,
     return {"started": True, "product_id": product_id}
 
 
-def list_reports(product_id: str) -> list[dict[str, Any]]:
+def list_reports(product_id: str, published_only: bool = False) -> list[dict[str, Any]]:
     from geo.utils.soft_delete import live
-    docs = list(col("report_runs").find(live({"product_id": product_id}), {"_id": 0})
+    query: dict[str, Any] = {"product_id": product_id}
+    if published_only:
+        query["published"] = True
+    docs = list(col("report_runs").find(live(query), {"_id": 0})
                 .sort("created_at", -1).limit(50))
     for d in docs:
         d["_id"] = str(d.get("_id"))
@@ -69,4 +72,4 @@ def make_report(version: str, platform: str = "doubao", language: str = "zh",
                 brand: str | None = None, include_sample: bool = False,
                 *, product_id: str) -> dict[str, Any]:
     return generate_report(version, platform, language=language, brand_name=brand,
-                           include_sample=include_sample, make_pdf=False, product_id=product_id)
+                           include_sample=include_sample, make_pdf=True, product_id=product_id)

@@ -92,7 +92,8 @@ def put_company(b: CompanyIn, user: dict = Depends(require_role(ADMIN))) -> dict
 @router.get("/users")
 def list_users(user: dict = Depends(require_role(ADMIN))) -> list[dict[str, Any]]:
     out = []
-    for u in col("users").find({}, {"_id": 0, "password_hash": 0}):
+    from geo.utils.soft_delete import live
+    for u in col("users").find(live({}), {"_id": 0, "password_hash": 0}):
         u["created_at"] = str(u["created_at"]) if u.get("created_at") else None
         out.append(u)
     return out
@@ -114,7 +115,8 @@ def post_user(b: UserIn, user: dict = Depends(require_role(ADMIN))) -> dict[str,
         raise HTTPException(status_code=422, detail="用户名与口令必填")
     if b.role not in ALL_ROLES:
         raise HTTPException(status_code=422, detail=f"角色须为 {'/'.join(ALL_ROLES)}")
-    if col("users").find_one({"username": username}):
+    from geo.utils.soft_delete import live
+    if col("users").find_one(live({"username": username})):
         raise HTTPException(status_code=409, detail="用户名已存在")
     doc = {"user_id": f"u-{secrets.token_hex(4)}", "username": username,
            "password_hash": hash_password(password), "role": b.role,
@@ -137,7 +139,8 @@ class UserUpdIn(BaseModel):
 def put_user(user_id: str, b: UserUpdIn, user: dict = Depends(require_role(ADMIN))) -> dict[str, Any]:
     from geo.auth.passwords import hash_password
     from geo.utils.soft_delete import audit
-    target = col("users").find_one({"user_id": user_id})
+    from geo.utils.soft_delete import live
+    target = col("users").find_one(live({"user_id": user_id}))
     if not target:
         raise HTTPException(status_code=404, detail="用户不存在")
     upd: dict[str, Any] = {}
@@ -147,16 +150,16 @@ def put_user(user_id: str, b: UserUpdIn, user: dict = Depends(require_role(ADMIN
         if b.role not in ALL_ROLES:
             raise HTTPException(status_code=422, detail=f"角色须为 {'/'.join(ALL_ROLES)}")
         if target["role"] == "admin" and b.role != "admin" and \
-                col("users").count_documents({"role": "admin"}) <= 1:
+                col("users").count_documents(live({"role": "admin"})) <= 1:
             raise HTTPException(status_code=409, detail="不能移除最后一个 admin")
         upd["role"] = b.role
     if b.products is not None:
         upd["products"] = b.products
     if not upd:
         raise HTTPException(status_code=422, detail="无可更新字段")
-    col("users").update_one({"user_id": user_id}, {"$set": upd})
-    if "password_hash" in upd:
-        col("sessions").delete_many({"user_id": user_id})  # 改密即踢会话
+    col("users").update_one(live({"user_id": user_id}), {"$set": upd})
+    if "password_hash" in upd or "role" in upd or "products" in upd:
+        col("sessions").delete_many({"user_id": user_id})  # 权限或口令变化即踢会话
     audit("update_user", actor=user, target=target["username"],
           detail={"fields": [k for k in upd if k != "password_hash"]})
     return {"ok": True}
@@ -165,14 +168,16 @@ def put_user(user_id: str, b: UserUpdIn, user: dict = Depends(require_role(ADMIN
 @router.delete("/users/{user_id}")
 def del_user(user_id: str, user: dict = Depends(require_role(ADMIN))) -> dict[str, Any]:
     from geo.utils.soft_delete import audit
-    target = col("users").find_one({"user_id": user_id})
+    from geo.utils.soft_delete import live
+    target = col("users").find_one(live({"user_id": user_id}))
     if not target:
         raise HTTPException(status_code=404, detail="用户不存在")
     if user_id == user["user_id"]:
         raise HTTPException(status_code=409, detail="不能删除自己")
-    if target["role"] == "admin" and col("users").count_documents({"role": "admin"}) <= 1:
+    if target["role"] == "admin" and col("users").count_documents(live({"role": "admin"})) <= 1:
         raise HTTPException(status_code=409, detail="不能删除最后一个 admin")
-    col("users").delete_one({"user_id": user_id})
+    from geo.utils.soft_delete import soft_delete
+    soft_delete("users", {"user_id": user_id}, actor=user,
+                action="delete_user", target=target["username"])
     col("sessions").delete_many({"user_id": user_id})
-    audit("delete_user", actor=user, target=target["username"])
     return {"ok": True}

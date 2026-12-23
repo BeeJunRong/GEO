@@ -104,15 +104,15 @@ export default function App() {
       <div className={page === 'facts' ? 'content content-fit' : 'content'}>
         {!product && noProduct && <div className="empty">还没有可用的产品。管理员可以新建产品，或从右上角用户菜单的「回收站」恢复。</div>}
         {product && <Fragment key={`${product}:${rev}`}>
-        {page === 'dashboard' && <Dashboard key={product} onNavigate={setPage} />}
+        {page === 'dashboard' && <Dashboard key={product} onNavigate={setPage} role={user.role} />}
           {page === 'questions' && <Questions key={product} role={user.role} product={product} />}
           {page === 'runs' && <Runs key={product} />}
-          {page === 'reports' && <Reports key={product} />}
+          {page === 'reports' && <Reports key={product} role={user.role} />}
           {page === 'facts' && <Facts key={product} product={product} />}
           {page === 'diagnose' && <Diagnose key={product} />}
-          {page === 'content' && <Content key={product} />}
+          {page === 'content' && <Content key={product} role={user.role} />}
           {page === 'publish' && <Publish key={product} />}
-          {page === 'retest' && <Retest key={product} />}
+          {page === 'retest' && <Retest key={product} role={user.role} />}
           {page === 'deploy' && <Deploy key={product} />}
         {page === 'inspection' && <Inspection key={product} />}
         </Fragment>}

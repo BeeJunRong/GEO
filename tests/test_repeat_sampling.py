@@ -208,7 +208,7 @@ def test_content_uses_question_and_brand(monkeypatch):
                 "source_urls": ["https://e.com/1"]}
 
     monkeypatch.setattr(content, "complete_json", llm)
-    assert content.generate_for_gap("g1", product_id=PID)["status"] == "approved"
+    assert content.generate_for_gap("g1", product_id=PID)["status"] == "pending_review"
     assert seen["query"] == "平价眼线笔有哪些推荐"
     assert "用户原问题: 平价眼线笔有哪些推荐" in seen["prompt"] and f"品牌: {BRAND}" in seen["prompt"]
     assert "华为" not in seen["prompt"]

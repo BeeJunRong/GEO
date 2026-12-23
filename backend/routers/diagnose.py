@@ -10,10 +10,39 @@ from geo.db import col
 from geo.diagnosis.engine import diagnose
 from geo.utils.product_match import product_name
 from geo.runs.trace import finish_diagnose_run, format_exc, start_diagnose_run
+from geo.utils.soft_delete import live
 
-from ..deps import ADMIN, OPERATOR, check_product, require_role
+from ..deps import ADMIN, EDITOR, OPERATOR, check_product, require_role
 
 router = APIRouter(tags=["diagnose"])
+
+
+def _gap_snapshot(g: dict, snapshot_id: Any) -> dict | None:
+    """按缺口所属产品/问句/版本取快照，防止按全局 ID 跨产品读取。"""
+    from bson import ObjectId
+    from bson.errors import InvalidId
+
+    ids = [snapshot_id]
+    try:
+        ids.append(ObjectId(str(snapshot_id)))
+    except InvalidId:
+        pass
+    return col("eval_snapshots").find_one(live({
+        "_id": {"$in": ids},
+        "question_id": g.get("question_id"),
+        "question_set_version": g.get("question_set_version"),
+        "product_id": {"$in": [g.get("product_id"), None]},
+    })) or None
+
+
+def _gap_question(g: dict) -> dict:
+    query: dict[str, Any] = {
+        "question_id": g.get("question_id"),
+        "product_id": {"$in": [g.get("product_id"), None]},
+    }
+    if g.get("question_set_version") is not None:
+        query["question_set_version"] = g["question_set_version"]
+    return col("questions").find_one(live(query)) or {}
 
 
 @router.post("/diagnose")
@@ -38,7 +67,7 @@ def post_diagnose(version: str = "formal", platform: str = "doubao", entity: str
 @router.get("/gaps/rounds")
 def get_gap_rounds(version: str = "formal", platform: str = "doubao",
                    product_id: str = Query(...),
-                   user: dict = Depends(require_role(ADMIN, OPERATOR))) -> list[dict[str, Any]]:
+                   user: dict = Depends(require_role(ADMIN, OPERATOR, EDITOR))) -> list[dict[str, Any]]:
     """诊断轮次列表（第几轮/时间/缺口数），新→旧。"""
     from geo.utils.soft_delete import live
     pipe = list(col("gap_reports").aggregate([
@@ -53,9 +82,9 @@ def get_gap_rounds(version: str = "formal", platform: str = "doubao",
 
 
 @router.get("/gaps")
-def get_gaps(version: str = "formal", platform: str = "doubao", round: int | None = None,
+def get_gaps(version: str = "formal", platform: str = "doubao", round: int | str | None = None,
              product_id: str = Query(...),
-             user: dict = Depends(require_role(ADMIN, OPERATOR))) -> list[dict[str, Any]]:
+             user: dict = Depends(require_role(ADMIN, OPERATOR, EDITOR))) -> list[dict[str, Any]]:
     """缺口列表；round=第几轮诊断（缺省=最新轮）。带问句原文便于展示。"""
     from geo.utils.soft_delete import live
     q: dict[str, Any] = {"question_set_version": version, "platform": platform,
@@ -65,11 +94,17 @@ def get_gaps(version: str = "formal", platform: str = "doubao", round: int | Non
                                                             ("created_at", -1)])
         if latest is not None:
             q["diagnose_number"] = latest.get("diagnose_number")
+    elif round == "legacy":
+        q["diagnose_number"] = None
     else:
-        q["diagnose_number"] = round
+        q["diagnose_number"] = int(round)
     gs = list(col("gap_reports").find(live(q)))
     qtexts = {d["question_id"]: d.get("text", "")
-              for d in col("questions").find({"question_id": {"$in": [g.get("question_id") for g in gs]}})}
+              for d in col("questions").find(live({
+                  "question_id": {"$in": [g.get("question_id") for g in gs]},
+                  "product_id": {"$in": [product_id, None]},
+                  "question_set_version": version,
+              }))}
     for g in gs:
         g["_id"] = str(g["_id"])
         if g.get("snapshot_id") is not None:
@@ -79,17 +114,14 @@ def get_gaps(version: str = "formal", platform: str = "doubao", round: int | Non
 
 
 @router.get("/gaps/{report_id}/detail")
-def get_gap_detail(report_id: str, user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
+def get_gap_detail(report_id: str, user: dict = Depends(require_role(ADMIN, OPERATOR, EDITOR))) -> dict[str, Any]:
     """诊断详情：完整问题 + 大模型回复全文 + 截图（有则给 URL）+ 证据上下文。"""
     g = col("gap_reports").find_one({"report_id": report_id})
     if not g:
         raise HTTPException(status_code=404, detail="缺口不存在")
     check_product(g.get("product_id", ""), user)
-    q = col("questions").find_one({"question_id": g.get("question_id")}) or {}
-    snap = None
-    if g.get("snapshot_id") is not None:
-        from bson import ObjectId
-        snap = col("eval_snapshots").find_one({"_id": ObjectId(str(g["snapshot_id"]))})
+    q = _gap_question(g)
+    snap = _gap_snapshot(g, g["snapshot_id"]) if g.get("snapshot_id") is not None else None
     out = {k: g[k] for k in ("report_id", "question_id", "gap_type", "severity", "evidence",
                              "diagnose_number", "diagnose_run_id", "created_at") if k in g}
     if g.get("snapshot_id") is not None:
@@ -113,7 +145,7 @@ def get_gap_detail(report_id: str, user: dict = Depends(require_role(ADMIN, OPER
 
 
 @router.get("/gaps/{report_id}/screenshot")
-def get_gap_screenshot(report_id: str, user: dict = Depends(require_role(ADMIN, OPERATOR))):
+def get_gap_screenshot(report_id: str, user: dict = Depends(require_role(ADMIN, OPERATOR, EDITOR))):
     """出图：仅限 artifacts/screenshots 下的文件（防穿越）。"""
     from fastapi.responses import FileResponse
     from geo.collector.doubao import SCREENSHOT_DIR
@@ -121,8 +153,7 @@ def get_gap_screenshot(report_id: str, user: dict = Depends(require_role(ADMIN, 
     if not g or g.get("snapshot_id") is None:
         raise HTTPException(status_code=404, detail="缺口或快照不存在")
     check_product(g.get("product_id", ""), user)
-    from bson import ObjectId
-    snap = col("eval_snapshots").find_one({"_id": ObjectId(str(g["snapshot_id"]))})
+    snap = _gap_snapshot(g, g["snapshot_id"])
     sp = (snap or {}).get("screenshot_path")
     if not sp:
         raise HTTPException(status_code=404, detail="该快照无截图")

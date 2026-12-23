@@ -77,14 +77,14 @@ export default function Facts({ product = '' }: { product?: string }) {
 
   return (
     <div className="kb-page">
-      <h1 className="page-title">知识库</h1>
-      <div className="page-sub">左：导入资料 / 查看事实；右：问答对话框（验证导入 · 带回溯）</div>
       {err && <div className="error">{err}</div>}
       {msg && <div className="card">{msg}</div>}
 
       <div className="kb-split">
         {/* 左：导入 + 文档 + 事实 */}
         <div className="kb-left">
+          <h1 className="page-title">知识库</h1>
+          <div className="kb-card">
           <h2>导入资料</h2>
           <div className="toolbar">
             <input ref={fileRef} type="file" accept=".pdf,.docx,.doc,.xlsx,.xls"
@@ -101,9 +101,9 @@ export default function Facts({ product = '' }: { product?: string }) {
             </div>
           )}
           <h2>事实条目</h2>
-          {list.some((f) => f.confirmed === false) && (
+          {list.some((f) => f.confirmed !== true) && (
             <div className="toolbar">
-              <span className="muted">{list.filter((f) => f.confirmed === false).length} 条待确认——确认后才会进入打分（ACC）与问答</span>
+              <span className="muted">{list.filter((f) => f.confirmed !== true).length} 条待确认——确认后才会进入打分（ACC）与问答</span>
               <button className="btn btn-primary" onClick={confirmAll}>全部确认</button>
             </div>
           )}
@@ -125,10 +125,10 @@ export default function Facts({ product = '' }: { product?: string }) {
                 <tr key={f.fact_id}>
                   <td className="fact-text" title={f.fact}>{f.fact}</td><td>{f.fact_type}</td>
                   <td>{f.conflict_flag ? <span className="badge badge-gray">冲突</span>
-                    : f.confirmed === false ? <span className="badge badge-gray">待确认</span>
+                    : f.confirmed !== true ? <span className="badge badge-gray">待确认</span>
                     : <span className="badge badge-blue">已确认</span>}</td>
                   <td>
-                    {f.confirmed === false && <button className="btn" onClick={() => confirm(f.fact_id)}>确认</button>}{' '}
+                    {f.confirmed !== true && <button className="btn" onClick={() => confirm(f.fact_id)}>确认</button>}{' '}
                     <button className="btn" onClick={() => delFact(f.fact_id)}>删除</button>
                   </td>
                 </tr>))}
@@ -136,6 +136,7 @@ export default function Facts({ product = '' }: { product?: string }) {
             </table>
             </div>
           )}
+          </div>
         </div>
 
         {/* 右：DSH 风格聊天对话框 */}

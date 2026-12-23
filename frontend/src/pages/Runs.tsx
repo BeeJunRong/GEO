@@ -1,5 +1,5 @@
 import { useEffect, useState, type CSSProperties } from 'react';
-import { api, getProduct, type RunCurrent } from '../api';
+import { api, type RunCurrent } from '../api';
 
 // 评测运行 = 全流程唯一入口：采集 → 打分 → 诊断 → 报表（固定 DAG，非 Agent）。
 // 后端异步执行；进度经 SSE（/runs/stream）仅变化时推送，前端只更新进度区域。
@@ -18,19 +18,22 @@ export default function Runs() {
   const [platform, setPlatform] = useState('doubao');
   const [scope, setScope] = useState('standard');
   const [repeats, setRepeats] = useState(5);
-  const [prodName, setProdName] = useState('');
-  useEffect(() => {
-    api.products().then((ps) => {
-      const c = ps.find((p: any) => p.product_id === getProduct());
-      setProdName(c ? c.name : getProduct());
-    }).catch(() => setProdName(getProduct()));
-  }, []);
 
   useEffect(() => {
-    api.runCurrent().then(setCur).catch(() => {});
+    let cancelled = false;
+    const refresh = () => {
+      api.runCurrent().then((data) => { if (!cancelled) setCur(data); }).catch(() => {});
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 3000);
     const es = new EventSource(api.runStreamUrl());
-    es.onmessage = (e) => { try { setCur(JSON.parse(e.data)); } catch { /* 忽略心跳/坏帧 */ } };
-    return () => es.close();
+    es.onmessage = (e) => {
+      if (cancelled) return;
+      try { setCur(JSON.parse(e.data)); } catch { /* 忽略心跳/坏帧 */ }
+    };
+    // SSE 断开后仍保留轮询，避免进度长期停留。
+    es.onerror = () => { /* polling continues */ };
+    return () => { cancelled = true; window.clearInterval(timer); es.close(); };
   }, []);
 
   const runInfo = cur?.current ?? null;
@@ -47,7 +50,7 @@ export default function Runs() {
   const stageState = (i: number): 'done' | 'active' | 'failed' | 'pending' => {
     if (!runInfo) return 'pending';
     if (runInfo.status === 'finished') return 'done';
-    if (runInfo.status === 'failed') return i < stageIdx ? 'done' : i === stageIdx ? 'failed' : 'pending';
+    if (runInfo.status === 'failed' || runInfo.status === 'partial_failed') return i < stageIdx ? 'done' : i === stageIdx ? 'failed' : 'pending';
     return i < stageIdx ? 'done' : i === stageIdx ? 'active' : 'pending';
   };
 
@@ -56,12 +59,10 @@ export default function Runs() {
   return (
     <div>
       <h1 className="page-title">评测运行</h1>
-      <div className="page-sub">全流程：采集（豆包窗口，noVNC 可视）→ 打分 → 诊断 → 报表；当前产品：<span className="badge badge-blue">{prodName}</span>（数据按产品隔离）</div>
       {err && <div className="error">{err}</div>}
       <div className="toolbar">
         <select value={version} onChange={(e) => setVersion(e.target.value)}>
           <option value="formal">标准库</option>
-          <option value="candidate">备选库</option>
         </select>
         <select value={platform} onChange={(e) => setPlatform(e.target.value)}><option value="doubao">豆包</option></select>
         <select value={scope} onChange={(e) => setScope(e.target.value)}>
@@ -84,7 +85,7 @@ export default function Runs() {
             <span className="k">第 {runInfo.eval_number ?? '-'} 次运行</span>
             <span className="muted">{runInfo.eval_run_id} · {runInfo.version === 'formal' ? '标准库' : '备选库'} · {runInfo.scope === 'quick' ? '快速' : '标准'} · 采集第 {runInfo.collect_round} 轮 · 每题 {runInfo.repeats ?? 1} 次</span>
             <span className="muted" style={{ marginLeft: 'auto' }}>
-              {runInfo.status === 'running' ? '运行中' : runInfo.status === 'finished' ? '已完成' : '失败'}
+              {runInfo.status === 'running' ? '运行中' : runInfo.status === 'finished' ? '已完成' : runInfo.status === 'partial_failed' ? '部分失败' : '失败'}
               {runInfo.started_at && ` · 开始 ${runInfo.started_at.replace('T', ' ').slice(0, 19)}`}
             </span>
           </div>
@@ -119,6 +120,11 @@ export default function Runs() {
           )}
           {runInfo.collect_failures > 0 && (
             <div className="muted" style={{ marginTop: 6 }}>本轮采集失败 {runInfo.collect_failures} 次（详情见 eval_runs 记录）</div>
+          )}
+          {(runInfo.score_invalid ?? 0) > 0 && (
+            <div className="error" style={{ marginTop: 6 }}>
+              本轮有 {runInfo.score_invalid} 条快照未能打分，运行状态为部分失败；请检查追溯字段后重跑。
+            </div>
           )}
         </div>
       )}

@@ -30,7 +30,7 @@ def main() -> None:
     if args.all:
         gaps = list(col("gap_reports").find({"question_set_version": args.version, "platform": args.platform,
                                              "product_id": args.product}))
-        done = {"approved": 0, "pending_fact": 0}
+        done = {"pending_review": 0, "pending_fact": 0}
         for g in gaps:
             r = generate_for_gap(g["report_id"], entity=args.entity, product_id=args.product)
             done[r["status"]] = done.get(r["status"], 0) + 1

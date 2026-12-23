@@ -56,6 +56,8 @@ def run_pipeline(version: str = "formal", platform: str = "doubao",
     不指定轮次时：要采集就新开一轮，不采集就处理最新一轮。诊断和报表只看这一轮。
     brand 缺省取产品名；产品不存在时直接报错。
     """
+    if version == "candidate":
+        raise ValueError("candidate 是备选题池，确认后进入 formal 才能运行")
     brand = brand or product_name(product_id)
     if collect_round is None:
         collect_round = (next_round(version, platform, product_id) if do_collect
@@ -107,10 +109,14 @@ def run_pipeline(version: str = "formal", platform: str = "doubao",
             summary["report"] = generate_report(version, platform, brand_name=brand,
                                                 include_sample=include_sample, make_pdf=make_pdf,
                                                 product_id=product_id, collect_round=collect_round)
-        finish_eval_run(eval_run_id, "finished", collect_failures=collect_failures)
-        summary["status"] = "finished"
+        score_summary = summary.get("score") or {}
+        score_issues = sum(score_summary.get(key, 0) for key in ("trace_invalid", "path_rejected"))
+        final_status = "partial_failed" if collect_failures or score_issues else "finished"
+        finish_eval_run(eval_run_id, final_status, collect_failures=collect_failures,
+                        score_summary=score_summary or None)
+        summary["status"] = final_status
     except Exception as exc:  # noqa: BLE001
         finish_eval_run(eval_run_id, "failed", collect_failures=collect_failures,
-                        error=format_exc(exc))
+                        score_summary=summary.get("score") or None, error=format_exc(exc))
         raise
     return summary

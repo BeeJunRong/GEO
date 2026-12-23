@@ -23,6 +23,10 @@ def _login(c: TestClient, username: str, password: str) -> dict[str, str]:
 
 
 def test_content_product_isolation(client: TestClient) -> None:
+    col("products").insert_many([
+        {"product_id": "p-alpha", "name": "A"},
+        {"product_id": "p-beta", "name": "B"},
+    ])
     now = datetime.now(timezone.utc)
     col("content_drafts").insert_many([
         {"draft_id": "d-a", "product_id": "p-alpha", "created_at": now},
@@ -62,7 +66,10 @@ def test_content_product_isolation(client: TestClient) -> None:
 
 
 def test_publish_inherits_product_from_draft(client: TestClient) -> None:
-    col("content_drafts").insert_one({"draft_id": "d-src", "product_id": "p-gamma"})
+    col("content_drafts").insert_one({
+        "draft_id": "d-src", "product_id": "p-gamma", "status": "approved",
+        "reviews": {"content": {"decision": "approved"}, "fact": {"decision": "approved"}},
+    })
     col("users").update_one({"username": "admin"}, {"$set": {"password_hash": hash_password("pw-adm")}})
     h = _login(client, "admin", "pw-adm")
     r = client.post("/api/publish", headers=h, json={

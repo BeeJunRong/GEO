@@ -45,7 +45,8 @@ def post_login(body: LoginIn, request: Request) -> dict[str, Any]:
         from geo.utils.soft_delete import audit
         audit("login_rate_limited", target=body.username, detail={"ip": ip})
         raise HTTPException(status_code=429, detail="失败次数过多，请稍后再试")
-    user = col("users").find_one({"username": body.username})
+    from geo.utils.soft_delete import live
+    user = col("users").find_one(live({"username": body.username}))
     if not user or not verify_password(body.password, user.get("password_hash", "")):
         _record_fail(key)
         raise HTTPException(status_code=401, detail="用户名或密码错误")
@@ -77,7 +78,8 @@ class UserIn(BaseModel):
 @router.get("/users")
 def list_users(user: dict[str, Any] = Depends(require_role(ADMIN))) -> list[dict[str, Any]]:
     out = []
-    for u in col("users").find({}, {"_id": 0}):
+    from geo.utils.soft_delete import live
+    for u in col("users").find(live({}), {"_id": 0}):
         u.pop("password_hash", None)
         out.append(u)
     return out
@@ -87,7 +89,8 @@ def list_users(user: dict[str, Any] = Depends(require_role(ADMIN))) -> list[dict
 def create_user(body: UserIn, user: dict[str, Any] = Depends(require_role(ADMIN))) -> dict[str, Any]:
     if body.role not in ALL_ROLES:
         raise HTTPException(status_code=422, detail=f"role 需为 {'/'.join(ALL_ROLES)}")
-    if col("users").find_one({"username": body.username}):
+    from geo.utils.soft_delete import live
+    if col("users").find_one(live({"username": body.username})):
         raise HTTPException(status_code=409, detail="用户名已存在")
     doc = {"user_id": f"u-{secrets.token_hex(4)}", "username": body.username,
            "password_hash": hash_password(body.password), "role": body.role,

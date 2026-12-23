@@ -7,15 +7,17 @@ interface Round { diagnose_number: number | null; diagnose_run_id: string | null
 export default function Diagnose() {
   const [gaps, setGaps] = useState<Gap[]>([]);
   const [rounds, setRounds] = useState<Round[]>([]);
-  const [round, setRound] = useState<number | undefined>(undefined); // undefined=最新轮
+  const [round, setRound] = useState<number | 'legacy' | undefined>(undefined); // undefined=最新轮，legacy=历史无编号轮
   const [err, setErr] = useState('');
   const [detail, setDetail] = useState<any | null>(null);
+  const [shotUrl, setShotUrl] = useState('');
   const [loadingDetail, setLoadingDetail] = useState(false);
 
   const last = useRef('');
   const load = () => {
-    api.gapRounds().then((rs) => setRounds(rs)).catch(() => {});
-    api.gaps('formal', 'doubao', round).then((d) => {
+    const { version, platform } = api.getRunContext();
+    api.gapRounds(version, platform).then((rs) => setRounds(rs)).catch(() => {});
+    api.gaps(version, platform, round).then((d) => {
       const s = JSON.stringify(d);
       if (s !== last.current) { last.current = s; setGaps(d); }
     }).catch((e) => setErr(String(e)));
@@ -23,10 +25,20 @@ export default function Diagnose() {
   // 评测运行异步产出缺口：每 5s 自动刷新，新缺口实时出现
   useEffect(() => { load(); const t = setInterval(load, 5000); return () => clearInterval(t); }, [round]);
 
+  const close = () => {
+    if (shotUrl) URL.revokeObjectURL(shotUrl);
+    setShotUrl('');
+    setDetail(null);
+  };
   const open = async (id: string) => {
     setErr(''); setLoadingDetail(true);
-    try { setDetail(await api.gapDetail(id)); }
-    catch (e) { setErr(String(e)); } finally { setLoadingDetail(false); }
+    if (shotUrl) URL.revokeObjectURL(shotUrl);
+    setShotUrl(''); setDetail(null);
+    try {
+      const data = await api.gapDetail(id);
+      setDetail(data);
+      if (data.snapshot?.screenshot_url) setShotUrl(await api.gapShotBlob(id));
+    } catch (e) { setErr(String(e)); } finally { setLoadingDetail(false); }
   };
 
   const label = (r: Round) => r.diagnose_number != null ? `第 ${r.diagnose_number} 轮（${r.gaps} 缺口）` : `历史轮（${r.gaps} 缺口）`;
@@ -34,14 +46,16 @@ export default function Diagnose() {
   return (
     <div>
       <h1 className="page-title">缺口诊断</h1>
-      <div className="page-sub">规则化（非模型）：visibility / fact_support / coverage · 由「评测运行」全流程自动产出，按诊断轮次保留，点「查看」出完整问题+回复全文+截图</div>
       {err && <div className="error">{err}</div>}
 
       <div className="toolbar">
-        <select value={round ?? ''} onChange={(e) => setRound(e.target.value === '' ? undefined : +e.target.value)}>
+        <select value={round ?? ''} onChange={(e) => {
+        const value = e.target.value;
+        setRound(value === '' ? undefined : value === 'legacy' ? 'legacy' : +value);
+      }}>
           <option value="">最新轮</option>
           {rounds.map((r, i) => (
-            <option key={r.diagnose_run_id || i} value={r.diagnose_number ?? ''}>{label(r)}</option>
+            <option key={r.diagnose_run_id || i} value={r.diagnose_number ?? 'legacy'}>{label(r)}</option>
           ))}
         </select>
         <span className="badge badge-purple">缺口 {gaps.length}</span>
@@ -65,7 +79,7 @@ export default function Diagnose() {
       )}
 
       {detail && (
-        <div className="modal-mask" onClick={() => setDetail(null)}>
+        <div className="modal-mask" onClick={close}>
           <div className="modal" style={{ maxWidth: 860, maxHeight: '86vh', overflow: 'auto' }} onClick={(e) => e.stopPropagation()}>
             <div className="modal-head">
               诊断详情 · {detail.gap_type}（{detail.severity}）
@@ -96,13 +110,14 @@ export default function Diagnose() {
             <div>
               <div className="section-label" style={{ padding: '2px 0' }}>截图</div>
               {detail.snapshot?.screenshot_url ? (
-                <img src={api.gapShotUrl(detail.report_id)} alt="采集截图"
+                shotUrl ? <img src={shotUrl} alt="采集截图"
                      style={{ maxWidth: '100%', borderRadius: 8, border: '1px solid rgba(0,0,0,.12)' }} />
+                  : <div className="muted">截图加载中…</div>
               ) : <div className="muted">（该快照无截图——旧采集未截图；新版采集每题自动截图）</div>}
             </div>
             <div className="muted" style={{ marginTop: 10, fontSize: 12 }}>证据：{detail.evidence}</div>
             <div style={{ marginTop: 12, textAlign: 'right' }}>
-              <button className="btn" onClick={() => setDetail(null)}>关闭</button>
+              <button className="btn" onClick={close}>关闭</button>
             </div>
           </div>
         </div>

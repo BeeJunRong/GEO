@@ -40,6 +40,7 @@ def test_anonymous_401(client: TestClient) -> None:
 
 
 def test_client_role_only_reports(client: TestClient) -> None:
+    col("products").insert_one({"product_id": "p-huawei-phone", "name": "基线产品"})
     _mkuser("cli1", "pw", "client", ["p-huawei-phone"])
     t = _token(client, "cli1", "pw")
     assert client.get("/api/reports?product_id=p-huawei-phone", headers=_h(t)).status_code == 200
@@ -64,6 +65,7 @@ def test_cross_product_403(client: TestClient) -> None:
 
 
 def test_role_matrix_smoke(client: TestClient) -> None:
+    col("products").insert_one({"product_id": "p-huawei-phone", "name": "基线产品"})
     _mkuser("op2", "pw", "operator", ["p-huawei-phone"])
     _mkuser("rev1", "pw", "fact_reviewer", ["p-huawei-phone"])
     _mkuser("anno1", "pw", "annotator", ["p-huawei-phone"])
@@ -75,7 +77,6 @@ def test_role_matrix_smoke(client: TestClient) -> None:
     # 问句读：operator/fact_reviewer/annotator ✓，editor 也 ✓（STAFF）
     for t in (top, trev, tanno, ted):
         assert client.get("/api/questions?product_id=p-huawei-phone", headers=_h(t)).status_code == 200
-    col("products").insert_one({"product_id": "p-huawei-phone", "name": "华为手机"})
     # 问句写：仅 admin/operator
     assert client.post("/api/questions/batch", headers=_h(top),
                        json={"items": ["x?"], "product_id": "p-huawei-phone"}).status_code == 200

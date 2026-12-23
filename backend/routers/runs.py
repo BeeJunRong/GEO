@@ -38,6 +38,8 @@ def post_run(version: str = "formal", platform: str = "doubao", brand: str | Non
              repeats: int = Query(DEFAULT_REPEATS, ge=1, le=10),
              product_id: str = Query(...),
              user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
+    if version == "candidate":
+        raise HTTPException(status_code=422, detail="候选库仅用于准备，确认后进入 formal 再运行")
     check_product(product_id, user)
     running = _active_run(product_id)
     if running:
@@ -94,6 +96,9 @@ def _current_payload(product_id: str) -> dict[str, Any]:
         "ended_at": str(r["ended_at"]) if r.get("ended_at") else None,
         "error": (r.get("error") or "")[:800] or None,
         "collect_failures": len(r.get("collect_failures") or []),
+        "score_invalid": sum((r.get("score_summary") or {}).get(key, 0)
+                             for key in ("trace_invalid", "path_rejected")),
+        "score_summary": r.get("score_summary") or {},
     }
     return {"current": cur,
             "collect": {"done": collected, "total": total_q},

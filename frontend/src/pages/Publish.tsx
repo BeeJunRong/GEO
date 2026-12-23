@@ -22,7 +22,6 @@ export default function Publish() {
   return (
     <div>
       <h1 className="page-title">投放登记</h1>
-      <div className="page-sub">只登记不自动发布；自动部署见「官网部署」</div>
       {err && <div className="error">{err}</div>}
       {msg && <div className="card">{msg}</div>}
       <div className="toolbar">

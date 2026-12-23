@@ -58,8 +58,8 @@ def _bm25(query_tokens: list[str], docs_tokens: list[list[str]],
 
 def retrieve(query: str, top_k: int = 5, entity: str | None = None,
              min_score: float = 1.0, *, product_id: str) -> list[dict[str, Any]]:
-    """召回已确认(confirmed!=False) facts，BM25 top-k；得分低于阈值视为无召回。"""
-    q: dict[str, Any] = {"confirmed": {"$ne": False}, "product_id": product_id}
+    """召回显式已确认（confirmed=True）的 facts，BM25 top-k；得分低于阈值视为无召回。"""
+    q: dict[str, Any] = {"confirmed": True, "product_id": product_id}
     if entity:
         q["entity"] = entity
     facts = list(col("brand_facts").find(live(q)))

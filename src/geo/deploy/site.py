@@ -11,6 +11,7 @@ from typing import Any
 from ..db import col
 from ..utils.soft_delete import live
 from ..publish.records import register_publish
+from ..content.review import ensure_publishable
 
 
 class SiteAdapter(ABC):
@@ -33,8 +34,8 @@ def deploy_draft(draft_id: str, adapter: SiteAdapter | None = None) -> dict[str,
     draft = col("content_drafts").find_one(live({"draft_id": draft_id}))
     if not draft:
         raise ValueError(f"draft not found: {draft_id}")
-    if draft.get("status") != "approved":
-        raise ValueError(f"draft not approved: {draft.get('status')}")
+    # Check before calling the adapter: a rejected/one-review draft must not cause side effects.
+    ensure_publishable(draft)
     existing = col("publish_records").find_one(live({"draft_id": draft_id}))
     if existing:
         return existing  # 幂等：已部署跳过

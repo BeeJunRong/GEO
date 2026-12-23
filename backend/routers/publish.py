@@ -24,9 +24,13 @@ class PubIn(BaseModel):
 
 @router.post("")
 def post_publish(p: PubIn, user: dict = Depends(_PUB)) -> dict[str, Any]:
-    if not check_doc("content_drafts", live({"draft_id": p.draft_id}), user):
+    draft = check_doc("content_drafts", live({"draft_id": p.draft_id}), user)
+    if not draft:
         raise HTTPException(status_code=404, detail="草稿不存在或已删除")
-    return register_publish(p.draft_id, p.channel, p.published_url, p.owner)
+    try:
+        return register_publish(p.draft_id, p.channel, p.published_url, p.owner)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @router.delete("/{record_id}")

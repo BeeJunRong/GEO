@@ -43,6 +43,7 @@ def post_generate(g: GenIn, user: dict = Depends(require_role(ADMIN, OPERATOR)))
     """AI 生成基准问句：输入的品牌写法自动匹配库中真实产品（名称/别名），匹配不到则 422。"""
     from geo.db import col
     from geo.questions.ai_gen import generate, match_product
+    check_product(g.product_id, user)
     pid = g.product_id
     matched = None
     if g.brand and g.brand.strip():
@@ -50,8 +51,8 @@ def post_generate(g: GenIn, user: dict = Depends(require_role(ADMIN, OPERATOR)))
         if not matched:
             raise HTTPException(status_code=422, detail=(
                 f"品牌「{g.brand}」未匹配到真实产品：请先在左侧新建产品，或使用已有产品的名称/别名"))
-        pid = matched["product_id"]
-    check_product(pid, user)
+        if matched["product_id"] != g.product_id:
+            raise HTTPException(status_code=422, detail="品牌不属于当前产品，请先切换到对应产品")
     try:
         res = generate(brand=(g.brand or "").strip() or None, competitor=g.competitor, count=g.count,
                        intent_layers=g.intent_layers, language=g.language, product_id=pid)
@@ -98,7 +99,10 @@ def post_batch_delete(b: BatchDelIn, user: dict = Depends(require_role(ADMIN))) 
     """批量软删（产品内限定）。"""
     check_product(b.product_id, user)
     from geo.utils.soft_delete import soft_delete
-    marked = soft_delete("questions", {"question_id": {"$in": b.ids}, "product_id": b.product_id},
+    scope: dict[str, Any] = {"product_id": b.product_id}
+    if b.product_id == BASELINE_PRODUCT_ID:
+        scope = {"$or": [{"product_id": b.product_id}, {"product_id": None}]}
+    marked = soft_delete("questions", {"question_id": {"$in": b.ids}, **scope},
                          actor=user, action="delete_questions", target=f"{len(b.ids)} 题")
     return {"ok": marked > 0, "marked": marked}
 
