@@ -82,7 +82,7 @@ def test_write_for_all_gaps_takes_only_the_latest_diagnosis(run, monkeypatch):
     scope = {"question_set_version": "formal", "platform": "doubao", "product_id": "p-x"}
     written = []
     monkeypatch.setattr("geo.content.generator.generate_for_gap",
-                        lambda gap_id, **k: written.append(gap_id) or {"status": "approved"})
+                        lambda gap_id, *a, **k: written.append(gap_id) or {"status": "approved"})
 
     def write_all():
         written.clear()

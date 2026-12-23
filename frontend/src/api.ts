@@ -113,17 +113,37 @@ export interface Cause {
   reason: string; label: string; advice: string; patchable: boolean; evidence: Evidence[]; checked_at?: string;
   review?: { ok: boolean; reason: string | null; label: string | null; by: string; at: string }; // 人工抽查
 }
-export interface GenResult { status: 'approved' | 'pending_fact' | 'advice'; draft_id?: string; reasons: string[]; message?: string }
+export interface GenResult { status: 'queued' | 'approved' | 'pending_fact' | 'advice'; draft_id?: string; reasons: string[]; message?: string }
 export type ReviewKind = 'editor' | 'fact';
 export interface Review { by: string; at: string; ok: boolean; note: string }
 export interface Draft {
   draft_id: string; kind?: 'patch'; status: string; title?: string; question_text?: string; last_reasons?: string[];
   reviews: Partial<Record<ReviewKind, Review>>; publishable: boolean; block: string; created_at: string;
+  gap_id?: string; format?: string; site?: string; stage?: string; round?: number; // 按稿型写的才有
 }
+// 写稿每一步的产物（docs/08 §3）
+export interface Outline {
+  can_answer: boolean; reader: string; answer: string; choose: string[]; points: { say: string; fact_ids: string[] }[]; missing: { need: string; why: string }[];
+}
+export interface DraftText { title: string; summary: string; body_paragraphs: string[] }
+export interface Checked { rules: string[]; critic: { quote?: string; why: string }[]; advice: string[] }
+export interface DraftStep { step: 'plan' | 'write' | 'check' | 'revise'; round: number; out: Outline | DraftText | Checked }
+export interface ContentFormats {
+  formats: { id: string; label: string; where: string }[]; worker_alive: boolean;
+  sites: { site_id: string; name: string; formats: string[]; publish: PublishKey; ad_label: string }[];
+}
+// 缺证据清单（docs/08 §9）
+export interface EvidenceRow {
+  key: string; need: string; why: string; source: string | null; state: 'todo' | 'wait' | 'ready'; count: number;
+  questions: { question_id: string | null; text: string }[]; pending_ids: string[];
+}
+export interface FormRow { line: number; key: string; need: string; source: string; fact: string; state: 'new' | 'dup' | 'empty' | 'unknown' | 'bad'; why: string }
+export interface EvidenceImport { rows: FormRow[]; counts: Partial<Record<FormRow['state'], number>>; added: number }
 export type Pieces = [text: string, changed: boolean][];
 export interface DraftDetail extends Draft {
   rev: number; summary?: string; body_paragraphs: string[]; page_url?: string; tips?: string[];
   changes?: { what: string }[]; facts: { fact_id: string; fact: string; source_url?: string }[];
+  steps?: DraftStep[]; step_facts: { fact_id: string; fact: string }[]; material?: { total: number; given: number; conflicts: number };
   rows: { where: string; changed: boolean; before: Pieces; after: Pieces }[];
 }
 // 去哪发：每家 AI 引用或搜到的网站和网页（docs/05 §13）
@@ -365,8 +385,18 @@ export const api = {
   gapShotUrl: (reportId: string) =>
     `${BASE}/gaps/${encodeURIComponent(reportId)}/screenshot?token=${encodeURIComponent(token || '')}`,
   // 品牌名由后端按当前产品取，前端不传
-  genContent: (gapId: string) =>
-    req<GenResult>(withP(`/content/generate?gap_id=${encodeURIComponent(gapId)}`), { method: 'POST' }),
+  genContent: (gapId: string, format: string, site: string) =>
+    req<GenResult>(withP(`/content/generate?gap_id=${encodeURIComponent(gapId)}&format=${encodeURIComponent(format)}&site=${encodeURIComponent(site)}`), { method: 'POST' }),
+  contentFormats: () => req<ContentFormats>('/content/formats'),
+  evidence: () => req<{ rows: EvidenceRow[] }>(withP('/content/evidence')),
+  exportEvidence: () => saveFile(withP('/content/evidence/export'), '缺的资料.xlsx'),
+  importEvidence: (file: File, confirm: boolean) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return req<EvidenceImport>(withP(`/content/evidence/import?confirm=${confirm}`), { method: 'POST', body: fd });
+  },
+  rewriteEvidence: (keys: string[]) =>
+    req<{ queued: number; skipped: { question: string; why: string }[] }>(withP('/content/evidence/rewrite'), jsonBody('POST', { keys })),
   // 查没被引用的原因：要抓网页、调模型，最长一分多钟
   checkCause: (reportId: string, ownUrl: string) =>
     req<Cause>(`/gaps/${encodeURIComponent(reportId)}/cause`, {
@@ -383,7 +413,6 @@ export const api = {
     req<{ publishable: boolean }>(`/content/drafts/${encodeURIComponent(draftId)}/review`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }),
   drafts: () => req<Draft[]>(withP('/content/drafts')),
-  pending: () => req(withP('/content/pending')),
   publishBoard: () => req<PublishBoard>(withP('/publish/board')),
   addAccount: (b: { platform: string; name: string; per_day: number; gap_minutes: number; origin_url: string }) =>
     req<{ account_id: string }>('/publish/accounts', jsonBody('POST', { ...b, product_id: curProduct })),

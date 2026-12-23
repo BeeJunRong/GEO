@@ -171,3 +171,25 @@ def test_eval_without_models_says_not_measured():
                        env={**os.environ, "PYTHONPATH": str(ROOT / "src")})
     assert r.returncode == 1, r.stdout + r.stderr
     assert "没有测到" in r.stdout and "不能设为默认" in r.stdout and "关键词" in r.stdout
+
+
+# ---- 问答不重复 ----
+@pytest.mark.parametrize("chunk,fact,shown", [
+    ("甲精华容量 30ml，开封后 6 个月内用完。", "甲精华容量 30ml，开封后 6 个月内用完。", ["甲精华容量 30ml，开封后 6 个月内用完。"]),
+    ("甲精华容量 30ml，开封后 6 个月内用完。", "甲精华容量 30ml", ["甲精华容量 30ml，开封后 6 个月内用完。"]),  # 事实只是其中半句
+    ("甲精华容量 30ml", "甲精华 容量30ml。", ["甲精华容量 30ml"]),  # 只差空格和句号
+    ("甲精华容量 30ml", "甲精华容量 50ml", ["甲精华容量 30ml", "甲精华容量 50ml"])])  # 数字不同就是两句话
+def test_the_same_sentence_is_answered_once(monkeypatch, chunk, fact, shown):
+    monkeypatch.setattr(qa, "rank", lambda q, texts, k: [(9.0 - i, i) for i in range(len(texts))][:k])
+    col("documents").insert_one({"doc_id": "d1", "filename": "说明.docx", "product_id": "p-h"})
+    col("doc_chunks").insert_one({"doc_id": "d1", "locator": "para1", "text": chunk, "product_id": "p-h"})
+    col("brand_facts").insert_one({"fact_id": "f1", "entity": "甲", "fact": fact, "confirmed": True, "product_id": "p-h"})
+    a = qa.answer_question("甲精华容量多少 ml", product_id="p-h")
+    assert sorted(a["answer"].split("\n\n")) == sorted(shown) and len(a["sources"]) == len(shown)
+
+
+def test_a_dropped_repeat_makes_room_for_the_next(monkeypatch):
+    monkeypatch.setattr(qa, "rank", lambda q, texts, k: [(9.0 - i, i) for i in range(len(texts))][:k])
+    col("doc_chunks").insert_many([{"doc_id": "d1", "locator": f"para{i}", "text": t, "product_id": "p-h"}
+                                   for i, t in enumerate(["甲精华容量 30ml", "甲精华容量30ml。", "甲精华售价 299 元"])])
+    assert [t for _, t, _ in qa.recall("甲精华", 2, product_id="p-h")[0]] == ["甲精华容量 30ml", "甲精华售价 299 元"]

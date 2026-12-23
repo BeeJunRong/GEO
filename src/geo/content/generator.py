@@ -1,25 +1,41 @@
-"""内容生成（M3）：围绕用户原问题写；缺问题或缺事实都不生成 + LLM 单次 + 有界重生成 + 待补事实队列。docs/08。"""
+"""写稿：选材料、排队，由执行进程按固定的几步写完。缺关键事实不写，改两轮还不合格就停。docs/08 §3。
+
+草稿本身就是任务，租约和采集任务一样用：queued → writing → approved / pending_fact / failed。
+"""
 from __future__ import annotations
 
 import uuid
 from datetime import datetime, timezone
 from typing import Any
 
+from pymongo import ReturnDocument
+from pymongo.errors import DuplicateKeyError, PyMongoError
+
 from ..db import col
-from ..rag.index import retrieve
-from ..llm.client import complete_json_on_page as complete_json
-from ..utils.product_match import own
+from ..facts.store import usable_facts
+from ..jobs.store import LEASE, JobError
+from ..llm.client import complete_json
+from ..rag.index import rank
+from ..utils.product_match import own, product_variants
 from ..utils.soft_delete import live
-from .prompt_v1 import PROMPT_VERSION, SYSTEM, build_user
+from . import evidence, writer
+from .formats import FORMATS
 from .redlines import tips
 from .review import UNREVIEWED
 from .verifier import verify_draft
 
-MAX_ATTEMPTS = 2  # M3-R2 默认重生成上限
-NO_RESULT = "模型没有写成，请再点一次；还是不行，就人工写。"
+FACT_LIMIT, TEXT_LIMIT = 60, 8000  # 给定提纲这一步的事实：最多多少条、合计多少字
+MAX_REVISE = 2                     # 最多按意见改几轮（M3-R2）
+MAX_TRIES = 3                      # 断在半路最多重来几次
+BUSY = ("queued", "writing")
+STAGES = {"plan": "定提纲", "write": "写稿", "check": "检查和挑毛病", "revise": "按意见改"}
 
 
-def _now():
+class Stopped(Exception):
+    """草稿被删了，或者被别的进程接手了，不要再往下写。"""
+
+
+def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
@@ -36,75 +52,183 @@ def _question_text(gap: dict) -> str:
     return str(docs[0].get("text") or "").strip() if docs else ""
 
 
-def _add_pending(gap: dict, entity: str, desc: str, product_id: str) -> None:
-    col("pending_facts").insert_one({
-        "pending_id": f"pf-{uuid.uuid4().hex[:8]}", "gap_id": gap["report_id"],
-        "entity": entity, "missing_desc": desc[:300], "status": "pending",
-        "product_id": product_id, "created_at": _now(),
-    })
+# ---- 材料 ----
+def pick_facts(question: str, product_id: str) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """给定提纲挑的事实，和漏了多少。有冲突还没裁决的不知道哪条对，不用。
+
+    不多就全给；多了先放检索排在前面的，再按录入先后补到上限。
+    """
+    every = usable_facts(product_id)
+    facts = [f for f in every if not f.get("conflict_flag")]
+    if len(facts) > FACT_LIMIT or sum(len(f["fact"]) for f in facts) > TEXT_LIMIT:
+        found = [i for _, i in rank(question, [f"{f.get('entity', '')} {f['fact']}" for f in facts], FACT_LIMIT)]
+        left, size = [], 0
+        for f in (facts[i] for i in dict.fromkeys([*found, *range(len(facts))])):
+            size += len(f["fact"])
+            if len(left) == FACT_LIMIT or size > TEXT_LIMIT:
+                break
+            left.append(f)
+        facts = left
+    return facts, {"total": len(every), "given": len(facts), "conflicts": sum(bool(f.get("conflict_flag")) for f in every)}
 
 
-def generate_for_gap(gap_id: str, entity: str | None = None,
-                     max_attempts: int = MAX_ATTEMPTS,
-                     *, product_id: str) -> dict[str, Any]:
+def rivals(product_id: str) -> list[str]:
+    """采到的回答里出现过的别的品牌名。事实和问题里都没有时，稿子里不能写。"""
+    mine = [w.lower() for w in product_variants(col("products").find_one({"product_id": product_id}))]
+    names = col("scores").distinct("dimensions.rank_pr.order", {"product_id": product_id})
+    return [n for n in names if isinstance(n, str) and not any(n.lower() in w or w in n.lower() for w in mine)]
+
+
+# ---- 排队 ----
+def queue_draft(gap_id: str, fmt: str = "qa", site: str = "", entity: str | None = None, *, product_id: str,
+                actor: dict[str, Any] | None = None) -> dict[str, Any]:
+    """排队写一篇。明摆着写不了的（没有问题、没有品牌名、一条事实都没有）直接说明，不排队。"""
     gap = col("gap_reports").find_one(live({"report_id": gap_id, "product_id": own(product_id)}))
     if not gap:
         raise ValueError("缺口不存在")
-    entity = entity or _brand_name(product_id)
-    question = _question_text(gap)
-    base = {"draft_id": f"d-{uuid.uuid4().hex[:8]}", "gap_id": gap_id, "entity": entity,
-            "question_id": gap.get("question_id"), "question_text": question,
-            "product_id": product_id, "prompt_version": PROMPT_VERSION, "created_at": _now()}
+    entity, question = entity or _brand_name(product_id), _question_text(gap)
+    doc = {"draft_id": f"d-{uuid.uuid4().hex[:8]}", "gap_id": gap_id, "entity": entity, "question_id": gap.get("question_id"),
+           "question_text": question, "product_id": product_id, "format": fmt, "site": site, "prompt_version": FORMATS[fmt].version,
+           "status": "queued", "stage": "排队", "round": 0, "steps": [], "tries": 0, "last_reasons": [],
+           "created_at": _now(), "created_by": (actor or {}).get("username")}
+    reason, why = (("no question", "找不到这个缺口对应的问题，没法围绕问题写") if not question
+                   else ("no brand", f"产品 {product_id} 不存在或没有名称") if not entity
+                   else ("no facts", "知识库里没有能用的资料，请先补事实") if not pick_facts(question, product_id)[0] else ("", ""))
+    if reason:
+        doc.update(status="pending_fact", stage="", last_reasons=[why])
+        if reason == "no facts":
+            evidence.add(product_id, entity, f"能回答「{question}」的产品资料", "知识库里一条能用的事实都没有", source="draft",
+                         gap=gap, question=question, fmt=fmt, site=site)
+    else:
+        doc["open_key"] = f"{product_id}:{gap.get('question_id')}:{fmt}"
+    # 上次没写成的那一行接着用；写成的不动，重写出来的是新的一篇
+    old = col("content_drafts").find_one(live({"product_id": product_id, "question_id": gap.get("question_id"), "format": fmt,
+                                               "status": {"$in": ["pending_fact", "failed"]}}))
+    try:
+        if old:
+            doc["draft_id"] = old["draft_id"]
+            col("content_drafts").replace_one({"_id": old["_id"], "status": old["status"]}, doc)
+        else:
+            col("content_drafts").insert_one(doc)
+    except DuplicateKeyError:
+        raise JobError(f"这个问题的「{FORMATS[fmt].label}」正在写，写完再来") from None
+    return {"status": doc["status"], "draft_id": doc["draft_id"], "reasons": [reason] if reason else [], "message": why}
 
-    # 缺问题、缺品牌、缺事实都不生成（铁律）。只用原问题检索，不混入快照编号和缺口类型。
-    ready = bool(question and entity)
-    facts = retrieve(question, top_k=5, product_id=product_id) if ready else []
-    if not facts:
-        reason, why = (("no question", "找不到这个缺口对应的问题，没法围绕问题写") if not question
-                       else ("no brand", f"产品 {product_id} 不存在或没有名称") if not entity
-                       else ("no facts", "知识库里没有能回答这个问题的资料，请先补事实"))
-        _add_pending(gap, entity, why, product_id)
-        col("content_drafts").insert_one({**base, "status": "pending_fact", "attempt": 0,
-                                          "fact_check_status": "not_run", "absolutism_check": "not_run",
-                                          "last_reasons": [why]})
-        return {"status": "pending_fact", "draft_id": base["draft_id"], "reasons": [reason], "message": why}
 
-    used = facts
-    last_reasons: list[str] = []  # 空的表示模型没写成：超时、报错或格式不对，和事实够不够没有关系
-    for attempt in range(1, max_attempts + 1):
-        try:
-            out = complete_json(SYSTEM, build_user(gap, used, question, entity))
-        except Exception as e:  # noqa: BLE001  # 超时、半截 JSON、格式不对都算没写成
-            print(f"[generate] {gap_id}: {str(e)[:200]}")
-            out = None
-        if not isinstance(out, dict):
-            last_reasons = []
-            continue
-        if out.get("answerable") is False:  # 事实答不了这个问题：转人工补事实，不硬写
-            last_reasons = [f"现有事实答不了这个问题，还缺: {out.get('missing') or '未说明'}"]
-            break
-        title, summary, paras, ids = (out.get(k) for k in ("title", "summary", "body_paragraphs", "used_fact_ids"))
-        if not (title and paras and ids and isinstance(paras, list) and isinstance(ids, list)
-                and all(isinstance(x, str) for x in [title, summary or "", *paras, *ids])):
-            last_reasons = []  # 空内容没有数字可查，不拦就会被当成通过
-            continue
-        draft = {**base, "title": title, "summary": summary, "body_paragraphs": paras, "used_fact_ids": ids,
-                 "source_urls": out.get("source_urls") or [], "attempt": attempt}
-        ok, reasons = verify_draft(draft, used)
-        draft["fact_check_status"] = "pass" if ok else "fail"
-        draft["absolutism_check"] = "pass" if not any("绝对化" in r for r in reasons) else "fail"
-        if ok:
-            draft.update(status="approved", **UNREVIEWED)
-            draft["tips"] = tips("\n".join([title, summary or "", *paras]), used)
-            col("content_drafts").insert_one(draft)
-            return {"status": "approved", "draft_id": draft["draft_id"], "reasons": []}
-        last_reasons = reasons
+def cancel_draft(draft_id: str) -> None:
+    """删草稿前先停下，不占着这个问题和稿型。"""
+    col("content_drafts").update_one({"draft_id": draft_id, "status": {"$in": BUSY}},
+                                     {"$set": {"status": "failed", "stage": "", "last_reasons": ["还没写完就被删了"]},
+                                      "$unset": {"open_key": "", "lease_owner": "", "lease_until": ""}})
 
-    if not last_reasons:
-        return {"status": "advice", "reasons": [NO_RESULT]}
-    # 仍不过 → 待补事实/人工，不产脏草稿
-    _add_pending(gap, entity, "; ".join(last_reasons)[:300], product_id)
-    col("content_drafts").insert_one({**base, "status": "pending_fact", "attempt": attempt,
-                                      "fact_check_status": "fail", "absolutism_check": "fail",
-                                      "last_reasons": last_reasons})
-    return {"status": "pending_fact", "draft_id": base["draft_id"], "reasons": last_reasons}
+
+# ---- 在后台写 ----
+def _save(d: dict[str, Any], worker: str, change: dict[str, Any], step: dict[str, Any] | None = None) -> None:
+    """写进草稿。不是自己在写的（被删、被接手）就停下。"""
+    update: dict[str, Any] = {"$set": change}
+    if step:
+        update["$push"] = {"steps": {**step, "at": _now()}}
+    if change.get("status"):
+        update["$unset"] = {"open_key": "", "lease_owner": "", "lease_until": ""}
+    if not col("content_drafts").update_one(live({"draft_id": d["draft_id"], "status": "writing", "lease_owner": worker}), update).matched_count:
+        raise Stopped
+
+
+def _end(d: dict[str, Any], worker: str, status: str, reasons: list[str], **more: Any) -> dict[str, Any]:
+    _save(d, worker, {"status": status, "stage": "", "last_reasons": reasons, **more})
+    return {"status": status, "draft_id": d["draft_id"], "reasons": reasons}
+
+
+def _write(d: dict[str, Any], worker: str) -> dict[str, Any]:
+    pid, question, fmt = d["product_id"], d["question_text"], d["format"]
+    product = col("products").find_one({"product_id": pid}) or {}
+    site = col("site_profiles").find_one({"_id": d["site"]}) or {}
+    facts, material = pick_facts(question, pid)
+    brief = writer.Brief(question, d["entity"], product.get("category") or "", fmt, site.get("name") or "", facts, evidence.known(pid))
+    gap = {"report_id": d["gap_id"], "question_id": d["question_id"]}
+
+    def begin(step: str, n: int = 0) -> None:
+        _save(d, worker, {"stage": STAGES[step] + (f"（第 {n} 轮）" if n else "")})
+
+    # 接手别人写到一半的，从头来，旧的步骤不要
+    _save(d, worker, {"stage": STAGES["plan"], "round": 0, "steps": [], "material": material})
+    outline = writer.plan(brief, complete_json)
+    _save(d, worker, {}, {"step": "plan", "round": 0, "version": writer.PLAN_VERSION, "out": outline})
+    evidence.resolve(pid, question_id=d["question_id"], source={"$in": ["draft", None]}, format={"$in": [fmt, None]})
+    for m in outline["missing"]:
+        evidence.add(pid, d["entity"], m["need"], m["why"], source="draft", gap=gap, question=question, fmt=fmt, site=d["site"])
+    if not outline["can_answer"]:
+        return _end(d, worker, "pending_fact", [f"现有资料答不了这个问题，还缺：{m['need']}" + (f"（{m['why']}）" if m["why"] else "")
+                                                for m in outline["missing"]])
+    begin("write")
+    text, others = writer.write(brief, outline, complete_json), rivals(pid)
+    done: dict[str, Any] | None = None  # 没有毛病的一版
+    for n in range(MAX_REVISE + 1):
+        _save(d, worker, {"round": n, "stage": STAGES["check"]}, {"step": "revise" if n else "write", "round": n, "out": text,
+                          "version": writer.REVISE_VERSION if n else FORMATS[fmt].version})
+        used = [f for f in facts if f["fact_id"] in outline["fact_ids"]]
+        content = {**text, "used_fact_ids": [f["fact_id"] for f in used],
+                   "source_urls": sorted({f["source_url"] for f in used if f.get("source_url")})}
+        _, rules = verify_draft({**content, "format": fmt, "question_text": question, "entity": d["entity"]}, used, rivals=others)
+        must, advice = writer.critique(brief, text, complete_json)
+        if n:  # 漏了哪条事实只在第一版说一次，不然每一轮都能再想起一条，永远改不完
+            advice += [p["why"] for p in must if p.get("fact_id")]
+            must = [p for p in must if not p.get("fact_id")]
+        _save(d, worker, {}, {"step": "check", "round": n, "version": writer.REVIEW_VERSION, "out": {"rules": rules, "critic": must, "advice": advice}})
+        problems = [{"why": r} for r in rules] + must
+        if not problems:
+            label = [f"{site['name']}要求标明广告：{site['ad_label']}"] if site.get("ad_label") else []
+            done = {**content, "round": n, "tips": label + tips("\n".join([text["title"], text["summary"], *text["body_paragraphs"]]), used) + advice}
+        if done and (n or not advice):  # 第一版只是有句子别扭，改一次；改出新毛病就用回原来那版
+            return _end(d, worker, "approved", [], **done, **UNREVIEWED, fact_check_status="pass", absolutism_check="pass")
+        if n == MAX_REVISE:
+            return _end(d, worker, "failed", [(f"「{p['quote']}」" if p.get("quote") else "") + p["why"] for p in problems])
+        outline["fact_ids"] += [p["fact_id"] for p in must if p.get("fact_id") and p["fact_id"] not in outline["fact_ids"]]
+        begin("revise", n + 1)
+        text = writer.revise(brief, outline, text, problems + [{"why": a} for a in advice], complete_json)
+    raise AssertionError("走不到这里")
+
+
+def run_draft(d: dict[str, Any], worker: str) -> dict[str, Any]:
+    """写完一篇，返回结果。出了没想到的错也要有个说法，不能停在「写作中」。"""
+    try:
+        if d["tries"] > MAX_TRIES:
+            return _end(d, worker, "failed", [f"写的时候断了 {MAX_TRIES} 次，没有写成。请再写一次，还是不行就找技术同事看执行进程"])
+        return _write(d, worker)
+    except writer.StepFailed as exc:
+        return _end(d, worker, "failed", [str(exc)])
+    except (Stopped, PyMongoError):
+        raise  # 数据库断了，等租约过期再接着写
+    except Exception as exc:  # noqa: BLE001
+        print(f"[write] {d['draft_id']}: {type(exc).__name__}: {str(exc)[:200]}")
+        return _end(d, worker, "failed", [f"写稿时程序出错（{type(exc).__name__}），请再写一次，还是不行就找技术同事"])
+
+
+def _claim(worker: str, **which: Any) -> dict[str, Any] | None:
+    return col("content_drafts").find_one_and_update(
+        live({**which, "$or": [{"status": "queued"}, {"status": "writing", "lease_until": {"$lt": _now()}}]}),
+        {"$set": {"status": "writing", "lease_owner": worker, "lease_until": _now() + LEASE}, "$inc": {"tries": 1}},
+        sort=[("created_at", 1)], return_document=ReturnDocument.AFTER)
+
+
+def work_once(worker: str) -> bool:
+    """写最早排队的一篇，返回有没有做事。"""
+    if not (d := _claim(worker)):
+        return False
+    try:
+        r = run_draft(d, worker)
+        print(f"[write] {d['draft_id']} {r['status']}")
+    except Stopped:
+        print(f"[write] {d['draft_id']} 已经删了或者换了进程，不写了")
+    return True
+
+
+def generate_for_gap(gap_id: str, fmt: str = "qa", site: str = "", entity: str | None = None, *, product_id: str) -> dict[str, Any]:
+    """命令行用：排队后就在当前进程里写完。"""
+    from ..jobs.worker import heartbeat
+    res = queue_draft(gap_id, fmt, site, entity, product_id=product_id)
+    if res["status"] != "queued":
+        return res
+    with heartbeat() as worker:
+        d = _claim(worker, draft_id=res["draft_id"])
+        return run_draft(d, worker) if d else {**res, "message": "别的执行进程已经在写了"}

@@ -215,8 +215,10 @@ def test_broken_model_output_is_not_a_draft(monkeypatch, out):
             raise out
         return out
     monkeypatch.setattr(generator, "complete_json", llm)
-    assert generator.generate_for_gap("g1", product_id=PID)["status"] == "advice"
-    assert not col("content_drafts").count_documents({})
+    res = generator.generate_for_gap("g1", product_id=PID)
+    d = col("content_drafts").find_one({"draft_id": res["draft_id"]})
+    assert res["status"] == d["status"] == "failed" and "body_paragraphs" not in d
+    assert publish_block(d) == "内容还没写成，不能投放"
 
 
 @pytest.mark.parametrize("other_first", [True, False])

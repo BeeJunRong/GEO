@@ -1,10 +1,9 @@
 """r4 打分结果落库：scores upsert + 快照回写 + 矛盾进复核队列 + ACC 待补事实入 pending_facts（幂等）。"""
 from __future__ import annotations
 
-import uuid
-from datetime import datetime, timezone
 from typing import Any
 
+from ..content import evidence
 from ..db import col
 from ..facts import triples
 from ..facts.store import usable_facts
@@ -76,14 +75,8 @@ def score_and_store(snapshot: dict[str, Any], brand_word: str,
                              {"$set": doc, "$inc": {"tries": 0 if doc["llm_down"] or doc["llm_mode"] == "off" else 1}}, upsert=True)
     if writeback:
         col("eval_snapshots").update_one({"_id": snapshot["_id"]}, {"$set": writeback})
+    asked = col("questions").find_one({k: snapshot.get(k) for k in ("question_id", "question_set_version", "product_id")}) if acc_pending else None
     for p in acc_pending:
-        if col("pending_facts").find_one({"entity": p["entity"], "missing_desc": p["missing_desc"],
-                                          "source": "acc", "status": "pending"}):
-            continue
-        col("pending_facts").insert_one({
-            "pending_id": f"pf-{uuid.uuid4().hex[:8]}", "gap_id": None,
-            "entity": p["entity"], "missing_desc": p["missing_desc"], "source": "acc",
-            "status": "pending", "product_id": doc.get("product_id"),
-            "created_at": datetime.now(timezone.utc),
-        })
+        evidence.add(doc.get("product_id"), p["entity"], p["need"], p["why"], source="acc",
+                     gap={"question_id": snapshot.get("question_id")}, question=(asked or {}).get("text") or "")
     return doc

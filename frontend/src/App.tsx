@@ -22,8 +22,8 @@ export type PageKey =
   | 'dashboard' | 'questions' | 'runs' | 'reports'
   | 'facts' | 'diagnose' | 'where' | 'content'
   | 'publish' | 'retest' | 'deploy' | 'inspection' | 'verify' | 'goldset' | 'goldruns';
-/** 跳到别的页面时带着哪个问题。 */
-export interface Focus { question_id: string; platform?: string }
+/** 跳到别的页面时带着哪个问题，写稿时还带着稿型和要发的网站。 */
+export interface Focus { question_id: string; platform?: string; format?: string; site?: string }
 
 export const PAGE_LABEL: Record<PageKey, string> = {
   dashboard: '仪表盘', questions: '问句集', runs: '评测运行', reports: '报表',

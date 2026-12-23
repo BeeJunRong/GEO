@@ -72,6 +72,7 @@ def ensure_indexes() -> None:
     col("collect_jobs").create_index("score_key", unique=True, sparse=True)
     col("collect_jobs").create_index("expires_at", expireAfterSeconds=0)
     col("eval_snapshots").create_index("task_id", unique=True, sparse=True)
+    col("content_drafts").create_index("open_key", unique=True, sparse=True)
 
 
 # ---- 建任务、确认 ----
@@ -287,7 +288,7 @@ def fail_rest(job_id: str, error: str) -> None:
 def renew(worker: str) -> None:
     """续租，并报告执行进程还在。"""
     until = {"$set": {"lease_until": _now() + LEASE}}
-    for name in ("collect_tasks", "collect_jobs", "collect_limits", "publish_tasks"):
+    for name in ("collect_tasks", "collect_jobs", "collect_limits", "publish_tasks", "content_drafts"):
         col(name).update_many({"lease_owner": worker}, until)
     col("collect_limits").update_one({"_id": "worker"}, {"$set": {"at": _now()}}, upsert=True)
 
