@@ -1,6 +1,6 @@
 // 仪表盘用的几张图，都是 SVG，不引图表库。
 import { useState } from 'react';
-import { first, last, range, whole, type Series } from './dashboardData';
+import { first, last, range, short, whole, type Series } from './dashboardData';
 
 export function Ring({ value, label, light }: { value: number; label: string; light?: boolean }) {
   const r = 68, c = 2 * Math.PI * r;
@@ -16,16 +16,26 @@ export function Ring({ value, label, light }: { value: number; label: string; li
 
 const points = (list: [number, number][]) => list.map((p) => p.join(',')).join(' ');
 
-/** 立体柱：柱高就是该平台最近一轮的提到率。 */
-export function Bars3D({ series }: { series: Series[] }) {
+/** 立体柱：柱高就是该平台最近一轮的提到率。周围的浮动小卡片只是装饰，只有“文章被引用”带真数字。 */
+export function Bars3D({ series, cited }: { series: Series[]; cited: number }) {
   const gap = Math.min(136, 420 / Math.max(series.length, 1));
   const w = Math.min(78, gap * 0.58), d = w * 0.44, dy = w * 0.24, base = 372;
   const start = 320 - (gap * (series.length - 1)) / 2 - (w + d) / 2;
   // 上边只留到最高那根柱子的标签，免得矮柱时空出一大块
-  const crown = base - Math.max(6, ...series.map((s) => whole(last(s)) * 3.4)) - dy - 66;
+  const crown = Math.min(40, base - Math.max(6, ...series.map((s) => whole(last(s)) * 3.4)) - dy - 66);
   return (
     <svg className="bars3d" viewBox={`0 ${crown} 640 ${440 - crown}`} role="img"
          aria-label={series.map((s) => `${s.label} ${whole(last(s))}%`).join('，')}>
+      <defs>
+        <radialGradient id="b3-ball" cx=".32" cy=".3" r=".75">
+          <stop offset="0" stopColor="#eaf6ff" /><stop offset=".45" stopColor="#6fb4ff" /><stop offset="1" stopColor="#2445d6" />
+        </radialGradient>
+      </defs>
+      <g className="b3-window" transform="translate(96 30) skewY(-7)">
+        <rect x="0" y="40" width="470" height="240" rx="22" />
+        <circle cx="24" cy="62" r="5" fill="#ff8a7a" /><circle cx="42" cy="62" r="5" fill="#ffc861" /><circle cx="60" cy="62" r="5" fill="#5fd39a" />
+        {[120, 165, 210].map((y) => <path key={y} d={`M24 ${y}H446`} stroke="var(--accent)" strokeOpacity=".22" strokeDasharray="4 6" />)}
+      </g>
       <ellipse cx="320" cy="376" rx="312" ry="62" fill="none" stroke="var(--accent)" strokeOpacity=".3" strokeDasharray="3 9" strokeWidth="2" />
       <ellipse cx="320" cy="384" rx="272" ry="50" fill="var(--plate-side)" />
       <ellipse cx="320" cy="370" rx="272" ry="50" fill="var(--plate)" />
@@ -41,10 +51,29 @@ export function Bars3D({ series }: { series: Series[] }) {
             <path d={`M${x + 7} ${t + 8}V${base - 8}`} stroke="#fff" strokeOpacity=".4" strokeWidth="5" strokeLinecap="round" />
             <rect x={cx - 42} y={t - dy - 52} width="84" height="36" rx="18" fill="var(--surface)" />
             <text x={cx} y={t - dy - 27} textAnchor="middle" className="bar-num">{whole(last(s))}%</text>
-            <text x={cx} y={base + 38} textAnchor="middle" className="bar-name">{s.label.replace(/（.*）/, '')}</text>
+            <text x={cx} y={base + 38} textAnchor="middle" className="bar-name">{short(s.label)}</text>
           </g>
         );
       })}
+      <g className="b3-float two" aria-hidden="true">
+        <rect x="14" y="84" width="132" height="64" rx="16" className="b3-chip" />
+        <path d="M30 103h16a5 5 0 0 1 5 5v9a5 5 0 0 1-5 5h-6l-6 5v-5h-4a5 5 0 0 1-5-5v-9a5 5 0 0 1 5-5Z" fill="#2f62f0" />
+        <rect x="62" y="103" width="68" height="9" rx="4.5" fill="var(--accent)" opacity=".3" />
+        <rect x="62" y="121" width="46" height="9" rx="4.5" fill="var(--accent)" opacity=".16" />
+      </g>
+      <g className="b3-float three" aria-hidden="true">
+        <rect x="518" y="74" width="104" height="86" rx="18" className="b3-chip" />
+        <path d="M538 138l19-22 15 11 28-33M564 93h17v17" fill="none" stroke="#2f62f0" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" />
+      </g>
+      {cited > 0 && (
+        <g className="b3-float b3-cite">
+          <rect x="8" y="290" width="122" height="62" rx="16" className="b3-chip" />
+          <text x="24" y="315" className="b3-cite-name">文章被引用</text>
+          <text x="24" y="340" className="b3-cite-num">{cited} 次</text>
+        </g>
+      )}
+      <circle className="b3-float" cx="604" cy="268" r="14" fill="url(#b3-ball)" />
+      <circle className="b3-float two" cx="190" cy="66" r="10" fill="url(#b3-ball)" />
     </svg>
   );
 }

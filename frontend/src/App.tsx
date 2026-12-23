@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useState } from 'react';
 import { api, getProduct, getToken, getUser, setProduct as setApiProduct, type AuthUser } from './api';
 import Nav from './components/Nav';
+import { badges, usePending } from './pages/pending';
 import Login from './pages/Login';
 import Dashboard from './pages/Dashboard';
 import Questions from './pages/Questions';
@@ -107,6 +108,8 @@ export default function App() {
     if (user && !PAGE_ROLES[page].includes(user.role)) setPage('dashboard');
   }, [user, page]);
 
+  const pending = usePending(user?.role ?? '', product, page);
+
   if (!user) return <Login onAuthed={setUser} />;
 
   const logout = () => { api.logout().catch(() => {}); setUser(null); setCompany(null); };
@@ -114,12 +117,12 @@ export default function App() {
   return (
     <div className="app">
       <Nav page={page} onNavigate={go} product={product} onProduct={setProduct} rev={rev} onRestored={() => setRev((n) => n + 1)}
-           role={user.role} company={company} user={user} onCompany={setCompany}
+           role={user.role} badges={badges(pending)} company={company} user={user} onCompany={setCompany}
            onLogout={logout} theme={theme} onTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')} />
       <div className={page === 'facts' ? 'content content-fit' : 'content'}>
         {!product && noProduct && <div className="empty">还没有可用的产品。管理员可以新建产品，或从右上角用户菜单的「回收站」恢复。</div>}
         {product && <Fragment key={`${product}:${rev}`}>
-        {page === 'dashboard' && <Dashboard key={product} onNavigate={go} role={user.role} />}
+        {page === 'dashboard' && <Dashboard key={product} onNavigate={go} role={user.role} pending={pending} />}
           {page === 'questions' && <Questions key={product} role={user.role} product={product} />}
           {page === 'runs' && <Runs key={product} />}
           {page === 'reports' && <Reports key={product} role={user.role} />}
