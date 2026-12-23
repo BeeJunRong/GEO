@@ -1,4 +1,4 @@
-"""渲染界面上的 3D 装饰图：登录页主图和首页四个指标图标。图里没有数据和文字。
+"""渲染界面上的 3D 装饰图：登录页主图、仪表盘台座、空白页的图、指标和各页标题的图标。图里没有数据和文字。
 
     blender -b -P tools/render_art.py -- frontend/src/assets/art [名字 ...]
 
@@ -273,12 +273,169 @@ def todo(ink, shade):
     ball(0.17, ink, (0, -0.4, -0.55))
 
 
+UP = (math.radians(90), 0, 0)  # 圆柱、圆环的正面朝镜头
+
+
+def bar(ink, a, b, width, y=-0.38, depth=0.2):
+    """从 a 到 b 的圆头粗线。"""
+    a, b = Vector(a), Vector(b)
+    d = b - a
+    mid, ang = (a + b) / 2, math.atan2(d.y, d.x)
+    prism(rounded(d.length + width, width, width / 2 - 0.001), depth, ink, at=(mid.x, y, mid.y), bevel=0.04,
+          rot=(0, -ang, 0))
+
+
+def lens(ink, x, z, r):
+    ring(r, 0.1, ink, (x, -0.38, z), rot=UP)
+    k = r * 0.72
+    bar(ink, (x + k + 0.08, z - k - 0.08), (x + k + 0.4, z - k - 0.4), 0.22)
+
+
+def questions(ink, shade):
+    pts = [(math.cos(math.radians(a)) * 0.36, 0.34 + math.sin(math.radians(a)) * 0.36) for a in range(170, -61, -10)]
+    prism(stroke(pts + [(0.02, -0.08), (0.0, -0.28)], 0.22), 0.22, ink, at=(0, -0.38, 0), bevel=0.05)
+    ball(0.15, ink, (0, -0.38, -0.6))
+
+
+def facts(ink, shade):
+    for s in (-1, 1):  # 摊开的书
+        pts = [(0.03, -0.5), (0.72, -0.36), (0.72, 0.58), (0.03, 0.44)]
+        prism([(s * x, z) for x, z in (pts if s > 0 else pts[::-1])], 0.2, ink, at=(0, -0.38, 0))
+        for z in (0.22, -0.02, -0.26):
+            bar(shade, (s * 0.22, z + 0.03), (s * 0.55, z + 0.1), 0.08, y=-0.49, depth=0.06)
+
+
+def runs(ink, shade):
+    prism([(-0.4, -0.62), (0.68, 0.0), (-0.4, 0.62)], 0.26, ink, at=(0, -0.38, 0), bevel=0.11)
+
+
+def reports(ink, shade):
+    for x, h in ((-0.46, 0.55), (0.0, 0.9), (0.46, 1.3)):
+        prism(rounded(0.3, h, 0.1, x, -0.65 + h / 2), 0.24, ink, at=(0, -0.38, 0), bevel=0.05)
+
+
+def verify(ink, shade):
+    prism([(-0.78, -0.55), (0.78, -0.55), (0.0, 0.78)], 0.22, ink, at=(0, -0.38, -0.02), bevel=0.1)
+    bar(shade, (0, 0.3), (0, -0.08), 0.15, y=-0.5, depth=0.08)
+    ball(0.09, shade, (0, -0.51, -0.33))
+
+
+def inspection(ink, shade):
+    top = [(0.82 * math.cos(math.radians(a)), 0.5 * math.sin(math.radians(a)) * abs(math.sin(math.radians(a))) ** 0.3)
+           for a in range(0, 360, 10)]
+    prism(top, 0.2, ink, at=(0, -0.36, 0), bevel=0.05)
+    cylinder(0.32, 0.12, shade, (0, -0.48, 0), rot=UP)
+    ball(0.09, ink, (0.1, -0.55, 0.11))
+
+
+def goldset(ink, shade):
+    prism(rounded(1.15, 1.45, 0.18), 0.2, ink, at=(0, -0.36, 0))
+    prism(rounded(0.52, 0.24, 0.09, 0, 0.72), 0.3, ink, at=(0, -0.38, 0))
+    prism(stroke([(-0.32, -0.02), (-0.08, -0.26), (0.34, 0.24)], 0.17), 0.1, shade, at=(0, -0.49, 0), bevel=0.03)
+
+
+def goldruns(ink, shade):
+    for s in (-1, 1):  # 奖牌
+        bar(ink, (s * 0.12, 0.2), (s * 0.4, 0.75), 0.26, y=-0.32, depth=0.12)
+    cylinder(0.52, 0.22, ink, (0, -0.4, -0.2), bevel=0.06, rot=UP)
+    prism(star(0.33, 0.15, 5), 0.1, shade, at=(0, -0.54, -0.2), bevel=0.02)
+
+
+def diagnose(ink, shade):
+    lens(ink, -0.14, 0.14, 0.5)
+    beat = [(-0.48, 0.12), (-0.3, 0.12), (-0.2, 0.34), (-0.06, -0.08), (0.02, 0.12), (0.2, 0.12)]
+    for a, b in zip(beat, beat[1:]):
+        bar(ink, a, b, 0.09, depth=0.09)
+
+
+def where(ink, shade):
+    pts = [(0.52 * math.cos(math.radians(a)), 0.2 + 0.52 * math.sin(math.radians(a))) for a in range(-28, 209, 8)]
+    prism(pts + [(0.0, -0.78)], 0.24, ink, at=(0, -0.38, 0), bevel=0.06)
+    cylinder(0.2, 0.1, shade, (0, -0.51, 0.2), bevel=0.03, rot=UP)
+
+
+def content(ink, shade):
+    c = math.sqrt(0.5)
+    turn = lambda pts: [((x - z) * c, (x + z) * c) for x, z in pts]
+    prism(turn(rounded(1.0, 0.34, 0.06, 0.16, 0)), 0.24, ink, at=(0, -0.38, 0), bevel=0.05)
+    prism(turn([(-0.42, -0.17), (-0.42, 0.17), (-0.82, 0.0)][::-1]), 0.24, ink, at=(0, -0.38, 0), bevel=0.04)
+    prism(turn(rounded(0.09, 0.36, 0.02, 0.4, 0)), 0.27, shade, at=(0, -0.38, 0), bevel=0.01)
+
+
+def publish(ink, shade):
+    prism([(-0.72, 0.02), (0.76, 0.7), (0.2, -0.74), (-0.02, -0.16)][::-1], 0.18, ink, at=(0, -0.38, 0), bevel=0.05)
+    bar(shade, (0.02, -0.1), (0.5, 0.42), 0.07, y=-0.48, depth=0.05)
+
+
+def replies(ink, shade):
+    prism(rounded(1.0, 0.72, 0.26, -0.2, 0.3), 0.2, ink, at=(0, -0.33, 0))
+    prism([(-0.5, 0.0), (-0.52, -0.28), (-0.12, 0.0)], 0.2, ink, at=(0, -0.33, 0), bevel=0.03)
+    prism(rounded(0.92, 0.64, 0.24, 0.26, -0.3), 0.2, mat("pale2", "#dfe6ff", rough=0.3, glow=0.15), at=(0, -0.52, 0))
+    for x in (0.0, 0.26, 0.52):
+        ball(0.075, shade, (x, -0.63, -0.3))
+
+
+def deploy(ink, shade):
+    ring(0.68, 0.085, ink, (0, -0.4, 0), rot=UP)
+    ring(0.68, 0.075, ink, (0, -0.4, 0), rot=UP).scale.x = 0.46
+    for z, half in ((0.0, 0.66), (0.36, 0.56), (-0.36, 0.56)):
+        bar(ink, (-half, z), (half, z), 0.11, depth=0.12, y=-0.4)
+
+
+def retest(ink, shade):
+    for s in (-1, 1):
+        z = 0.28 * s
+        bar(ink, (-0.55, z), (0.55, z), 0.17)
+        bar(ink, (0.58 * s, z), (0.3 * s, z + 0.27), 0.17)
+        bar(ink, (0.58 * s, z), (0.3 * s, z - 0.27), 0.17)
+
+
+def plinth():
+    """仪表盘柱子下面的玻璃台座。尺寸对着 dashboardCharts.tsx 里的画布：1 = 100 个单位，盘面半径 272。"""
+    scene = stage((1280, 360), samples=224)
+    cylinder(2.95, 0.16, mat("pale", "#b9ccff", rough=0.16, glass=0.55), (0, 0, -0.3), bevel=0.07)
+    cylinder(2.72, 0.22, mat("white", "#f4f7ff", rough=0.2), (0, 0, -0.11), bevel=0.07)
+    ring(2.56, 0.016, mat("glow", "#7aa6ff", glow=2.2), (0, 0, 0.0))
+    shoot(scene, "plinth", target=(0, 0, -0.2), distance=20, elevation=math.degrees(math.asin(50 / 272)), ortho=6.4)
+
+
+def empty():
+    """还没有内容时的图：空文件盒上飘着一张纸。"""
+    scene = stage((420, 340), samples=160)
+    pale = mat("pale", "#b9ccff", rough=0.16, glass=0.4)
+    white = mat("white", "#f4f7ff", rough=0.22)
+    blue = mat("blue", "#3f6ff5", rough=0.16)
+    prism(rounded(2.6, 1.3, 0.2, 0, -0.75), 0.1, pale, at=(0, 0.55, 0.12), bevel=0.04)
+    prism(rounded(1.35, 1.7, 0.16), 0.08, white, at=(-0.1, 0.1, 0.55), bevel=0.03, rot=(0, math.radians(-8), 0))
+    for z, w in ((0.95, 0.8), (0.65, 0.95), (0.35, 0.6)):
+        prism(rounded(w, 0.11, 0.055, w / 2 - 0.5, 0), 0.05, pale, at=(-0.1 + (z - 0.55) * -0.14, 0.03, z), bevel=0.02,
+              rot=(0, math.radians(-8), 0))
+    prism(rounded(2.8, 1.2, 0.24, 0, -0.85), 0.14, blue, at=(0, -0.55, 0), bevel=0.06)
+    prism(rounded(0.8, 0.16, 0.079, 0, -0.85), 0.08, white, at=(0, -0.66, 0), bevel=0.03)
+    ball(0.15, mat("violet", "#8d6bf0", rough=0.2), (1.45, -0.2, 0.75))
+    ball(0.1, mat("teal", "#19c3ad", rough=0.2), (-1.4, -0.3, 0.55))
+    prism(star(0.24, 0.075), 0.1, mat("spark", "#ffe08a", glow=0.9), at=(1.0, -0.3, 1.25), bevel=0.02)
+    shoot(scene, "empty", target=(0, 0, 0.02), distance=14, elevation=16, azimuth=-14, ortho=4.2)
+
+
+BLUE, VIOLET, TEAL, ORANGE = "#3f6ff5", "#8a5fe8", "#14b3a0", "#f9832f"
+PAGES = {  # 菜单里每页一个，颜色跟着分组走
+    "questions": (BLUE, questions), "facts": (BLUE, facts),
+    "runs": (VIOLET, runs), "reports": (VIOLET, reports), "verify": (VIOLET, verify), "inspection": (VIOLET, inspection),
+    "goldset": (VIOLET, goldset), "goldruns": (VIOLET, goldruns),
+    "diagnose": (TEAL, diagnose), "where": (TEAL, where), "content": (TEAL, content), "publish": (TEAL, publish),
+    "replies": (TEAL, replies), "deploy": (TEAL, deploy), "retest": (TEAL, retest),
+}
+
 JOBS = {
     "login": login,
     "mention": lambda: icon("mention", "#3f6ff5", mention),
     "cite": lambda: icon("cite", "#14b3a0", cite),
     "article": lambda: icon("article", "#8a5fe8", article),
-    "todo": lambda: icon("todo", "#f9832f", todo),
+    "todo": lambda: icon("todo", ORANGE, todo),
+    "plinth": plinth,
+    "empty": empty,
+    **{f"page-{key}": (lambda key=key, c=c, draw=draw: icon(f"page-{key}", c, draw)) for key, (c, draw) in PAGES.items()},
 }
 
 OUT.mkdir(parents=True, exist_ok=True)

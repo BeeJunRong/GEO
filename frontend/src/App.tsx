@@ -20,6 +20,8 @@ import GoldSet from './pages/GoldSet';
 import GoldRuns from './pages/GoldRuns';
 import Verify from './pages/Verify';
 
+const PAGE_ART = import.meta.glob<string>('./assets/art/page-*.webp', { eager: true, query: '?url', import: 'default' });
+
 export type PageKey =
   | 'dashboard' | 'questions' | 'runs' | 'reports'
   | 'facts' | 'diagnose' | 'where' | 'content'
@@ -119,7 +121,8 @@ export default function App() {
       <Nav page={page} onNavigate={go} product={product} onProduct={setProduct} rev={rev} onRestored={() => setRev((n) => n + 1)}
            role={user.role} badges={badges(pending)} company={company} user={user} onCompany={setCompany}
            onLogout={logout} theme={theme} onTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')} />
-      <div className={page === 'facts' ? 'content content-fit' : 'content'}>
+      <div className={page === 'facts' ? 'content content-fit' : 'content'}
+           style={{ ['--page-art' as string]: `url("${PAGE_ART[`./assets/art/page-${page}.webp`] ?? ''}")` }}>
         {!product && noProduct && <div className="empty">还没有可用的产品。管理员可以新建产品，或从右上角用户菜单的「回收站」恢复。</div>}
         {product && <Fragment key={`${product}:${rev}`}>
         {page === 'dashboard' && <Dashboard key={product} onNavigate={go} role={user.role} pending={pending} />}

@@ -1,5 +1,6 @@
 // 仪表盘用的几张图，都是 SVG，不引图表库。
 import { useState } from 'react';
+import plinth from '../assets/art/plinth.webp';
 import { first, last, range, short, whole, type Series } from './dashboardData';
 
 export function Ring({ value, label, light }: { value: number; label: string; light?: boolean }) {
@@ -20,12 +21,12 @@ const points = (list: [number, number][]) => list.map((p) => p.join(',')).join('
 export function Bars3D({ series, cited }: { series: Series[]; cited: number }) {
   const many = series.length > 4;  // 平台多了：柱子占满整个台面，名字分两行，两边的装饰让开
   const gap = many ? 560 / series.length : Math.min(136, 420 / Math.max(series.length, 1));
-  const w = Math.min(78, gap * 0.58), d = w * 0.44, dy = w * 0.24, base = 372, pill = Math.min(84, gap - 6);
+  const w = Math.min(78, gap * 0.58), d = w * 0.44, dy = w * 0.24, base = 372, foot = 488, pill = Math.min(84, gap - 6);
   const start = 320 - (gap * (series.length - 1)) / 2 - (w + d) / 2;
   // 上边只留到最高那根柱子的标签，免得矮柱时空出一大块
   const crown = Math.min(40, base - Math.max(6, ...series.map((s) => whole(last(s)) * 3.4)) - dy - 66);
   return (
-    <svg className={`bars3d${many ? ' many' : ''}`} viewBox={`0 ${crown} 640 ${440 - crown}`} role="img"
+    <svg className={`bars3d${many ? ' many' : ''}`} viewBox={`0 ${crown} 640 ${512 - crown}`} role="img"
          aria-label={series.map((s) => `${s.label} ${whole(last(s))}%`).join('，')}>
       <defs>
         <radialGradient id="b3-ball" cx=".32" cy=".3" r=".75">
@@ -37,9 +38,7 @@ export function Bars3D({ series, cited }: { series: Series[]; cited: number }) {
         <circle cx="24" cy="62" r="5" fill="#ff8a7a" /><circle cx="42" cy="62" r="5" fill="#ffc861" /><circle cx="60" cy="62" r="5" fill="#5fd39a" />
         {[120, 165, 210].map((y) => <path key={y} d={`M24 ${y}H446`} stroke="var(--accent)" strokeOpacity=".22" strokeDasharray="4 6" />)}
       </g>
-      <ellipse cx="320" cy="376" rx="312" ry="62" fill="none" stroke="var(--accent)" strokeOpacity=".3" strokeDasharray="3 9" strokeWidth="2" />
-      <ellipse cx="320" cy="384" rx="272" ry="50" fill="var(--plate-side)" />
-      <ellipse cx="320" cy="370" rx="272" ry="50" fill="var(--plate)" />
+      <image className="b3-plinth" href={plinth} x="0" y="299.7" width="640" height="180" />
       {series.map((s, i) => {
         const x = start + gap * i, h = Math.max(6, whole(last(s)) * 3.4), t = base - h, cx = x + w / 2 + d / 2;
         const shade = (mix: number, other: string) => `color-mix(in oklab, ${s.color} ${mix}%, ${other})`;
@@ -52,7 +51,7 @@ export function Bars3D({ series, cited }: { series: Series[]; cited: number }) {
             <path d={`M${x + 7} ${t + 8}V${base - 8}`} stroke="#fff" strokeOpacity=".4" strokeWidth="5" strokeLinecap="round" />
             <rect x={cx - pill / 2} y={t - dy - 52} width={pill} height="36" rx="18" fill="var(--surface)" />
             <text x={cx} y={t - dy - 27} textAnchor="middle" className="bar-num">{whole(last(s))}%</text>
-            <text x={cx} y={base + 38} textAnchor="middle" className="bar-name">
+            <text x={cx} y={foot} textAnchor="middle" className="bar-name">
               {short(s.label).split(' ').map((part, j) => <tspan key={part} x={cx} dy={j ? '1.15em' : 0}>{part}</tspan>)}
             </text>
           </g>
