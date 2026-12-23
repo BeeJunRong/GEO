@@ -1,18 +1,20 @@
 import { useEffect, useState } from 'react';
-import { api, getProduct, getUser, fmtTime, percent, type ReportRun, type Question, type WhereData, type Draft,
-  type PublishBoard, type PublishedData } from '../api';
-import { PAGE_ROLES, type PageKey } from '../App';
+import { api, getProduct, getUser, fmtTime, percent, type ReportRun, type Question, type WhereData,
+  type PublishedData, type ReviewItem, type Comparison } from '../api';
+import { PAGE_LABEL, PAGE_ROLES, type PageKey } from '../App';
 import Icon from '../components/icons';
 import { Bars3D, Radar, Ring, Spark, Trend, type Axis } from './dashboardCharts';
-import { combined, first, last, moved, range, seriesOf, whole, type Series } from './dashboardData';
+import { combined, first, last, moved, range, seriesOf, short, whole, type Series } from './dashboardData';
+import { Articles, KpiCard, Mistakes, RawTable, Retests, citedNow } from './dashboardBlocks';
+import type { Pending } from './pending';
 
 const LAYERS: Record<string, string> = { A: '品类发现', B: '场景需求', C: '推荐排行', D: '对比', E: '口碑', F: '事实核验' };
 
-export default function Dashboard({ onNavigate, role: roleProp }: {
-  onNavigate: (p: PageKey) => void; role?: string;
+export default function Dashboard({ onNavigate, role: roleProp, pending }: {
+  onNavigate: (p: PageKey) => void; role?: string; pending: Pending;
 }) {
   const role = roleProp ?? getUser()?.role ?? '';
-  return role === 'client' ? <ClientHome onNavigate={onNavigate} /> : <StaffHome onNavigate={onNavigate} role={role} />;
+  return role === 'client' ? <ClientHome onNavigate={onNavigate} /> : <StaffHome onNavigate={onNavigate} role={role} pending={pending} />;
 }
 
 /** 当前产品的名字，拿不到就叫「品牌」。 */
@@ -26,6 +28,9 @@ function useBrand() {
   }, []);
   return brand;
 }
+
+const SITE_COLORS = ['#2f62f0', '#0e9f8e', '#9a4fe0', '#d9631e', '#c93d78'];
+const siteColor = (site: string) => SITE_COLORS[[...site].reduce((a, c) => a + c.charCodeAt(0), 0) % SITE_COLORS.length];
 
 const trendWord = (s: Series) => (moved(s) > 0 ? '比开始时高' : moved(s) < 0 ? '比开始时低' : '没有测出变化');
 
@@ -57,8 +62,12 @@ function PlatformCards({ series }: { series: Series[] }) {
 function ClientHome({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
   const [list, setList] = useState<ReportRun[] | null>(null);
   const [err, setErr] = useState('');
+  const [comps, setComps] = useState<Comparison[]>([]);
   const brand = useBrand();
-  useEffect(() => { api.reports().then(setList).catch((e) => setErr(String(e))); }, []);
+  useEffect(() => {
+    api.reports().then(setList).catch((e) => setErr(String(e)));
+    api.comparisons().then(setComps).catch(() => {});  // 客户只拿得到审核通过的
+  }, []);
   const series = seriesOf(list ?? []);
   const now = combined(series, last);
   const start = series.some((s) => s.points.length > 1) ? combined(series, first) : null;
@@ -73,7 +82,7 @@ function ClientHome({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
           <section className="dash-client">
             <div className="dash-client-top">
               <div>
-                <h1>现在问{lead.label.replace(/（.*）/, '')}，10 次里约有 {(lead.points[lead.points.length - 1].k / last(lead).n * 10).toFixed(1)} 次提到{brand}</h1>
+                <h1>现在问{short(lead.label)}，10 次里约有 {(lead.points[lead.points.length - 1].k / last(lead).n * 10).toFixed(1)} 次提到{brand}</h1>
                 <p>用买家常问的问题反复提问，数出来的。AI 的回答每次都会变，这是抽样得到的比例。</p>
               </div>
               <div className="dash-client-score">
@@ -86,7 +95,7 @@ function ClientHome({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
                 const v = (last(s).k / last(s).n) * 10;
                 return (
                   <li key={s.platform}>
-                    <strong>{s.label}</strong>
+                    <strong style={{ ['--c' as string]: s.color }}><span className="dash-av" aria-hidden="true">{s.label.slice(0, 1)}</span>{s.label}</strong>
                     <div className="dash-dots" role="img" aria-label={`10 次里约 ${v.toFixed(1)} 次`}>
                       {Array.from({ length: 10 }, (_, i) => (
                         <span key={i}><i style={{ width: `${Math.max(0, Math.min(1, v - i)) * 100}%` }} /></span>
@@ -102,6 +111,7 @@ function ClientHome({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
           {series.some((s) => s.points.length > 1) && (
             <section className="dash-card"><header><h2>各轮走势</h2></header><Trend series={series} /></section>
           )}
+          <Retests list={comps} onOpen={() => onNavigate('retest')} />
           <p className="muted">
             综合得分是各平台提到次数相加再除以回答总数（{now.k} ÷ {now.n}），只用来看大趋势；各平台的数据来源不同，比高低请看每家自己的数。
             最近一份报告：{fmtTime((list ?? []).map((r) => r.created_at).sort().pop()!)}
@@ -114,14 +124,13 @@ function ClientHome({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
 }
 
 interface Extra {
-  questions: Question[] | null; where: WhereData | null; drafts: Draft[] | null; publish: PublishBoard | null;
-  comments: number | null; conflicts: number | null; published: PublishedData | null;
+  questions: Question[] | null; where: WhereData | null; published: PublishedData | null; mistakes: ReviewItem[] | null;
 }
 
-function StaffHome({ onNavigate, role }: { onNavigate: (p: PageKey) => void; role: string }) {
+function StaffHome({ onNavigate, role, pending }: { onNavigate: (p: PageKey) => void; role: string; pending: Pending }) {
   const [mongo, setMongo] = useState<boolean | null>(null);
   const [reports, setReports] = useState<ReportRun[] | null>(null);
-  const [extra, setExtra] = useState<Extra>({ questions: null, where: null, drafts: null, publish: null, comments: null, conflicts: null, published: null });
+  const [extra, setExtra] = useState<Extra>({ questions: null, where: null, published: null, mistakes: null });
   const [err, setErr] = useState('');
   const brand = useBrand();
   const can = (page: PageKey) => PAGE_ROLES[page].includes(role);
@@ -135,10 +144,7 @@ function StaffHome({ onNavigate, role }: { onNavigate: (p: PageKey) => void; rol
       job.then((value) => setExtra((x) => ({ ...x, [key]: value }))).catch(() => {});
     put('questions', api.questions());
     if (can('where')) put('where', api.where());
-    if (can('content')) put('drafts', api.drafts());
-    if (can('publish')) put('publish', api.publishBoard());
-    if (can('replies')) put('comments', api.replyBoard('now').then((b) => b.counts.now));
-    if (can('verify')) put('conflicts', api.reviewQueue('pending').then((q) => q.counts.pending));
+    if (can('verify')) put('mistakes', api.reviewQueue('done').then((q) => q.items));
     if (role === 'admin' || role === 'operator') put('published', api.published());
   }, []);
 
@@ -162,20 +168,25 @@ function StaffHome({ onNavigate, role }: { onNavigate: (p: PageKey) => void; rol
     return asked ? [{ name: LAYERS[layer], value: Math.round((hits.reduce((a, q) => a + q.hit, 0) / asked) * 100) }] : [];
   });
 
-  const writing = extra.drafts?.filter((d) => d.status !== 'approved').length ?? null;
-  const toReview = extra.drafts?.filter((d) => d.status === 'approved' && !d.publishable).length ?? null;
-  const toPublish = extra.publish?.tasks.filter((t) => ['waiting', 'draft_box', 'unknown', 'failed'].includes(t.status)).length ?? null;
+  const { writing, toReview, toPublish } = pending;
   const clientWaiting = (reports ?? []).filter((r) => r.audience === 'client' && r.review?.status === 'draft').length;
   const todo = ([
-    ['replies', extra.comments, '条评论要人处理', '转人工、发送失败或结果不明'],
+    ['replies', pending.comments, '条评论要人处理', '转人工、发送失败或结果不明'],
     ['content', toReview, '篇稿等审核', '编辑和事实两道审核'],
     ['publish', toPublish, '个发布任务等人处理', '点发布、核对结果'],
-    ['verify', extra.conflicts, '处说法和资料对不上', '核对后定哪个对'],
+    ['verify', pending.conflicts, '处说法和资料对不上', '核对后定哪个对'],
     ['reports', can('reports') ? clientWaiting : null, '份客户版报告等审核', '通过后客户才能看到'],
   ] as [PageKey, number | null, string, string][]).filter(([page, n]) => n && can(page));
   const todoTotal = todo.reduce((a, [, n]) => a + (n ?? 0), 0);
 
-  const cited = extra.published?.records.reduce((a, r) => a + r.cited.reduce((b, c) => b + c.hits, 0), 0) ?? null;
+  const records = extra.published?.records ?? null;
+  const cited = records && citedNow(records);
+  const uncited = records?.filter((r) => !r.cited.some((c) => c.state === 'cited')).length ?? 0;
+  const newest = records?.map((r) => r.published_at).sort().pop();
+  const rounds = series.map((s) => last(s).round), sizes = series.map((s) => last(s).n);
+  const badge = series.length
+    ? `${new Set(rounds).size === 1 ? `第 ${rounds[0]} 轮` : '最近一轮'}已打完分${new Set(sizes).size === 1 ? `，${series.length > 1 ? '各家' : ''}各问 ${sizes[0]} 次` : ''}`
+    : '';
   const asked = series.reduce((a, s) => a + last(s).n, 0);
   const roundRates = [...new Set(series.flatMap((s) => s.points.map((p) => p.round)))].sort((a, b) => a - b)
     .map((round) => series.map((s) => s.points.find((p) => p.round === round)))
@@ -191,7 +202,7 @@ function StaffHome({ onNavigate, role }: { onNavigate: (p: PageKey) => void; rol
     ['content', '写稿', writing, '篇在写', false],
     ['content', '审核', toReview, '篇等审', !!toReview],
     ['publish', '发布', toPublish, '个等人', !!toPublish],
-    ['replies', '评论', extra.comments, '条等回', !!extra.comments],
+    ['replies', '评论', pending.comments, '条等回', !!pending.comments],
     ['retest', '盯结果', extra.published?.records.length ?? null, '篇在跟', false],
   ] as [PageKey, string, number | null, string, boolean][]).filter(([page]) => can(page));
 
@@ -209,6 +220,7 @@ function StaffHome({ onNavigate, role }: { onNavigate: (p: PageKey) => void; rol
         <div className="dash-hero-text">
           {now ? (
             <>
+              <span className="dash-badge">{badge}</span>
               <h1>
                 <span>{series.length > 1 ? `${series.length} 家合起来，` : `${series[0].label}，`}</span><span>AI 提到{brand}</span>
                 <span>{start ? <>从 {whole(start)}% 到 </> : '的比例是 '}<b className="grad">{whole(now)}%</b></span>
@@ -230,15 +242,29 @@ function StaffHome({ onNavigate, role }: { onNavigate: (p: PageKey) => void; rol
             </>
           )}
         </div>
-        {series.length > 0 && <Bars3D series={series} />}
+        {series.length > 0 && <Bars3D series={series} cited={cited?.hits || 0} />}
       </section>
 
       {now && (
         <ul className="dash-kpi">
-          <li><b>{whole(now)}%</b><span>综合提及率</span><Spark values={roundRates} color="var(--accent)" /></li>
-          {cited != null && <li><b>{cited}</b><span>次回答引用了发出去的内容</span></li>}
-          {extra.published && <li><b>{extra.published.records.length}</b><span>篇内容发出去了</span></li>}
-          <li><b>{todoTotal}</b><span>件事等人处理</span></li>
+          <KpiCard tone="blue" value={`${whole(now)}%`} label="综合提及率"><Spark values={roundRates} color="var(--accent)" /></KpiCard>
+          {cited && (
+            <KpiCard tone="teal" value={cited.hits} label="次被回答引用（发出去的内容）">
+              {cited.by.map((c) => <span className="chip" key={c.label}>{short(c.label)} {c.hits}</span>)}
+              {!cited.by.length && '还没有带引用来源的回答'}
+            </KpiCard>
+          )}
+          {records && (
+            <KpiCard tone="violet" value={records.length} label="篇内容发出去了">
+              {newest && <span className="chip">最近一篇 {newest.slice(5, 10)}</span>}
+              {uncited > 0 && <span className="chip">{uncited} 篇还没查到被引用</span>}
+              {!records.length && '还没有投放登记'}
+            </KpiCard>
+          )}
+          <KpiCard tone="orange" value={todoTotal} label="件事等人处理">
+            {todo.map(([page, n]) => <span className="chip" key={page}>{PAGE_LABEL[page]} {n}</span>)}
+            {!todo.length && '现在没有'}
+          </KpiCard>
         </ul>
       )}
 
@@ -247,6 +273,7 @@ function StaffHome({ onNavigate, role }: { onNavigate: (p: PageKey) => void; rol
           <section className="dash-card">
             <header><div><h2>各轮走势</h2><p className="muted">每家单独看，浅色带是{series[0].label}的可能范围</p></div></header>
             <Trend series={series} />
+            <RawTable series={series} />
           </section>
           {axes.length >= 3 && (
             <section className="dash-card">
@@ -265,7 +292,7 @@ function StaffHome({ onNavigate, role }: { onNavigate: (p: PageKey) => void; rol
           {chain.map(([page, name, n, unit, warn]) => (
             <li key={name} className={warn ? 'warn-step' : ''}>
               <button onClick={() => onNavigate(page)}>
-                <b><Icon name={page} /></b><span>{name}</span><small className="muted">{n == null ? '—' : `${n} ${unit}`}</small>
+                <b><Icon name={page} />{warn && <em>{n}</em>}</b><span>{name}</span><small className="muted">{n == null ? '—' : `${n} ${unit}`}</small>
               </button>
             </li>
           ))}
@@ -280,7 +307,7 @@ function StaffHome({ onNavigate, role }: { onNavigate: (p: PageKey) => void; rol
             {todo.map(([page, n, what, note]) => (
               <li key={what}>
                 <span className="tile"><Icon name={page} /></span>
-                <div><strong>{n} {what}</strong><small className="muted">{note}</small></div>
+                <div><strong>{n} {what}{page === 'replies' && <span className="tag-now">马上</span>}</strong><small className="muted">{note}</small></div>
                 <button className="btn" onClick={() => onNavigate(page)}>去处理</button>
               </li>
             ))}
@@ -304,10 +331,15 @@ function StaffHome({ onNavigate, role }: { onNavigate: (p: PageKey) => void; rol
             </header>
             <ul className="dash-sites">
               {platform && sites.map((s) => (
-                <li key={s.site}>
+                <li key={s.site} className={records ? 'with-tag' : ''}>
+                  <span className="dash-av" aria-hidden="true" style={{ ['--c' as string]: siteColor(s.site) }}>{s.name.slice(0, 1)}</span>
                   <span>{s.name}</span>
                   <div><i style={{ width: `${(s.times[platform.platform] / sites[0].times[platform.platform]) * 100}%` }} /></div>
                   <b>{s.times[platform.platform]}</b>
+                  {records && (() => {
+                    const sent = records.filter((r) => r.site === s.name || r.site === s.site).length;
+                    return <span className={`site-tag${sent ? ' on' : ''}`}>{sent ? `发过 ${sent} 篇` : '还没发'}</span>;
+                  })()}
                 </li>
               ))}
             </ul>
@@ -315,12 +347,13 @@ function StaffHome({ onNavigate, role }: { onNavigate: (p: PageKey) => void; rol
         )}
       </div>
 
+      <div className={gaps.length > 0 && extra.mistakes ? 'dash-two' : ''}>
       {gaps.length > 0 && (
         <section className="dash-card">
           <header><div><h2>这些问题最该补内容</h2><p className="muted">格子里是「提到次数 / 问的次数」</p></div></header>
           <div className="table-scroll">
-            <table>
-              <thead><tr><th>用户会问</th>{extra.where!.platforms.map((p) => <th key={p.platform}>{p.label}</th>)}<th /></tr></thead>
+            <table className="dash-gaps">
+              <thead><tr><th>用户会问</th>{extra.where!.platforms.map((p) => <th key={p.platform}><i style={{ background: series.find((s) => s.platform === p.platform)?.color ?? 'var(--muted)' }} />{short(p.label)}</th>)}<th /></tr></thead>
               <tbody>
                 {[...gaps].sort((a, b) => a.hit / a.asked - b.hit / b.asked).slice(0, 6).map((q) => (
                   <tr key={q.question_id}>
@@ -339,6 +372,10 @@ function StaffHome({ onNavigate, role }: { onNavigate: (p: PageKey) => void; rol
           </div>
         </section>
       )}
+      {extra.mistakes && <Mistakes items={extra.mistakes} onOpen={() => onNavigate('verify')} />}
+      </div>
+
+      {records && records.length > 0 && <Articles records={records} onOpen={() => onNavigate('retest')} />}
 
       <p className="muted">
         数据库{mongo === null ? '…' : mongo ? '正常' : '断开'} · 问句 {extra.questions?.length ?? '…'} · 报表 {reports?.length ?? '…'}。

@@ -19,11 +19,12 @@ function SettingsIcon() {
 
 // 外框：左侧分组菜单 + 顶栏（产品、主题、用户）
 export default function Nav({ page, onNavigate, product, onProduct, role, company,
-                              user, onCompany, onLogout, theme, onTheme, rev, onRestored }: {
+                              user, onCompany, onLogout, theme, onTheme, rev, onRestored, badges }: {
   page: PageKey; onNavigate: (p: PageKey) => void; product: string; onProduct: (id: string) => void;
   role: string; company: any | null; user: AuthUser;
   onCompany: (c: any | null) => void; onLogout: () => void;
   theme: string; onTheme: () => void; rev: number; onRestored: () => void;
+  badges: Partial<Record<PageKey, number>>;
 }) {
   const isAdmin = role === 'admin';
   const [prods, setProds] = useState<any[]>([]);
@@ -91,6 +92,7 @@ export default function Nav({ page, onNavigate, product, onProduct, role, compan
               {g.pages.map((k) => (
                 <button key={k} className="side-item" aria-current={page === k ? 'page' : undefined} onClick={() => onNavigate(k)}>
                   <Icon name={k} />{PAGE_LABEL[k]}
+                  {!!badges[k] && <i className="side-n" aria-label={`${badges[k]} 件等处理`}>{badges[k]}</i>}
                 </button>
               ))}
             </div>

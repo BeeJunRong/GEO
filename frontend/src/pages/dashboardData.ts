@@ -26,6 +26,9 @@ export function seriesOf(reports: ReportRun[]): Series[] {
   }));
 }
 
+/** 图里用的平台短名：去掉括号里的接入方式。 */
+export const short = (label: string) => label.replace(/（.*）/, '');
+
 export const first = (s: Series) => s.points[0];
 export const last = (s: Series) => s.points[s.points.length - 1];
 export const whole = (p: { k: number; n: number }) => Math.round((p.k / p.n) * 100);
