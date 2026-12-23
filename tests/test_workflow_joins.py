@@ -209,5 +209,5 @@ def test_model_failure_is_not_a_missing_fact(monkeypatch, out):
         return out
     monkeypatch.setattr(generator, "complete_json", llm)
     res = generator.generate_for_gap("g1", **P)
-    assert res["status"] == "advice" and "再点一次" in res["reasons"][0]
-    assert not col("pending_facts").count_documents({}) and not col("content_drafts").count_documents({})
+    assert res["status"] == "failed" and "再写一次" in res["reasons"][0]
+    assert not col("pending_facts").count_documents({}) and not col("content_drafts").count_documents({"status": "approved"})

@@ -20,6 +20,7 @@ QA_SYSTEM = ("你是知识库问答助手。只依据提供的资料片段回答
 # 流式用纯文本提示（避免前端显示原始 JSON）
 QA_SYSTEM_TEXT = ("你是知识库问答助手。只依据提供的资料片段回答；片段无法支撑则回答'知识库无相关内容'。"
                   "直接用自然文本回答，不要输出 JSON、不要加引号或代码块。")
+SHOWN = 300  # 直接给原文时，每条最多显示多少字
 _GREET = re.compile(r"你好|您好|hi\b|hello|你是什么|你是谁|你能做什么|帮助|help|在吗", re.I)
 CHITCHAT_ANSWER = ("我是 GEO 知识库助手。我可以回答知识库内**导入文档**与**已确认事实**的问题，并给出来源回溯。"
                    "请直接提问，例如：'这款产品的价格是多少'。")
@@ -40,17 +41,31 @@ def _collect_items(product_id: str) -> list[tuple[str, dict]]:
     return items
 
 
+def _no_repeats(hits: list[tuple[float, str, dict]]) -> list[tuple[float, str, dict]]:
+    """资料里的一句话确认成事实后两边都搜得到，只留长的那条，位置按靠前的算。"""
+    kept: list[tuple[float, str, dict]] = []
+    for hit in hits:
+        mine = re.sub(r"\W", "", hit[1][:SHOWN])
+        same = [i for i, k in enumerate(kept) if mine in (other := re.sub(r"\W", "", k[1][:SHOWN])) or other in mine]
+        if not same:
+            kept.append(hit)
+        elif len(mine) > len(re.sub(r"\W", "", kept[same[0]][1][:SHOWN])):
+            kept[same[0]] = (kept[same[0]][0], *hit[1:])
+            kept = [k for i, k in enumerate(kept) if i not in same[1:]]
+    return kept
+
+
 def recall(question: str, top_k: int = 5, *, product_id: str) -> tuple[list, list[dict], str]:
     """召回 → (hits=[(score,text,source)], sources, extractive)。无召回返回空 sources。"""
     items = _collect_items(product_id)
     if not items:
         return [], [], (CHITCHAT_ANSWER if _GREET.search(question) else "知识库无相关内容（暂无导入文档与事实）")
     texts = [t[:500] for t, _ in items]
-    hits = [(s, texts[i], items[i][1]) for s, i in rank(question, texts, top_k)]
+    hits = _no_repeats([(s, texts[i], items[i][1]) for s, i in rank(question, texts, top_k * 2)])[:top_k]
     if not hits:
         return [], [], (CHITCHAT_ANSWER if _GREET.search(question) else "知识库无相关内容")
     sources = [src for _s, _t, src in hits]
-    extractive = "\n\n".join(t[:300] for _s, t, _src in hits)
+    extractive = "\n\n".join(t[:SHOWN] for _s, t, _src in hits)
     return hits, sources, extractive
 
 

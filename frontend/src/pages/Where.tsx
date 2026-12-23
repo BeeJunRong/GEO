@@ -54,7 +54,7 @@ function Formats({ profile }: { profile: SiteProfile | null }) {
   return profile?.formats.length ? <>{profile.formats.map((f) => FORMAT[f]).join('、')}</> : <span className="muted">没填</span>;
 }
 
-function Cell({ p, c, sites }: { p: WherePlatform; c: WhereCell; sites: Map<string, WhereSite> }) {
+function Cell({ p, c, sites, onWrite }: { p: WherePlatform; c: WhereCell; sites: Map<string, WhereSite>; onWrite?: (site: SiteProfile) => void }) {
   const why = noData(p) || (!c.asked ? '这一轮没有问这个问题，或者没有拿到回答'
     : !c.known ? `${c.asked} 条回答都没有来源信息，看不出引用了哪些网站`
       : !c.sites.length ? `${c.known} 条有来源信息的回答都没有引用网站` : '');
@@ -74,7 +74,9 @@ function Cell({ p, c, sites }: { p: WherePlatform; c: WhereCell; sites: Map<stri
                 <td className="where-num">{s.times} / {c.known}</td>
                 <td><Pages pages={s.pages} /></td>
                 <td><CanPublish profile={site.profile} /></td>
-                <td><Formats profile={site.profile} /></td>
+                <td><Formats profile={site.profile} />
+                  {onWrite && c.gap && site.profile && site.profile.publish !== 'no' && (
+                    <div><button className="src-toggle" onClick={() => onWrite(site.profile!)}>写一篇发这里</button></div>)}</td>
               </tr>
             );
           })}</tbody>
@@ -223,7 +225,8 @@ export default function Where({ focus, onNavigate }: { focus: Focus | null; onNa
               <button className="btn btn-primary" disabled={!canWrite || !platform} title={!canWrite ? '写稿由编辑或管理员来做' : why}
                       onClick={() => onNavigate('content', { question_id: q.question_id, platform })}>去写稿</button>
             </div>
-            {shown && platforms.map((p, i) => <Cell key={p.platform} p={p} c={cells[i]} sites={sites} />)}
+            {shown && platforms.map((p, i) => <Cell key={p.platform} p={p} c={cells[i]} sites={sites} onWrite={canWrite && q.text
+              ? (s) => onNavigate('content', { question_id: q.question_id, platform: p.platform, site: s.site_id, format: s.formats[0] }) : undefined} />)}
           </div>
         );
       })}

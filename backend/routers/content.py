@@ -1,20 +1,27 @@
-"""内容路由：写新内容、改有问题的一段、草稿对比与两人审核、待补队列。"""
+"""内容路由：写新内容（排队）、改有问题的一段、草稿对比与两人审核、缺证据清单。"""
 from __future__ import annotations
 
+import os
+import tempfile
+from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel
 
+from geo.content import evidence
 from geo.content.compare import diff_rows
-from geo.content.generator import generate_for_gap
+from geo.content.formats import FORMATS
+from geo.content.generator import cancel_draft, queue_draft
 from geo.content.patch import patch_for_gap
 from geo.content.review import edit_draft, publish_block, review_draft
 from geo.db import col
+from geo.jobs.store import JobError, ensure_indexes, worker_alive
+from geo.publish import sites
 from geo.utils.product_match import own
 from geo.utils.soft_delete import audit, live
 
-from ..deps import ADMIN, ANNOTATOR, EDITOR, FACT_REVIEWER, OPERATOR, check_doc, check_product, require_role
+from ..deps import ADMIN, ANNOTATOR, EDITOR, FACT_REVIEWER, OPERATOR, STAFF, check_doc, check_product, require_role
 
 router = APIRouter(prefix="/content", tags=["content"])
 
@@ -22,17 +29,35 @@ _DRAFT = require_role(ADMIN, EDITOR)  # 草稿生成/编辑/删除
 _VIEW = require_role(ADMIN, EDITOR, FACT_REVIEWER)  # 看草稿、审核
 _REVIEWERS = {"editor": (ADMIN, EDITOR), "fact": (ADMIN, FACT_REVIEWER)}  # 哪项审核归谁
 _PENDING = require_role(ADMIN, OPERATOR, FACT_REVIEWER, ANNOTATOR)  # 待补队列处理
+_EVIDENCE = require_role(*STAFF)  # 看缺证据清单、导出表格
+_FILL = require_role(ADMIN, OPERATOR, FACT_REVIEWER)  # 导入客户填好的表格，和知识库导入一样
+
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+@router.get("/formats")
+def get_formats(user: dict = Depends(_DRAFT)) -> dict[str, Any]:
+    """能选的稿型和网站。不能发的网站不列。"""
+    return {"formats": [{"id": k, "label": f.label, "where": f.where, "version": f.version} for k, f in FORMATS.items()],
+            "sites": [{k: s[k] for k in ("site_id", "name", "formats", "publish", "ad_label")} for s in sites.load() if s["publish"] != "no"],
+            "worker_alive": worker_alive()}
 
 
 @router.post("/generate")
-def post_generate(gap_id: str, entity: str = "", product_id: str = Query(...),
-                  user: dict = Depends(_DRAFT)) -> dict[str, Any]:
+def post_generate(gap_id: str, format: Literal["qa", "compare", "product", "social"] = "qa", site: str = "", entity: str = "",
+                  product_id: str = Query(...), user: dict = Depends(_DRAFT)) -> dict[str, Any]:
+    """只排队，由执行进程在后台写。"""
     check_product(product_id, user)
+    if site and site not in {s["site_id"] for s in sites.load()}:
+        raise HTTPException(status_code=422, detail="没有登记过这个网站")
+    ensure_indexes()
     try:  # 实体缺省取产品名（产品即品牌）
-        res = generate_for_gap(gap_id, entity=entity or None, product_id=product_id)
+        res = queue_draft(gap_id, format, site, entity or None, product_id=product_id, actor=user)
+    except JobError:
+        raise  # 正在写，转 409
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    audit("content_generated", actor=user, target=gap_id, detail={"status": res["status"], "draft_id": res.get("draft_id")})
+    audit("content_generated", actor=user, target=gap_id, detail={"status": res["status"], "draft_id": res.get("draft_id"), "format": format, "site": site})
     return res
 
 
@@ -58,7 +83,7 @@ def _state(d: dict[str, Any]) -> dict[str, Any]:
 def get_drafts(product_id: str = Query(...),
                user: dict = Depends(_VIEW)) -> list[dict[str, Any]]:
     check_product(product_id, user)
-    ds = list(col("content_drafts").find(live({"product_id": own(product_id)}), {"before": 0}).sort("created_at", -1))
+    ds = list(col("content_drafts").find(live({"product_id": own(product_id)}), {"before": 0, "steps": 0}).sort("created_at", -1))
     for d in ds:
         d["_id"] = str(d["_id"])
         d.update(_state(d))
@@ -74,11 +99,14 @@ def _draft(draft_id: str, user: dict) -> dict[str, Any]:
 
 @router.get("/drafts/{draft_id}")
 def get_draft(draft_id: str, user: dict = Depends(_VIEW)) -> dict[str, Any]:
-    """一份草稿的全文、逐段对比和引用的事实。新写的内容没有改前，对比里左边是空的。"""
+    """一份草稿的全文、逐段对比、引用的事实，和写作过程里提纲用到的事实。新写的内容没有改前，对比里左边是空的。"""
     d = _draft(draft_id, user)
-    facts = col("brand_facts").find(live({"fact_id": {"$in": d.get("used_fact_ids") or []}}),
-                                    {"_id": 0, "fact_id": 1, "fact": 1, "source_url": 1})
-    return {**d, "_id": str(d["_id"]), **_state(d), "rows": diff_rows(d.get("before") or {}, d), "facts": list(facts)}
+
+    def facts(ids: list[str]) -> list[dict[str, Any]]:
+        return list(col("brand_facts").find(live({"fact_id": {"$in": ids}}), {"_id": 0, "fact_id": 1, "fact": 1, "source_url": 1}))
+    planned = [i for s in d.get("steps") or [] if s["step"] == "plan" for p in s["out"]["points"] for i in p["fact_ids"]]
+    return {**d, "_id": str(d["_id"]), **_state(d), "rows": diff_rows(d.get("before") or {}, d),
+            "facts": facts(d.get("used_fact_ids") or []), "step_facts": facts(planned)}
 
 
 class EditIn(BaseModel):
@@ -119,11 +147,57 @@ def get_pending(product_id: str = Query(...),
     return ps
 
 
+@router.get("/evidence")
+def get_evidence(product_id: str = Query(...), user: dict = Depends(_EVIDENCE)) -> dict[str, Any]:
+    """缺哪些资料，影响几个问题，补到哪一步了。"""
+    check_product(product_id, user)
+    return {"rows": evidence.listing(product_id)}
+
+
+@router.get("/evidence/export")
+def get_evidence_export(product_id: str = Query(...), user: dict = Depends(_EVIDENCE)) -> Response:
+    check_product(product_id, user)
+    return Response(evidence.export(product_id), media_type=XLSX, headers={"Content-Disposition": 'attachment; filename="evidence.xlsx"'})
+
+
+@router.post("/evidence/import")
+async def post_evidence_import(file: UploadFile = File(...), confirm: bool = False, product_id: str = Query(...),
+                               user: dict = Depends(_FILL)) -> dict[str, Any]:
+    """confirm 为假只预览，不写库。导入的都是待确认。"""
+    check_product(product_id, user)
+    name = Path(file.filename or "").name
+    with tempfile.NamedTemporaryFile(delete=False, suffix=Path(name).suffix or ".bin") as tmp:
+        tmp.write(await file.read())
+    try:
+        res = evidence.import_answers(Path(tmp.name), name, product_id, confirm=confirm)
+    finally:
+        os.unlink(tmp.name)
+    if confirm:
+        audit("evidence_imported", actor=user, target=name, detail={"product_id": product_id, "added": res["added"], "counts": res["counts"]})
+    return res
+
+
+class RewriteIn(BaseModel):
+    keys: list[str]
+
+
+@router.post("/evidence/rewrite")
+def post_evidence_rewrite(r: RewriteIn, product_id: str = Query(...), user: dict = Depends(_DRAFT)) -> dict[str, Any]:
+    """资料确认后，把受影响的稿重新排队。"""
+    check_product(product_id, user)
+    ensure_indexes()
+    res = evidence.rewrite(product_id, r.keys, user)
+    audit("evidence_rewrite", actor=user, target=product_id, detail={"keys": r.keys, "draft_ids": res["draft_ids"]})
+    return res
+
+
 @router.delete("/{draft_id}")
 def delete_draft(draft_id: str, product_id: str = Query(...),
                  user: dict = Depends(_DRAFT)) -> dict:
     check_product(product_id, user)
     from geo.utils.soft_delete import soft_delete
+    if check_doc("content_drafts", live({"draft_id": draft_id, "product_id": own(product_id)}), user):
+        cancel_draft(draft_id)
     marked = soft_delete("content_drafts", {"draft_id": draft_id, "product_id": own(product_id)},
                          actor=user, action="delete_draft", target=draft_id)
     return {"ok": marked > 0}

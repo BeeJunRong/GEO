@@ -1,14 +1,17 @@
 """每个写接口都要留操作日志。加了新的写接口，要在这里补一条调用；确实不用记的写进 NO_LOG 并说明原因。数据全部虚构。"""
 from __future__ import annotations
 
+import io
 from datetime import datetime, timezone
 
 import docx
+import openpyxl
 import pytest
 from bson import ObjectId
 from fastapi.testclient import TestClient
 
 from backend.app import app
+from geo.content import evidence
 from geo.db import col
 from geo.facts.store import add_fact
 from geo.facts.versions import fact_marks
@@ -33,6 +36,15 @@ NO_LOG = {
 
 DRAFT = {"rev": 1, "title": "星澜咖啡机怎么选", "summary": "看容量和清洗", "body_paragraphs": ["先看容量，再看好不好清洗。"]}
 FACT = {"fact": "星澜咖啡机水箱容量 1.5 升", "fact_type": "spec", "source_url": "https://example.com/spec"}
+
+
+def form() -> bytes:
+    """一份没有填的缺证据表格。"""
+    wb, out = openpyxl.Workbook(), io.BytesIO()
+    wb.active.append(evidence.HEAD)
+    wb.save(out)
+    return out.getvalue()
+
 
 # 路径里的编号都对应 library() 里放好的数据
 IDS = {"question_id": "q1", "job_id": "", "action": "cancel", "run_id": "r1", "fact_id": "", "doc_id": "d1",
@@ -72,6 +84,8 @@ CALLS: dict[str, dict] = {
     "POST /api/gaps/{report_id}/cause/review": {"json": {"seen": "buried", "ok": True}},
     "POST /api/content/generate": {"params": {"gap_id": "g1"}},
     "POST /api/content/patch": {"params": {"gap_id": "g1"}},
+    "POST /api/content/evidence/import": {"params": {"confirm": True}, "files": {"file": ("资料.xlsx", form())}},
+    "POST /api/content/evidence/rewrite": {"json": {"keys": ["e-1"]}},
     "PUT /api/content/drafts/{draft_id}": {"json": {**DRAFT, "title": "星澜咖啡机怎么挑"}},
     "POST /api/content/drafts/{draft_id}/review": {"json": {"kind": "editor", "ok": True, "rev": 1}},
     "DELETE /api/content/{draft_id}": {},
@@ -118,7 +132,8 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr("backend.routers.facts.import_document", lambda *a, **k: {"candidate_facts": 1, "chunks": 1, "reused": False})
     monkeypatch.setattr("backend.routers.diagnose.run_diagnosis", lambda *a, **k: {"diagnose_run_id": "dg2"})
     monkeypatch.setattr("backend.routers.diagnose.check_gap", lambda *a: {"stage": "unknown", "reason": "no_own_page", "evidence": []})
-    monkeypatch.setattr("backend.routers.content.generate_for_gap", lambda *a, **k: {"status": "approved", "draft_id": "dr2"})
+    monkeypatch.setattr("backend.routers.content.queue_draft", lambda *a, **k: {"status": "queued", "draft_id": "dr2"})
+    monkeypatch.setattr("backend.routers.content.evidence.rewrite", lambda *a: {"queued": 1, "draft_ids": ["dr2"], "skipped": []})
     monkeypatch.setattr("backend.routers.content.patch_for_gap", lambda *a, **k: {"status": "approved", "draft_id": "dr2"})
     monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
     with TestClient(app) as c:

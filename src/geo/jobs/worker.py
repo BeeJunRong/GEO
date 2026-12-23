@@ -1,4 +1,4 @@
-"""执行采集任务：领一条、问一条、存一条，问完打分、出报表。重新打分和复测对比也在这里做。网页服务只建任务。
+"""执行采集任务：领一条、问一条、存一条，问完打分、出报表。重新打分、复测对比和写稿也在这里做。网页服务只建任务。
 
 可以同时开几个进程；进程中途没了，重新启动就接着问。
 """
@@ -20,6 +20,7 @@ from pymongo.errors import PyMongoError
 from ..collector import api_engines, doubao
 from ..collector.answers import save_answer
 from ..collector.platforms import PLATFORMS, WEB, channel_of
+from ..content import generator as drafts
 from ..db import col
 from ..runs.trace import finish_eval_run
 from ..utils.product_match import ProductNotFound, brand_config
@@ -205,9 +206,10 @@ def run_job(job: dict[str, Any], worker: str, no_tty: bool = True) -> bool:
 
 
 def work_once(worker: str) -> bool:
-    """按确认的先后，推进第一个能做的任务。"""
+    """先写一篇排队的稿，再按确认的先后，推进第一个能做的任务。一样做一件，谁也不会一直等。"""
+    wrote = drafts.work_once(worker)
     jobs = col("collect_jobs").find({"status": {"$in": ACTIVE}}).sort("confirmed_at", 1)
-    return any(run_job(job, worker) for job in jobs)
+    return any(run_job(job, worker) for job in jobs) or wrote
 
 
 def run_forever() -> None:

@@ -92,6 +92,7 @@ def review_draft(draft: dict[str, Any], kind: str, ok: bool, note: str, rev: int
 
 def edit_draft(draft: dict[str, Any], new: dict[str, Any], rev: int, user: dict[str, Any]) -> dict[str, Any]:
     """人工修改内容。重新跑一遍检查；真的改了，两项审核都作废。"""
+    from .generator import rivals  # generator 用到本文件，放在这里避免循环导入
     if draft.get("status") != "approved":
         raise ReviewError("内容还没写成，不能修改")
     changed = [k for k in FIELDS if (draft.get(k) or "") != (new[k] or "")]
@@ -105,7 +106,10 @@ def edit_draft(draft: dict[str, Any], new: dict[str, Any], rev: int, user: dict[
     text = changed_text(before, new)  # 改页面时只查改动的部分，新写的内容就是全文
     if before:  # 原页面里已有的数字可以留着
         allowed = [*facts, {"fact_id": "page", "fact": " ".join([before["title"], before["summary"], *before["body_paragraphs"]])}]
-    ok, reasons = verify_draft({"body_paragraphs": [text], "used_fact_ids": [f["fact_id"] for f in allowed]}, allowed)
+    cited = {"used_fact_ids": [f["fact_id"] for f in allowed], "question_text": draft.get("question_text"), "entity": draft.get("entity")}
+    # 按稿型写的查整篇，字数、是不是罗列、看不看得出是谁写的也要合格；其他的只查这次写的字
+    what = {**new, "format": draft["format"]} if draft.get("format") else {"body_paragraphs": [text]}
+    ok, reasons = verify_draft({**what, **cited}, allowed, rivals=rivals(draft.get("product_id") or ""))
     if not ok:
         raise EditRejected("没有保存：" + "；".join(reasons))
     done = col("content_drafts").update_one(version_of(draft["draft_id"], rev), {"$set": {

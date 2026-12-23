@@ -237,7 +237,7 @@ def score_snapshot(snapshot: dict[str, Any], brand_word: str,
             acc_risk.append({"category": f["category"], "claim": f["claim"], "span": f["span"]})
         elif not _category_cands(f["category"], fact_entries, variants):
             acc_pending.append({"entity": brand_word, "source": "acc",
-                                "missing_desc": f"ACC 未核实：回答称「{f['claim']}」，知识库缺「{f['category']}」类条目"})
+                                "need": f"AI 回答里说「{f['claim']}」，实际情况是什么", "why": f"知识库里没有「{f['category']}」这类资料，没法判断说得对不对"})
     if (n_sup + n_con) > 0:
         dims["acc"] = {"score": round(n_sup / (n_sup + n_con), 4), "weight": WEIGHTS["acc"],
                        "evidence": f"事实点 {len(acc_items)} 条：支持{n_sup}/反驳{n_con}/未核实{len(acc_items)-n_sup-n_con}"}
