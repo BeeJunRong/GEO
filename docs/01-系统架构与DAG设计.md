@@ -32,7 +32,7 @@
 [N] 内容生成（LLM单次）+ 事实校验 ──► content_drafts
       │                              │（缺事实→待补事实队列，人工）
       ▼                              ▼
-[P] 投放登记 ──► publish_records
+[P] 发布、投放登记 ──► publish_tasks、publish_records（`29`）
       │
       ▼
 [T] 复测（由人触发，沿用同版本问句集重新采集）──► 对比上期 scores
@@ -50,7 +50,7 @@
 | K 事实库 | 人工录入 | `brand_facts` | fact_id | 可重跑 |
 | G 缺口诊断 | `brand_facts` + `scores` | `gap_reports` | (report_id) | 可重跑 |
 | N 内容生成 | `gap_reports` + `brand_facts` | `content_drafts` | (gap_id, attempt) | 校验不过→重生成(有上限)→待补事实 |
-| P 投放登记 | `content_drafts` | `publish_records` | record_id | 可重跑 |
+| P 发布、投放登记 | `content_drafts` | `publish_tasks`、`publish_records` | (draft_id, rev, account_id) | 结果不明的不自动重发，见 `29` §5 |
 | T 复测 | `questions`(同版本) | 新一轮 `eval_snapshots`/`scores` | (collect_round+1) | 可重跑 |
 
 ## 4. 三条采集路径分离（禁止混算）

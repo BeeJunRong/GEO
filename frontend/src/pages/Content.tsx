@@ -127,7 +127,7 @@ function DraftModal({ id, onClose, onChanged }: { id: string; onClose: () => voi
             })}
           </div>
           <div className={d.publishable ? 'ok' : 'muted'} style={{ marginTop: 12 }}>
-            {d.publishable ? '两项审核都通过了，可以去「投放登记」。' : `还不能投放：${d.block}。`}
+            {d.publishable ? '两项审核都通过了，可以去「发布」。' : `还不能投放：${d.block}。`}
           </div>
         </>}
         <div style={{ marginTop: 14, textAlign: 'right' }}><button className="btn" onClick={onClose}>关闭</button></div>

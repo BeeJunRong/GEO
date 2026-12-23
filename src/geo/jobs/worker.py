@@ -1,4 +1,4 @@
-"""执行采集任务：领一条、问一条、存一条，问完打分、出报表。重新打分和复测对比也在这里做。网页服务只建任务。
+"""执行采集任务：领一条、问一条、存一条，问完打分、出报表。重新打分、复测对比、发布到客户账号也在这里做。网页服务只建任务。
 
 可以同时开几个进程；进程中途没了，重新启动就接着问。
 """
@@ -21,6 +21,8 @@ from ..collector import api_engines, doubao, manual
 from ..collector.answers import save_answer
 from ..collector.platforms import PLATFORMS, WEB, channel_of
 from ..db import col
+from ..publish import sender
+from ..publish import tasks as publish_tasks
 from ..runs.trace import finish_eval_run
 from ..utils.product_match import ProductNotFound, brand_config
 from ..utils.snapshots import latest_round
@@ -221,12 +223,14 @@ def run_forever() -> None:
         cost.price(platform)  # 价格填错了，启动时就报出来
     cost.round_cap(), cost.month_cap()
     store.ensure_indexes()
+    publish_tasks.ensure_indexes()
     while True:
         try:
             with heartbeat() as worker:
                 print(f"[worker] 已启动 {worker}")
                 while True:
-                    if not work_once(worker):
+                    sent = sender.publish_once(worker)  # 先发布：打一轮分可能要几十分钟
+                    if not work_once(worker) and not sent:
                         time.sleep(IDLE_S)
         except Exception as exc:  # noqa: BLE001  # 一次出错不能让整个进程退出
             # 换个名字重来：刚才领到一半的没人再续租，过期后会重新领

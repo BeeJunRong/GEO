@@ -151,6 +151,34 @@ export interface WhereData {
   platforms: WherePlatform[]; sites: WhereSite[];
   questions: { question_id: string; text: string; platforms: Record<string, WhereCell> }[];
 }
+// ---- 发布（docs/29） ----
+export type PublishResult = 'published' | 'not_sent' | 'rejected' | 'cancelled';
+export type PublishStatus = 'waiting' | 'sending' | 'draft_box' | 'in_review' | 'published' | 'failed' | 'unknown' | 'cancelled';
+export interface PublishInfo { is_ad: boolean; ai_used: boolean; ai_label: 'text' | 'platform' | 'both' | null; cover_url: string }
+export interface Consent { agreed_by: string; agreed_on: string; note: string }
+export interface AccountSettings { name: string; per_day: number; gap_minutes: number; origin_url: string }
+export interface ChannelAccount extends AccountSettings {
+  account_id: string; platform: string; platform_label: string; keys_ok: boolean; enabled: boolean; auto: boolean; day_used: number;
+  stopped: { reason: string; by: string; at: string } | null;
+  consent: (Consent & { recorded_by: string; recorded_at: string }) | null;
+}
+export interface ChannelPlatform { key: string; label: string; way: 'direct' | 'draft_box' | 'manual'; needs_origin: boolean; key_fields: string[] }
+export interface PublishDraft {
+  draft_id: string; rev: number; kind?: 'patch' | null; title: string; question_text?: string | null; by_ai: boolean;
+  block: string; info: PublishInfo | null; not_for: Record<string, string>;
+}
+export interface PublishTask {
+  task_id: string; draft_id: string; rev: number; account_id: string; title: string; platform_label: string; way: ChannelPlatform['way'];
+  account: string | null; status: PublishStatus; status_label: string; reason: string; next: { who: string; what: string };
+  choices: PublishResult[]; published_url?: string | null; created_at: string; created_by: string; updated_at: string;
+}
+export interface PublishBoard {
+  platforms: ChannelPlatform[]; accounts: ChannelAccount[]; drafts: PublishDraft[]; tasks: PublishTask[]; worker_alive: boolean;
+}
+export interface PublishPackage {
+  title: string; summary: string; body: string; title_len: number; body_len: number; title_max: number | null; body_max: number | null;
+  limit_note: string; todo: string[]; warnings: string[];
+}
 export interface TrashItem { kind: string; id: string; title: string; deleted_at: string; deleted_by: string | null }
 // 评测集：答案格式和后端 K2 一致
 export interface GoldClaim {
@@ -356,6 +384,20 @@ export const api = {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }),
   drafts: () => req<Draft[]>(withP('/content/drafts')),
   pending: () => req(withP('/content/pending')),
+  publishBoard: () => req<PublishBoard>(withP('/publish/board')),
+  addAccount: (b: { platform: string; name: string; per_day: number; gap_minutes: number; origin_url: string }) =>
+    req<{ account_id: string }>('/publish/accounts', jsonBody('POST', { ...b, product_id: curProduct })),
+  editAccount: (id: string, b: { name?: string; per_day?: number; gap_minutes?: number; origin_url?: string; auto?: boolean; consent?: Consent }) =>
+    req(`/publish/accounts/${encodeURIComponent(id)}`, jsonBody('PUT', b)),
+  accountState: (id: string, enabled: boolean, reason = '') =>
+    req(`/publish/accounts/${encodeURIComponent(id)}/state`, jsonBody('POST', { enabled, reason })),
+  savePublishInfo: (draftId: string, b: { rev: number; is_ad: boolean; ai_used: boolean; ai_label: PublishInfo['ai_label']; cover_url: string }) =>
+    req(`/publish/drafts/${encodeURIComponent(draftId)}/info`, jsonBody('PUT', b)),
+  addPublishTask: (draftId: string, rev: number, accountId: string) =>
+    req<{ task_id: string }>('/publish/tasks', jsonBody('POST', { draft_id: draftId, rev, account_id: accountId })),
+  publishPackage: (taskId: string) => req<PublishPackage>(`/publish/tasks/${encodeURIComponent(taskId)}/package`),
+  publishResult: (taskId: string, result: PublishResult, url = '', note = '') =>
+    req(`/publish/tasks/${encodeURIComponent(taskId)}/result`, jsonBody('POST', { result, url, note })),
   publish: (b: { draft_id: string; channel: string; published_url: string; owner: string }) =>
     req('/publish', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }),
   retest: (version = 'formal', platform = 'doubao', baseline = 'previous') =>
@@ -368,7 +410,7 @@ export const api = {
   published: () => req<PublishedData>(withP('/retest/published')),
   setPublishedQuestions: (recordId: string, ids: string[]) =>
     req<{ question_ids: string[] }>(`/retest/published/${encodeURIComponent(recordId)}/questions`, jsonBody('PUT', { question_ids: ids })),
-  deploy: (draftId: string) => req(`/deploy?draft_id=${encodeURIComponent(draftId)}`, { method: 'POST' }),
+  deploy: (draftId: string) => req<{ rev: number; published: boolean }>(`/deploy?draft_id=${encodeURIComponent(draftId)}`, { method: 'POST' }),
   importFact: (file: File, entity = '') => {
     const fd = new FormData();
     fd.append('file', file);

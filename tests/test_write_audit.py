@@ -35,12 +35,13 @@ NO_LOG = {
 }
 
 DRAFT = {"rev": 1, "title": "星澜咖啡机怎么选", "summary": "看容量和清洗", "body_paragraphs": ["先看容量，再看好不好清洗。"]}
+INFO = {"rev": 1, "is_ad": False, "ai_used": True, "ai_label": "text", "cover_url": ""}
 FACT = {"fact": "星澜咖啡机水箱容量 1.5 升", "fact_type": "spec", "source_url": "https://example.com/spec"}
 
 # 路径里的编号都对应 library() 里放好的数据
 IDS = {"question_id": "q1", "job_id": "", "action": "cancel", "run_id": "r1", "fact_id": "", "doc_id": "d1",
        "report_id": "g1", "draft_id": "dr1", "pending_id": "pf1", "record_id": "pub1", "comparison_id": "c1",
-       "user_id": "u1", "product_id": PID, "item_id": "i1", "review_id": "v1", "snapshot_id": str(SNAP), "site_id": "zhihu", "import_id": ""}
+       "user_id": "u1", "product_id": PID, "item_id": "i1", "review_id": "v1", "snapshot_id": str(SNAP), "account_id": "ca1", "task_id": "pt1", "site_id": "zhihu", "import_id": ""}
 
 # 接口 -> 请求内容。product_id 每次都带
 CALLS: dict[str, dict] = {
@@ -83,6 +84,12 @@ CALLS: dict[str, dict] = {
     "DELETE /api/content/pending/{pending_id}": {},
     "POST /api/publish": {"json": {"draft_id": "dr1", "channel": "官网", "published_url": "https://example.com/a", "owner": "甲"}},
     "DELETE /api/publish/{record_id}": {},
+    "POST /api/publish/accounts": {"json": {"product_id": PID, "platform": "zhihu", "name": "星澜", "per_day": 1, "gap_minutes": 60}},
+    "PUT /api/publish/accounts/{account_id}": {"json": {"per_day": 2}},
+    "POST /api/publish/accounts/{account_id}/state": {"json": {"enabled": False, "reason": "客户叫停"}},
+    "PUT /api/publish/drafts/{draft_id}/info": {"json": INFO},
+    "POST /api/publish/tasks": {"json": {"draft_id": "dr1", "rev": 1, "account_id": "ca1"}},
+    "POST /api/publish/tasks/{task_id}/result": {"json": {"result": "cancelled"}},
     "POST /api/retest": {},
     "PUT /api/retest/published/{record_id}/questions": {"json": {"question_ids": ["q1"]}},
     "PUT /api/retest/controls": {"json": {"product_id": PID, "question_ids": ["q1"]}},
@@ -159,7 +166,7 @@ def library():
                                    "cause": {"stage": "usable", "reason": "buried", "evidence": []}})
     done = {"ok": True, "at": AT}
     col("content_drafts").insert_one({
-        **mine, **DRAFT, "draft_id": "dr1", "status": "approved", "used_fact_ids": [],
+        **mine, **DRAFT, "draft_id": "dr1", "status": "approved", "used_fact_ids": [], "publish_info": INFO,
         "reviews": {"editor": {**done, "by": "乙"}, "fact": {**done, "by": "丙", "fact_marks": {}}}})
     col("report_runs").insert_one({**mine, "run_id": "r1", "audience": "client", "review": {"status": "draft"}})
     col("retest_comparisons").insert_one({**mine, "comparison_id": "c1", "review": {"status": "draft"}})
@@ -167,6 +174,9 @@ def library():
     col("pending_facts").insert_one({**mine, "pending_id": "pf1", "status": "pending"})
     col("scores").insert_one({**mine, "snapshot_id": SNAP, "rule_version": RULE_VERSION})
     col("publish_records").insert_one({**mine, "record_id": "pub1", "draft_id": "dr0"})
+    col("channel_accounts").insert_one({**mine, "account_id": "ca1", "platform": "zhihu", "name": "星澜", "enabled": True, "auto": False})
+    col("publish_tasks").insert_one({**mine, "task_id": "pt1", "draft_id": "dr0", "rev": 1, "account_id": "ca1", "platform": "zhihu",
+                                     "status": "waiting", "attempt": 0})
     col("users").insert_one({"user_id": "u1", "username": "yunying", "role": "operator", "password_hash": "x", "products": []})
     col("gold_items").insert_one({
         **mine, "item_id": "i1", "split": "practice", "group": "g", "question": "咖啡机怎么挑", "answer": answer,
@@ -178,15 +188,14 @@ def library():
 
 
 def test_repeating_a_write_that_changes_nothing_is_not_logged_as_new(client, library, tmp_path, monkeypatch):
-    """事实以前录过、资料以前导入过、这一版以前部署过：返回原来那条，日志里不能写成又是谁新加的。"""
+    """事实以前录过、资料以前导入过：返回原来那条，日志里不能写成又是谁新加的。"""
     monkeypatch.setattr("backend.routers.facts.import_document", import_document)
     d = docx.Document()
     d.add_paragraph("星澜咖啡机保修 2 年")
     d.save(tmp_path / "保修.docx")
     file = {"files": {"file": ("保修.docx", (tmp_path / "保修.docx").read_bytes())}}
     for path, call, action in (("/api/facts", {"json": FACT}, "fact_added"),
-                               ("/api/facts/import", file, "document_imported"),
-                               ("/api/deploy", {"params": {"draft_id": "dr1"}}, "site_deploy_registered")):
+                               ("/api/facts/import", file, "document_imported")):
         params = {"product_id": PID, **call.pop("params", {})}
         for _ in range(2):
             r = client.post(path, params=params, **call)

@@ -1,4 +1,4 @@
-"""真实 MongoDB 上的采集任务：两个进程同时跑，或者跑到一半被杀后重启，都不重不漏。
+"""真实 MongoDB 上的采集和发布：两个进程同时跑，或者跑到一半被杀后重启，都不重不漏。
 
 设了 TEST_MONGO_URI 才运行，CI 里有。每次新建一个随机名字的库，结束时只删这个库：
     TEST_MONGO_URI=mongodb://127.0.0.1:27017 python -m pytest tests/test_jobs_mongo.py -q
@@ -11,6 +11,7 @@ import sys
 import time
 import uuid
 from collections import Counter
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -20,11 +21,13 @@ from pymongo import MongoClient
 import geo.db as dbmod
 from geo.db import col
 from geo.jobs import store
+from geo.publish import tasks
 
 ROOT = Path(__file__).resolve().parents[1]
 URI = os.environ.get("TEST_MONGO_URI", "")
 needs_mongo = pytest.mark.skipif(not URI, reason="没有设 TEST_MONGO_URI")
 PID = "p-mongo"
+NOW = datetime.now(timezone.utc)
 ALL = [(f"q{q}", i) for q in range(20) for i in range(1, 6)]
 
 # 在另一个进程里跑真的执行进程，只把提问和出报表换成在库里记一笔。租约改短，免得等两分钟
@@ -47,6 +50,28 @@ run.run_pipeline = lambda *a, **k: get_db()["reports"].insert_one({})
 store.LEASE, worker.RENEW_EVERY_S, worker.IDLE_S = timedelta(seconds=5), 1, 0.2
 get_db()["ready"].insert_one({})
 worker.run_forever()
+"""
+
+# 发布也一样：真的走一遍领取、占名额、记结果，只把交给平台那一步换成在库里记一笔
+PUBLISHER = """
+import os, time
+SLOW = 0.1
+from geo.db import get_db
+from geo.publish import keys, sender
+from geo.publish.platforms import PLATFORMS
+from geo.publish.platforms.base import Sent
+
+def send(content, info, account, mine):
+    get_db()["sent"].insert_one({"pid": os.getpid(), "title": content["title"]})
+    time.sleep(SLOW)
+    return Sent("in_review", "1")
+
+PLATFORMS["baijiahao"].send = send
+keys.keys_of = lambda account: {"app_id": "fake", "app_token": "fake"}
+get_db()["ready"].insert_one({})
+while True:
+    sender.publish_once(str(os.getpid()))
+    time.sleep(0.01)
 """
 
 
@@ -77,8 +102,8 @@ def start(db):
     """启动一个执行进程，等它准备好。结束时先停掉进程，再删库。"""
     procs = []
 
-    def go() -> subprocess.Popen:
-        procs.append(subprocess.Popen([sys.executable, "-X", "utf8", "-c", WORKER], env={
+    def go(code: str = WORKER) -> subprocess.Popen:
+        procs.append(subprocess.Popen([sys.executable, "-X", "utf8", "-c", code], env={
             **os.environ, "PYTHONPATH": str(ROOT / "src"), "MONGO_URI": URI, "MONGO_DB": db.name,
             "DEEPSEEK_API_KEY": "test-key"}))
         _wait(lambda: db["ready"].count_documents({}) == len(procs))
@@ -138,6 +163,57 @@ def test_only_one_job_scores_at_a_time(db):
     assert store.claim_finish(collected, "w2")
     with pytest.raises(store.JobError, match="采集后的打分"):
         rescore()
+
+
+def _queue(titles, accounts, per_day=50):
+    """每个标题一篇审过的稿，轮流排到几个账号上。"""
+    ok = {"ok": True, "at": NOW}
+    for i in range(accounts):
+        col("channel_accounts").insert_one({"account_id": f"ca-{i}", "product_id": PID, "platform": "baijiahao", "name": "星澜", "enabled": True,
+                                            "auto": False, "per_day": per_day, "gap_minutes": 0, "origin_url": "https://xinglan.example/",
+                                            "day": None, "day_used": 0, "last_at": None})
+    for i, title in enumerate(titles):
+        d = {"draft_id": f"d{i}", "rev": 1, "product_id": PID, "status": "approved", "used_fact_ids": [], "title": title, "summary": "",
+             "body_paragraphs": ["星澜咖啡机可以看看。"], "reviews": {"editor": {**ok, "by": "a"}, "fact": {**ok, "by": "b", "fact_marks": {}}},
+             "publish_info": {"rev": 1, "is_ad": False, "ai_used": True, "ai_label": "text", "cover_url": ""}}
+        col("content_drafts").insert_one(d)
+        acc = col("channel_accounts").find_one({"account_id": f"ca-{i % accounts}"})
+        tasks.create(d, 1, acc, {"username": "ed"})
+
+
+@needs_mongo
+def test_two_processes_never_publish_the_same_draft(db, start):
+    titles = [f"星澜咖啡机值不值得买{i}" for i in range(30)]
+    _queue(titles, accounts=30)
+    start(PUBLISHER), start(PUBLISHER)
+    _wait(lambda: col("publish_tasks").count_documents({"status": "in_review"}) == 30)
+    sent = list(db["sent"].find())
+    assert sorted(s["title"] for s in sent) == sorted(titles) and len({s["pid"] for s in sent}) == 2
+
+
+@needs_mongo
+def test_two_processes_keep_the_daily_limit(db, start):
+    _queue([f"星澜咖啡机值不值得买{i}" for i in range(12)], accounts=1, per_day=3)
+    start(PUBLISHER), start(PUBLISHER)
+    _wait(lambda: col("publish_tasks").count_documents({"status": "in_review"}) == 3)
+    time.sleep(1)  # 多等一会儿，看会不会超
+    assert db["sent"].count_documents({}) == 3 and col("channel_accounts").find_one()["day_used"] == 3
+    assert col("publish_tasks").count_documents({"status": "waiting"}) == 9
+
+
+@needs_mongo
+def test_killed_while_publishing_is_never_sent_again(db, start):
+    _queue(["星澜咖啡机值不值得买"], accounts=1)
+    first = start(PUBLISHER.replace("SLOW = 0.1", "SLOW = 60"))
+    _wait(lambda: db["sent"].count_documents({}) == 1)
+    first.kill()
+    first.wait()
+    assert col("publish_tasks").find_one()["status"] == "sending"
+    col("publish_tasks").update_one({}, {"$set": {"lease_until": NOW - timedelta(minutes=1)}})
+    start(PUBLISHER)
+    _wait(lambda: col("publish_tasks").find_one()["status"] == "unknown")
+    time.sleep(1)
+    assert db["sent"].count_documents({}) == 1
 
 
 def test_ci_uses_the_deployed_mongo_version():

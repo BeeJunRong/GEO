@@ -64,6 +64,7 @@ def test_content_product_isolation(client: TestClient) -> None:
 
 def test_publish_inherits_product_from_draft(client: TestClient) -> None:
     col("content_drafts").insert_one({"draft_id": "d-src", "product_id": "p-gamma", "status": "approved",
+                                      "publish_info": {"rev": 1, "is_ad": False, "ai_used": False, "ai_label": None, "cover_url": ""},
                                       "reviews": {"editor": {"by": "a", "ok": True}, "fact": {"by": "b", "ok": True}}})
     col("users").update_one({"username": "admin"}, {"$set": {"password_hash": hash_password("pw-adm")}})
     h = _login(client, "admin", "pw-adm")
