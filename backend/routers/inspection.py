@@ -35,8 +35,17 @@ def get_sampled(product_id: str = Query(...),
     check_product(product_id, user)
     out = []
     for s in col("scores").find(_score_query(product_id)).sort("computed_at", -1):
-        snap = col("eval_snapshots").find_one({"_id": s.get("snapshot_id")}) or {}
-        q = col("questions").find_one({"question_id": snap.get("question_id")}) or {}
+        snap_query: dict[str, Any] = {"_id": s.get("snapshot_id"), "product_id": product_id}
+        if s.get("question_id") is not None:
+            snap_query["question_id"] = s["question_id"]
+        snap = col("eval_snapshots").find_one(live(snap_query)) or {}
+        q = {}
+        if snap:
+            q = col("questions").find_one(live({
+                "question_id": snap.get("question_id"),
+                "product_id": {"$in": [product_id, None]},
+                "question_set_version": snap.get("question_set_version"),
+            })) or {}
         out.append({
             "snapshot_id": str(s.get("snapshot_id")),
             "question": q.get("text", ""),

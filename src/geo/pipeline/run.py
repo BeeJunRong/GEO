@@ -109,6 +109,8 @@ def run_pipeline(version: str = "formal", platform: str = "doubao",
     brand 缺省取产品名；产品不存在时直接报错。
     网页发起的运行由执行进程先采完，再带着 eval_run_id 和采集失败清单来做后面几步。
     """
+    if version == "candidate":
+        raise ValueError("candidate 是备选题池，确认后进入 formal 才能运行")
     brand = brand or product_name(product_id)
     if collect_round is None:
         collect_round = (next_round(version, platform, product_id) if do_collect
@@ -160,12 +162,16 @@ def run_pipeline(version: str = "formal", platform: str = "doubao",
             summary["report"] = generate_report(version, platform, language=language, brand_name=brand,
                                                 include_sample=include_sample, make_pdf=make_pdf,
                                                 product_id=product_id, collect_round=collect_round)
-        finish_eval_run(eval_run_id, "finished", collect_failures=collect_failures)
-        summary["status"] = "finished"
+        score_summary = summary.get("score") or {}
+        score_issues = sum(score_summary.get(key, 0) for key in ("trace_invalid", "path_rejected"))
+        final_status = "partial_failed" if collect_failures or score_issues else "finished"
+        finish_eval_run(eval_run_id, final_status, collect_failures=collect_failures,
+                        score_summary=score_summary or None)
+        summary["status"] = final_status
     except JobStopped:  # 取消时已经记好；由别的进程接手的，也由它来记
         raise
     except Exception as exc:  # noqa: BLE001
         finish_eval_run(eval_run_id, "failed", collect_failures=collect_failures,
-                        error=format_exc(exc))
+                        score_summary=summary.get("score") or None, error=format_exc(exc))
         raise
     return summary

@@ -5,11 +5,13 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
+from pymongo.errors import DuplicateKeyError
+
 from ..db import col
 from ..scoring.r1 import dim_sentiment  # 只数褒贬词、不看说的是谁，仅留作参考；诊断和报表用打分写回的 recommend
 from ..scoring.r4 import MAX_SPANS
 from ..utils.product_match import brand_config, find_mentions
-from ..utils.snapshots import next_repeat_idx
+from ..utils.snapshots import ensure_snapshot_indexes, next_repeat_idx
 from .platforms import WEB, channel_of
 
 
@@ -55,6 +57,10 @@ def save_answer(q: dict[str, Any], ans: Answer, platform: str, collect_round: in
     spans = find_mentions(ans.text, *brand_config(product_id))
     _, senti_ev = dim_sentiment(ans.text)
     channel = channel_of(platform)
+    allocate_repeat = repeat_idx is None
+    if allocate_repeat and task_id:
+        repeat_idx = next_repeat_idx(q["question_id"], q["question_set_version"], platform,
+                                    collect_round, product_id, collect_path=channel)
     snap = {
         "collect_path": channel,
         "scoring_eligible": True,
@@ -72,16 +78,29 @@ def save_answer(q: dict[str, Any], ans: Answer, platform: str, collect_round: in
         "cited_urls": ans.cited_urls,
         "screenshot_path": ans.screenshot_path,
         "collect_round": collect_round,
-        "repeat_idx": repeat_idx or next_repeat_idx(q["question_id"], q["question_set_version"], platform,
-                                                    collect_round, product_id),
+        "repeat_idx": repeat_idx,
         "is_sample": False,
         "product_id": product_id,
     }
     if ans.cited_urls_status:
         snap["cited_urls_status"] = ans.cited_urls_status
     if not task_id:
-        snap["_id"] = col("eval_snapshots").insert_one(snap).inserted_id
-        return snap
+        # 独一无二的索引是最后一道防线；并发写入时重新分配 repeat_idx。
+        for _attempt in range(3):
+            ensure_snapshot_indexes()
+            snap.pop("_id", None)
+            if allocate_repeat:
+                snap["repeat_idx"] = next_repeat_idx(
+                    q["question_id"], q["question_set_version"], platform,
+                    collect_round, product_id, collect_path=channel,
+                )
+            try:
+                snap["_id"] = col("eval_snapshots").insert_one(snap).inserted_id
+                return snap
+            except DuplicateKeyError:
+                if not allocate_repeat:
+                    raise
+        raise CollectError("repeat_idx_conflict")
     snap |= {"task_id": task_id, "usage": ans.usage, "latency_s": ans.latency_s}
     col("eval_snapshots").update_one({"task_id": task_id}, {"$setOnInsert": snap}, upsert=True)
     return col("eval_snapshots").find_one({"task_id": task_id})

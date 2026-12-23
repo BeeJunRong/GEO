@@ -1,6 +1,7 @@
 """运行追踪（每运行一文档）：eval_runs / diagnose_runs。docs/09 §1、ADR-002 抽检政策的数据基础。
 
-状态机：running → finished|failed；start 写 started_at，finish 写 ended_at。
+状态机：running → finished|partial_failed|failed；start 写 started_at，finish 写 ended_at。
+partial_failed 表示后续节点已执行，但至少一项采集或打分失败，不能展示为完全成功。
 """
 from __future__ import annotations
 
@@ -49,10 +50,13 @@ def stage_eval_run(eval_run_id: str, stage: str) -> None:
 
 def finish_eval_run(eval_run_id: str, status: str = "finished",
                     collect_failures: list[dict[str, Any]] | None = None,
+                    score_summary: dict[str, Any] | None = None,
                     error: str | None = None) -> None:
     upd: dict[str, Any] = {"status": status, "ended_at": _now()}
     if collect_failures:
         upd["collect_failures"] = collect_failures
+    if score_summary is not None:
+        upd["score_summary"] = score_summary
     if error:
         upd["error"] = error
     col("eval_runs").update_one({"eval_run_id": eval_run_id}, {"$set": upd})

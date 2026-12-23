@@ -20,10 +20,10 @@ from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
 from ..alerts import send_alert
-from ..collector.platforms import platform_label
+from ..collector.platforms import channel_of, platform_label
 from ..db import col
 from ..runs.trace import finish_eval_run, start_eval_run
-from ..utils.snapshots import is_brand_question, next_repeat_idx, next_round
+from ..utils.snapshots import ensure_snapshot_indexes, is_brand_question, next_repeat_idx, next_round
 from ..utils.soft_delete import audit, live
 from . import quota
 
@@ -71,6 +71,7 @@ def ensure_indexes() -> None:
     col("collect_jobs").create_index("score_key", unique=True, sparse=True)
     col("collect_jobs").create_index("expires_at", expireAfterSeconds=0)
     col("eval_snapshots").create_index("task_id", unique=True, sparse=True)
+    ensure_snapshot_indexes()
 
 
 # ---- 建任务、确认 ----
@@ -142,7 +143,8 @@ def confirm(job_id: str, actor: dict[str, Any] | None, pipeline: bool = True,
     n, repeats = len(job["questions"]), job["repeats"]
     rows = []
     for i, q in enumerate(job["questions"]):
-        start = next_repeat_idx(q["question_id"], version, platform, rnd, product_id)
+        start = next_repeat_idx(q["question_id"], version, platform, rnd, product_id,
+                                collect_path=channel_of(platform))
         # seq：先把所有题问一遍，再从头问第二遍，同一题的两次提问隔开时间
         rows += [{**q, "task_id": f"{job_id}:{q['question_id']}:{start + k}", "job_id": job_id,
                   "platform": platform, "product_id": product_id, "question_set_version": version,
