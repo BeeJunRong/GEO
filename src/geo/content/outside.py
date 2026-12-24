@@ -11,7 +11,7 @@ from .generator import rivals
 from .verifier import verify_draft
 from .voice import voice_of
 
-_SENTENCE = re.compile(r"[^。！？!?；;\n]+")
+_SENTENCE = re.compile(r"[^。！？!?；;\n]{1,300}")  # 太长的切开：核对一句的时间随长度翻倍地涨
 
 
 def wrong_claims(product_id: str, texts: list[tuple[str, str]], limit: int | None = None) -> tuple[list[dict[str, str]], int, int]:

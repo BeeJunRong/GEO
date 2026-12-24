@@ -6,8 +6,9 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
+from pydantic import BaseModel, Field, ValidationError
 
 from geo.jobs import machines, remote
 
@@ -77,8 +78,13 @@ class ResultIn(RunIn):
 
 
 @router.post("/machine/result")
-def post_result(b: ResultIn, m: dict = Depends(this_machine)) -> dict[str, bool]:
-    return {"ok": remote.result(m, b.run, b.model_dump())}
+async def post_result(request: Request, m: dict = Depends(this_machine)) -> dict[str, bool]:
+    """带截图，可能有十几兆，所以先认钥匙再读内容。"""
+    try:
+        b = ResultIn.model_validate_json(await request.body())
+    except ValidationError:
+        raise HTTPException(status_code=422, detail="交来的内容不对") from None
+    return {"ok": await run_in_threadpool(remote.result, m, b.run, b.model_dump())}
 
 
 class StuckIn(RunIn):

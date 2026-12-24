@@ -276,6 +276,14 @@ def test_who_can_do_what(api, keys):
         api("GET", f"/publish/tasks/{tid}/package", user, 403)
 
 
+def test_chosen_day_is_kept_when_the_task_is_made(api, keys):
+    aid = task(ready(api, keys))["account_id"]
+    draft("d9")
+    api("PUT", "/publish/drafts/d9/info", "ed", json=INFO)
+    tid = api("POST", "/publish/tasks", "ed", json={"draft_id": "d9", "rev": 1, "account_id": aid, "not_before": "2099-01-03"})["task_id"]
+    assert task(tid)["not_before"] == "2099-01-03" and tasks.not_today(task(tid))
+
+
 def test_other_brands_cannot_see_or_touch(api, keys):
     tid = ready(api, keys)
     aid = task(tid)["account_id"]

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, fmtTime, type SiteCheck, type SiteState, type SiteVisits } from '../api';
+import { api, fmtTime, isWeb, type SiteCheck, type SiteState, type SiteVisits } from '../api';
 import type { PageKey } from '../App';
 import { errText } from '../components/ui';
 
@@ -8,6 +8,8 @@ const STATE: Record<SiteState, [string, string]> = {
 };
 const ORDER: SiteState[] = ['bad', 'warn', 'ok', 'info'];
 const path = (url: string) => { try { return decodeURI(new URL(url).pathname); } catch { return url; } };
+// 网址是从网页里读来的，不一定是正经网址
+const Page = ({ url }: { url: string }) => (isWeb(url) ? <a href={url} target="_blank" rel="noopener noreferrer">{path(url)}</a> : <>{url}</>);
 
 function Result({ c, onError }: { c: SiteCheck; onError: (e: string) => void }) {
   const [added, setAdded] = useState<string[]>([]);
@@ -34,11 +36,11 @@ function Result({ c, onError }: { c: SiteCheck; onError: (e: string) => void }) 
     {c.wrong.length > 0 && <section className="dash-card">
       <header><div><h2>官网上和品牌资料对不上的话</h2><p className="muted">不一定是官网错，也可能是资料旧了，两边对一下</p></div></header>
       <table><thead><tr><th>官网写的</th><th>品牌资料里的</th><th>在哪一页</th></tr></thead>
-        <tbody>{c.wrong.map((w, n) => <tr key={n}><td>{w.said}</td><td>{w.fact}</td><td><a href={w.where} target="_blank" rel="noopener noreferrer">{path(w.where)}</a></td></tr>)}</tbody></table>
+        <tbody>{c.wrong.map((w, n) => <tr key={n}><td>{w.said}</td><td>{w.fact}</td><td><Page url={w.where} /></td></tr>)}</tbody></table>
     </section>}
     <details className="site-pages"><summary>看了哪 {c.pages.length} 页</summary>
       <table><thead><tr><th>页面</th><th>标题</th><th>读到的正文</th></tr></thead>
-        <tbody>{c.pages.map((p) => <tr key={p.url}><td><a href={p.url} target="_blank" rel="noopener noreferrer">{path(p.url)}</a></td>
+        <tbody>{c.pages.map((p) => <tr key={p.url}><td><Page url={p.url} /></td>
           <td>{p.title || <span className="muted">没有</span>}</td><td>{p.error || `${p.chars} 个字`}</td></tr>)}</tbody></table>
     </details>
   </>;
