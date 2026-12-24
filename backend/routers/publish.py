@@ -136,7 +136,7 @@ def put_info(draft_id: str, i: Info, user: dict = Depends(_PUB)) -> dict[str, An
 
 @router.post("/tasks")
 def post_task(t: NewTask, user: dict = Depends(_PUB)) -> dict[str, Any]:
-    task = tasks.create(_draft(t.draft_id, user), t.rev, _account(t.account_id, user), user)
+    task = tasks.create(_draft(t.draft_id, user), t.rev, _account(t.account_id, user), user, t.not_before)
     return {"task_id": task["task_id"]}
 
 

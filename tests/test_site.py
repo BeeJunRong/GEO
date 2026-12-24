@@ -1,6 +1,7 @@
 """官网检查、爬虫来访、行业模板、问题归组、对外接口。网页是假的，不连外网；品牌是虚构的。"""
 from __future__ import annotations
 
+import time
 from datetime import datetime, timedelta, timezone
 
 import httpx
@@ -10,6 +11,7 @@ from fastapi.testclient import TestClient
 from backend.app import app
 from geo.auth import open_keys, sessions
 from geo.auth.passwords import hash_password
+from geo.content.outside import wrong_claims
 from geo.db import col
 from geo.deploy import check, visits
 from geo.diagnosis import fetch
@@ -280,3 +282,17 @@ def test_only_admin_makes_keys_and_junk_is_refused(api):
     assert api("POST", "/open-keys", json={"product_id": PID, "name": "x"}).status_code == 403
     for junk in ("x", sessions.create_session(col("users").find_one({"username": "boss"}))):
         assert api("GET", "/open/v1/articles", key=junk).status_code == 401
+
+
+def test_odd_links_neither_break_the_check_nor_get_listed(api, web):
+    web.pages[f"https://{SITE}/"] = (200, "text/html", html(links=f'<a href="http://[x">坏</a><a href="javascript://{SITE}/%0aalert(1)">脚本</a><a href="/buy">买</a>'))
+    r = api("POST", "/site/check", json={"product_id": PID, "domain": SITE}).json()
+    assert [p["url"] for p in r["pages"]] == [f"https://{SITE}/", f"https://{SITE}/buy"]
+
+
+def test_very_long_sentence_does_not_hang(api):
+    add_fact("星澜", "星澜咖啡机水箱容量 2 升", "spec", "https://example.com/spec", product_id=PID)
+    t0 = time.monotonic()
+    wrong, read, facts = wrong_claims(PID, [("", "".join(f"{n}元" for n in range(4000)))], limit=400)
+    assert facts == 1 and read > 50 and not wrong  # 切成一段一段地看
+    assert time.monotonic() - t0 < 10

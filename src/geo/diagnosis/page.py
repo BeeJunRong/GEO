@@ -1,6 +1,7 @@
 """从网页源码里取出标题、摘要和正文段落。不执行脚本，所以看到的就是关掉脚本后的样子。"""
 from __future__ import annotations
 
+import codecs
 import re
 from dataclasses import dataclass, field
 
@@ -14,6 +15,9 @@ _NAV = {"nav", "footer", "aside"}
 _NAV_ROLES = {"navigation", "contentinfo", "banner", "menu", "menubar"}
 _INLINE = {"a", "abbr", "b", "bdi", "bdo", "cite", "code", "data", "del", "dfn", "em", "font", "i", "ins", "kbd", "label",
            "mark", "q", "s", "small", "span", "strong", "sub", "sup", "time", "u", "var", "wbr", "img", "td", "th"}
+# 只用网页上真会见到的编码：punycode 这类解起来极慢，能把服务器拖住
+_CHARSETS = {"utf-8", "utf-16", "utf-16-le", "utf-16-be", "gb18030", "gbk", "gb2312", "big5", "big5hkscs", "hz", "ascii",
+             "iso8859-1", "iso8859-15", "cp1252", "shift_jis", "cp932", "euc_jp", "euc_kr", "cp949"}
 _META_CHARSET = re.compile(rb"charset\s*=\s*[\"']?([\w-]+)", re.I)
 
 
@@ -30,10 +34,12 @@ def _decode(html: bytes, declared: str | None) -> str:
     meta = _META_CHARSET.search(html[:4096])
     for name in (declared, meta and meta[1].decode("ascii")):
         if name:
-            try:  # 标着 gb2312 的网页常有它没有的字，用范围更大的 gb18030 读
-                return html.decode("gb18030" if name.lower() in ("gb2312", "gbk") else name, errors="replace")
-            except LookupError:
+            try:
+                known = codecs.lookup(name).name
+            except (LookupError, ValueError):
                 continue
+            if known in _CHARSETS:  # 标着 gb2312 的网页常有它没有的字，用范围更大的 gb18030 读
+                return html.decode("gb18030" if known in ("gb2312", "gbk") else known, errors="replace")
     return html.decode("utf-8", errors="replace")
 
 

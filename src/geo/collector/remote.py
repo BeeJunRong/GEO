@@ -18,12 +18,17 @@ from . import doubao
 IDLE_S = 10
 ALIVE_EVERY_S = 30
 SESSIONS: dict[str, Callable[[], ContextManager[Any]]] = {"doubao": doubao.open_session}
+MAX_TEXT, MAX_URLS = 200_000, 300  # 和服务器收的上限一样
 PAUSES = ("captcha", "rate_limited", "login")
 Post = Callable[[str, dict[str, Any]], dict[str, Any]]
 
 
 class Refused(RuntimeError):
     """服务器不认这台机器，再试也没用。"""
+
+
+class Rejected(RuntimeError):
+    """这一次的内容服务器不要，下一次照常。"""
 
 
 def connect(server: str, token: str, ca: str | None = None) -> Post:
@@ -42,8 +47,10 @@ def connect(server: str, token: str, ca: str | None = None) -> Post:
             else:
                 if r.status_code < 400:
                     return r.json()
+                if r.status_code in (401, 403):
+                    raise Refused(f"服务器不认这把钥匙（{r.status_code}）")
                 if r.status_code < 500 and r.status_code != 429:
-                    raise Refused(f"服务器没有接受（{r.status_code}）")  # 不打印返回内容，里面可能有问题原文
+                    raise Rejected(f"服务器没有接受（{r.status_code}）")  # 不打印返回内容，里面可能有问题原文
                 print(f"[采集机] 服务器暂时有问题（{r.status_code}），{wait} 秒后再试", flush=True)
             time.sleep(wait)
             wait = min(60, wait * 2)
@@ -54,6 +61,8 @@ def _ask(ask: Any, task: dict[str, Any]) -> dict[str, Any]:
     t0 = time.monotonic()
     try:
         ans = ask(task)
+        if len(ans.text) > MAX_TEXT or len(ans.cited_urls) > MAX_URLS:  # 服务器不收，照没采到算
+            raise RuntimeError("answer_too_long")
         shot = Path(ans.screenshot_path) if ans.screenshot_path else None
         out = {"text": ans.text, "cited_urls": ans.cited_urls, "captcha": ans.usage.get("captcha", 0),
                "shot": base64.b64encode(shot.read_bytes()).decode() if shot and shot.is_file() and shot.stat().st_size < 8_000_000 else None}
@@ -86,10 +95,19 @@ def work(post: Post, *, sessions: dict[str, Any] | None = None, sleep: Callable[
                 post("alive", {"run": run})
             except Refused:
                 return
+            except Rejected:
+                continue
     threading.Thread(target=beat, daemon=True).start()
+
+    def tell(path: str, body: dict[str, Any]) -> dict[str, Any]:
+        try:
+            return post(path, body)
+        except Rejected as exc:
+            print(f"[采集机] {exc}，接着做下一条", flush=True)
+            return {"state": "idle"}
     try:
         while not stop():
-            todo = post("poll", {"run": run, "ready": list(opened)})
+            todo = tell("poll", {"run": run, "ready": list(opened)})
             state = todo["state"]
             if state == "idle":
                 close()
@@ -104,12 +122,12 @@ def work(post: Post, *, sessions: dict[str, Any] | None = None, sleep: Callable[
                     opened[platform] = cm, cm.__enter__()
                 except Exception as exc:  # noqa: BLE001
                     print(f"[采集机] 没有打开：{str(exc)[:200]}", flush=True)
-                    post("stuck", {"run": run, "job_id": todo["job_id"], "kind": "login", "detail": str(exc)[:200]})
+                    tell("stuck", {"run": run, "job_id": todo["job_id"], "kind": "login", "detail": str(exc)[:200]})
             else:
                 doubao._human_pause(1, 5)  # 间隔由服务器守着，这里再错开一点
                 body = _ask(opened[todo["platform"]][1], todo["task"])
-                took = post("result", {"run": run, **body}).get("ok")
-                print(f"[采集机] {'没采到：' + body['error'] if body.get('error') else '问好一条'}{'' if took else '（服务器没有收，已经归别人了）'}", flush=True)
+                took = tell("result", {"run": run, **body}).get("ok")
+                print(f"[采集机] {'没采到：' + body['error'] if body.get('error') else '问好一条'}{'' if took else '（服务器没有收）'}", flush=True)
     finally:
         done.set()
         close()

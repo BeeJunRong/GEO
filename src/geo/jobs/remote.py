@@ -9,6 +9,7 @@ from typing import Any
 from ..collector import doubao
 from ..collector.answers import Answer, CollectError
 from ..db import col
+from ..utils.product_match import ProductNotFound
 from . import quota, store, worker
 from .machines import _now
 from .store import ACTIVE, LEASE
@@ -29,8 +30,10 @@ def alive(machine: dict[str, Any], run: str) -> None:
 
 def poll(machine: dict[str, Any], run: str, ready: list[str]) -> dict[str, Any]:
     """现在做什么：idle 没活，open 先打开浏览器登录好，wait 等几秒，ask 去问这一条。"""
-    alive(machine, run)
     me = name_of(machine, run)
+    for lost in col("collect_tasks").find({"status": "running", "lease_owner": me}):  # 来领新的，说明上一条没有收到，或者没交成
+        store.release_task(lost, me)
+    alive(machine, run)
     jobs = col("collect_jobs").find({"status": {"$in": ACTIVE}, "platform": {"$in": machine["platforms"]}, "kind": None, "manual": None}).sort("confirmed_at", 1)
     for job in jobs:
         platform, job_id = job["platform"], job["job_id"]
@@ -87,13 +90,16 @@ def result(machine: dict[str, Any], run: str, b: dict[str, Any]) -> bool:
         worker.keep(job, task, ans)
     except CollectError as exc:  # 空回答
         worker.not_asked(job, task, me, exc, b["latency_s"])
+    except ProductNotFound:  # 问的时候品牌被删了
+        return False
     return True
 
 
 def stuck(machine: dict[str, Any], run: str, job_id: str, kind: str, detail: str) -> None:
-    """浏览器打不开，或者没有登录：任务停下来叫人。"""
+    """浏览器打不开，或者没有登录：任务停下来叫人。只能停自己正在开浏览器的那个平台。"""
     job = store.get_job(job_id)
-    if job["platform"] in machine["platforms"] and job["status"] in ACTIVE and not job.get("kind") and not job.get("manual"):
+    mine = col("collect_limits").find_one({"_id": f"browser:{job['platform']}", "lease_owner": name_of(machine, run)})
+    if mine and job["platform"] in machine["platforms"] and job["status"] in ACTIVE and not job.get("kind") and not job.get("manual"):
         store.pause(job_id, kind, detail=detail)
     for platform in machine["platforms"]:
         store.release_browser(platform, name_of(machine, run))

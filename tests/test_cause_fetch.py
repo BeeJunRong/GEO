@@ -1,9 +1,11 @@
 """抓网页：只连公网，跳转也查，限制大小和时间；正文提取。"""
 from __future__ import annotations
 
+import gzip
 import socket
 import threading
 import time
+import tracemalloc
 
 import httpx
 import pytest
@@ -196,3 +198,31 @@ def test_parse_page_without_body_tag():
 def test_parse_page_survives_junk():
     for junk in (b"", b"   ", b"\x00\x01", b"<div>" * 5000 + b"x"):
         assert isinstance(parse_page(junk).paragraphs, list)
+
+
+# ---- 压缩和编码 ----
+def _packed(body, how="gzip"):
+    return lambda r: httpx.Response(200, headers={"content-type": "text/html", "content-encoding": how}, content=iter([body]))
+
+
+def test_packed_page_is_read_but_a_bomb_stops_at_the_limit():
+    page = "<p>正文</p>".encode()
+    assert fetch_page("https://shop.example/", _site(_packed(gzip.compress(page)))[0]).html == page
+    bomb = gzip.compress(b"a" * 50_000_000)
+    tracemalloc.start()
+    p = fetch_page("https://shop.example/", _site(_packed(bomb))[0])
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert len(p.html) == fetch.MAX_BYTES and peak < 10_000_000
+
+
+@pytest.mark.parametrize("how, body", [("gzip, gzip", gzip.compress(gzip.compress(b"x"))), ("br", b"x"), ("gzip", b"not gzip")])
+def test_other_packing_is_refused(how, body):
+    p = fetch_page("https://shop.example/", _site(_packed(body, how))[0])
+    assert "压缩" in p.error and not p.html
+
+
+def test_odd_charset_is_not_used():
+    page = "<p>正文正文</p>"
+    assert parse_page(page.encode(), "punycode").paragraphs == parse_page(page.encode(), "utf-8").paragraphs
+    assert parse_page(page.encode("gbk"), "gb2312").paragraphs == ["正文正文"]

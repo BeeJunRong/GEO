@@ -92,7 +92,8 @@ def _fits(rule: str, path: str) -> bool:
 # ---- 网页 ----
 def _host(url: str) -> str:
     try:
-        return (urlsplit(url).hostname or "").lower().removeprefix("www.")
+        u = urlsplit(url)
+        return (u.hostname or "").lower().removeprefix("www.") if u.scheme in ("http", "https") else ""
     except ValueError:
         return ""
 
@@ -139,7 +140,12 @@ def look(p: fetch.Page) -> dict[str, Any]:
 
 def _links(p: fetch.Page, host: str) -> list[str]:
     tree = _tree(p) if p.html else None
-    out = [urljoin(p.url, h).split("#")[0] for h in (tree.xpath("//a/@href") if tree is not None else [])]
+    out = []
+    for h in tree.xpath("//a/@href") if tree is not None else []:
+        try:
+            out.append(urljoin(p.url, h).split("#")[0])
+        except ValueError:  # 写坏的链接
+            continue
     return [u for u in out if _host(u) == host]
 
 

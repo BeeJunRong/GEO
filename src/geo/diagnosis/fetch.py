@@ -8,6 +8,7 @@ from __future__ import annotations
 import ipaddress
 import socket
 import threading
+import zlib
 from dataclasses import dataclass
 from urllib.parse import urljoin
 
@@ -61,12 +62,21 @@ def _checked(url: str) -> tuple[httpx.URL, httpx.URL]:
 
 
 def _read(r: httpx.Response) -> bytes:
+    """最多要 MAX_BYTES。压缩过的自己解，解到这么多就停：几百字节能解出几百兆。"""
+    packed = r.headers.get("content-encoding", "").strip().lower()
+    if packed not in ("", "identity", "gzip"):
+        raise _Stop("网站用了读不了的压缩方式")
     buf = bytearray()
-    for chunk in r.iter_bytes():
+    for chunk in r.iter_raw() if packed == "gzip" else r.iter_bytes():
         buf += chunk
         if len(buf) >= MAX_BYTES:
             break
-    return bytes(buf[:MAX_BYTES])
+    if packed != "gzip":
+        return bytes(buf[:MAX_BYTES])
+    try:
+        return zlib.decompressobj(31).decompress(bytes(buf), MAX_BYTES)
+    except zlib.error:
+        raise _Stop("网页的压缩内容是坏的") from None
 
 
 def _fetch(client: httpx.Client, url: str, images: bool, also: tuple[str, ...] = ()) -> Page:

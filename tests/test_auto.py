@@ -193,8 +193,9 @@ def helper(api, env, tmp_path):
 
     def go():
         st.idle = False
-        machine_loop.work(post, sessions={"doubao": session}, sleep=sleep, stop=lambda: st.idle)
+        machine_loop.work(st.post, sessions={"doubao": session}, sleep=sleep, stop=lambda: st.idle)
     st.post, st.go = post, go
+    st.swap = lambda p: setattr(st, "post", p)
     return st
 
 
@@ -273,6 +274,72 @@ def test_restarted_machine_asks_the_lost_one_again(helper, env):
     assert again["task_id"] == task["task_id"]
     late = {"run": "aaaaaaaa", "task_id": task["task_id"], "text": "晚到的"}
     assert helper.post("result", late) == {"ok": False} and not list(col("eval_snapshots").find({}))
+
+
+def test_lost_reply_does_not_leave_a_question_hanging(helper):
+    jid = job()
+    me = {"run": "aaaaaaaa", "ready": ["doubao"]}
+    assert helper.post("poll", me)["state"] == "ask"
+    helper.post("poll", me)  # 上一次的回话没有收到，又来领
+    assert col("collect_tasks").count_documents({"job_id": jid, "status": "running"}) == 0
+    assert col("collect_tasks").count_documents({"job_id": jid, "status": "queued"}) == 2
+
+
+def test_brand_deleted_while_asking_does_not_stop_the_machine(helper):
+    job()
+    task = helper.post("poll", {"run": "aaaaaaaa", "ready": ["doubao"]})["task"]
+    col("products").update_one({"product_id": PID}, {"$set": {"deleted_at": store._now()}})
+    assert helper.post("result", {"run": "aaaaaaaa", "task_id": task["task_id"], "text": "推荐星澜"}) == {"ok": False}
+    assert helper.post("poll", {"run": "aaaaaaaa", "ready": ["doubao"]})["state"] == "idle"
+
+
+def test_one_rejected_answer_does_not_end_the_loop(helper):
+    job()
+    real, said = helper.post, []
+
+    def post(path, body):
+        if path == "result" and not said:
+            said.append(body)
+            raise machine_loop.Rejected("服务器没有接受（422）")
+        return real(path, body)
+    helper.swap(post)
+    helper.go()
+    assert len(helper.asked) == 3 and len(list(col("eval_snapshots").find({}))) == 2
+
+
+def test_too_long_answer_counts_as_not_asked(helper):
+    helper.answer = lambda q: "长" * (machine_loop.MAX_TEXT + 1)
+    jid = job()
+    helper.go()
+    assert not list(col("eval_snapshots").find({})) and store.get_job(jid)["status"] != "done"
+
+
+def test_only_a_wrong_key_ends_the_loop(monkeypatch):
+    code = iter([401, 404])
+    real = machine_loop.httpx.Client
+    monkeypatch.setattr(machine_loop.httpx, "Client", lambda **kw: real(base_url=kw["base_url"], transport=machine_loop.httpx.MockTransport(
+        lambda r: machine_loop.httpx.Response(next(code), json={}))))
+    post = machine_loop.connect("http://127.0.0.1:1", "k")
+    with pytest.raises(machine_loop.Refused):
+        post("poll", {})
+    with pytest.raises(machine_loop.Rejected):
+        post("result", {})
+
+
+def test_other_machine_cannot_stop_this_one(helper, api):
+    jid = job()
+    helper.post("poll", {"run": "aaaaaaaa", "ready": []})
+    other = api("POST", "/machines", "boss", json={"name": "乙"}).json()["token"]
+    body = {"run": "bbbbbbbb", "job_id": jid, "kind": "login"}
+    assert api("POST", "/machine/stuck", key=other, json=body).status_code == 200
+    assert store.get_job(jid)["status"] in store.ACTIVE
+    helper.post("stuck", {**body, "run": "aaaaaaaa"})
+    assert store.get_job(jid)["status"] == "paused"
+
+
+def test_answer_is_not_read_before_the_key(api):
+    r = api("POST", "/machine/result", key="wrong", content=b"{not json")
+    assert r.status_code == 401
 
 
 def test_key_opens_only_the_machine_door(helper, api):
