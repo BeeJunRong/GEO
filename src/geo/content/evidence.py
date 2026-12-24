@@ -13,8 +13,6 @@ from typing import Any
 
 import openpyxl
 from openpyxl.styles import Alignment, Font
-from pymongo import DESCENDING
-
 from ..db import col
 from ..facts.store import usable
 from ..ingest.parsers import UnreadableFile, hidden_text
@@ -74,8 +72,8 @@ def listing(product_id: str) -> list[dict[str, Any]]:
         mine = answers.get(key, [])
         # 补过、确认过，这次写稿仍然说缺的，要再补，不能一直停在「可以重写」
         done = any(usable(f) and f["created_at"] >= r["created_at"] for f in mine) if r.get("created_at") else False
-        if done and r.get("source") == "acc":
-            continue  # 打分时查不到的说法，补上就行，没有稿要重写
+        if done and r.get("source") in ("acc", "checklist"):
+            continue  # 打分时查不到的说法、资料清单里缺的，补上就行，没有稿要重写
         g = groups.setdefault(key, {"key": key, "need": need, "why": "", "source": r.get("source"), "rows": [], "ready": False,
                                     "wait": any(f.get("confirmed") is False for f in mine)})
         g["why"] = g["why"] or r.get("why") or ""
@@ -84,7 +82,7 @@ def listing(product_id: str) -> list[dict[str, Any]]:
     out = []
     for g in groups.values():
         rows, seen = g.pop("rows"), {}
-        for r in rows:
+        for r in (r for r in rows if r.get("source") != "checklist"):  # 清单里缺的不是哪个问题引出来的
             seen.setdefault(r.get("question_id") or r.get("gap_id") or r["pending_id"], r)
         ready, wait = g.pop("ready"), g.pop("wait")
         out.append({**g, "state": "wait" if wait else "ready" if ready else "todo", "count": len(seen),
@@ -195,13 +193,13 @@ def rewrite(product_id: str, keys: list[str], actor: dict[str, Any]) -> dict[str
         if (d["question_id"] or d["gap_id"], fmt) in seen:
             continue
         seen.add((d["question_id"] or d["gap_id"], fmt))
-        which = {"question_id": d["question_id"]} if d["question_id"] else {"report_id": d["gap_id"]}
-        gap = col("gap_reports").find_one(live({"product_id": own(product_id), **which}), sort=[("created_at", DESCENDING)])
-        why = ("改页面缺的资料已经有了，到「缺口诊断」再点一次「改有问题的一段」" if not fmt
-               else "对应的缺口已经删掉了，重新诊断后再写" if not gap else "")
+        have = (col("questions").find_one(live({"product_id": own(product_id), "question_id": d["question_id"]})) if d["question_id"]
+                else col("gap_reports").find_one(live({"product_id": own(product_id), "report_id": d["gap_id"]})))
+        why = ("改页面缺的资料已经有了，到「优化 › 选题」再点一次「改有问题的一段」" if not fmt
+               else "对应的问题或者缺口已经删掉了" if not have else "")
         if not why:
             try:
-                r = queue_draft(gap["report_id"], fmt, d["site"] or "", product_id=product_id, actor=actor)
+                r = queue_draft(d["gap_id"], fmt, d["site"] or "", product_id=product_id, actor=actor, question_id=d["question_id"])
                 why = "" if r["status"] == "queued" else r["message"]
             except JobError as exc:
                 why = str(exc)

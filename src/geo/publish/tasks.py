@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any
 
 from pymongo import ReturnDocument
@@ -13,6 +13,7 @@ from pymongo.errors import DuplicateKeyError
 
 from ..content.review import check_publishable, publish_block, version_of
 from ..db import col
+from ..scoring.claims import BEIJING
 from ..utils.product_match import BASELINE_PRODUCT_ID
 from ..utils.soft_delete import audit, live
 from . import accounts, keys, records
@@ -70,8 +71,8 @@ def not_for(draft: dict[str, Any], platform: str) -> str:
     return PLATFORMS[platform].problem(records.content_of(draft), records.info_of(draft))
 
 
-def create(draft: dict[str, Any], rev: int, account: dict[str, Any], user: dict[str, Any] | None) -> dict[str, Any]:
-    """一版稿发到一个账号。user 为空表示自动发，取消过的不会再捡起来。"""
+def create(draft: dict[str, Any], rev: int, account: dict[str, Any], user: dict[str, Any] | None, not_before: date | None = None) -> dict[str, Any]:
+    """一版稿发到一个账号。user 为空表示自动发，取消过的不会再捡起来。not_before：这一天起才发，空的是马上可以发。"""
     if account["product_id"] != (draft.get("product_id") or BASELINE_PRODUCT_ID):
         raise PublishError("这个账号不是这个品牌的")
     if (draft.get("rev") or 1) != rev:
@@ -86,7 +87,7 @@ def create(draft: dict[str, Any], rev: int, account: dict[str, Any], user: dict[
     who = user["username"] if user else "自动"
     key = {"draft_id": draft["draft_id"], "rev": rev, "account_id": account["account_id"]}
     fresh = {"info": records.info_of(draft), "content": records.content_of(draft), "reviews": draft["reviews"],
-             "status": "waiting", "reason": "", "created_by": who, "created_at": _now(), "updated_at": _now()}
+             "status": "waiting", "reason": "", "not_before": not_before.isoformat() if not_before else None, "created_by": who, "created_at": _now(), "updated_at": _now()}
     try:
         col("publish_tasks").insert_one({
             **key, **fresh, "task_id": f"pt-{uuid.uuid4().hex[:10]}", "product_id": account["product_id"], "platform": account["platform"],
@@ -97,6 +98,19 @@ def create(draft: dict[str, Any], rev: int, account: dict[str, Any], user: dict[
     task = col("publish_tasks").find_one(key)
     audit("publish_task_created", actor=user, target=task["task_id"], detail={**key, "platform": account["platform"], "auto": not user})
     return task
+
+
+def not_today(task: dict[str, Any]) -> str:
+    """排在以后的日子发，返回是哪天；今天就能发返回空串。日子按北京时间算。"""
+    day = task.get("not_before") or ""
+    return day if day > datetime.now(BEIJING).date().isoformat() else ""
+
+
+def reschedule(task: dict[str, Any], not_before: date | None, user: dict[str, Any]) -> None:
+    day = not_before.isoformat() if not_before else None
+    if not col("publish_tasks").update_one({"task_id": task["task_id"], "status": "waiting"}, {"$set": {"not_before": day, "updated_at": _now()}}).matched_count:
+        raise PublishError("只有还没发的才能改日子")
+    audit("publish_rescheduled", actor=user, target=task["task_id"], detail={"from": task.get("not_before"), "to": day})
 
 
 # ---- 发之前再查 ----
@@ -137,9 +151,9 @@ def package(task: dict[str, Any], account: dict[str, Any] | None) -> dict[str, A
     if why := holding(task, account)[1] or recheck(task):
         raise PublishError(f"现在不能发：{why}")
     body = "\n\n".join(paragraphs(content, info))
-    warnings = [f"{name} {len(text)} 字，超过了{p.label}的 {top} 字，到「内容生成」改短，再重新审核" for name, text, top in
+    warnings = [f"{name} {len(text)} 字，超过了{p.label}的 {top} 字，到「优化 › 稿件」改短，再重新审核" for name, text, top in
                 (("标题", content["title"], p.title_max), ("正文", body, p.body_max)) if top and len(text) > top]
-    todo = ["登录客户的账号。由账号的持有人登录，系统不保存密码", "把标题和正文贴过去，不要改字。要改就到「内容生成」改，再重新审核",
+    todo = ["登录客户的账号。由账号的持有人登录，系统不保存密码", "把标题和正文贴过去，不要改字。要改就到「优化 › 稿件」改，再重新审核",
             f"上传封面图：{info['cover_url']}" if info["cover_url"] else "选一张封面图"]
     if info["ai_used"]:
         done = "正文最后已经写了 AI 说明。" if info["ai_label"] != "platform" else ""
@@ -188,7 +202,8 @@ def _next(task: dict[str, Any], account: dict[str, Any] | None) -> dict[str, str
     if status == "waiting":
         who, what = holding(task, account)
         if not what:
-            who, what = (EDITOR, "复制标题和正文，到平台发出去，再回来填网址") if p.way == "manual" else (SYSTEM, "排队中，轮到就发")
+            by = EDITOR if p.way == "manual" else SYSTEM
+            who, what = (by, f"排在 {day} 发") if (day := not_today(task)) else (EDITOR, "复制标题和正文，到平台发出去，再回来填网址") if p.way == "manual" else (SYSTEM, "排队中，轮到就发")
     else:
         who, what = {
             "sending": (SYSTEM, "正在发，等结果"),
@@ -200,12 +215,12 @@ def _next(task: dict[str, Any], account: dict[str, Any] | None) -> dict[str, str
     return {"who": who, "what": what}
 
 
-_SHOWN = ("task_id", "draft_id", "rev", "account_id", "platform", "question_text", "status", "reason", "published_url", "published_at",
+_SHOWN = ("task_id", "draft_id", "rev", "account_id", "platform", "question_text", "status", "reason", "not_before", "published_url", "published_at",
           "created_at", "created_by", "updated_at")
 
 
 def board(product_id: Any) -> dict[str, Any]:
-    """「发布」页要的数据：账号、能发的稿、每一条发到哪了。"""
+    """「优化 › 发布」要的数据：账号、能发的稿、每一条发到哪了。"""
     accs = list(col("channel_accounts").find(live({"product_id": product_id}), {"_id": 0}).sort("created_at", 1))
     by_id = {a["account_id"]: a for a in accs}
     shown = [{**{k: t.get(k) for k in _SHOWN}, "title": t["content"]["title"], "platform_label": PLATFORMS[t["platform"]].label,

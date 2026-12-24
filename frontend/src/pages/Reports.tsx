@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, getUser, fmtTime, percent, PLATFORMS, type ReportRun } from '../api';
+import ReportView from '../components/ReportView';
 import ScoreJob from '../components/ScoreJob';
+import Share from '../components/Share';
 import { usePlatform } from '../usePlatform';
 
-const STATUS = {
+export const STATUS = {
   draft: ['badge-purple', '待审核'], approved: ['badge-green', '已通过，客户可见'], withdrawn: ['badge-gray', '已撤回'],
 } as const;
 
@@ -18,7 +20,7 @@ export default function Reports({ role: roleProp }: { role?: string } = {}) {
   const [warn, setWarn] = useState('');
   const [busy, setBusy] = useState(false);
   const [view, setView] = useState<ReportRun | null>(null);
-  const [viewUrl, setViewUrl] = useState('');
+  const [share, setShare] = useState<ReportRun | null>(null);
   const [platform, setPlatform] = usePlatform();
   const [clicked, setClicked] = useState(0);
 
@@ -31,9 +33,6 @@ export default function Reports({ role: roleProp }: { role?: string } = {}) {
   };
   // 评测运行异步产出报表：每 5s 自动刷新，新报表实时出现
   useEffect(() => { load(); const t = setInterval(load, 5000); return () => clearInterval(t); }, []);
-  useEffect(() => () => {
-    if (viewUrl.startsWith('blob:')) URL.revokeObjectURL(viewUrl);
-  }, [viewUrl]);
 
   const act = async (fn: () => Promise<unknown>, done = '') => {
     setErr(''); setMsg(''); setWarn(''); setBusy(true);
@@ -41,35 +40,24 @@ export default function Reports({ role: roleProp }: { role?: string } = {}) {
   };
   const makeClient = (r: ReportRun) => act(async () => {
     const { unreviewed } = await api.makeClientReport(version(r), r.platform, r.collect_round);
-    if (unreviewed) setWarn(`这一轮还有 ${unreviewed} 条系统觉得说错了的话没有写进这份客户版：还没有人复核，或者对应的事实改过、在等重新打分。请事实审核员或管理员到「矛盾复核」处理完，再重新生成一份。客户看不到这个提醒。`);
+    if (unreviewed) setWarn(`这一轮还有 ${unreviewed} 条系统觉得说错了的话没有写进这份客户版：还没有人复核，或者对应的事实改过、在等重新打分。请事实审核员或管理员到「分析 › 说错的」处理完，再重新生成一份。客户看不到这个提醒。`);
   }, '客户版已生成，等管理员审核');
   const approve = (r: ReportRun) => {
     if (window.confirm('通过后，客户马上就能看到这份报表。数字、日期和说明都核对过了吗？'))
       act(() => api.reviewReport(r.run_id, 'approved'), '已通过，客户现在能看到这份报表');
   };
   const withdraw = (r: ReportRun) => {
-    const note = window.prompt('撤回后客户马上看不到。撤回原因（可不填）：');
+    const note = window.prompt('撤回后客户马上看不到，分享出去的链接也打不开。撤回原因（可不填）：');
     if (note !== null) act(() => api.reviewReport(r.run_id, 'withdrawn', note), '已撤回，客户看不到了');
   };
   const version = (r: ReportRun) => r.question_set_version || 'formal';
 
-  const closeView = () => {
-    if (viewUrl.startsWith('blob:')) URL.revokeObjectURL(viewUrl);
-    setView(null); setViewUrl('');
-  };
-  const openView = async (r: ReportRun) => {
-    closeView(); setErr('');
-    try {
-      const url = await api.reportViewBlob(r.run_id);
-      setView(r); setViewUrl(url);
-    } catch (e) { setErr(String(e)); }
-  };
-  const open = (r: ReportRun) => <button className="btn" onClick={() => openView(r)}>查看</button>;
+  const open = (r: ReportRun) => <button className="btn" onClick={() => setView(r)}>查看</button>;
   const save = (r: ReportRun) => <button className="btn" onClick={() => act(() => api.downloadReport(r.run_id))}>下载</button>;
 
   return (
     <div>
-      <h1 className="page-title">报表</h1>
+      <h1 className="page-title">这一轮结果怎么样？</h1>
       <div className="page-sub">
         {isClient ? '每个 AI 平台单独一份，数字不能相加'
           : '内部版由评测运行自动产出，只有内部能看 · 客户版要管理员审核通过，客户才看得到'}
@@ -88,7 +76,7 @@ export default function Reports({ role: roleProp }: { role?: string } = {}) {
       )}
       {canMake && <ScoreJob kind="rescore" platform={platform} clicked={clicked} onChange={load} />}
       {list === null ? null : list.length === 0 ? (
-        <div className="empty">{isClient ? '还没有可以查看的报告' : '还没有报表，请到「评测运行」跑一次'}</div>
+        <div className="empty">{isClient ? '还没有可以查看的报告' : '还没有报表，请到「监测 › 采集」跑一次'}</div>
       ) : isClient ? (
         <div className="table-scroll"><table>
           <thead><tr><th>AI 平台</th><th>提及率</th><th>出具时间</th><th>操作</th></tr></thead>
@@ -126,6 +114,7 @@ export default function Reports({ role: roleProp }: { role?: string } = {}) {
                         onClick={() => makeClient(r)}>生成客户版</button>}
                       {!forClient && canMake && <button className="btn" title="这一轮的全部原始回答，可以用来独立复算"
                         onClick={() => act(() => api.exportRaw(version(r), r.platform, r.collect_round))}>导出原始回答</button>}
+                      {forClient && canMake && status === 'approved' && <button className="btn" onClick={() => setShare(r)}>分享</button>}
                       {forClient && role === 'admin' && (status === 'approved'
                         ? <button className="btn" disabled={busy} onClick={() => withdraw(r)}>撤回</button>
                         : <button className="btn btn-primary" disabled={busy} onClick={() => approve(r)}>审核通过</button>)}
@@ -138,23 +127,13 @@ export default function Reports({ role: roleProp }: { role?: string } = {}) {
           </tbody>
         </table></div>
       )}
-      {view && (
-        <div className="modal-mask" onClick={closeView}>
-          <div className="modal" style={{ width: '92vw', maxWidth: 1200, height: '88vh', display: 'flex', flexDirection: 'column' }}
-               onClick={(e) => e.stopPropagation()}>
-            <div className="modal-head">
-              {view.platform_label}{view.collect_round ? ` · 第 ${view.collect_round} 轮` : ''}
-              <button className="btn" style={{ float: 'right' }} onClick={closeView}>关闭</button>
-            </div>
-            {/* 没给 allow-scripts，报表里万一混进脚本也不会执行 */}
-            <iframe title="报表" sandbox="allow-same-origin" src={viewUrl}
-                    style={{ flex: 1, width: '100%', border: '1px solid #ddd', borderRadius: 8, background: '#fff' }} />
-          </div>
-        </div>
-      )}
+      {view && <ReportView runId={view.run_id} title={nameOf(view)} onClose={() => setView(null)} />}
+      {share && <Share runId={share.run_id} title={nameOf(share)} onClose={() => setShare(null)} />}
     </div>
   );
 }
+
+const nameOf = (r: ReportRun) => `${r.platform_label}${r.collect_round ? ` · 第 ${r.collect_round} 轮` : ''}`;
 
 function rateText(r: ReportRun): string {
   if (!r.summary?.n) return '没有数据';

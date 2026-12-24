@@ -157,7 +157,7 @@ export default function Replies() {
   const role = getUser()?.role || '';
   return (
     <div>
-      <h1 className="page-title">评论</h1>
+      <h1 className="page-title">哪些评论要回？</h1>
       <div className="page-sub">只回自己内容下面的评论，由人一条一条点。拿不准的、投诉和安全问题都转人工。</div>
       {role !== 'fact_reviewer' && <Inbox canSet={['admin', 'operator'].includes(role)} />}
       <ReplyAnswers />

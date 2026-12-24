@@ -1,6 +1,7 @@
 import { useEffect, useState, type CSSProperties } from 'react';
-import { api, getProduct, PLATFORMS as ALL, type RunCurrent, type RunEstimate, type RunJob } from '../api';
+import { api, getProduct, PLATFORMS as ALL, type AutoPlatform, type RunCurrent, type RunEstimate, type RunJob } from '../api';
 import ManualImport from '../components/ManualImport';
+import Plans from '../components/Plans';
 import { JOB_STATUS, ScoreCard } from '../components/ScoreJob';
 import { usePlatform } from '../usePlatform';
 
@@ -11,11 +12,6 @@ const STAGES = [
   { key: 'score', label: '打分' },
   { key: 'diagnose', label: '诊断' },
   { key: 'report', label: '报表' },
-];
-const PLATFORMS = [  // 能自动采集的；只能手动导入的在 ManualImport 里选
-  { id: 'doubao', label: '豆包（网页）' },
-  { id: 'deepseek_api', label: 'DeepSeek（官方 API）' },
-  { id: 'qwen_api', label: '通义千问（官方 API）' },
 ];
 const VERSIONS: Record<string, string> = { formal: '标准库', candidate: '备选库' };  // 只采标准库；备选库只在以前的记录里有
 const SCOPES: Record<string, string> = { standard: '标准（全部问题）', no_brand: '不含品牌名的问题', quick: '快速（每类随机抽 2 题）' };
@@ -102,7 +98,10 @@ export default function Runs() {
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const [shared, setPlatform] = usePlatform();
-  const platform = PLATFORMS.some((p) => p.id === shared) ? shared : 'deepseek_api';
+  const [auto, setAuto] = useState<AutoPlatform[]>([]);
+  useEffect(() => { api.autoPlatforms().then(setAuto).catch(() => {}); }, []);
+  const ready = auto.filter((p) => !p.why);
+  const platform = (ready.find((p) => p.id === shared) ?? ready[0] ?? auto.find((p) => p.id === shared))?.id ?? 'deepseek_api';
   const [scope, setScope] = useState('standard');
   const [repeats, setRepeats] = useState(5);
   const [est, setEst] = useState<RunEstimate | null>(null);
@@ -151,13 +150,13 @@ export default function Runs() {
 
   return (
     <div>
-      <h1 className="page-title">评测运行</h1>
+      <h1 className="page-title">问 AI 问到哪了？</h1>
       <div className="page-sub">先看预估，确认后开始：采集 → 打分 → 诊断 → 报表。当前品牌：<span className="badge badge-blue">{prodName}</span></div>
       {err && <div className="error">{err}</div>}
       {cur && !cur.worker_alive && <div className="error">采集程序没有在运行。现在确认的任务会先排队，请联系管理员启动采集程序。</div>}
       <div className="toolbar">
         <select value={platform} onChange={(e) => pick(setPlatform)(e.target.value)}>
-          {PLATFORMS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+          {[...ready, ...auto.filter((p) => p.why)].map((p) => <option key={p.id} value={p.id} disabled={!!p.why && ready.length > 0}>{p.label}{p.why && `，${p.why}`}</option>)}
         </select>
         <select value={scope} onChange={(e) => pick(setScope)(e.target.value)}>
           {Object.entries(SCOPES).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
@@ -178,6 +177,8 @@ export default function Runs() {
           : <JobCard key={j.job_id} job={j} busy={busy} act={act} />;
       })}
       {cur && jobs.length === 0 && !est && <div className="empty">还没有采集任务。选好平台和次数，点「看预估」。</div>}
+
+      <Plans kind="collect" platforms={ready} />
 
       {runInfo && (
         <>
@@ -225,7 +226,7 @@ export default function Runs() {
             <div className="card">
               <div className="k">采集进度</div>
               <div className="v">{cur?.collect?.done ?? 0}<span className="muted" style={{ fontSize: 13 }}> / {cur?.collect?.total ?? 0}</span></div>
-              <div className="muted">{pct(cur?.collect?.done, cur?.collect?.total)}%{job?.status === 'running' && job.platform === 'doubao' && !job.stage && !job.manual ? ' · 如果要登录：在远程窗口里点登录，输入手机号和验证码' : ''}</div>
+              <div className="muted">{pct(cur?.collect?.done, cur?.collect?.total)}%{job?.status === 'running' && job.platform === 'doubao' && !job.stage && !job.manual ? ' · 如果要登录或者过验证码，请到采集机的窗口里操作' : ''}</div>
             </div>
             <div className="card">
               <div className="k">打分进度（r4）</div>

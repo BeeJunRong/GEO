@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useState } from 'react';
-import { api, getProduct, getToken, getUser, setProduct as setApiProduct, type AuthUser } from './api';
-import Nav from './components/Nav';
+import { api, getProduct, getToken, getUser, setProduct as setApiProduct, type AnswerShow, type AuthUser } from './api';
+import Nav, { PageTabs } from './components/Nav';
 import { badges, usePending } from './pages/pending';
 import Login from './pages/Login';
 import Dashboard from './pages/Dashboard';
@@ -8,41 +8,61 @@ import Questions from './pages/Questions';
 import Runs from './pages/Runs';
 import Reports from './pages/Reports';
 import Facts from './pages/Facts';
-import Diagnose from './pages/Diagnose';
 import Where from './pages/Where';
 import Content from './pages/Content';
 import Publish from './pages/Publish';
 import Replies from './pages/Replies';
 import Retest from './pages/Retest';
-import Deploy from './pages/Deploy';
+import Site from './pages/Site';
 import Inspection from './pages/Inspection';
 import GoldSet from './pages/GoldSet';
 import GoldRuns from './pages/GoldRuns';
 import Verify from './pages/Verify';
+import Answers from './pages/Answers';
+import Visibility from './pages/Visibility';
+import Rivals from './pages/Rivals';
+import Tasks from './pages/Tasks';
+import Topics from './pages/Topics';
+import Missing from './pages/Missing';
+import Brand from './pages/Brand';
+import Period from './pages/Period';
+import History from './pages/History';
+import Notify from './pages/Notify';
+import { Members, System, Trash } from './pages/Settings';
 
 const PAGE_ART = import.meta.glob<string>('./assets/art/page-*.webp', { eager: true, query: '?url', import: 'default' });
 
 export type PageKey =
   | 'dashboard' | 'questions' | 'runs' | 'reports'
   | 'facts' | 'diagnose' | 'where' | 'content'
-  | 'publish' | 'replies' | 'retest' | 'deploy' | 'inspection' | 'verify' | 'goldset' | 'goldruns';
+  | 'publish' | 'replies' | 'retest' | 'deploy' | 'inspection' | 'verify' | 'goldset' | 'goldruns'
+  | 'tasks' | 'brand' | 'missing' | 'answers' | 'visibility' | 'rivals' | 'members' | 'system' | 'trash' | 'period' | 'notify' | 'history';
 /** 跳到别的页面时带着哪个问题，写稿时还带着稿型和要发的网站。 */
-export interface Focus { question_id: string; platform?: string; format?: string; site?: string }
+export interface Focus { question_id?: string; draft_id?: string; platform?: string; show?: AnswerShow; format?: string; site?: string }
 
 export const PAGE_LABEL: Record<PageKey, string> = {
-  dashboard: '仪表盘', questions: '问句集', runs: '评测运行', reports: '报表',
-  facts: '知识库', diagnose: '缺口诊断', where: '去哪发', content: '内容生成',
-  publish: '发布', replies: '评论', retest: '复测对比', deploy: '官网部署', inspection: '打分抽检',
-  verify: '矛盾复核', goldset: '评测集', goldruns: '考试成绩',
+  dashboard: '今天', questions: '问题', runs: '采集', reports: '诊断报告',
+  facts: '知识库', diagnose: '选题', where: '来源', content: '稿件',
+  publish: '发布', replies: '评论', retest: '优化效果', deploy: '官网', inspection: '打分抽检',
+  verify: '说错的', goldset: '评测集', goldruns: '考试成绩',
+  tasks: '任务', brand: '品牌', missing: '缺什么资料', answers: '回答', visibility: '可见度', rivals: '竞品', members: '成员', system: '公司和接口', trash: '回收站', period: '日周月报', notify: '通知', history: '操作日志',
 };
 
-// 主导航四组：主栏显组名，子导航显组内页面（角色过滤后无可见页的组整组隐藏）
-export const NAV_GROUPS: { key: string; label: string; pages: PageKey[] }[] = [
-  { key: 'overview', label: '概览', pages: ['dashboard'] },
-  { key: 'data', label: '数据', pages: ['questions', 'facts'] },
-  { key: 'eval', label: '评测', pages: ['runs', 'reports', 'verify', 'inspection', 'goldset', 'goldruns'] },
-  { key: 'loop', label: '优化', pages: ['diagnose', 'where', 'content', 'publish', 'replies', 'deploy', 'retest'] },
+/** 左侧菜单：最多 7 项、只有一层；每项里最多 6 个标签，一个标签只回答一个问题（docs/31 §1）。 */
+export type MenuKey = 'home' | 'watch' | 'analyze' | 'improve' | 'report' | 'brand' | 'setup';
+export const MENU: { key: MenuKey; label: string; pages: PageKey[] }[] = [
+  { key: 'home', label: '首页', pages: ['dashboard', 'tasks'] },
+  { key: 'watch', label: '监测', pages: ['answers', 'questions', 'runs'] },
+  { key: 'analyze', label: '分析', pages: ['visibility', 'rivals', 'where', 'verify'] },
+  { key: 'improve', label: '优化', pages: ['diagnose', 'content', 'publish', 'replies', 'deploy'] },
+  { key: 'report', label: '报告', pages: ['reports', 'period', 'retest'] },
+  { key: 'brand', label: '品牌资料', pages: ['brand', 'facts', 'missing'] },
+  { key: 'setup', label: '设置', pages: ['members', 'system', 'notify', 'history', 'inspection', 'goldset', 'goldruns', 'trash'] },
 ];
+/** 合成一个标签的几页，点进去再选。 */
+export const QUALITY: PageKey[] = ['inspection', 'goldset', 'goldruns'];
+/** 这个角色在这一项里能看的标签。一个都没有，这一项就不出现在菜单里。 */
+export const tabsOf = (menu: { pages: PageKey[] }, role: string) => menu.pages.filter((p) => PAGE_ROLES[p].includes(role));
 
 export const ROLE_LABEL: Record<string, string> = {
   admin: '管理员', operator: '运营', fact_reviewer: '审核员',
@@ -57,18 +77,35 @@ export const PAGE_ROLES: Record<PageKey, string[]> = {
   questions: STAFF,
   runs: ['admin', 'operator'],
   reports: ALL,
+  period: ALL,
   facts: STAFF,
-  diagnose: ['admin', 'operator'],
+  diagnose: ['admin', 'operator', 'editor'],
   where: ['admin', 'operator', 'editor'],
-  content: ['admin', 'operator', 'fact_reviewer', 'annotator', 'editor'],
+  content: ['admin', 'fact_reviewer', 'editor'],
+  tasks: STAFF,
+  brand: STAFF,
+  missing: STAFF,
   publish: ['admin', 'operator', 'editor'],
   replies: ['admin', 'operator', 'fact_reviewer', 'editor'],
   retest: ['admin', 'operator', 'client'],
-  deploy: ['admin', 'editor'],
+  deploy: ['admin', 'operator', 'editor'],
   inspection: ['admin', 'fact_reviewer', 'annotator'],
   verify: ['admin', 'fact_reviewer'],
   goldset: ['admin', 'annotator'],
   goldruns: ['admin', 'annotator'],
+  answers: STAFF,
+  visibility: STAFF,
+  rivals: STAFF,
+  members: ['admin'],
+  system: STAFF,
+  trash: ['admin'],
+  notify: ['admin'],
+  history: ['admin'],
+};
+
+/** 还没有自己的图的页面，先借用意思相近的。 */
+const ART: Partial<Record<PageKey, string>> = {
+  tasks: 'questions', brand: 'deploy', missing: 'facts', answers: 'replies', visibility: 'reports', rivals: 'retest', members: 'inspection', system: 'deploy', trash: 'facts', period: 'reports', notify: 'replies', history: 'questions',
 };
 
 export default function App() {
@@ -105,7 +142,7 @@ export default function App() {
     if (user.role !== 'client') api.company().then(setCompany).catch(() => {});  // 客户没有权限看
   }, [user, rev, product]);
 
-  // 角色无权访问当前页时回仪表盘
+  // 角色无权访问当前页时回首页
   useEffect(() => {
     if (user && !PAGE_ROLES[page].includes(user.role)) setPage('dashboard');
   }, [user, page]);
@@ -118,25 +155,37 @@ export default function App() {
 
   return (
     <div className="app">
-      <Nav page={page} onNavigate={go} product={product} onProduct={setProduct} rev={rev} onRestored={() => setRev((n) => n + 1)}
-           role={user.role} badges={badges(pending)} company={company} user={user} onCompany={setCompany}
+      <Nav page={page} onNavigate={go} product={product} onProduct={setProduct} rev={rev} role={user.role} badges={badges(pending)} company={company} user={user}
            onLogout={logout} theme={theme} onTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')} />
       <div className={page === 'facts' ? 'content content-fit' : 'content'}
-           style={{ ['--page-art' as string]: `url("${PAGE_ART[`./assets/art/page-${page}.webp`] ?? ''}")` }}>
-        {!product && noProduct && <div className="empty">还没有可用的产品。管理员可以新建产品，或从右上角用户菜单的「回收站」恢复。</div>}
+           style={{ ['--page-art' as string]: `url("${PAGE_ART[`./assets/art/page-${ART[page] ?? page}.webp`] ?? ''}")` }}>
+        <PageTabs page={page} role={user.role} badges={badges(pending)} onNavigate={go} />
+        {!product && noProduct && !['members', 'system', 'trash', 'notify', 'history'].includes(page) && <div className="empty">还没有可用的产品。管理员可以新建产品，或到「设置 › 回收站」恢复。</div>}
+        {page === 'members' && <Members />}
+        {page === 'system' && <System key={product} role={user.role} company={company} onCompany={setCompany} />}
+        {page === 'notify' && <Notify />}
+        {page === 'history' && <History />}
+        {page === 'trash' && <Trash product={product} onRestored={() => setRev((n) => n + 1)} />}
         {product && <Fragment key={`${product}:${rev}`}>
         {page === 'dashboard' && <Dashboard key={product} onNavigate={go} role={user.role} pending={pending} />}
-          {page === 'questions' && <Questions key={product} role={user.role} product={product} />}
+          {page === 'questions' && <Questions key={product} role={user.role} />}
           {page === 'runs' && <Runs key={product} />}
           {page === 'reports' && <Reports key={product} role={user.role} />}
+          {page === 'period' && <Period key={product} role={user.role} />}
           {page === 'facts' && <Facts key={product} product={product} />}
-          {page === 'diagnose' && <Diagnose key={product} onNavigate={go} />}
+          {page === 'diagnose' && <Topics key={product} focus={focus} onNavigate={go} />}
+          {page === 'tasks' && <Tasks key={product} onNavigate={go} />}
+          {page === 'brand' && <Brand key={product} onNavigate={go} onSaved={() => setRev((n) => n + 1)} />}
+          {page === 'missing' && <Missing key={product} onNavigate={go} />}
+          {page === 'answers' && <Answers key={product} focus={focus} />}
+          {page === 'visibility' && <Visibility key={product} onNavigate={go} />}
+          {page === 'rivals' && <Rivals key={product} role={user.role} onNavigate={go} />}
           {page === 'where' && <Where key={product} focus={focus} onNavigate={go} />}
-          {page === 'content' && <Content key={product} focus={focus} role={user.role} />}
+          {page === 'content' && <Content key={product} focus={focus} onNavigate={go} />}
           {page === 'publish' && <Publish key={product} />}
           {page === 'replies' && <Replies key={product} />}
           {page === 'retest' && <Retest key={product} role={user.role} />}
-          {page === 'deploy' && <Deploy key={product} />}
+          {page === 'deploy' && <Site key={product} role={user.role} onNavigate={go} />}
         {page === 'inspection' && <Inspection key={product} />}
         {page === 'verify' && <Verify key={product} onNavigate={go} />}
         {page === 'goldset' && <GoldSet key={product} />}

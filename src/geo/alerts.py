@@ -21,7 +21,7 @@ from .config import get_settings
 log = logging.getLogger(__name__)
 
 WINDOW_S = 30 * 60
-KIND_LABELS = {"service_down": "服务不通", "backup_failed": "备份失败", "collect_failed": "采集失败",
+KIND_LABELS = {"service_down": "服务不通", "backup_failed": "备份失败", "report_failed": "定时出报告失败", "collect_failed": "采集失败",
                "publish_failed": "发布出问题", "comment_urgent": "评论要处理"}
 
 
@@ -54,6 +54,39 @@ def _post(url: str, text: str) -> None:
         raise RuntimeError("平台没有接收")
 
 
+# 平时的进展，不是出了毛病。哪些发由 notify.py 管
+NEWS_LABELS = {"round_done": "一轮测完", "rate_drop": "提到率变低", "report_ready": "报告等审核", "task_due": "任务到期"}
+
+
+def webhook_url() -> str:
+    """服务器 .env 里填了的优先，没填用「设置 › 通知」里填的。运维脚本直接运行时读不了库，只用 .env。"""
+    if url := get_settings().alert_webhook_url:
+        return url
+    try:
+        from .db import col
+        return (col("settings").find_one({"_id": "notify"}) or {}).get("webhook_url") or ""
+    except Exception:  # noqa: BLE001  # 没装数据库驱动，或者库连不上
+        return ""
+
+
+def _text(kind: str, title: str, detail: str) -> str:
+    # 钉钉机器人的关键词填 GEO 就能通过它的安全检查
+    head = f"【GEO 通知】{NEWS_LABELS[kind]}" if kind in NEWS_LABELS else f"【GEO 告警】{KIND_LABELS.get(kind, kind)}"
+    return "\n".join(x for x in (head, title, detail[:500], f"{datetime.now(timezone(timedelta(hours=8))):%Y-%m-%d %H:%M}") if x)
+
+
+def send_test() -> bool:
+    """「设置 › 通知」里的「发一条试试」，不受 30 分钟只发一次的限制。"""
+    try:
+        if not (url := webhook_url()):
+            return False
+        _post(url, _text("测试", "这是一条测试消息", "收到就说明通知能用"))
+        return True
+    except Exception as e:  # noqa: BLE001
+        log.warning("测试消息没有发出去：%s", type(e).__name__)
+        return False
+
+
 def send_alert(kind: str, title: str, detail: str = "") -> bool:
     """kind ∈ service_down | backup_failed | collect_failed | publish_failed | comment_urgent。发送成功返回 True。
 
@@ -61,17 +94,13 @@ def send_alert(kind: str, title: str, detail: str = "") -> bool:
     """
     try:
         s = get_settings()
-        if not s.alert_webhook_url:
+        if not (url := webhook_url()):
             return False
         mark = Path(s.alert_state_dir) / hashlib.sha256(f"{kind}\n{title}".encode()).hexdigest()[:32]
         if not _claim(mark):
             return False
-        now = datetime.now(timezone(timedelta(hours=8)))
-        # 钉钉机器人的关键词填 GEO 就能通过它的安全检查
-        text = "\n".join(x for x in (f"【GEO 告警】{KIND_LABELS.get(kind, kind)}", title, detail[:500],
-                                     f"{now:%Y-%m-%d %H:%M}") if x)
         try:
-            _post(s.alert_webhook_url, text)
+            _post(url, _text(kind, title, detail))
         except Exception:
             mark.unlink(missing_ok=True)  # 没发出去，不能挡住下一次
             raise

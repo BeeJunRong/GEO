@@ -67,6 +67,11 @@ class NewTask(BaseModel):
     draft_id: str
     rev: int
     account_id: str
+    not_before: date | None = None  # 这一天起才发
+
+
+class Schedule(BaseModel):
+    not_before: date | None = None
 
 
 class Result(BaseModel):
@@ -133,6 +138,13 @@ def put_info(draft_id: str, i: Info, user: dict = Depends(_PUB)) -> dict[str, An
 def post_task(t: NewTask, user: dict = Depends(_PUB)) -> dict[str, Any]:
     task = tasks.create(_draft(t.draft_id, user), t.rev, _account(t.account_id, user), user)
     return {"task_id": task["task_id"]}
+
+
+@router.put("/tasks/{task_id}/schedule")
+def put_schedule(task_id: str, s: Schedule, user: dict = Depends(_PUB)) -> dict[str, Any]:
+    """改成哪天发。不填就是马上可以发。"""
+    tasks.reschedule(_found("publish_tasks", {"task_id": task_id}, user, "发布任务"), s.not_before, user)
+    return {"ok": True}
 
 
 @router.get("/tasks/{task_id}/package")

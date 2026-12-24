@@ -69,7 +69,7 @@ def _read(r: httpx.Response) -> bytes:
     return bytes(buf[:MAX_BYTES])
 
 
-def _fetch(client: httpx.Client, url: str, images: bool) -> Page:
+def _fetch(client: httpx.Client, url: str, images: bool, also: tuple[str, ...] = ()) -> Page:
     try:
         for _ in range(MAX_REDIRECTS + 1):
             target, origin = _checked(url)
@@ -86,7 +86,7 @@ def _fetch(client: httpx.Client, url: str, images: bool) -> Page:
                 if images:
                     if kind not in _IMAGES:
                         raise _Stop("这个地址不是能用的图片，要 jpg、png、gif 或 bmp")
-                elif "html" not in kind and kind != "text/plain":
+                elif "html" not in kind and kind != "text/plain" and kind not in also:
                     raise _Stop(f"这个地址不是网页（{kind}）")
                 body = _read(r)
                 if images and len(body) >= MAX_BYTES:
@@ -109,15 +109,15 @@ def fetch_image(url: str, transport: httpx.BaseTransport | None = None) -> Page:
     return page
 
 
-def fetch_page(url: str, transport: httpx.BaseTransport | None = None, images: bool = False) -> Page:
-    """抓一个网页，不执行脚本。永不抛错，没抓到的原因写在 error 里。"""
+def fetch_page(url: str, transport: httpx.BaseTransport | None = None, images: bool = False, also: tuple[str, ...] = ()) -> Page:
+    """抓一个网页，不执行脚本。永不抛错，没抓到的原因写在 error 里。also 是网页以外还要的内容类型。"""
     url = url.strip()
     # 不走系统代理、不复用连接：两者都会让实际连接的地址和查过的不一致
     client = httpx.Client(transport=transport, trust_env=False, headers=_HEADERS, timeout=_STEP_SECONDS,
                           limits=httpx.Limits(max_keepalive_connections=0))
     # 单次收发的超时管不住每秒只给一个字的网站，所以另开线程，到点就断开、不再等
     done: list[Page] = []
-    worker = threading.Thread(target=lambda: done.append(_fetch(client, url, images)), daemon=True)
+    worker = threading.Thread(target=lambda: done.append(_fetch(client, url, images, also)), daemon=True)
     worker.start()
     worker.join(MAX_SECONDS)
     page = done[0] if done else Page(url, error="页面打开太慢，没有读完")

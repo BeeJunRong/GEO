@@ -69,7 +69,7 @@ export default function GoldRuns() {
 
   return (
     <div>
-      <h1 className="page-title">考试成绩</h1>
+      <h1 className="page-title">系统考了多少分？</h1>
       <div className="page-sub">系统每次在评测集上考的分数。“比上次”只和条件相同的上一次比：同一份题，用没用模型、抽取说法的方式、文字类说法有没有交给模型（GEO_CLAIM_LLM）都一样</div>
       {err && <div className="error">{err}</div>}
       <div className="toolbar">

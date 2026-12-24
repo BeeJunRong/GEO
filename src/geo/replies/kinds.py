@@ -92,4 +92,4 @@ def conf(account: dict[str, Any]) -> dict[str, Any]:
 
 def tell(title: str, detail: str) -> None:
     """告警要经过群聊平台，不写品牌、评论和回复的原文。"""
-    send_alert("comment_urgent", title, f"{detail}。到「评论」页处理")
+    send_alert("comment_urgent", title, f"{detail}。到「优化 › 评论」处理")

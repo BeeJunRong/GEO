@@ -18,7 +18,9 @@ PRODUCT_CASCADE = ["questions", "brand_facts", "doc_chunks", "documents", "eval_
                    "retest_comparisons", "report_runs",
                    "fact_history", "fact_versions", "review_queue", "gold_items", "gold_labels", "gold_runs",
                    "collect_jobs", "collect_tasks", "collect_raw", "eval_runs", "diagnose_runs",
-                   "channel_accounts", "publish_tasks", "comments", "comment_posts", "reply_answers"]
+                   "channel_accounts", "publish_tasks", "comments", "comment_posts", "reply_answers",
+                   "metric_snapshots", "tasks", "report_shares", "schedules",
+                   "site_checks", "site_visits", "open_keys"]
 # 发布记录和回过的评论至少留三年（docs/25 §6.1）。彻底删除产品时，按这个时间字段只删更早的
 KEPT = {"publish_records": "published_at", "publish_tasks": "updated_at", "comments": "sent_at"}
 KEEP_FOR = timedelta(days=3 * 366)

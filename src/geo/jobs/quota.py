@@ -67,9 +67,9 @@ def remaining(platform: str) -> dict[str, int]:
     return {"day": max(0, _day_limit(platform) - _used(day)), "month": max(0, PER_MONTH - _used(month))}
 
 
-def mark_sent(platform: str) -> None:
+def mark_sent(platform: str, ago_s: float = 0) -> None:
     """问题真正发出去时记一下时间。间隔从这时算，不能从打开页面算：页面有时快有时慢。"""
-    col("collect_limits").update_one({"_id": f"last:{platform}"}, {"$set": {"at": _now()}}, upsert=True)
+    col("collect_limits").update_one({"_id": f"last:{platform}"}, {"$set": {"at": _now() - timedelta(seconds=ago_s)}}, upsert=True)
 
 
 def web_gap(platform: str) -> float:

@@ -31,11 +31,12 @@ function Resident({ asked, judged, sites }: { asked: number; judged: boolean; si
   );
 }
 
-export default function Diagnose({ onNavigate }: { onNavigate: (page: PageKey, focus?: Focus) => void }) {
+/** 选题页里「查没被引用的原因」：一家 AI 一次诊断。 */
+export default function Diagnose({ focus, onNavigate }: { focus: Focus | null; onNavigate: (page: PageKey, focus?: Focus) => void }) {
   const [gaps, setGaps] = useState<Gap[] | null>(null);
   const [rounds, setRounds] = useState<Round[]>([]);
   const [round, setRound] = useState<number | undefined>(undefined); // undefined=最新一次，0=早期没记第几次的
-  const [platform, setPlatform] = usePlatform();
+  const [platform, setPlatform] = usePlatform(focus?.platform);
   const [err, setErr] = useState('');
   const [detail, setDetail] = useState<any | null>(null);
   const [shotUrl, setShotUrl] = useState('');
@@ -104,11 +105,20 @@ export default function Diagnose({ onNavigate }: { onNavigate: (page: PageKey, f
   const review = cause?.review;
   const judged = (gaps || []).flatMap((g) => g.cause.review || []);
   const canJudge = ['admin', 'operator'].includes(getUser()?.role || '');
+  const canWrite = ['admin', 'editor'].includes(getUser()?.role || '');
+  const [fixing, setFixing] = useState('');
+  const patch = async (id: string) => {
+    setErr(''); setFixing(id);
+    try {
+      const r = await api.patchContent(id);
+      if (r.draft_id && r.status === 'approved') { onNavigate('content', { draft_id: r.draft_id }); return; }
+      setErr(`没有改成：${r.message || r.reasons.join('；')}`);
+    } catch (e) { setErr(errText(e)); }
+    setFixing('');
+  };
 
   return (
     <div>
-      <h1 className="page-title">缺口诊断</h1>
-      <div className="page-sub">哪些问题大模型没有提到我们。点「查看」填上自己的页面，查一查为什么没被引用。</div>
       {err && <div className="error">{err}</div>}
 
       <div className="toolbar">
@@ -128,13 +138,15 @@ export default function Diagnose({ onNavigate }: { onNavigate: (page: PageKey, f
         <table>
           <thead><tr><th>问题</th><th>缺口</th><th>严重程度</th><th>没被引用的原因</th><th>依据</th><th /></tr></thead>
           <tbody>{gaps.map((g) => (
-            <tr key={g.report_id}>
+            <tr key={g.report_id} className={g.question_id === focus?.question_id ? 'row-focus' : undefined}>
               <td>{questionText(g.question_id, g.question_text)}</td>
               <td style={{ whiteSpace: 'nowrap' }}>{GAP[g.gap_type] || g.gap_type}</td>
               <td><span className={`badge ${SEVERITY[g.severity]?.[1] || 'badge-gray'}`}>{SEVERITY[g.severity]?.[0] || g.severity}</span></td>
               <td>{causeBadge(g.cause)}{g.cause.review && <div className="muted" style={{ fontSize: 12 }}>抽查：{g.cause.review.ok ? '对' : '不对'}</div>}</td>
               <td className="muted">{g.cause.evidence[0]?.text || g.evidence}{g.cause.evidence.length > 1 && `（共 ${g.cause.evidence.length} 条）`}</td>
-              <td><button className="btn" onClick={() => open(g.report_id)}>查看</button></td>
+              <td><div className="row-acts" style={{ justifyContent: 'flex-end' }}>
+                {canWrite && g.cause.patchable && g.question_text && <button className="btn btn-primary" disabled={!!fixing} onClick={() => patch(g.report_id)}>{fixing === g.report_id ? '正在改…' : '只改这一段'}</button>}
+                <button className="btn" onClick={() => open(g.report_id)}>查看</button></div></td>
             </tr>))}
           </tbody>
         </table>
@@ -148,13 +160,14 @@ export default function Diagnose({ onNavigate }: { onNavigate: (page: PageKey, f
               {GAP[detail.gap_type] || detail.gap_type}：{detail.evidence}
             </div>
             {detail.question?.text && <button className="btn" style={{ marginTop: 10 }} onClick={() => onNavigate('where', { question_id: detail.question_id })}>看这个问题去哪发</button>}
+            {canWrite && detail.question?.text && <button className="btn" style={{ margin: '10px 0 0 8px' }} onClick={() => onNavigate('content', { question_id: detail.question_id })}>写一篇新的</button>}
 
             <h3>为什么没被引用</h3>
-            <form className="toolbar" onSubmit={(e) => { e.preventDefault(); check(); }}>
+            {canJudge && <form className="toolbar" onSubmit={(e) => { e.preventDefault(); check(); }}>
               <input aria-label="自己的页面网址" placeholder="回答这个问题的自己的页面网址，https://…" style={{ flex: 1, minWidth: 260 }}
                      value={ownUrl} disabled={checking} onChange={(e) => setOwnUrl(e.target.value)} />
               <button className="btn btn-primary" disabled={checking || !ownUrl.trim()}>{checking ? '正在查，最长四分多钟…' : '查原因'}</button>
-            </form>
+            </form>}
             {detailErr && <div className="error">{detailErr}</div>}
             <div className="note-box">
               {causeBadge(cause)}

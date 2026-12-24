@@ -8,6 +8,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from geo import alerts, notify
 from geo.db import col
 from geo.llm.client import LLMError, check_base_url, llm_conf, probe
 from geo.utils.soft_delete import live, soft_delete
@@ -91,6 +92,31 @@ def put_company(b: CompanyIn, user: dict = Depends(require_role(ADMIN))) -> dict
         col("products").update_many({"company_id": None}, {"$set": {"company_id": cid}})
     audit("update_company", actor=user, target=cid, detail={"name": name})
     return {"company_id": cid, "name": name}
+
+
+# ---- 通知（docs/31 §4.4） ----
+
+class NotifyIn(BaseModel):
+    webhook_url: str | None = None
+    on: dict[str, bool] | None = None
+
+
+@router.get("/notify")
+def get_notify(user: dict = Depends(require_role(ADMIN))) -> dict[str, Any]:
+    return notify.view()
+
+
+@router.put("/notify")
+def put_notify(b: NotifyIn, user: dict = Depends(require_role(ADMIN))) -> dict[str, Any]:
+    try:
+        return notify.save(b.webhook_url, b.on, user)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/notify/test")
+def post_notify_test(user: dict = Depends(require_role(ADMIN))) -> dict[str, bool]:
+    return {"ok": alerts.send_test()}
 
 
 # ---- 账号（用户+口令，仅 admin） ----

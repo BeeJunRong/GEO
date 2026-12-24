@@ -8,11 +8,12 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from geo.content import voice
 from geo.db import col
 from geo.utils.soft_delete import audit, live
 from geo.utils.trash import PRODUCT_CASCADE, purge_product
 
-from ..deps import ADMIN, current_user, require_role
+from ..deps import ADMIN, EDITOR, OPERATOR, check_product, current_user, require_role
 
 router = APIRouter(prefix="/products", tags=["products"])
 
@@ -107,7 +108,7 @@ class ProdUpdIn(BaseModel):
 @router.put("/{product_id}")
 def update_product(product_id: str, p: ProdUpdIn,
                    user: dict = Depends(require_role(ADMIN))) -> dict[str, Any]:
-    """产品即品牌：更新名称/类目/状态/match（names/aliases/exclude）。其它品牌由 LLM 抽取，不设监视名单。"""
+    """产品即品牌：更新名称/类目/状态/match（names/aliases/exclude）。竞品名单另存，见 PUT /rivals。"""
     prod = col("products").find_one(live({"product_id": product_id}))
     if not prod:
         raise HTTPException(status_code=404, detail="产品不存在")
@@ -132,3 +133,18 @@ def update_product(product_id: str, p: ProdUpdIn,
     audit("update_product", actor=user, target=product_id, detail=upd)
     prod["_id"] = str(prod.get("_id", ""))
     return prod
+
+
+class VoiceIn(BaseModel):
+    style: str = ""
+    avoid: list[str] = []
+
+
+@router.put("/{product_id}/voice")
+def put_voice(product_id: str, v: VoiceIn, user: dict = Depends(require_role(ADMIN, OPERATOR, EDITOR))) -> dict[str, Any]:
+    """品牌的说话方式：写稿时照着写，不让用的词写了就不合格。"""
+    check_product(product_id, user)
+    try:
+        return voice.save(product_id, v.style, v.avoid, user)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc

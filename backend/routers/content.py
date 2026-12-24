@@ -7,9 +7,9 @@ from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from geo.content import evidence
+from geo.content import checklist, evidence, outside
 from geo.content.compare import diff_rows
 from geo.content.formats import FORMATS
 from geo.content.generator import cancel_draft, queue_draft
@@ -44,20 +44,20 @@ def get_formats(user: dict = Depends(_DRAFT)) -> dict[str, Any]:
 
 
 @router.post("/generate")
-def post_generate(gap_id: str, format: Literal["qa", "compare", "product", "social"] = "qa", site: str = "", entity: str = "",
+def post_generate(gap_id: str = "", question_id: str = "", format: Literal["qa", "compare", "product", "social"] = "qa", site: str = "", entity: str = "",
                   product_id: str = Query(...), user: dict = Depends(_DRAFT)) -> dict[str, Any]:
-    """只排队，由执行进程在后台写。"""
+    """只排队，由执行进程在后台写。给缺口，或者直接给问题。"""
     check_product(product_id, user)
     if site and site not in {s["site_id"] for s in sites.load()}:
         raise HTTPException(status_code=422, detail="没有登记过这个网站")
     ensure_indexes()
     try:  # 实体缺省取产品名（产品即品牌）
-        res = queue_draft(gap_id, format, site, entity or None, product_id=product_id, actor=user)
+        res = queue_draft(gap_id, format, site, entity or None, product_id=product_id, actor=user, question_id=question_id or None)
     except JobError:
         raise  # 正在写，转 409
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    audit("content_generated", actor=user, target=gap_id, detail={"status": res["status"], "draft_id": res.get("draft_id"), "format": format, "site": site})
+    audit("content_generated", actor=user, target=gap_id or question_id, detail={"status": res["status"], "draft_id": res.get("draft_id"), "format": format, "site": site})
     return res
 
 
@@ -189,6 +189,37 @@ def post_evidence_rewrite(r: RewriteIn, product_id: str = Query(...), user: dict
     res = evidence.rewrite(product_id, r.keys, user)
     audit("evidence_rewrite", actor=user, target=product_id, detail={"keys": r.keys, "draft_ids": res["draft_ids"]})
     return res
+
+
+@router.get("/checklist")
+def get_checklist(product_id: str = Query(...), user: dict = Depends(_EVIDENCE)) -> dict[str, Any]:
+    """一个品牌通常要备齐的资料，现在有没有。"""
+    check_product(product_id, user)
+    return {"rows": checklist.listing(product_id)}
+
+
+class AskIn(BaseModel):
+    keys: list[str]
+
+
+@router.post("/checklist")
+def post_checklist(a: AskIn, product_id: str = Query(...), user: dict = Depends(_FILL)) -> dict[str, Any]:
+    """把没有的记进缺证据清单，一起导出给客户填。"""
+    check_product(product_id, user)
+    return {"added": checklist.ask(product_id, a.keys, user)}
+
+
+class OutsideIn(BaseModel):
+    product_id: str
+    title: str = Field("", max_length=200)
+    text: str = Field(min_length=1, max_length=20000)
+
+
+@router.post("/check")
+def post_check(o: OutsideIn, user: dict = Depends(require_role(ADMIN, OPERATOR, EDITOR, FACT_REVIEWER))) -> dict[str, Any]:
+    """检查别人写的稿，只看不存。"""
+    check_product(o.product_id, user)
+    return outside.check(o.product_id, o.title, o.text)
 
 
 @router.delete("/{draft_id}")

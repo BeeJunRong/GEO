@@ -34,7 +34,7 @@ export default function Inspection() {
 
   return (
     <div>
-      <h1 className="page-title">打分抽检</h1>
+      <h1 className="page-title">系统打分准不准？</h1>
       {err && <div className="error">{err}</div>}
 
       {stats.map((s) => (

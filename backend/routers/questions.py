@@ -144,3 +144,55 @@ def delete_question(question_id: str, user: dict = Depends(require_role(ADMIN)))
     marked = soft_delete("questions", {"question_id": question_id}, actor=user,
                          action="delete_question", target=question_id)
     return {"ok": marked > 0}
+
+
+class GroupIn(BaseModel):
+    product_id: str
+    ids: list[str] = Field(min_length=1, max_length=500)
+    group: str = Field("", max_length=20)
+
+
+@router.post("/group")
+def post_group(b: GroupIn, user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, int]:
+    """给一批题归组，group 空着是取消归组。docs/31 §6.3。"""
+    check_product(b.product_id, user)
+    from geo.questions.ai_gen import set_group
+    return {"grouped": set_group(b.ids, b.group.strip(), user, product_id=b.product_id)}
+
+
+# ---- 行业模板 ----
+@router.get("/templates")
+def get_templates(user: dict = Depends(require_role(ADMIN, OPERATOR))) -> list[dict[str, str]]:
+    from geo.questions import templates
+    return templates.listing()
+
+
+@router.get("/templates/{key}")
+def get_template(key: str, product_id: str = Query(...), user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
+    """换上这个品牌的品类和名字以后是什么样。"""
+    check_product(product_id, user)
+    return _template("preview", product_id, key)
+
+
+class TemplateIn(BaseModel):
+    product_id: str
+    questions: list[str] = Field(max_length=100)
+    avoid: bool = False
+    asks: bool = False
+
+
+@router.post("/templates/{key}")
+def post_template(key: str, b: TemplateIn, user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
+    """套用：题目进备选库；要的话，不能写的词和要补的资料也一起加。"""
+    check_product(b.product_id, user)
+    return _template("apply", b.product_id, key, b.questions, avoid=b.avoid, asks=b.asks, user=user)
+
+
+def _template(what: str, *args: Any, **kw: Any) -> dict[str, Any]:
+    from geo.questions import templates
+    try:
+        return getattr(templates, what)(*args, **kw)
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail="没有这个模板") from e
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e

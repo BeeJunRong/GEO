@@ -1,3 +1,5 @@
+import Moved from '../components/Moved';
+import Setup from '../components/Setup';
 import { useEffect, useState } from 'react';
 import { api, getProduct, getUser, fmtTime, percent, type ReportRun, type Question, type WhereData,
   type PublishedData, type ReviewItem, type Comparison } from '../api';
@@ -171,6 +173,7 @@ function StaffHome({ onNavigate, role, pending }: { onNavigate: (p: PageKey) => 
   const { writing, toReview, toPublish } = pending;
   const clientWaiting = (reports ?? []).filter((r) => r.audience === 'client' && r.review?.status === 'draft').length;
   const todo = ([
+    ['tasks', pending.tasks, '件分给你的任务该做完了', '今天到期或者过期了'],
     ['replies', pending.comments, '条评论要人处理', '转人工、发送失败或结果不明'],
     ['content', toReview, '篇稿等审核', '编辑和事实两道审核'],
     ['publish', toPublish, '个发布任务等人处理', '点发布、核对结果'],
@@ -198,7 +201,7 @@ function StaffHome({ onNavigate, role, pending }: { onNavigate: (p: PageKey) => 
     ['runs', '拿回答', asked || null, '个回答', false],
     ['reports', '打分', series.length ? Math.max(...series.map((s) => last(s).round)) : null, '轮', false],
     ['diagnose', '缺口', extra.where ? gaps.filter((q) => q.gap).length : null, '题要补', false],
-    ['where', '去哪发', extra.where?.sites.length ?? null, '个网站', false],
+    ['where', '来源', extra.where?.sites.length ?? null, '个网站', false],
     ['content', '写稿', writing, '篇在写', false],
     ['content', '审核', toReview, '篇等审', !!toReview],
     ['publish', '发布', toPublish, '个等人', !!toPublish],
@@ -238,12 +241,14 @@ function StaffHome({ onNavigate, role, pending }: { onNavigate: (p: PageKey) => 
             <>
               <h1>{reports ? `还没有${brand}的测量结果` : '正在读数据'}</h1>
               <p className="muted">跑完一轮评测并出报表后，这里显示各家 AI 提到品牌的情况。</p>
-              {reports && can('runs') && <button className="btn btn-primary" onClick={() => onNavigate('runs')}>去评测运行</button>}
+              {reports && can('runs') && <button className="btn btn-primary" onClick={() => onNavigate('runs')}>去采集</button>}
             </>
           )}
         </div>
         {series.length > 0 && <Bars3D series={series} cited={cited?.hits || 0} />}
       </section>
+      <Moved role={role} onNavigate={onNavigate} />
+      <Setup role={role} onNavigate={onNavigate} />
 
       {now && (
         <ul className="dash-kpi">

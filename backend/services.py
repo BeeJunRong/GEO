@@ -30,6 +30,19 @@ def estimate_run(version: str, platform: str, *, product_id: str, scope: str, re
     return estimate(store.create_draft(version, platform, product_id=product_id, scope=scope, repeats=repeats))
 
 
+def auto_platforms() -> list[dict[str, Any]]:
+    """能自动采集的平台，和现在能不能用。只说缺什么，不说密钥的内容。"""
+    from geo.collector import api_engines, doubao
+    from geo.collector.platforms import API, AUTO, channel_of
+    from geo.jobs import machines
+
+    def why(p: str) -> str:
+        if channel_of(p) == API:
+            return "" if api_engines.has_key(p) else "没有填密钥"
+        return "" if machines.serving(p) or doubao.has_browser() else "没有采集机"
+    return [{"id": p, "label": platform_label(p), "why": why(p)} for p in AUTO]
+
+
 def start_run(job_id: str, user: dict[str, Any]) -> dict[str, Any]:
     """确认后排队，由执行进程（tools/run_worker.py）去采集、打分、诊断、出报表。"""
     if problems := estimate(store.get_job(job_id))["problems"]:  # 看完预估之后，次数可能已经被别人用掉
@@ -61,7 +74,7 @@ def list_jobs(product_id: str, limit: int = 8) -> list[dict[str, Any]]:
 
 def list_reports(product_id: str) -> list[dict[str, Any]]:
     from geo.utils.soft_delete import live
-    docs = list(col("report_runs").find(live({"product_id": product_id}), {"_id": 0})
+    docs = list(col("report_runs").find(live({"product_id": product_id, "period": None}), {"_id": 0})
                 .sort("created_at", -1))
     for d in docs:
         d["_id"] = str(d.get("_id"))
@@ -76,7 +89,7 @@ def make_report(version: str, platform: str = "doubao", language: str | None = N
     """用已经采到的回答重新打分、诊断、出内部报表，不再提问。看最近采完的一轮。这里只排队，由执行进程去做。"""
     rounds = finished_rounds(version, platform, product_id)
     if not rounds:
-        raise store.JobError("这个平台还没有采完的一轮，请先到「评测运行」采集")
+        raise store.JobError("这个平台还没有采完的一轮，请先到「监测 › 采集」采集")
     return job_view(store.queue_scoring("rescore", version, platform, user, product_id=product_id, collect_round=rounds[-1],
                                         language=language, brand=brand, include_sample=include_sample))
 

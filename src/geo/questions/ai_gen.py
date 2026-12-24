@@ -190,8 +190,8 @@ def generate(brand: str | None = None, competitor: str | None = None, count: int
 
 
 def batch_add(version: str = CANDIDATE_VERSION, items: list[str] | None = None,
-              *, product_id: str) -> dict[str, Any]:
-    """人自己加的题：只去重、分层，不拦。规则分不出的层留空，页面上由人来选。"""
+              *, product_id: str, layers: dict[str, str] | None = None, source: str = "manual", group: str = "") -> dict[str, Any]:
+    """人自己加的题：只去重、分层，不拦。规则分不出的层留空，页面上由人来选。layers 是已经知道的层，行业模板里写好了。"""
     items = items or []
     variants, exclude = brand_config(product_id)
     words = category_names((col("products").find_one(live({"product_id": product_id})) or {}).get("category"))
@@ -204,12 +204,12 @@ def batch_add(version: str = CANDIDATE_VERSION, items: list[str] | None = None,
             continue
         existing.append(text)
         ours = bool(find_mentions(text, variants, exclude))
-        layer = guess_layer(text, words, ours)
+        layer = "G" if ours else (layers or {}).get(text) or guess_layer(text, words, ours)
         col("questions").insert_one({
             "question_id": f"q-{uuid.uuid4().hex[:8]}", "question_set_version": version,
             "text": text, "intent_layer": layer, "contains_brand_word": ours,
-            "is_time_sensitive": False, "status": "draft", "source": "manual",
-            "frozen": False, "product_id": product_id,
+            "is_time_sensitive": False, "status": "draft", "source": source,
+            "frozen": False, "product_id": product_id, "group": group,
             "created_at": datetime.now(timezone.utc),
         })
         added += 1
@@ -232,6 +232,13 @@ def set_layer(question_id: str, layer: str, actor: dict[str, Any], *, product_id
         audit("question_layer_changed", actor=actor, target=question_id,
               detail={"product_id": product_id, "from": old.get("intent_layer"), "to": layer})
     return {"question_id": question_id, "intent_layer": layer}
+
+
+def set_group(ids: list[str], group: str, actor: dict[str, Any], *, product_id: str) -> int:
+    """给一批题归组，空的是不归组。只是方便找，不影响采集和统计。"""
+    n = col("questions").update_many(live({"question_id": {"$in": ids}, "product_id": own(product_id)}), {"$set": {"group": group}}).matched_count
+    audit("questions_grouped", actor=actor, target=product_id, detail={"group": group, "questions": n})
+    return n
 
 
 def confirm(ids: list[str] | None = None, version: str = CANDIDATE_VERSION,

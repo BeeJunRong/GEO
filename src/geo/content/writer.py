@@ -67,6 +67,8 @@ class Brief:
     site: str
     facts: list[dict[str, Any]]
     known: list[str] = field(default_factory=list)  # 已经登记过缺的资料，同一项沿用原来的名字
+    style: str = ""                                 # 品牌要求的口气
+    avoid: list[str] = field(default_factory=list)  # 品牌不让用的词
 
 
 def _norm(text: Any) -> str:
@@ -170,7 +172,9 @@ def _material(b: Brief, outline: dict[str, Any]) -> str:
     choose = "\n".join(f"- {c}" for c in outline["choose"])
     return (f"{_head(b)}{fmt.write.format(brand=b.brand)}\n\n提纲：\n提问的人：{outline['reader']}\n直接回答：{outline['answer']}\n"
             f"读者该看：\n{choose}\n要讲的点：\n{points}\n\n只能用这些事实：\n" + "\n".join(f"- {text[i]}" for i in outline["fact_ids"])
-            + f"\n\n{RULES}\n")
+            + f"\n\n{RULES}\n"
+            + (f"这个品牌的口气：{b.style}。和上面的写法冲突时，以上面的为准。\n" if b.style else "")
+            + (f"这些词不要用：{'、'.join(b.avoid)}\n" if b.avoid else ""))
 
 
 _OUT = ('输出 {{"title": "标题，不超过 {n} 字，用读者的问法", "summary": "摘要，一两句话说出答案，不超过 80 字", "body": ["一段", "一段"]}}\n'

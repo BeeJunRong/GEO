@@ -45,7 +45,7 @@ def _finish(task: dict[str, Any], status: str, reason: str = "", ref: str = "") 
 
 def _alert(task: dict[str, Any], what: str, detail: str) -> None:
     """消息要经过群聊平台，不写品牌、标题和平台的原话。"""
-    send_alert("publish_failed", f"{PLATFORMS[task['platform']].label}{what}", f"{detail}。到「发布」页看原因")
+    send_alert("publish_failed", f"{PLATFORMS[task['platform']].label}{what}", f"{detail}。到「优化 › 发布」看原因")
 
 
 def _unclear(task: dict[str, Any], reason: str) -> None:
@@ -77,7 +77,7 @@ def _plan_auto() -> None:
 def _send(task: dict[str, Any], worker: str) -> bool:
     """发一条。返回 False 表示还要等，没有动它。"""
     acc = accounts.find(task["account_id"])
-    if tasks.holding(task, acc)[1] or not col("products").find_one(live({"product_id": task["product_id"]})):
+    if tasks.not_today(task) or tasks.holding(task, acc)[1] or not col("products").find_one(live({"product_id": task["product_id"]})):
         return False
     task = _claim(task, worker)
     if not task:

@@ -17,6 +17,11 @@ PLATFORMS: dict[str, dict[str, Any]] = {
     "doubao": {"name": "豆包", "collect_path": WEB, "sources": "cited"},
     "deepseek_api": {"name": "DeepSeek", "collect_path": API, "sources": "cited"},
     "qwen_api": {"name": "通义千问", "collect_path": API, "sources": "searched"},
+    # 下面四家的接口照官方文档写好了，还没有密钥、没有真实调用过。没测过就不在各页面上占位置
+    "doubao_api": {"name": "豆包", "collect_path": API, "sources": "cited", "quiet": True},
+    "kimi_api": {"name": "Kimi", "collect_path": API, "sources": "searched", "quiet": True},
+    "hunyuan_api": {"name": "腾讯混元", "collect_path": API, "sources": "searched", "quiet": True},
+    "ernie_api": {"name": "文心一言", "collect_path": API, "sources": "searched", "quiet": True},
     "deepseek_web": {"name": "DeepSeek", "collect_path": WEB, "sources": "cited", "manual": True},
     "qwen_web": {"name": "通义千问", "collect_path": WEB, "sources": "searched", "manual": True},
     # 下面三家页面上列出的网页是不是正文引用的，还没有在真页面上核对过，先按「搜到」记，不说成引用
@@ -26,6 +31,11 @@ PLATFORMS: dict[str, dict[str, Any]] = {
 }
 AUTO = tuple(p for p, x in PLATFORMS.items() if not x.get("manual"))  # 能自动采集的
 BY_HAND = tuple(p for p, x in PLATFORMS.items() if x["collect_path"] == WEB)  # 能手动导入的：人只能在网页上问
+
+
+def hide_when_empty(platform: str) -> bool:
+    """没有数据时，各页面要不要把它列出来写「还没测过」。"""
+    return bool(PLATFORMS[platform].get("manual") or PLATFORMS[platform].get("quiet"))
 
 
 def channel_of(platform: str) -> str:

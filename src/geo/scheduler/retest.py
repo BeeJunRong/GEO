@@ -1,6 +1,6 @@
 """复测（M4）：给两轮回答补打分，再对比。固定节点，非 Agent。docs/09 §2。
 
-网页上先在「评测运行」采一轮，再来对比，由执行进程去做（jobs/worker.py）。
+网页上先在「监测 › 采集」采一轮，再来对比，由执行进程去做（jobs/worker.py）。
 命令行直接调用 run_retest，可以用 do_collect=True 先采一轮（豆包要登录）。
 """
 from __future__ import annotations

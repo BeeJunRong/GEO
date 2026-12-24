@@ -44,6 +44,9 @@ COLLECTIONS = {
     "content_drafts": "content_drafts",
     "publish_records": "publish_records",
     "report_runs": "report_runs",
+    "report_shares": "report_shares",
+    "schedules": "schedules",
+    "machines": "machines",
     "collect_sessions": "collect_sessions",
     "pending_facts": "pending_facts",
     "retest_comparisons": "retest_comparisons",
@@ -81,6 +84,14 @@ COLLECTIONS = {
     "review_queue": "review_queue",
     # 网站资料表：哪些网站能发、怎么发，所有品牌共用
     "site_profiles": "site_profiles",
+    # 每家 AI 每一轮的汇总数，能从回答和打分重算出来
+    "metric_snapshots": "metric_snapshots",
+    # 任务和排期：谁在几号前做什么
+    "tasks": "tasks",
+    # 官网：每次检查的结果、从访问日志里数出来的爬虫来访；对外接口的钥匙（只存哈希）
+    "site_checks": "site_checks",
+    "site_visits": "site_visits",
+    "open_keys": "open_keys",
 }
 
 

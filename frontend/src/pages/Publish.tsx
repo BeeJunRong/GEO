@@ -1,3 +1,4 @@
+import { today } from './Tasks';
 import { useEffect, useState } from 'react';
 import {
   api, fmtTime, getUser, type PublishBoard, type PublishDraft, type PublishInfo, type PublishPackage, type PublishResult, type PublishStatus,
@@ -30,6 +31,7 @@ function SendModal({ d, board, onClose, onChanged }: { d: PublishDraft; board: P
   const [label, setLabel] = useState<PublishInfo['ai_label']>(d.info?.ai_label ?? null);
   const [cover, setCover] = useState(d.info?.cover_url || '');
   const [picked, setPicked] = useState<string[]>([]);
+  const [day, setDay] = useState('');
   const [err, setErr] = useState('');
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
@@ -48,7 +50,7 @@ function SendModal({ d, board, onClose, onChanged }: { d: PublishDraft; board: P
     const failed: string[] = [];
     let n = 0;
     for (const id of picked) {
-      try { await api.addPublishTask(d.draft_id, d.rev, id); n += 1; }
+      try { await api.addPublishTask(d.draft_id, d.rev, id, day || null); n += 1; }
       catch (x) { failed.push(`${board.accounts.find((a) => a.account_id === id)?.name}：${errText(x)}`); }
     }
     setPicked([]); setErr(failed.join('；')); setMsg(n ? `已经加进下面的列表，${n} 个账号` : '');
@@ -97,7 +99,8 @@ function SendModal({ d, board, onClose, onChanged }: { d: PublishDraft; board: P
           })}
           {board.accounts.length === 0 && <div className="muted">还没有渠道账号，由运营新建</div>}
           <div className="toolbar" style={{ marginTop: 10 }}>
-            <button className="btn btn-primary" disabled={!picked.length || busy} onClick={send}>发布</button>
+            <label>哪天发 <input type="date" min={today()} value={day} onChange={(e) => setDay(e.target.value)} /></label>
+            <button className="btn btn-primary" disabled={!picked.length || busy} onClick={send}>{day ? '排好' : '马上发'}</button>
             <span className="muted">百家号会直接交给平台，收不回来</span>
           </div>
         </>}
@@ -209,17 +212,18 @@ export default function Publish() {
   }, [running]);
 
   const cancel = async (t: PublishTask) => { try { await api.publishResult(t.task_id, 'cancelled'); await load(); } catch (e) { setErr(errText(e)); } };
+  const now = async (t: PublishTask) => { try { await api.setPublishDay(t.task_id, null); await load(); } catch (e) { setErr(errText(e)); } };
   const draft = board?.drafts.find((d) => d.draft_id === draftId);
 
   return (
     <div>
-      <h1 className="page-title">发布</h1>
+      <h1 className="page-title">发到哪里，发了没有？</h1>
       <div className="page-sub">两项审核都通过的稿才能发，发的就是审过的那一版。发出去以后填上网址，才算已发布。</div>
       {err && <div className="error">{err}</div>}
       {!board ? !err && <div className="muted">正在读取…</div> : <>
         {running && !board.worker_alive && <div className="warn">执行进程没有在运行，要系统发的会一直排队。请管理员启动它。</div>}
         <h2>稿件</h2>
-        {board.drafts.length === 0 ? <div className="empty">还没有写好的稿，到「内容生成」里写</div> : (
+        {board.drafts.length === 0 ? <div className="empty">还没有写好的稿，到「优化 › 稿件」里写</div> : (
           <div className="table-scroll"><table><thead><tr><th>内容</th><th>现在</th>{canSend && <th />}</tr></thead>
             <tbody>{board.drafts.map((d) => (
               <tr key={d.draft_id}>
@@ -244,6 +248,7 @@ export default function Publish() {
                 <td>{t.next.what && <><b>{t.next.who}</b>：{t.next.what}</>}</td>
                 {canSend && <td><div className="row-acts">
                   {t.way === 'manual' && t.status === 'waiting' && <button className="btn btn-primary" onClick={() => setOpen({ t, act: 'copy' })}>复制去发</button>}
+                  {t.status === 'waiting' && t.not_before && <button className="btn" onClick={() => now(t)}>不等了，现在就发</button>}
                   {t.choices.map((r) => <button key={r} className="btn" onClick={() => (r === 'cancelled' ? cancel(t) : setOpen({ t, act: r }))}>{resultLabel(t, r)}</button>)}
                 </div></td>}
               </tr>))}</tbody></table></div>)}
