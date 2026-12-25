@@ -100,12 +100,12 @@ export function Capabilities() {
   const [role,setRole] = useState(0);
   return <>
     <section className="lp-more lp-wrap" id="more"><small>产品能力</small><h2>从 AI 的一句回答，找到下一步行动</h2>
-      <div>{capabilities.map(([icon,name,body])=><article key={name}><img loading="lazy" src={icon} alt="" width="62" height="62"/><h3>{name}</h3><p>{body}</p></article>)}</div>
+      <div>{capabilities.map(([icon,name,body])=><article key={name} className="lp-card"><img loading="lazy" src={icon} alt="" width="62" height="62"/><h3>{name}</h3><p>{body}</p></article>)}</div>
     </section>
     <section className="lp-team" id="team"><div className="lp-wrap">
       <div><small>团队协作</small><h2>同一份证据，<br/>不同的工作视角</h2>
       <div className="lp-pills">{roles.map(([name],i)=><button key={name} aria-pressed={role===i} onClick={()=>setRole(i)}>{name}</button>)}</div></div>
-      <div className="lp-role" aria-live="polite"><h3>{roles[role][1]}</h3><p>{roles[role][2]}</p>
+      <div className="lp-role lp-card" aria-live="polite"><h3>{roles[role][1]}</h3><p>{roles[role][2]}</p>
         {roles[role].slice(3).map((item,i)=><div key={item}><b>0{i+1}</b>{item}</div>)}
       </div>
     </div></section>
@@ -136,7 +136,7 @@ export function Planner() {
     <div className="lp-box">
       <div><div className="lp-pills">{scenarios.map(([title],i)=><button key={title} aria-pressed={scenario===i} onClick={()=>setScenario(i)}>{title}</button>)}</div>
       <ol>{questions.map(q=><li key={q}>{q}</li>)}</ol></div>
-      <div className="lp-total"><label>监测渠道数　<select value={channels} onChange={e=>setChannels(Number(e.target.value))}>{[1,2,3,4,5,6].map(n=><option key={n}>{n}</option>)}</select></label>
+      <div className="lp-total lp-card"><label>监测渠道数　<select value={channels} onChange={e=>setChannels(Number(e.target.value))}>{[1,2,3,4,5,6].map(n=><option key={n}>{n}</option>)}</select></label>
         <p aria-live="polite">3 道题 × 3 次 × {channels} 个渠道</p><strong>{count} 次</strong>
         <button onClick={download}>下载监测计划 ↓</button></div>
     </div>

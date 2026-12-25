@@ -41,11 +41,6 @@
 .lp-art span+span{top:auto;bottom:10%;left:0;right:auto}
 @media(prefers-reduced-motion:no-preference){.lp-art img{animation:float 7s ease-in-out infinite}}
 .lp section{scroll-margin-top:96px}
-.lp-flow{margin-top:100px;text-align:center}
-.lp-flow ol{display:grid;grid-template-columns:repeat(4,1fr);gap:20px;text-align:left;padding:0;list-style:none;margin:38px auto 0}
-.lp-flow li{background:linear-gradient(140deg,#edf5ff,#fbfcff);padding:26px;border-radius:20px}
-.lp-flow h3{margin:12px 0 6px;font-size:21px}
-.lp-flow li p{font-size:15px}
 .lp-faq{display:grid;grid-template-columns:1fr 2fr;margin:90px auto}
 .lp details{border-bottom:1px solid #e1e9f7}
 .lp summary{cursor:pointer;padding:21px 0;font-size:18px;font-weight:600}
@@ -54,19 +49,16 @@
 .lp footer .lp-logo{margin-right:auto}
 @media(max-width:800px){
  .lp-display,.lp-faq{grid-template-columns:1fr}
- .lp-flow ol{grid-template-columns:1fr 1fr}
  .lp nav{gap:20px}.lp-tabs{justify-content:space-around;gap:0;padding:0}
  .lp-tabs button{font-size:14px;padding:16px 3px}
  .lp-art img{height:220px}.lp-art span{font-size:12px}
  .lp-display{padding:24px;gap:14px}.lp-display p{font-size:15px}
- .lp-flow,.lp-faq{margin-top:52px}.lp-faq{margin-bottom:50px}
+ .lp-faq{margin-top:52px}.lp-faq{margin-bottom:50px}
 }
 @media(max-width:570px){
  .lp nav{display:none}.lp header .lp-wrap{height:60px}.lp-logo{font-size:21px}.lp-logo svg{width:30px}
  .lp-hero{padding:42px 0 36px}.lp h1{font-size:clamp(36px,10vw,48px)}.lp h1 span{display:block}
  .lp-hero p{font-size:15px;max-width:310px}.lp-actions a{font-size:14px;padding:12px 18px}
  .lp-tabs button{font-size:clamp(11px,3.2vw,14px)}.lp-preview{padding:5px;border-radius:24px}
- .lp-flow ol{grid-template-columns:1fr;gap:10px}.lp-flow li{padding:18px}
- .lp-flow h3{display:inline;margin-left:14px;font-size:18px}.lp-flow li p{margin-top:6px}
  .lp footer{font-size:12px;gap:12px}.lp summary{font-size:16px}
 }
