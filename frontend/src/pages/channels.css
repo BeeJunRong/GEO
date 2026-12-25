@@ -1,0 +1,37 @@
+.lp-distribution{background:linear-gradient(180deg,#fff,#f6f9ff 34%,#fff);margin-top:88px}
+.lp-channels{text-align:center;margin:0 auto 82px}
+.lp-channels small{font-size:15px;letter-spacing:.05em}
+.lp-channels>p{font-size:15px}
+.lp-logos{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:16px;margin-top:30px}
+.lp-logos button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;min-width:0;min-height:152px;padding:19px 4px;background:linear-gradient(140deg,#f0f5ff,#f7faff);border:1px solid #d7e4ff;border-radius:17px;cursor:pointer;font:inherit;color:#112951}
+.lp-logos button strong{font-size:16px;line-height:1.4}
+.lp-logos .lp-method{font-size:12px;color:#526784}
+.lp-mark{position:relative;overflow:hidden;width:54px;height:54px;border-radius:50%;background:#fff;box-shadow:0 3px 12px #2443ac11}
+.lp-mark img{position:absolute;max-width:none;height:auto;pointer-events:none}
+.channels-news .lp-mark{border-radius:0;width:98px;height:98px;box-shadow:none}
+.channels-news .lp-logos button{background:white;border-color:#e1e8f5;gap:4px}
+.lp-logos button:is(:hover,[aria-pressed=true]){border-color:#3980ff;color:#075bd5;background:white;box-shadow:0 10px 28px #2165da14}
+.lp-logos button[aria-pressed=true]{outline:1px solid #3980ff}
+.lp-logos button:focus-visible{outline:3px solid #075bd5}
+.lp-channel-info{display:flex;align-items:center;gap:20px;text-align:left;padding:17px 24px;color:#435c83;background:#edf5ff;border-radius:14px;font-size:14px;margin-top:18px;min-height:76px}
+.lp-channel-info b{color:#075ac6;flex-shrink:0}
+@media(prefers-reduced-motion:no-preference){
+ .lp-logos button{transition:transform .2s,box-shadow .2s}
+ .lp-logos button:hover{transform:translateY(-3px)}
+}
+@media(max-width:1020px){
+ .lp-logos{grid-template-columns:repeat(4,minmax(0,1fr))}
+ .lp header nav{gap:12px;font-size:14px}
+}
+@media(max-width:780px){
+ .lp-distribution{margin-top:54px}
+ .lp-channels{margin-bottom:54px}
+ .lp-logos{grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin-top:22px}
+ .lp-logos button{min-height:114px;gap:7px;padding:13px 2px;border-radius:13px}
+ .lp-logos button strong{font-size:13px}
+ .lp-mark{width:42px;height:42px}
+ .channels-news .lp-mark{width:76px;height:76px}
+ .lp-channel-info{display:grid;gap:6px;padding:14px}
+ .lp-logos .lp-method{font-size:11px}
+}
+@media(max-width:360px){.lp-logos button strong{font-size:12px}}

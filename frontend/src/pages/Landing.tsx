@@ -3,6 +3,7 @@ import monitor from '../assets/art/login.webp';
 import source from '../assets/art/page-where.webp';
 import knowledge from '../assets/art/page-facts.webp';
 import improve from '../assets/art/page-content.webp';
+import Channels from './Channels';
 import './landing.css';
 import './showcase.css';
 import { Showcase, Capabilities, Planner } from './PublicShowcase';
@@ -38,7 +39,7 @@ export default function Landing() {
       <button className="lp-burger" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>菜单 {expanded?'−':'+'}</button>
       <nav className={expanded?'expanded':''} aria-label="官网导航" onClick={()=>setExpanded(false)}>
         <a href="#sample">看板体验</a><a href="#product">产品功能</a><a href="#workflow">使用流程</a>
-        <a href="#team">团队协作</a><a href="#plan">监测计划</a><a href="#faq">常见问题</a>
+        <a href="#media">发布渠道</a><a href="#team">团队协作</a><a href="#plan">监测计划</a><a href="#faq">常见问题</a>
       </nav>
       <a href="#login" className="lp-login">登录 <span aria-hidden="true">↗</span></a>
     </div></header>
@@ -88,6 +89,7 @@ export default function Landing() {
           ['同题复测','沿用相同问法和采集渠道，查看品牌提及与引用的变化。']
         ].map(([title,text],i)=><li key={title}><small>0{i+1}</small><h3>{title}</h3><p>{text}</p></li>)}</ol>
       </section>
+      <Channels/>
       <Planner/>
       <section className="lp-faq lp-wrap" id="faq"><h2>常见问题</h2>
         <div>{[
@@ -107,6 +109,7 @@ export default function Landing() {
     </main>
     <footer className="lp-wrap"><div><Logo/><p>品牌 AI 搜索监测与优化</p></div>
       <div><b>产品</b><a href="#sample">看板体验</a><a href="#product">品牌监测</a><a href="#more">分析与优化</a></div>
+      <div><b>发布渠道</b><a href="#media">自媒体平台</a><a href="#cms">CMS 与博客</a><a href="#news">新闻媒体</a></div>
       <div><b>使用指南</b><a href="#workflow">使用流程</a><a href="#team">团队协作</a><a href="#plan">监测计划</a></div>
       <div><b>帮助</b><a href="#faq">常见问题</a><a href="#login">登录工作台</a><a href="#home">返回顶部 ↑</a></div>
     </footer>
