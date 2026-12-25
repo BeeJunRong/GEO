@@ -1,0 +1,100 @@
+.lp .lp-burger{display:none}
+.lp header nav{gap:clamp(15px,2.7vw,42px)}
+.lp .lp-sky{background:radial-gradient(ellipse at 50% 2%,#fff 10%,transparent 58%),linear-gradient(180deg,#f4f9ff,#c5dfff 43%,#fff 99%)}
+.lp .lp-hero{padding-top:clamp(40px,4vw,70px);padding-bottom:40px}
+.lp-demo-top,.lp-demo,.lp-team>.lp-wrap,.lp-box,.lp-more>div,.lp-figures{display:grid}
+.lp-demo-top{grid-template-columns:1fr auto;align-items:center;padding:19px 30px;border-bottom:1px solid #eaf0fa}
+.lp-demo-top strong{display:flex;align-items:center;gap:10px;font-size:18px}
+.lp-demo-top i{width:11px;height:11px;background:#1674ff;border-radius:3px;box-shadow:4px -4px 0 #a8d6ff}
+.lp-demo-top span,.lp-demo-left p,.lp-disclaimer,.lp .lp-caption,.lp-planner p:last-child{font-size:13px;color:#506587}
+.lp-demo{grid-template-columns:1.05fr 1fr;gap:36px;padding:24px 30px 12px}
+.lp-pills{display:flex;gap:6px;flex-wrap:wrap}
+.lp-pills button,.lp-burger{cursor:pointer;border:0;background:#eff5ff;border-radius:10px;font-size:14px;padding:8px 13px;color:#344f77}
+.lp-pills button:hover,.lp-pills [aria-pressed=true]{background:#0765ef;color:white}
+.lp-figures{grid-template-columns:repeat(3,1fr);margin:22px 0 0;font-size:13px;color:#495e80}
+.lp-figures div{padding-left:15px;border-left:1px solid #dae8ff}
+.lp-figures div:first-child{border:0;padding:0}
+.lp-figures b{display:block;color:#0a377a;font-size:clamp(24px,2.3vw,34px);letter-spacing:-.04em;line-height:1.48}
+.lp-figures div:first-child b{color:#066aff}
+.lp-chart{width:100%;display:block;margin:0 auto 7px}
+.lp-demo-left p,.lp-disclaimer{text-align:center}
+.lp-disclaimer{padding:16px 22px;background:#f5f9ff}
+.lp-heat{margin:12px 0}
+.lp-heat button{border:0;cursor:pointer;display:grid;width:100%;text-align:left;grid-template-columns:1fr repeat(5,11%);align-items:center;gap:5px;padding:4px 9px;border-radius:6px;background:white;color:#203a60;font-size:14px}
+.lp-heat button:hover,.lp-heat [aria-pressed=true]{background:#e6f1ff;color:#0649bd}
+.lp-heat i{background:#f4f7fb;font-size:12px;text-align:center;font-style:normal;border-radius:5px;color:#576989;padding:3px 0}
+.lp-heat .match{background:#2474f5;color:white}
+.lp-answer{padding:14px;background:#f3f8ff;border-radius:12px;font-size:14px}
+.lp-answer p{margin-top:4px}
+.lp-product-title,.lp-more,.lp-planner{text-align:center;margin:100px auto 36px}
+.lp-platforms{display:flex;justify-content:center;gap:clamp(16px,4vw,60px);margin:26px 0 10px;flex-wrap:wrap;font-size:20px;font-weight:700;letter-spacing:-.5px;color:#254779}
+.lp-platforms span:before{content:"";display:inline-block;width:9px;height:9px;background:#2584ff;border-radius:3px;transform:rotate(45deg);margin-right:9px}
+.lp-platforms span:nth-child(even):before{background:#6b62fa}
+.lp-more>div{margin-top:40px;grid-template-columns:repeat(3,1fr);gap:20px;text-align:left}
+.lp-more article{padding:26px 28px 30px;background:linear-gradient(140deg,#f5f9ff,white);border:1px solid #e1eaff;border-radius:20px}
+.lp-more h3,.lp-role h3{margin:10px 0;font-size:22px}
+.lp-more p,.lp-role p{font-size:15px}
+.lp-team{margin-top:96px;padding:76px 0;background:radial-gradient(ellipse at 18% 110%,#3375ff,transparent 70%),linear-gradient(120deg,#061e5e,#0444c6);color:white}
+.lp-team .lp-wrap,.lp-box{grid-template-columns:1fr 1fr;gap:55px;align-items:center}
+.lp-team small{color:#b4e6ff}
+.lp-team .lp-pills{margin-top:28px}
+.lp-team .lp-pills button{background:#ffffff15;border:1px solid #ffffff55;color:white}
+.lp-team .lp-pills button[aria-pressed=true]{color:#005de7;background:white}
+.lp-role{padding:26px 34px;background:white;color:#112652;border-radius:22px}
+.lp-role div{margin-top:14px;padding-top:10px;border-top:1px solid #e7edff}
+.lp-role b{margin-right:18px;color:#006aff}
+.lp-box{text-align:left;background:#f3f8ff;border:1px solid #dceaff;padding:32px 6%;border-radius:24px;margin:32px auto 18px;max-width:990px;grid-template-columns:1.4fr 1fr}
+.lp-box ol{padding-left:22px;margin:18px 0 0}
+.lp-box li{padding:9px 0}
+.lp-box li::marker{color:#0070ff;font-weight:700}
+.lp-box .lp-pills button:not([aria-pressed=true]):not(:hover){background:#fff}
+.lp-total{background:white;border-radius:20px;padding:22px 26px;box-shadow:0 10px 40px #186bfa0d}
+.lp-total select{background:#eff6ff;border:0;border-radius:8px;padding:6px 15px;color:#134580}
+.lp-total p{font-size:14px;margin:16px 0 0}
+.lp-total strong{display:block;color:#006aff;font-size:34px}
+.lp-total button{margin-top:12px;border:0;padding:12px 20px;background:#0564ec;color:white;border-radius:30px;font-size:15px;cursor:pointer}
+.lp-ending{background:radial-gradient(ellipse at 50% 125%,#b8d9ff,transparent 70%),#f2f7ff;text-align:center;padding:65px 5%}
+.lp footer.lp-wrap{display:grid;grid-template-columns:2fr 1fr 1fr 1fr;align-items:start;padding:48px 0}
+.lp footer div{display:grid;gap:10px}
+.lp footer a:not(.lp-logo){color:#496087}
+.lp footer a:hover{color:#006aff}
+@media(max-width:960px){
+ .lp .lp-demo{gap:22px;padding:20px}
+ .lp .lp-pills button{font-size:13px;padding:8px 10px}
+ .lp header nav{gap:14px;font-size:14px}
+ .lp .lp-more>div{grid-template-columns:1fr 1fr}
+ .lp .lp-box,.lp-team .lp-wrap{gap:24px}
+ .lp .lp-box{padding:26px}
+}
+@media(max-width:780px){
+ .lp header nav:not(.expanded){display:none}
+ .lp header .lp-burger{display:block;margin-left:auto;margin-right:12px}
+ .lp header nav.expanded{display:grid;position:absolute;top:100%;left:0;right:0;background:white;padding:20px 5%;grid-template-columns:1fr 1fr;box-shadow:0 18px 24px #143a661a}
+ .lp .lp-demo,.lp .lp-box,.lp-team .lp-wrap{grid-template-columns:1fr}
+ .lp .lp-demo-top{grid-template-columns:1fr;padding:16px 18px 10px}
+ .lp-demo-top strong{font-size:16px}
+ .lp .lp-demo{padding:14px}
+ .lp .lp-pills{gap:4px}
+ .lp .lp-login{padding:7px 14px}
+ .lp .lp-pills button{padding:8px 6px;font-size:12px}
+ .lp .lp-figures{font-size:12px;margin-top:15px}
+ .lp-figures div{padding-left:7px}
+ .lp .lp-figures b{font-size:22px}
+ .lp .lp-chart{max-width:410px}
+ .lp-heat button{padding:5px;font-size:13px}
+ .lp .lp-product-title,.lp .lp-more,.lp .lp-planner,.lp .lp-team{margin-top:58px}
+ .lp .lp-platforms{font-size:16px}
+ .lp .lp-team,.lp .lp-ending{padding:44px 0}
+ .lp .lp-role,.lp .lp-box{padding:18px}
+ .lp .lp-more>div{gap:12px}
+ .lp footer.lp-wrap{grid-template-columns:1.5fr 1fr;gap:28px}
+}
+@media(max-width:540px){
+ .lp .lp-more>div{grid-template-columns:1fr}
+ .lp-more article{padding:20px}
+ .lp-more article img{float:left;margin-right:12px;width:46px;height:46px}
+ .lp-more article p{clear:both}
+ .lp-more h3{font-size:19px}
+ .lp .lp-hero{padding:32px 0}
+ .lp .lp-team .lp-pills button,.lp .lp-box .lp-pills button{padding:9px}
+}

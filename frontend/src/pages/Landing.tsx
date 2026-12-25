@@ -4,6 +4,8 @@ import source from '../assets/art/page-where.webp';
 import knowledge from '../assets/art/page-facts.webp';
 import improve from '../assets/art/page-content.webp';
 import './landing.css';
+import './showcase.css';
+import { Showcase, Capabilities, Planner } from './PublicShowcase';
 
 const features = [
   { label: '品牌监测', art: monitor, title: '用户问同一个问题，AI 每次都提到你吗？',
@@ -30,9 +32,14 @@ function Logo() {
 export default function Landing() {
   const [index, select] = useState(0);
   const feature = features[index];
+  const [expanded, setExpanded] = useState(false);
   return <div className="lp" id="home">
     <header><div className="lp-wrap"><Logo/>
-      <nav aria-label="官网导航"><a href="#product">产品功能</a><a href="#workflow">使用流程</a><a href="#faq">常见问题</a></nav>
+      <button className="lp-burger" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>菜单 {expanded?'−':'+'}</button>
+      <nav className={expanded?'expanded':''} aria-label="官网导航" onClick={()=>setExpanded(false)}>
+        <a href="#sample">看板体验</a><a href="#product">产品功能</a><a href="#workflow">使用流程</a>
+        <a href="#team">团队协作</a><a href="#plan">监测计划</a><a href="#faq">常见问题</a>
+      </nav>
       <a href="#login" className="lp-login">登录 <span aria-hidden="true">↗</span></a>
     </div></header>
     <main>
@@ -44,9 +51,18 @@ export default function Landing() {
           <div className="lp-eyebrow"><i/> 品牌 AI 搜索监测与优化</div>
           <h1>让你的品牌，<span>被 AI 看见</span></h1>
           <p>客户向 AI 寻找推荐时，谁被提到了？<br/>从回答原文和引用来源出发，找到值得补充的品牌信息。</p>
-          <div className="lp-actions"><a className="lp-main" href="#login">登录工作台　→</a><a href="#product">了解产品</a></div>
+          <div className="lp-actions"><a className="lp-main" href="#login">登录工作台　→</a><a href="#sample">体验数据看板</a></div>
         </section>
-        <section className="lp-preview lp-wrap" id="product" aria-label="产品功能">
+        <Showcase/>
+      </div>
+      <section className="lp-wrap lp-product-title" id="product">
+        <small>AI 搜索监测</small>
+        <h2>品牌被提到了，还是被推荐了？</h2>
+        <p>分开查看不同平台的网页回答与 API 结果，保留每次提问的原文和来源。</p>
+        <div className="lp-platforms" aria-label="平台示例">{['豆包','DeepSeek','通义千问','文心','腾讯元宝','Kimi'].map(name=><span key={name}>{name}</span>)}</div>
+        <p className="lp-caption">平台及渠道以工作台的实际配置和授权为准。</p>
+      </section>
+      <section className="lp-preview lp-wrap" aria-label="产品功能">
           <div className="lp-inner">
             <div className="lp-tabs" role="group" aria-label="选择产品功能">
               {features.map((f,i)=><button key={f.label} aria-pressed={index===i} onClick={()=>select(i)}>{f.label}</button>)}
@@ -60,8 +76,8 @@ export default function Landing() {
               <span aria-hidden="true">{['回答快照', '来源变化', '文档定位', '效果复测'][index]}</span>
             </div></div>
           </div>
-        </section>
-      </div>
+      </section>
+      <Capabilities/>
       <section className="lp-flow lp-wrap" id="workflow">
         <h2>从一个客户问题开始</h2>
         <p>以「厦门同安新房整装可以找哪家公司？」为例</p>
@@ -72,15 +88,27 @@ export default function Landing() {
           ['同题复测','沿用相同问法和采集渠道，查看品牌提及与引用的变化。']
         ].map(([title,text],i)=><li key={title}><small>0{i+1}</small><h3>{title}</h3><p>{text}</p></li>)}</ol>
       </section>
+      <Planner/>
       <section className="lp-faq lp-wrap" id="faq"><h2>常见问题</h2>
         <div>{[
           ['GEO 是什么？','GEO 指生成式引擎优化。通过观察 AI 如何回答客户问题，核实品牌资料、补充信息缺口，再用相同问题检查变化。'],
+          ['GEO 和 SEO 有什么区别？','SEO 关注网页在搜索结果中的发现与排名。GEO 还会追问，AI 的回答有没有提到品牌、如何描述它、引用了哪些来源。'],
+          ['能看到竞争对手的表现吗？','可以按同一组问题核对有哪些竞品出现，查看提及位置和上下文。品牌同时出现并不代表 AI 更推荐其中一家。'],
+          ['为什么网页端和 API 要分开看？','同一平台的网页和 API 可能使用不同模型、检索设置和上下文。把两个渠道分开，前后变化更容易解释。'],
+          ['怎么判断一次内容更新是否有效？','先保存更新前的回答，在相同题目和渠道下复测，再比对提及、推荐和引用的变化。单轮涨跌不能证明是某一篇文章带来的。'],
           ['提到品牌就算推荐吗？','仅出现品牌名算提及。回答明确建议选择该品牌，才会进一步判断为推荐。可以打开原文复核。'],
           ['能保证 AI 一定推荐我的品牌吗？','不能。回答会随平台、问题和时间变化。多次采样有助于看清差异，单次结果无法保证未来的推荐。'],
           ['如何进入工作台？','点击右上角登录，使用管理员分配的账号。已登录的用户再次访问时会直接进入工作台。']
         ].map(([q,a])=><details key={q}><summary>{q}</summary><p>{a}</p></details>)}</div>
       </section>
+      <section className="lp-ending"><h2>从客户最常问的三个问题开始</h2>
+        <div className="lp-actions"><a className="lp-main" href="#login">登录工作台　→</a><a href="#plan">准备监测计划</a></div>
+      </section>
     </main>
-    <footer className="lp-wrap"><Logo/><a href="#home">返回顶部 ↑</a><a href="#login">登录工作台 →</a></footer>
+    <footer className="lp-wrap"><div><Logo/><p>品牌 AI 搜索监测与优化</p></div>
+      <div><b>产品</b><a href="#sample">看板体验</a><a href="#product">品牌监测</a><a href="#more">分析与优化</a></div>
+      <div><b>使用指南</b><a href="#workflow">使用流程</a><a href="#team">团队协作</a><a href="#plan">监测计划</a></div>
+      <div><b>帮助</b><a href="#faq">常见问题</a><a href="#login">登录工作台</a><a href="#home">返回顶部 ↑</a></div>
+    </footer>
   </div>;
 }
