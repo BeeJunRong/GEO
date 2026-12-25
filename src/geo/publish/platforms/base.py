@@ -10,6 +10,7 @@ import json
 import logging
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -34,10 +35,19 @@ class Unclear(Exception):
     """不知道平台收没收。"""
 
 
+class Again(Exception):
+    """可以过一会儿再发一次，不会发重。只有对方能认出重复的平台能用。maybe：对方有没有可能已经收到。"""
+
+    def __init__(self, reason: str, maybe: bool):
+        super().__init__(reason)
+        self.maybe = maybe
+
+
 @dataclass
 class Sent:
-    status: str  # draft_box | in_review。接口收下不等于已发布
+    status: str  # draft_box | in_review | published。接口收下不等于已发布
     ref: str     # 平台给的编号
+    url: str = ""  # 读者能打开的网址，只有 published 有
 
 
 @dataclass
@@ -46,11 +56,17 @@ class Platform:
     label: str
     way: str = "manual"               # direct 接口发文 | draft_box 写进草稿箱 | manual 备稿
     key_fields: tuple[str, ...] = ()  # 密钥文件里要有哪几项
-    needs_origin: bool = False        # 账号上要不要填原文网址
+    needs_origin: bool = False        # 账号上要不要填网址
+    origin_label: str = "原文网址（百家号要求每篇都写，一般填品牌官网）"
+    secure: bool = False              # 网址必须是 https，因为密钥会发过去
+    can_check: bool = False           # 能不能发一个测试请求
+    takes_links: bool = False         # 正文后面能不能附「相关阅读」
     title_max: int | None = None
     body_max: int | None = None
     limit_note: str = ""              # 字数是从哪里看来的
     draft_todo: str = ""              # 进了草稿箱以后，人要做什么
+    editor_url: str = ""              # 备稿平台：在哪一页写文章，浏览器助手用
+    hosts: tuple[str, ...] = ()       # 备稿平台的域名，助手只在这些网站上填
     reply_api: bool = False           # 有没有官方的留言接口，见 docs/30
 
     def problem(self, content: dict[str, Any], info: dict[str, Any]) -> str:
@@ -61,9 +77,33 @@ class Platform:
         """还差什么才能发，补上就接着发。"""
         return ""
 
-    def send(self, content: dict[str, Any], info: dict[str, Any], account: dict[str, Any], keys: dict[str, str]) -> Sent:
+    def not_article(self, url: str) -> str:
+        """助手交回来的为什么不像读者能打开的文章；像的时候返回空串。"""
+        host = (urlsplit(url).hostname or "") if is_web(url) else ""
+        if not any(host == h or host.endswith(f".{h}") for h in self.hosts):
+            return f"这不是{self.label}的网址，先打开发出去的那篇文章"
+        parts = [x for x in urlsplit(url).path.split("/") if x]
+        if not parts or host.startswith(("mp.", "creator.")) or {"edit", "write"} & set(parts):
+            return "这是首页、后台或者写文章的页面，不是文章。先打开发出去的那篇文章"
+        return ""
+
+    def send(self, content: dict[str, Any], info: dict[str, Any], account: dict[str, Any], keys: dict[str, str],
+             task: dict[str, Any]) -> Sent:
         """发一篇。中途拿到的凭据也放进 keys，报错时才能一起遮住。"""
         raise NotImplementedError
+
+    def check(self, account: dict[str, Any], keys: dict[str, str]) -> str:
+        """试一下账号和密钥通不通，返回给人看的话。can_check 的平台才要写。"""
+        raise NotImplementedError
+
+
+def is_web(url: str) -> bool:
+    """读者能打开的网址。占位的 dryrun://、带账号密码的都不算。"""
+    try:
+        u = urlsplit(url)
+        return u.scheme in ("http", "https") and bool(u.hostname) and "@" not in u.netloc
+    except ValueError:
+        return False
 
 
 def paragraphs(content: dict[str, Any], info: dict[str, Any]) -> list[str]:

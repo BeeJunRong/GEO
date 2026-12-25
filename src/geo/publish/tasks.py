@@ -16,7 +16,7 @@ from ..db import col
 from ..scoring.claims import BEIJING
 from ..utils.product_match import BASELINE_PRODUCT_ID
 from ..utils.soft_delete import audit, live
-from . import accounts, keys, records
+from . import accounts, keys, links, records
 from .accounts import SYSTEM, BadInput, PublishError, is_web
 from .platforms import PLATFORMS
 from .platforms.base import paragraphs
@@ -71,7 +71,8 @@ def not_for(draft: dict[str, Any], platform: str) -> str:
     return PLATFORMS[platform].problem(records.content_of(draft), records.info_of(draft))
 
 
-def create(draft: dict[str, Any], rev: int, account: dict[str, Any], user: dict[str, Any] | None, not_before: date | None = None) -> dict[str, Any]:
+def create(draft: dict[str, Any], rev: int, account: dict[str, Any], user: dict[str, Any] | None, not_before: date | None = None,
+           link_ids: list[str] | None = None) -> dict[str, Any]:
     """一版稿发到一个账号。user 为空表示自动发，取消过的不会再捡起来。not_before：这一天起才发，空的是马上可以发。"""
     if account["product_id"] != (draft.get("product_id") or BASELINE_PRODUCT_ID):
         raise PublishError("这个账号不是这个品牌的")
@@ -83,11 +84,15 @@ def create(draft: dict[str, Any], rev: int, account: dict[str, Any], user: dict[
         raise PublishError(why)
     if not account["enabled"]:
         raise PublishError("这个账号没有启用，请运营先启用")
+    if link_ids and not PLATFORMS[account["platform"]].takes_links:
+        raise PublishError("相关阅读只能附在自己官网的文章后面")
+    chosen = links.chosen(account["product_id"], link_ids or [])
     ensure_indexes()
     who = user["username"] if user else "自动"
     key = {"draft_id": draft["draft_id"], "rev": rev, "account_id": account["account_id"]}
-    fresh = {"info": records.info_of(draft), "content": records.content_of(draft), "reviews": draft["reviews"],
-             "status": "waiting", "reason": "", "not_before": not_before.isoformat() if not_before else None, "created_by": who, "created_at": _now(), "updated_at": _now()}
+    fresh = {"info": records.info_of(draft), "content": records.content_of(draft), "reviews": draft["reviews"], "links": chosen,
+             "status": "waiting", "reason": "", "not_before": not_before.isoformat() if not_before else None, "created_by": who, "created_at": _now(), "updated_at": _now(),
+             "retries": 0, "retry_at": None, "maybe_sent": False}
     try:
         col("publish_tasks").insert_one({
             **key, **fresh, "task_id": f"pt-{uuid.uuid4().hex[:10]}", "product_id": account["product_id"], "platform": account["platform"],
@@ -125,6 +130,15 @@ def recheck(task: dict[str, Any]) -> str:
     return publish_block(draft) or PLATFORMS[task["platform"]].problem(task["content"], task["info"])
 
 
+def waiting_until(task: dict[str, Any]) -> datetime | None:
+    """自动重发排在什么时候；不用等返回 None。"""
+    at = task.get("retry_at")
+    if not at:
+        return None
+    at = at.replace(tzinfo=at.tzinfo or timezone.utc)
+    return at if at > _now() else None
+
+
 def holding(task: dict[str, Any], account: dict[str, Any] | None) -> tuple[str, str]:
     """待发的还在等什么：(该谁做, 原因)。不用等时都是空串。"""
     p = PLATFORMS[task["platform"]]
@@ -136,6 +150,8 @@ def holding(task: dict[str, Any], account: dict[str, Any] | None) -> tuple[str, 
         return OPERATOR, "密钥没填，或者密钥文件读不了，请管理员在服务器上处理"
     if why := p.missing(task["info"]):
         return EDITOR, why
+    if at := waiting_until(task):
+        return SYSTEM, f"上次没发成，{at.astimezone(BEIJING):%m-%d %H:%M} 再试，已经试了 {task['retries']} 次"
     if why := accounts.limit_reached(account):
         return EDITOR if p.way == "manual" else SYSTEM, why
     return "", ""
@@ -150,7 +166,8 @@ def package(task: dict[str, Any], account: dict[str, Any] | None) -> dict[str, A
         raise PublishError("只有自己复制去发、还没发的才能在这里复制")
     if why := holding(task, account)[1] or recheck(task):
         raise PublishError(f"现在不能发：{why}")
-    body = "\n\n".join(paragraphs(content, info))
+    parts = paragraphs(content, info)
+    body = "\n\n".join(parts)
     warnings = [f"{name} {len(text)} 字，超过了{p.label}的 {top} 字，到「优化 › 稿件」改短，再重新审核" for name, text, top in
                 (("标题", content["title"], p.title_max), ("正文", body, p.body_max)) if top and len(text) > top]
     todo = ["登录客户的账号。由账号的持有人登录，系统不保存密码", "把标题和正文贴过去，不要改字。要改就到「优化 › 稿件」改，再重新审核",
@@ -161,7 +178,7 @@ def package(task: dict[str, Any], account: dict[str, Any] | None) -> dict[str, A
     if info["is_ad"]:
         todo.append("正文第一行已经写了「广告」。发文页面有广告或商业推广的选项，也要选上")
     todo.append("发出去以后，复制读者能打开的网址，回来点「已发出，填网址」")
-    return {"title": content["title"], "summary": content["summary"], "body": body, "title_len": len(content["title"]), "body_len": len(body),
+    return {"title": content["title"], "summary": content["summary"], "body": body, "paragraphs": parts, "title_len": len(content["title"]), "body_len": len(body),
             "title_max": p.title_max, "body_max": p.body_max, "limit_note": p.limit_note, "todo": todo, "warnings": warnings}
 
 
@@ -180,8 +197,10 @@ def set_result(task: dict[str, Any], result: str, url: str, note: str, user: dic
         if not note.strip():
             raise PublishError("写一下平台说的原因")
         change["reason"] = f"平台没有通过：{note.strip()}"
-    if result == "not_sent" and (why := recheck(task)):
-        raise PublishError(f"不能重新发：{why}")
+    if result == "not_sent":
+        if why := recheck(task):
+            raise PublishError(f"不能重新发：{why}")
+        change |= {"retries": 0, "retry_at": None, "maybe_sent": False}
     saved = col("publish_tasks").find_one_and_update({"task_id": task["task_id"], "status": task["status"], "attempt": task["attempt"]},
                                                      {"$set": change}, return_document=ReturnDocument.AFTER)
     if not saved:
@@ -234,7 +253,8 @@ def board(product_id: Any) -> dict[str, Any]:
                        "question_text": d.get("question_text"), "block": block, "by_ai": bool(d.get("prompt_version")), "info": info,
                        "not_for": {a["account_id"]: why for a in accs if info and not block and (why := not_for(d, a["platform"]))}})
     return {
-        "platforms": [{"key": p.key, "label": p.label, "way": p.way, "needs_origin": p.needs_origin, "key_fields": p.key_fields}
+        "platforms": [{"key": p.key, "label": p.label, "way": p.way, "needs_origin": p.needs_origin, "key_fields": p.key_fields,
+                       "origin_label": p.origin_label, "can_check": p.can_check, "takes_links": p.takes_links}
                       for p in PLATFORMS.values()],
         "accounts": [{**{k: v for k, v in a.items() if k not in ("day", "last_at", "auto_since", "replies")},
                       "day_used": accounts.used_today(a), "platform_label": PLATFORMS[a["platform"]].label,

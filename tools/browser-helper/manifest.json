@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "GEO 发稿助手",
+  "version": "1.3.0",
+  "description": "领审核通过的稿，填进平台的编辑器。检查和发布都由人来做。",
+  "minimum_chrome_version": "116",
+  "permissions": ["sidePanel", "storage", "scripting"],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*",
+    "https://*.zhihu.com/*",
+    "https://*.sohu.com/*",
+    "https://*.163.com/*",
+    "https://*.toutiao.com/*",
+    "https://*.xiaohongshu.com/*",
+    "https://*.douyin.com/*",
+    "https://*.smzdm.com/*"
+  ],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_title": "GEO 发稿助手" },
+  "side_panel": { "default_path": "panel.html" }
+}

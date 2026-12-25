@@ -7,7 +7,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel
 
-from geo.deploy import check, visits
+from geo.deploy import check, make, visits
 from geo.report.rivals import config
 
 from ..deps import ADMIN, EDITOR, OPERATOR, check_product, require_role
@@ -33,6 +33,18 @@ def post_check(c: CheckIn, user: dict = Depends(_WHO)) -> dict[str, Any]:
     try:
         return check.check(c.product_id, c.domain, user)
     except check.TooSoon as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/files")
+def get_files(product_id: str = Query(...), domain: str = Query(...), user: dict = Depends(_WHO)) -> dict[str, Any]:
+    """站点地图、结构化数据、llms.txt。现做现给，不存。"""
+    check_product(product_id, user)
+    try:
+        return {"files": make.files(product_id, domain)}
+    except make.NotReady as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

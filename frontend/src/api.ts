@@ -110,6 +110,7 @@ export interface Template {
 }
 // ---- 官网（docs/31 §6.1、§6.2） ----
 export type SiteState = 'bad' | 'warn' | 'ok' | 'info';
+export interface SiteFile { name: string; label: string; count: number | null; text: string; how: string }
 export interface SiteCheck {
   domain: string; at: string; by: string | null;
   items: { key: string; label: string; state: SiteState; text: string; fix: string; was: SiteState | null }[];
@@ -120,6 +121,7 @@ export interface SiteVisits {
   at: string; lines: number; first: string | null; last: string | null; absent: string[];
   bots: { bot: string; owner: string; n: number; paths: { path: string; n: number }[] }[];
 }
+export interface Helper { helper_id: string; name: string; expires_at: string; last_used: string | null }
 export interface OpenKey { key_id: string; name: string; created_by: string; last_used: string | null }
 export interface Machine { machine_id: string; name: string; online: boolean; last_seen: string | null; created_by: string }
 export interface ShareLink { share_id: string; created_by: string; created_at: string; expires_at: string; views: number; last_view_at: string | null; state: 'open' | 'expired' | 'revoked' }
@@ -331,7 +333,11 @@ export interface ChannelAccount extends AccountSettings {
   stopped: { reason: string; by: string; at: string } | null;
   consent: (Consent & { recorded_by: string; recorded_at: string }) | null;
 }
-export interface ChannelPlatform { key: string; label: string; way: 'direct' | 'draft_box' | 'manual'; needs_origin: boolean; key_fields: string[] }
+export interface ChannelPlatform { key: string; label: string; way: 'direct' | 'draft_box' | 'manual'; needs_origin: boolean; key_fields: string[]; origin_label: string; can_check: boolean; takes_links: boolean }
+export interface PoolLink {
+  link_id: string; url: string; title: string; keywords: string[]; enabled: boolean; state: 'ok' | 'dead' | 'unsure'; why: string; checked_at: string | null;
+}
+export interface SuggestedLink { link_id: string; url: string; title: string; state: PoolLink['state']; hits: string[] }
 export interface PublishDraft {
   draft_id: string; rev: number; kind?: 'patch' | null; title: string; question_text?: string | null; by_ai: boolean;
   block: string; info: PublishInfo | null; not_for: Record<string, string>;
@@ -610,10 +616,18 @@ export const api = {
     req(`/publish/accounts/${encodeURIComponent(id)}`, jsonBody('PUT', b)),
   accountState: (id: string, enabled: boolean, reason = '') =>
     req(`/publish/accounts/${encodeURIComponent(id)}/state`, jsonBody('POST', { enabled, reason })),
+  checkAccount: (id: string) => req<{ message: string }>(`/publish/accounts/${encodeURIComponent(id)}/check`, { method: 'POST' }),
   savePublishInfo: (draftId: string, b: { rev: number; is_ad: boolean; ai_used: boolean; ai_label: PublishInfo['ai_label']; cover_url: string }) =>
     req(`/publish/drafts/${encodeURIComponent(draftId)}/info`, jsonBody('PUT', b)),
-  addPublishTask: (draftId: string, rev: number, accountId: string, notBefore: string | null) =>
-    req<{ task_id: string }>('/publish/tasks', jsonBody('POST', { draft_id: draftId, rev, account_id: accountId, not_before: notBefore })),
+  addPublishTask: (draftId: string, rev: number, accountId: string, notBefore: string | null, linkIds: string[] = []) =>
+    req<{ task_id: string }>('/publish/tasks', jsonBody('POST', { draft_id: draftId, rev, account_id: accountId, not_before: notBefore, link_ids: linkIds })),
+  links: () => req<{ links: PoolLink[]; per_article: number }>(withP('/publish/links')),
+  addLink: (b: { url: string; title: string; keywords: string[] }) => req<{ link_id: string }>('/publish/links', jsonBody('POST', { ...b, product_id: curProduct })),
+  editLink: (id: string, b: { title?: string; keywords?: string[]; enabled?: boolean }) => req(`/publish/links/${encodeURIComponent(id)}`, jsonBody('PUT', b)),
+  delLink: (id: string) => req(`/publish/links/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  checkLink: (id: string) => req(`/publish/links/${encodeURIComponent(id)}/check`, { method: 'POST' }),
+  collectLinks: () => req<{ added: number }>('/publish/links/import', jsonBody('POST', { product_id: curProduct })),
+  linksFor: (draftId: string) => req<{ links: SuggestedLink[] }>(`/publish/drafts/${encodeURIComponent(draftId)}/links`),
   setPublishDay: (taskId: string, notBefore: string | null) =>
     req(`/publish/tasks/${encodeURIComponent(taskId)}/schedule`, jsonBody('PUT', { not_before: notBefore })),
   publishPackage: (taskId: string) => req<PublishPackage>(`/publish/tasks/${encodeURIComponent(taskId)}/package`),
@@ -655,6 +669,7 @@ export const api = {
     req<{ question_ids: string[] }>(`/retest/published/${encodeURIComponent(recordId)}/questions`, jsonBody('PUT', { question_ids: ids })),
   site: () => req<{ domains: string[]; check: SiteCheck | null; visits: SiteVisits | null }>(withP('/site')),
   checkSite: (domain: string) => req<SiteCheck>('/site/check', jsonBody('POST', { product_id: curProduct, domain })),
+  siteFiles: (domain: string) => req<{ files: SiteFile[] }>(withP(`/site/files?domain=${encodeURIComponent(domain)}`)),
   importVisits: (file: File) => {
     const fd = new FormData();
     fd.append('file', file);
@@ -766,6 +781,10 @@ export const api = {
     req<Plan>('/schedules', jsonBody('POST', { product_id: curProduct, kind: b.kind, every: b.every, at_day: b.at_day, hour: b.hour, platform: b.platform || null, scope: b.scope, repeats: b.repeats })),
   switchPlan: (id: string, on: boolean) => req<Plan>(`/schedules/${encodeURIComponent(id)}`, jsonBody('PUT', { on })),
   delPlan: (id: string) => req(`/schedules/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  helpers: () => req<Helper[]>('/helpers'),
+  addHelper: (name: string) => req<{ helper_id: string; token: string }>('/helpers', jsonBody('POST', { name })),
+  stopHelper: (id: string) => req(`/helpers/${encodeURIComponent(id)}/stop`, { method: 'POST' }),
+  downloadHelper: () => saveFile('/helpers/extension.zip', 'geo-browser-helper.zip'),
   openKeys: () => req<OpenKey[]>(withP('/open-keys')),
   addOpenKey: (name: string) => req<{ key_id: string; token: string }>('/open-keys', jsonBody('POST', { product_id: curProduct, name })),
   stopOpenKey: (id: string) => req(`/open-keys/${encodeURIComponent(id)}/stop`, { method: 'POST' }),

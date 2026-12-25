@@ -766,6 +766,10 @@ button.badge { border: none; cursor: pointer; font-family: inherit; }
 .site-items li > .badge { justify-self: start; }
 .site-items p { margin: 4px 0 0; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
 .site-fixed { margin-left: 8px; color: var(--num-green); }
+.site-file { max-height: 320px; overflow: auto; margin: 8px 0 0; padding: 12px; border-radius: 10px; background: var(--soft); font-size: 12.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.site-items summary { cursor: pointer; color: var(--muted); font-size: 14px; margin-top: 6px; }
+.link-pick { margin: 12px 0 0; padding: 10px 14px; border: 1px solid var(--hairline); border-radius: 12px; max-height: 240px; overflow: auto; }
+.link-pick label { display: flex; gap: 8px; align-items: baseline; padding: 4px 0; font-size: 14px; }
 .site-pages { margin: 0 0 18px; }
 .site-pages summary { cursor: pointer; color: var(--muted); margin-bottom: 10px; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }

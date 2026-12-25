@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, fmtTime, isWeb, type SiteCheck, type SiteState, type SiteVisits } from '../api';
+import { api, fmtTime, isWeb, type SiteCheck, type SiteFile, type SiteState, type SiteVisits } from '../api';
 import type { PageKey } from '../App';
 import { errText } from '../components/ui';
 
@@ -73,6 +73,40 @@ function Visits({ v, onSaved, onError }: { v: SiteVisits | null; onSaved: (v: Si
   );
 }
 
+const save = (f: SiteFile) => {
+  const url = URL.createObjectURL(new Blob([f.text], { type: 'text/plain;charset=utf-8' }));
+  const a = document.createElement('a');
+  a.href = url; a.download = f.name; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+
+/** 站点地图、结构化数据、llms.txt：系统写好，由网站的技术同事放上去。docs/31 §6.5。 */
+function Files({ domain }: { domain: string }) {
+  const [files, setFiles] = useState<SiteFile[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const make = async () => {
+    setErr(''); setBusy(true);
+    try { setFiles((await api.siteFiles(domain)).files); } catch (e) { setErr(errText(e)); }
+    setBusy(false);
+  };
+  return (
+    <section className="dash-card">
+      <header><div><h2>给网站放的文件</h2><p className="muted">站点地图、结构化数据、llms.txt。只用查到的网址、发在官网的文章和确认过的品牌资料，不会改你的网站</p></div>
+        <button className="btn" disabled={busy} onClick={make}>{busy ? '正在生成…' : files ? '重新生成' : '生成'}</button></header>
+      {err && <div className="error">{err}</div>}
+      {files && <ul className="site-items">{files.map((f) => (
+        <li key={f.name}>
+          <span className="badge badge-blue">{f.label}</span>
+          <div><strong>{f.name}</strong>{f.count !== null && <small className="muted"> {f.count} 条</small>}
+            <p className="muted">{f.how}</p>
+            <details><summary>看内容</summary><pre className="site-file">{f.text}</pre></details></div>
+          <button className="btn" onClick={() => save(f)}>下载</button>
+        </li>))}</ul>}
+    </section>
+  );
+}
+
 /** 优化 › 官网：AI 和搜索引擎能不能进来、读不读得到。docs/31 §6.1。 */
 export default function Site({ role, onNavigate }: { role: string; onNavigate: (p: PageKey) => void }) {
   const [data, setData] = useState<{ domains: string[]; check: SiteCheck | null; visits: SiteVisits | null } | null>(null);
@@ -99,6 +133,7 @@ export default function Site({ role, onNavigate }: { role: string; onNavigate: (
           <span className="muted">最多看 10 页，只看，不改网站</span>
         </div>
         {data.check && <Result key={data.check.at} c={data.check} onError={setErr} />}
+        {data.check && <Files key={domain + data.check.at} domain={domain} />}
         <Visits v={data.visits} onSaved={(visits) => setData((d) => d && { ...d, visits })} onError={setErr} />
       </>)}
     </div>

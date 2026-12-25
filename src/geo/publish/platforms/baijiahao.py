@@ -29,7 +29,8 @@ class Baijiahao(Platform):
             return "百家号的接口没有声明 AI 的选项，要选在正文里写明"
         return ""
 
-    def send(self, content: dict[str, Any], info: dict[str, Any], account: dict[str, Any], keys: dict[str, str]) -> Sent:
+    def send(self, content: dict[str, Any], info: dict[str, Any], account: dict[str, Any], keys: dict[str, str],
+             task: dict[str, Any]) -> Sent:
         body = {"app_id": keys["app_id"], "app_token": keys["app_token"], "title": content["title"],
                 "content": to_html(paragraphs(content, info)), "origin_url": account["origin_url"], "is_original": 0}
         if info["cover_url"]:

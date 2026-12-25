@@ -1,11 +1,16 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import monitor from '../assets/art/login.webp';
 import source from '../assets/art/page-where.webp';
 import knowledge from '../assets/art/page-facts.webp';
 import improve from '../assets/art/page-content.webp';
+import { Sea, Swarm } from '../components/Scene3D';
+import { Lights, Thread, useBackdrop } from '../components/Backdrop';
+import { usePolish } from '../components/usePolish';
 import Channels from './Channels';
+import FlowStory from './FlowStory';
 import './landing.css';
 import './showcase.css';
+import './motion.css';
 import { Showcase, Capabilities, Planner } from './PublicShowcase';
 
 const features = [
@@ -34,7 +39,13 @@ export default function Landing() {
   const [index, select] = useState(0);
   const feature = features[index];
   const [expanded, setExpanded] = useState(false);
-  return <div className="lp" id="home">
+  const [sea, setSea] = useState(false);
+  const [swarm, setSwarm] = useState(false);
+  const [finale, setFinale] = useState(false);
+  const page = useRef<HTMLDivElement>(null);
+  usePolish(page);
+  useBackdrop(page);
+  return <div className="lp" id="home" ref={page}><Lights/><Thread id="lp-line"/>
     <header><div className="lp-wrap"><Logo/>
       <button className="lp-burger" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>菜单 {expanded?'−':'+'}</button>
       <nav className={expanded?'expanded':''} aria-label="官网导航" onClick={()=>setExpanded(false)}>
@@ -44,7 +55,8 @@ export default function Landing() {
       <a href="#login" className="lp-login">登录 <span aria-hidden="true">↗</span></a>
     </div></header>
     <main>
-      <div className="lp-sky">
+      <div className={`lp-sky${sea ? ' on' : ''}`}>
+        <Sea onReady={setSea}/>
         <svg className="lp-waves" viewBox="0 0 1600 660" preserveAspectRatio="none" aria-hidden="true">
           {Array.from({length: 22}, (_, i) => <path key={i} d={`M-30 ${220+i*10} C340 ${540-i*3} 520 ${620+i*5} 910 490 S1390 ${60+12*i} 1640 ${160+i*10}`} fill="none" stroke="white" strokeWidth="1.6"/>)}
         </svg>
@@ -72,23 +84,14 @@ export default function Landing() {
               <small>0{index+1}　/　{feature.label}</small>
               <h2>{feature.title}</h2><p>{feature.intro}</p>
               <ul>{feature.items.map(item=><li key={item}>{item}</li>)}</ul>
-            </div><div className="lp-art"><img src={feature.art} alt=""/>
+            </div><div className={`lp-art${swarm ? ' on' : ''}`}><img loading="lazy" src={feature.art} alt=""/><Swarm set="features" shape={index} onReady={setSwarm}/>
               <span aria-hidden="true">{['品牌提及', '引用域名', '知识问答', '内容审核'][index]}</span>
               <span aria-hidden="true">{['回答快照', '来源变化', '文档定位', '效果复测'][index]}</span>
             </div></div>
           </div>
       </section>
       <Capabilities/>
-      <section className="lp-flow lp-wrap" id="workflow">
-        <h2>从一个客户问题开始</h2>
-        <p>以「厦门同安新房整装可以找哪家公司？」为例</p>
-        <ol>{[
-          ['记录回答','每次独立提问，保留平台、时间、回答和引用。'],
-          ['核对依据','查看推荐了哪些公司，回到原文确认服务区域和案例。'],
-          ['补充资料','如果缺少同安案例，先核实施工内容，再完善案例页。'],
-          ['同题复测','沿用相同问法和采集渠道，查看品牌提及与引用的变化。']
-        ].map(([title,text],i)=><li key={title}><small>0{i+1}</small><h3>{title}</h3><p>{text}</p></li>)}</ol>
-      </section>
+      <FlowStory/>
       <Channels/>
       <Planner/>
       <section className="lp-faq lp-wrap" id="faq"><h2>常见问题</h2>
@@ -103,7 +106,7 @@ export default function Landing() {
           ['如何进入工作台？','点击右上角登录，使用管理员分配的账号。已登录的用户再次访问时会直接进入工作台。']
         ].map(([q,a])=><details key={q}><summary>{q}</summary><p>{a}</p></details>)}</div>
       </section>
-      <section className="lp-ending"><h2>从客户最常问的三个问题开始</h2>
+      <section className={`lp-ending${finale ? ' on' : ''}`}><Sea finale onReady={setFinale}/><Thread id="lp-line-end"/><h2>从客户最常问的三个问题开始</h2>
         <div className="lp-actions"><a className="lp-main" href="#login">登录工作台　→</a><a href="#plan">准备监测计划</a></div>
       </section>
     </main>

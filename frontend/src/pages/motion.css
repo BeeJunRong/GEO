@@ -1,0 +1,110 @@
+/* 宣传页的动效。浮现和倾斜在 usePolish.ts，流程在 FlowStory.tsx */
+
+.lp h2{text-wrap:balance}
+
+/* ---- 底下的光和贯穿线，见 Backdrop.tsx ---- */
+.lp{position:relative;isolation:isolate}
+.lp-air{position:fixed;inset:0;width:100%;height:100%;z-index:-2;background:#fff}
+.lp-thread{position:absolute;left:0;top:0;width:100%;z-index:-1;overflow:hidden;pointer-events:none}
+.lp-thread path{fill:none;stroke-linecap:round}
+.lp .lp-sky{background:radial-gradient(ellipse at 50% 2%,#fff 10%,#fff0 58%),linear-gradient(180deg,#f4f9ff,#c5dfff 43%,#fff0 99%)}
+@media(prefers-reduced-motion:reduce){.lp-thread{display:none}}
+
+/* ---- 滚到时浮现 ---- */
+[data-rise=wait]{opacity:0;translate:0 38px}
+[data-rise=in]{transition:opacity .8s var(--wait),translate .9s cubic-bezier(.16,1,.3,1) var(--wait)}
+@media print{[data-rise=wait]{opacity:1;translate:none}}
+
+/* ---- 会回应鼠标的卡片 ---- */
+.lp-card{position:relative;transform:perspective(900px) rotateX(var(--rx,0deg)) rotateY(var(--ry,0deg));transition:transform .25s ease-out,box-shadow .3s}
+.lp-card:before,.lp-card:after{content:"";position:absolute;inset:-1px;border-radius:inherit;pointer-events:none;opacity:0;transition:opacity .35s}
+.lp-card:before{padding:1.5px;background:radial-gradient(300px at var(--mx,50%) var(--my,50%),#0a6cff,#62dcff 40%,transparent 75%);-webkit-mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0)}
+.lp-card:after{background:radial-gradient(340px at var(--mx,50%) var(--my,50%),#3f95ff1f,transparent 70%)}
+@media(hover:hover){.lp-card:hover{box-shadow:0 22px 50px #1d5fd824}.lp-card:hover:is(:before,:after),.lp-card:hover:before,.lp-card:hover:after{opacity:1}}
+
+/* ---- 六项能力：一头一尾两张宽的 ---- */
+.lp .lp-more>div{grid-template-columns:repeat(4,1fr)}
+.lp-more article:is(:first-child,:last-child){grid-column:span 2;background:radial-gradient(ellipse at 95% 100%,#cfe4ff,transparent 62%),linear-gradient(140deg,#f3f8ff,#fff)}
+.lp-more article:is(:first-child,:last-child){display:grid;grid-template-columns:1fr auto;align-content:center;column-gap:24px}
+.lp-more article:is(:first-child,:last-child) img{grid-area:1/2/3/3;align-self:center;width:170px;height:170px}
+.lp-more article:is(:first-child,:last-child) h3{align-self:end;font-size:26px}
+
+/* ---- 团队协作：深蓝里加一点光 ---- */
+.lp-team{position:relative;isolation:isolate;overflow:hidden}
+.lp-team:before,.lp-team:after{content:"";position:absolute;z-index:-1}
+.lp-team:before{inset:-30%;background:radial-gradient(32% 42% at 28% 62%,#2f8dffb0,transparent),radial-gradient(26% 38% at 72% 34%,#35d6ff66,transparent),radial-gradient(24% 34% at 52% 78%,#7a63ff80,transparent)}
+.lp-team:after{inset:0;background:radial-gradient(#ffffff40 1px,transparent 1.4px) 0 0/26px 26px;-webkit-mask-image:linear-gradient(100deg,#000,transparent 62%);mask-image:linear-gradient(100deg,#000,transparent 62%)}
+@media(prefers-reduced-motion:no-preference){.lp-team:before{animation:lp-aurora 18s ease-in-out infinite alternate}}
+@keyframes lp-aurora{to{transform:translate(7%,-6%) rotate(9deg) scale(1.12)}}
+
+/* ---- 流程：平时是四张卡片 ---- */
+.lp-flow{margin-top:100px}
+.lp-flow-head{text-align:center}
+.lp-flow-art{display:none}
+.lp-flow ol{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:20px;padding:0;list-style:none;margin:38px 0 0}
+.lp-flow li{background:linear-gradient(140deg,#edf5ff,#fbfcff);padding:26px;border-radius:20px}
+.lp-flow h3{margin:12px 0 6px;font-size:21px}
+.lp-flow li p{font-size:15px}
+/* 能动、屏幕够高：画面停住，滚一段换一步 */
+@media(prefers-reduced-motion:no-preference) and (min-height:560px){
+ .lp section.lp-flow{height:calc(100vh + 240vh);scroll-margin-top:0;margin-top:40px}
+ .lp-flow-pane{position:sticky;top:0;height:100vh;height:100svh;padding-top:74px;display:grid;grid-template:1fr auto auto 1fr/1fr 1.15fr;column-gap:50px}
+ .lp-flow-head{grid-area:2/1;text-align:left}
+ .lp-flow ol{position:relative;grid-area:3/1;display:block;margin:26px 0 0}
+ .lp-flow ol:before,.lp-flow ol:after{content:"";position:absolute;left:0;top:12px;bottom:12px;width:3px;border-radius:3px;background:#e1ecff}
+ .lp-flow ol:after{background:linear-gradient(#0a5cff,#35c8ff);transform-origin:top;transform:scaleY(var(--p,0))}
+ .lp-flow li{display:grid;grid-template:auto 0fr/auto 1fr;column-gap:16px;align-items:baseline;padding:11px 0 11px 28px;background:none;border-radius:0;cursor:pointer;opacity:.5;transition:opacity .4s,grid-template-rows .5s}
+ .lp-flow li h3{margin:0;transition:color .4s}
+ .lp-flow li>div{grid-area:2/2;align-self:stretch;overflow:hidden;min-height:0}
+ .lp-flow li p{padding-top:6px}
+ .lp-flow li:hover{opacity:.8}
+ .lp-flow li[data-now]{opacity:1;grid-template-rows:auto 1fr}
+ .lp-flow li[data-now] h3{color:#0560f0}
+ .lp-flow-art{position:relative;display:grid;place-items:center;grid-area:1/2/5/3;min-height:0;background:radial-gradient(closest-side,#dcebff,transparent)}
+ .lp-flow-art img{width:62%;max-height:56vh;object-fit:contain}
+ .lp-flow-art canvas{position:absolute;inset:0;width:100%;height:100%;opacity:0;transition:opacity .8s}
+ .lp-flow-art.on canvas{opacity:1}
+ .lp-flow-art.on img{visibility:hidden}
+}
+
+/* ---- 常见问题 ---- */
+.lp summary{display:flex;justify-content:space-between;align-items:center;gap:20px;list-style:none}
+.lp summary::-webkit-details-marker{display:none}
+.lp summary:after{content:"";flex:none;width:16px;height:16px;background:linear-gradient(#0b6bff 0 0) center/16px 2px no-repeat,linear-gradient(#0b6bff 0 0) center/2px 16px no-repeat;transition:rotate .3s,background-size .3s}
+.lp details[open] summary:after{rotate:180deg;background-size:16px 2px,2px 0}
+@media(prefers-reduced-motion:no-preference){
+ .lp details{interpolate-size:allow-keywords}
+ .lp details::details-content{height:0;overflow:clip;transition:height .35s ease,content-visibility .35s allow-discrete}
+ .lp details[open]::details-content{height:auto}
+}
+
+/* ---- 结尾：和首屏呼应，方块全部亮起 ---- */
+.lp-ending{position:relative;isolation:isolate;overflow:hidden}
+.lp .lp-ending.on{height:min(820px,96vh);min-height:600px;padding:90px 5% 0;background:none}
+.lp-ending .lp-sea{inset:0;height:100%}
+.lp-ending.on .lp-sea{opacity:1}
+.lp-ending .lp-sea canvas{-webkit-mask-image:linear-gradient(transparent,#000 24%,#000 82%,transparent);mask-image:linear-gradient(transparent,#000 24%,#000 82%,transparent)}
+.lp-ending h2{font-size:clamp(28px,3.8vw,54px)}
+
+@media(max-width:960px){
+ .lp .lp-more>div{grid-template-columns:1fr 1fr}
+ .lp-flow-pane{column-gap:20px}
+}
+@media(max-width:780px){
+ .lp-flow{margin-top:52px}
+ .lp-more article:is(:first-child,:last-child) img{width:96px;height:96px}
+ .lp .lp-ending.on{padding-top:54px;height:620px}
+ @media(prefers-reduced-motion:no-preference) and (min-height:560px){
+  .lp-flow-pane{padding:66px 0 14px;grid-template:auto minmax(0,1fr) auto/1fr}
+  .lp-flow-head{grid-area:1/1;text-align:center}
+  .lp-flow-art{grid-area:2/1}
+  .lp-flow ol{grid-area:3/1;margin:0;min-height:262px}
+  .lp-flow li{padding:7px 0 7px 22px}
+  .lp-flow h3{font-size:18px}
+ }
+}
+@media(max-width:540px){
+ .lp .lp-more>div{grid-template-columns:1fr}
+ .lp-more article:is(:first-child,:last-child){grid-column:auto;column-gap:10px}
+ .lp-more article:is(:first-child,:last-child) h3{font-size:20px}
+}

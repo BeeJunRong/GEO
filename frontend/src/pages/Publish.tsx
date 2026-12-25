@@ -2,13 +2,16 @@ import { today } from './Tasks';
 import { useEffect, useState } from 'react';
 import {
   api, fmtTime, getUser, type PublishBoard, type PublishDraft, type PublishInfo, type PublishPackage, type PublishResult, type PublishStatus,
-  type PublishTask,
+  type PublishTask, type SuggestedLink,
 } from '../api';
 import ChannelAccounts, { WAY } from '../components/ChannelAccounts';
+import BrowserHelper from '../components/BrowserHelper';
 import CopyField from '../components/CopyField';
+import LinkPool from '../components/LinkPool';
 
 interface Rec { record_id: string; draft_id: string; channel: string; published_url: string; published_at: string; owner: string }
 
+const MAX_LINKS = 6; // 和后端 publish/links.py 的 PER_ARTICLE 一致
 const EMPTY = { draft_id: '', channel: '', published_url: '', owner: '' };
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const BADGE: Record<PublishStatus, string> = {
@@ -32,10 +35,18 @@ function SendModal({ d, board, onClose, onChanged }: { d: PublishDraft; board: P
   const [cover, setCover] = useState(d.info?.cover_url || '');
   const [picked, setPicked] = useState<string[]>([]);
   const [day, setDay] = useState('');
+  const [links, setLinks] = useState<SuggestedLink[] | null>(null);
+  const [chosen, setChosen] = useState<string[]>([]);
   const [err, setErr] = useState('');
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
   const saved = !!d.info && d.info.is_ad === ad && d.info.ai_used === ai && d.info.cover_url === cover.trim() && (!ai || d.info.ai_label === label);
+
+  const toSite = (id: string) => !!board.platforms.find((p) => p.key === board.accounts.find((a) => a.account_id === id)?.platform)?.takes_links;
+  const wantsLinks = picked.some(toSite);
+  useEffect(() => {
+    if (wantsLinks && !links) api.linksFor(d.draft_id).then((r) => setLinks(r.links)).catch((e) => setErr(errText(e)));
+  }, [wantsLinks]);
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault(); setErr(''); setMsg(''); setBusy(true);
@@ -50,7 +61,7 @@ function SendModal({ d, board, onClose, onChanged }: { d: PublishDraft; board: P
     const failed: string[] = [];
     let n = 0;
     for (const id of picked) {
-      try { await api.addPublishTask(d.draft_id, d.rev, id, day || null); n += 1; }
+      try { await api.addPublishTask(d.draft_id, d.rev, id, day || null, toSite(id) ? chosen : []); n += 1; }
       catch (x) { failed.push(`${board.accounts.find((a) => a.account_id === id)?.name}：${errText(x)}`); }
     }
     setPicked([]); setErr(failed.join('；')); setMsg(n ? `已经加进下面的列表，${n} 个账号` : '');
@@ -98,10 +109,17 @@ function SendModal({ d, board, onClose, onChanged }: { d: PublishDraft; board: P
               {a.platform_label}：{a.name}<span className="muted">（{why || (p && WAY[p.way])}）</span></label></div>;
           })}
           {board.accounts.length === 0 && <div className="muted">还没有渠道账号，由运营新建</div>}
+          {wantsLinks && <fieldset className="link-pick"><legend>官网文章后面附上「相关阅读」（可以不选，最多 {MAX_LINKS} 条）</legend>
+            {!links ? <span className="muted">正在读取…</span> : !links.length ? <span className="muted">链接库里还没有能用的链接，到本页最下面加</span>
+              : links.map((x) => <label key={x.link_id}>
+                <input type="checkbox" checked={chosen.includes(x.link_id)} disabled={busy || (!chosen.includes(x.link_id) && chosen.length >= MAX_LINKS)}
+                       onChange={(e) => setChosen(e.target.checked ? [...chosen, x.link_id] : chosen.filter((y) => y !== x.link_id))} />
+                <span>{x.title}{x.hits.length > 0 && <span className="muted">　对得上：{x.hits.join('、')}</span>}{x.state === 'unsure' && <span className="muted">　没查清能不能打开</span>}</span></label>)}
+          </fieldset>}
           <div className="toolbar" style={{ marginTop: 10 }}>
             <label>哪天发 <input type="date" min={today()} value={day} onChange={(e) => setDay(e.target.value)} /></label>
             <button className="btn btn-primary" disabled={!picked.length || busy} onClick={send}>{day ? '排好' : '马上发'}</button>
-            <span className="muted">百家号会直接交给平台，收不回来</span>
+            <span className="muted">标着「系统发」的会直接发出去，收不回来</span>
           </div>
         </>}
         <div style={{ textAlign: 'right' }}><button className="btn" onClick={onClose}>关闭</button></div>
@@ -161,7 +179,7 @@ function OwnSite({ drafts, list, onChanged }: { drafts: PublishDraft[]; list: Re
   const submit = (e: React.FormEvent) => { e.preventDefault(); act(async () => { await api.publish(form); setForm(EMPTY); }); };
   return <>
     <h2>投放登记</h2>
-    <p className="muted">上面标成「已发布」的会自动登记。发在自己网站上的，在这里登记网址，也要先选好标识。</p>
+    <p className="muted">上面标成「已发布」的会自动登记。自己在网站后台发的，在这里登记网址，也要先选好标识。</p>
     {err && <div className="error">{err}</div>}
     <form className="toolbar" onSubmit={submit}>
       <select aria-label="内容" required style={{ maxWidth: 320 }} value={form.draft_id} onChange={(e) => setForm({ ...form, draft_id: e.target.value })}>
@@ -253,6 +271,8 @@ export default function Publish() {
                 </div></td>}
               </tr>))}</tbody></table></div>)}
         <ChannelAccounts accounts={board.accounts} platforms={board.platforms} canEdit={canEdit} onChanged={load} />
+        {canSend && <BrowserHelper />}
+        <LinkPool />
         {canSend && <OwnSite drafts={board.drafts} list={list} onChanged={load} />}
       </>}
       {board && draft && <SendModal d={draft} board={board} onClose={() => setDraftId('')} onChanged={load} />}

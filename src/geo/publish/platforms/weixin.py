@@ -48,7 +48,8 @@ class Weixin(Platform):
     def missing(self, info: dict[str, Any]) -> str:
         return "" if info["cover_url"] else "没有封面图，写不进公众号的草稿箱。补上封面图网址以后会接着写"
 
-    def send(self, content: dict[str, Any], info: dict[str, Any], account: dict[str, Any], keys: dict[str, str]) -> Sent:
+    def send(self, content: dict[str, Any], info: dict[str, Any], account: dict[str, Any], keys: dict[str, str],
+             task: dict[str, Any]) -> Sent:
         token = get_token(keys)
         cover = fetch_image(info["cover_url"])
         if cover.error:

@@ -73,5 +73,5 @@ def register_task(task: dict[str, Any], account: dict[str, Any], url: str, owner
         "$set": {"published_url": url, "site": site(url), "owner": owner, "deleted_at": None},
         "$setOnInsert": {**{k: task[k] for k in ("task_id", "draft_id", "rev", "product_id", "question_id", "platform", "account_id",
                                                  "info", "content", "reviews")},
-                         "channel": PLATFORMS[task["platform"]].label, "account": account["name"], "consent": account["consent"],
+                         "links": task.get("links") or [], "channel": PLATFORMS[task["platform"]].label, "account": account["name"], "consent": account["consent"],
                          "published_at": datetime.now(timezone.utc)}}, upsert=True)

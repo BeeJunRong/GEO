@@ -5,12 +5,12 @@ const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const NEW: AccountSettings & { platform: string } = { platform: '', name: '', per_day: 1, gap_minutes: 60, origin_url: '' };
 
 /** 新建和修改共用的几项。 */
-function Settings({ v, set, origin }: { v: AccountSettings; set: (b: Partial<AccountSettings>) => void; origin: boolean }) {
+function Settings({ v, set, origin }: { v: AccountSettings; set: (b: Partial<AccountSettings>) => void; origin?: string }) {
   return <>
     <label>显示名<input required maxLength={50} placeholder="平台上看到的账号名" value={v.name} onChange={(e) => set({ name: e.target.value })} /></label>
     <label>每天最多几篇<input required type="number" min={1} max={50} value={v.per_day || ''} onChange={(e) => set({ per_day: +e.target.value })} /></label>
     <label>两篇最少隔几分钟<input required type="number" min={1} max={10080} value={v.gap_minutes || ''} onChange={(e) => set({ gap_minutes: +e.target.value })} /></label>
-    {origin && <label>原文网址（百家号要求每篇都写，一般填品牌官网）
+    {origin && <label>{origin}
       <input required type="url" placeholder="https://…" value={v.origin_url} onChange={(e) => set({ origin_url: e.target.value })} /></label>}
   </>;
 }
@@ -36,7 +36,7 @@ function EditModal({ a, platform, onClose, onDone }: { a: ChannelAccount; platfo
         <div className="modal-head">{a.platform_label}：{a.name}</div>
         {err && <div className="error">{err}</div>}
         <form className="fact-edit" onSubmit={save}>
-          <Settings v={v} set={(b) => setV({ ...v, ...b })} origin={platform.needs_origin} />
+          <Settings v={v} set={(b) => setV({ ...v, ...b })} origin={platform.needs_origin ? platform.origin_label : ''} />
           {platform.way === 'direct' && <div className="gold-choice"><label>
             <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} />审核通过后自动发（只发打开以后才审完、也选好标识的稿）</label></div>}
           <button className="btn btn-primary">保存设置</button>
@@ -70,6 +70,8 @@ export default function ChannelAccounts({ accounts, platforms, canEdit, onChange
   const [open, setOpen] = useState('');
   const [adding, setAdding] = useState(false);
   const [err, setErr] = useState('');
+  const [msg, setMsg] = useState('');
+  const [trying, setTrying] = useState('');
   const of = (key: string) => platforms.find((p) => p.key === key);
   const act = async (fn: () => Promise<unknown>) => {
     setErr('');
@@ -79,12 +81,18 @@ export default function ChannelAccounts({ accounts, platforms, canEdit, onChange
     e.preventDefault();
     act(async () => { const r = await api.addAccount(v); setAdding(false); setV(NEW); setOpen(r.account_id); });
   };
+  const check = async (a: ChannelAccount) => {
+    setErr(''); setMsg(''); setTrying(a.account_id);
+    try { setMsg(`${a.name}：${(await api.checkAccount(a.account_id)).message}`); } catch (e) { setErr(`${a.name}：${errText(e)}`); }
+    setTrying('');
+  };
   const editing = accounts.find((a) => a.account_id === open);
   const how = editing && of(editing.platform);
 
   return <>
     <h2>渠道账号</h2>
     {err && !adding && <div className="error">{err}</div>}
+    {msg && <div className="ok">{msg}</div>}
     {canEdit && <div className="toolbar"><button className="btn" onClick={() => setAdding(true)}>新建账号</button></div>}
     {adding && <div className="modal-mask" onClick={() => setAdding(false)}>
       <form className="modal fact-edit" onClick={(e) => e.stopPropagation()} onSubmit={add}>
@@ -94,7 +102,7 @@ export default function ChannelAccounts({ accounts, platforms, canEdit, onChange
           <option value="">选择平台</option>
           {platforms.map((p) => <option key={p.key} value={p.key}>{p.label}（{WAY[p.way]}）</option>)}
         </select></label>
-        <Settings v={v} set={(b) => setV({ ...v, ...b })} origin={!!of(v.platform)?.needs_origin} />
+        <Settings v={v} set={(b) => setV({ ...v, ...b })} origin={of(v.platform)?.needs_origin ? of(v.platform)?.origin_label : ''} />
         <div className="row-acts"><button className="btn btn-primary">新建</button><button type="button" className="btn" onClick={() => setAdding(false)}>取消</button></div>
       </form>
     </div>}
@@ -112,6 +120,7 @@ export default function ChannelAccounts({ accounts, platforms, canEdit, onChange
             <td>{a.day_used} / {a.per_day} 篇<div className="muted">间隔 {a.gap_minutes} 分钟</div></td>
             {canEdit && <td><div className="row-acts">
               <button className="btn" onClick={() => setOpen(a.account_id)}>设置</button>
+              {of(a.platform)?.can_check && a.keys_ok && <button className="btn" disabled={!!trying} onClick={() => check(a)}>{trying === a.account_id ? '正在试…' : '测试连接'}</button>}
               {!a.enabled && <button className="btn" onClick={() => act(() => api.accountState(a.account_id, true))}>启用</button>}
             </div></td>}
           </tr>))}</tbody>

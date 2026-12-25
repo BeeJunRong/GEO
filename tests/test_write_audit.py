@@ -42,6 +42,8 @@ NO_LOG = {
     "POST /api/machine/result": "采集机交回答，存在 eval_snapshots",
     "POST /api/machine/stuck": "采集机说浏览器打不开；任务暂停时另记 collect_pause",
     "POST /api/settings/notify/test": "只发一条测试消息，不写数据",
+    "POST /api/publish/accounts/{account_id}/check": "只试一下连得通不通，不写数据，不停账号",
+    "POST /api/helper/tasks/{task_id}/published": "用助手的钥匙，不是登录的人；填好以后记 publish_result，由 test_helper.py 查",
     "POST /api/settings/llm/probe": "只测模型通不通，不写数据",
 }
 
@@ -62,7 +64,7 @@ def form() -> bytes:
 
 
 # 路径里的编号都对应 library() 里放好的数据
-IDS = {"question_id": "q1", "job_id": "", "action": "cancel", "run_id": "r1", "fact_id": "", "doc_id": "d1",
+IDS = {"link_id": "lk1", "helper_id": "hp1", "question_id": "q1", "job_id": "", "action": "cancel", "run_id": "r1", "fact_id": "", "doc_id": "d1",
        "report_id": "g1", "draft_id": "dr1", "pending_id": "pf1", "record_id": "pub1", "comparison_id": "c1",
        "user_id": "u1", "product_id": PID, "item_id": "i1", "review_id": "v1", "snapshot_id": str(SNAP), "account_id": "ca1", "task_id": "pt1", "site_id": "zhihu", "import_id": "",
        "comment_id": "cm1", "work_id": "t1", "answer_id": "ra1", "share_id": "sh1", "schedule_id": "sc1", "machine_id": "mc1", "post_id": "cp1",
@@ -134,6 +136,13 @@ CALLS: dict[str, dict] = {
     "PUT /api/publish/accounts/{account_id}": {"json": {"per_day": 2}},
     "POST /api/publish/accounts/{account_id}/state": {"json": {"enabled": False, "reason": "客户叫停"}},
     "PUT /api/publish/drafts/{draft_id}/info": {"json": INFO},
+    "POST /api/publish/links": {"json": {"product_id": PID, "url": "https://example.com/new", "title": "新的"}},
+    "POST /api/helpers": {"json": {"name": "办公室的电脑"}},
+    "POST /api/helpers/{helper_id}/stop": {},
+    "POST /api/publish/links/import": {"json": {"product_id": PID}},
+    "PUT /api/publish/links/{link_id}": {"json": {"title": "改名"}},
+    "POST /api/publish/links/{link_id}/check": {},
+    "DELETE /api/publish/links/{link_id}": {},
     "POST /api/publish/tasks": {"json": {"draft_id": "dr1", "rev": 1, "account_id": "ca1"}},
     "PUT /api/publish/tasks/{task_id}/schedule": {"json": {"not_before": "2099-01-03"}},
     "PUT /api/products/{product_id}/voice": {"json": {"style": "像朋友说话", "avoid": ["神器"]}},
@@ -258,6 +267,8 @@ def library():
         **mine, "comment_id": "cm1", "account_id": "ca1", "post_id": "cp1", "key": "k", "platform": "zhihu", "source": "paste", "text": "水箱多大？", "status": "ready",
         "type": "usage", "level": "click", "reply": {"no": 1, "text": "水箱 1.5 升。", "by_ai": True, "answer_id": None, "answer_rev": None,
                                                      "used_fact_ids": list(marks), "fact_marks": marks}})
+    col("helpers").insert_one({"helper_id": "hp1", "name": "旧的", "user_id": "u1", "stopped_at": None})
+    col("link_pool").insert_one({**mine, "_id": "lk1", "link_id": "lk1", "url": "https://example.com/a", "title": "旧的", "keywords": [], "enabled": True})
     col("tasks").insert_one({**mine, "task_id": "t1", "title": "写一篇", "kind": "write", "status": "todo", "assignee": None, "due": None})
     col("users").insert_one({"user_id": "u1", "username": "yunying", "role": "operator", "password_hash": "x", "products": []})
     col("gold_items").insert_one({

@@ -1,0 +1,25 @@
+:root { --ink: #16233f; --muted: #5d6b85; --line: #dbe3f1; --blue: #2459e0; --soft: #f3f6fd; }
+* { box-sizing: border-box; }
+body { margin: 0; padding: 14px; font: 14px/1.6 system-ui, "Microsoft YaHei", sans-serif; color: var(--ink); background: #fff; }
+header { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+h1 { flex: 1; margin: 0; font-size: 16px; }
+h2 { margin: 0 0 4px; font-size: 15px; overflow-wrap: anywhere; }
+button { padding: 6px 12px; border: 1px solid var(--line); border-radius: 9px; background: #fff; color: var(--ink); font: inherit; cursor: pointer; }
+button:hover { border-color: var(--blue); }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+button:disabled { opacity: .5; cursor: default; }
+.main { border-color: var(--blue); background: var(--blue); color: #fff; }
+form, .card { padding: 14px; border: 1px solid var(--line); border-radius: 14px; }
+.card { margin-bottom: 10px; }
+.card.pick { display: block; width: 100%; text-align: left; }
+form p { margin-top: 0; }
+label { display: block; margin: 10px 0; }
+input { display: block; width: 100%; margin-top: 4px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 9px; font: inherit; }
+.muted { color: var(--muted); font-size: 13px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+ol { margin: 8px 0; padding-left: 20px; }
+#view > button:first-child:not(.pick) { margin-bottom: 10px; }
+#message { margin: 0 0 10px; padding: 9px 12px; border-radius: 10px; background: var(--soft); overflow-wrap: anywhere; }
+#message.bad { background: #fdf0ee; color: #a5281b; }
+details pre { max-height: 220px; overflow: auto; padding: 10px; border-radius: 10px; background: var(--soft); font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+[hidden] { display: none !important; }

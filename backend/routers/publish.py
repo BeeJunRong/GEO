@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 
 from geo.db import col
 from geo.jobs import store
-from geo.publish import accounts, records, tasks
+from geo.publish import accounts, links, records, tasks
 from geo.utils.product_match import own
 from geo.utils.soft_delete import audit, live, soft_delete
 
@@ -68,6 +68,25 @@ class NewTask(BaseModel):
     rev: int
     account_id: str
     not_before: date | None = None  # 这一天起才发
+    link_ids: list[str] = Field([], max_length=links.PER_ARTICLE)  # 附在正文后面的相关阅读，只有官网能用
+
+
+class NewLink(BaseModel):
+    product_id: str
+    url: str = Field(max_length=2000)
+    title: str = Field(max_length=200)
+    keywords: list[str] = Field([], max_length=100)
+
+
+class LinkChange(BaseModel):
+    """只改填了的几项。"""
+    title: str | None = Field(None, max_length=200)
+    keywords: list[str] | None = Field(None, max_length=100)
+    enabled: bool | None = None
+
+
+class Brand(BaseModel):
+    product_id: str
 
 
 class Schedule(BaseModel):
@@ -129,6 +148,57 @@ def post_account_state(account_id: str, s: AccountState, user: dict = Depends(_A
     return {"enabled": s.enabled}
 
 
+@router.post("/accounts/{account_id}/check")
+def post_account_check(account_id: str, user: dict = Depends(_ACCOUNTS)) -> dict[str, str]:
+    return {"message": accounts.check(_account(account_id, user))}
+
+
+# ---- 链接库 ----
+
+def _link(link_id: str, user: dict) -> dict[str, Any]:
+    return _found("link_pool", {"link_id": link_id}, user, "链接")
+
+
+@router.get("/links")
+def get_links(product_id: str = Query(...), user: dict = Depends(_SEE)) -> dict[str, Any]:
+    check_product(product_id, user)
+    return {"links": links.board(product_id), "per_article": links.PER_ARTICLE}
+
+
+@router.post("/links")
+def post_link(b: NewLink, user: dict = Depends(_SEE)) -> dict[str, Any]:
+    check_product(b.product_id, user)
+    return {"link_id": links.add(b.product_id, b.url, b.title, b.keywords, user)["link_id"]}
+
+
+@router.post("/links/import")
+def post_links_import(b: Brand, user: dict = Depends(_SEE)) -> dict[str, int]:
+    check_product(b.product_id, user)
+    return {"added": links.collect(b.product_id, user)}
+
+
+@router.put("/links/{link_id}")
+def put_link(link_id: str, b: LinkChange, user: dict = Depends(_SEE)) -> dict[str, Any]:
+    links.update(_link(link_id, user), b.model_dump(exclude_none=True), user)
+    return {"ok": True}
+
+
+@router.post("/links/{link_id}/check")
+def post_link_check(link_id: str, user: dict = Depends(_SEE)) -> dict[str, Any]:
+    return links.check(_link(link_id, user), user)
+
+
+@router.delete("/links/{link_id}")
+def delete_link(link_id: str, user: dict = Depends(_SEE)) -> dict[str, Any]:
+    links.remove(_link(link_id, user), user)
+    return {"ok": True}
+
+
+@router.get("/drafts/{draft_id}/links")
+def get_draft_links(draft_id: str, user: dict = Depends(_PUB)) -> dict[str, Any]:
+    return {"links": links.suggest(_draft(draft_id, user))}
+
+
 @router.put("/drafts/{draft_id}/info")
 def put_info(draft_id: str, i: Info, user: dict = Depends(_PUB)) -> dict[str, Any]:
     return tasks.save_info(_draft(draft_id, user), i.rev, {**i.model_dump(exclude={"rev"}), "cover_url": i.cover_url.strip()}, user)
@@ -136,7 +206,7 @@ def put_info(draft_id: str, i: Info, user: dict = Depends(_PUB)) -> dict[str, An
 
 @router.post("/tasks")
 def post_task(t: NewTask, user: dict = Depends(_PUB)) -> dict[str, Any]:
-    task = tasks.create(_draft(t.draft_id, user), t.rev, _account(t.account_id, user), user, t.not_before)
+    task = tasks.create(_draft(t.draft_id, user), t.rev, _account(t.account_id, user), user, t.not_before, t.link_ids)
     return {"task_id": task["task_id"]}
 
 
