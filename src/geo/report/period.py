@@ -19,7 +19,7 @@ from ..utils.soft_delete import audit, live
 from ..utils.stats import percent, wilson
 from . import generator
 from .client import CSS
-from .metrics import round_metrics
+from .metrics import common_rows, round_metrics
 
 KINDS = {"day": "日报", "week": "周报", "month": "月报"}
 VERSION = "formal"
@@ -66,7 +66,8 @@ def compare(platform: str, product_id: str, start: datetime, end: datetime) -> d
     now, was, both = _count(cur, set(cur["questions"])), None, None
     change = "first"
     if base:
-        common = set(cur["questions"]) & set(base["questions"])
+        rows = common_rows(VERSION, platform, product_id, [base["collect_round"], cur["collect_round"]])[cur["collect_round"]]  # 改过问法的不比
+        common = {r["snapshot"]["question_id"] for r in rows}
         was, both = _count(base, common), _count(cur, common)
         change = "none"
         if (a := wilson(was["k"], was["n"])) and (b := wilson(both["k"], both["n"])):

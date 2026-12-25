@@ -15,6 +15,7 @@ from geo.collector.doubao import DEFAULT_REPEATS
 from geo.collector.platforms import AUTO
 from geo.db import col
 from geo.jobs import store, quota
+from geo.jobs.estimate import four_weeks
 from geo.scoring.engine import RULE_VERSION
 from geo.utils.soft_delete import live, audit
 
@@ -57,6 +58,9 @@ def preview_api_request(payload: ApiPreview,
             "search_policy": "required" if payload.mode == "forced" else "auto"}
 
 
+HISTORY_KEYS = ("task_id", "question_id", "text", "strategy", "repeat_idx", "status", "error", "finished_at", "elapsed_s", "cost")
+
+
 @router.get("/history")
 def history(product_id: str, offset: int = Query(0, ge=0),
             user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
@@ -75,10 +79,17 @@ def history_detail(job_id: str, product_id: str, user: dict = Depends(require_ro
     if not job:
         raise HTTPException(404, "未找到采集任务")
     tasks = list(col("collect_tasks").find({"job_id": job_id, "product_id": product_id},
-                                          {"_id": 0, "text": 1, "repeat_idx": 1, "status": 1, "task_id": 1, "error": 1}).sort("seq", 1))
+                                          {"_id": 0, **dict.fromkeys(HISTORY_KEYS, 1)}).sort("seq", 1))
     ids = {s["task_id"]: str(s["_id"]) for s in col("eval_snapshots").find(live({
         "product_id": product_id, "task_id": {"$in": [t["task_id"] for t in tasks]}}), {"task_id": 1})}
-    return {"job": services.job_view(job), "tasks": [{**t, "snapshot_id": ids.get(t["task_id"])} for t in tasks]}
+    return {"job": services.job_view(job), "tasks": [{**{k: t.get(k) for k in HISTORY_KEYS}, "reason": store.reason_of(t.get("error")), "snapshot_id": ids.get(t["task_id"])} for t in tasks]}
+
+
+@router.get("/four-weeks")
+def get_four_weeks(product_id: str = Query(...), user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
+    """按开着的定时计划，四周一共要问多少次。"""
+    check_product(product_id, user)
+    return four_weeks(product_id)
 
 
 @router.get("/monthly-cap")

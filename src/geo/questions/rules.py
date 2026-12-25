@@ -185,6 +185,14 @@ def problem(text: str, scope: Scope, existing: list[str], strategy: str = "natur
     return None
 
 
+def review_note(text: str, scope: Scope, strategy: str = "natural") -> str | None:
+    """人自己写的题要不要再看一眼，返回原因。品类没填时查不了别的，只查诱导。"""
+    if scope.words:
+        return problem(tidy(text), scope, [], strategy)
+    m = _LEADING.search(_squash(text))
+    return f"「{m[0]}」有诱导" if m else None
+
+
 def alike(a: str, b: str) -> bool:
     return difflib.SequenceMatcher(None, a, b).ratio() >= DUP_THRESHOLD
 

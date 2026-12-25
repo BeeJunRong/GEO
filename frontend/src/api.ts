@@ -259,6 +259,7 @@ export interface RivalsData {
   questions: { question_id: string; text: string; asked: number; hits: Record<string, number> }[];
 }
 // ---- 今天做什么（docs/31 §3） ----
+export interface MonthlyCap { limit: number; global_limit: number; remaining: number }
 export type WorkKind = 'fact' | 'write' | 'page' | 'publish' | 'collect' | 'other';
 export interface Work {
   task_id: string; title: string; kind: WorkKind; question_id: string | null; question_text: string; assignee: string | null; due: string | null;
@@ -646,8 +647,8 @@ export const api = {
   answer: (id: string) => req<AnswerDetail>(`/answers/${id}`),
   collectionHistory: (offset: number) => req<{jobs: RunJob[]; more: boolean}>(withP(`/runs/history?offset=${offset}`)),
   collectionDetail: (id: string) => req<{job: RunJob; tasks: {task_id: string; text: string; status: string; error?: string; repeat_idx: number; snapshot_id?: string}[]}>(withP(`/runs/history/${encodeURIComponent(id)}`)),
-  monthlyCap: (platform: string, limit?: number) =>
-    req<{limit:number; global_limit:number; remaining:number}>(withP(`/runs/monthly-cap?platform=${encodeURIComponent(platform)}${limit == null ? '' : '&limit=' + limit}`), {method: limit == null ? 'GET' : 'PUT'}),
+  monthlyCap: (platform: string) => req<MonthlyCap>(withP(`/runs/monthly-cap?platform=${encodeURIComponent(platform)}`)),
+  saveMonthlyCap: (platform: string, limit: number) => req<MonthlyCap>(withP(`/runs/monthly-cap?platform=${encodeURIComponent(platform)}&limit=${limit}`), { method: 'PUT' }),
   visibilitySamples: (platform: string, round: number, metric: string, common: boolean) =>
     req<{ k: number; n: number; items: {id: string; hit: boolean; question: string; repeat: number}[] }>(
       withP(`/visibility/samples?platform=${encodeURIComponent(platform)}&collect_round=${round}&metric=${metric}&common=${common}`)),

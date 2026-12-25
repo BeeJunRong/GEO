@@ -6,7 +6,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from geo.utils.product_match import BASELINE_PRODUCT_ID
+from geo.utils.product_match import BASELINE_PRODUCT_ID, own
 from geo.utils.soft_delete import audit
 
 from .. import services
@@ -162,7 +162,7 @@ def set_fixed(b: FixedIn, user: dict = Depends(require_role(ADMIN, OPERATOR))) -
     from geo.db import col
     from geo.utils.soft_delete import live
     check_product(b.product_id, user)
-    n = col("questions").update_many(live({"product_id": b.product_id, "question_id": {"$in": b.ids}}),
+    n = col("questions").update_many(live({"product_id": own(b.product_id), "question_id": {"$in": b.ids}}),
                                      {"$set": {"is_fixed": b.is_fixed}}).matched_count
     audit("questions_fixed", actor=user, target=b.product_id, detail={"is_fixed": b.is_fixed, "questions": n})
     return {"updated": n}

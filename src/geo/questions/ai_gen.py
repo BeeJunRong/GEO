@@ -22,7 +22,7 @@ CANDIDATE_VERSION = "candidate"
 
 from ..utils.product_match import brand_config, find_mentions, match_product, own, product_name  # noqa: F401  （共用 matcher）
 from ..utils.soft_delete import audit, live
-from .rules import LAYERS, LONGEST, SHORTEST, Scope, alike, category_names, guess_layer, is_brand, make_scope, problem, split_count, tidy
+from .rules import LAYERS, LONGEST, SHORTEST, Scope, alike, category_names, guess_layer, is_brand, make_scope, problem, review_note, split_count, tidy
 
 MAX_FACTS = 8       # 告诉模型几条事实
 MAX_EXISTING = 40   # 告诉模型几道已有的题
@@ -99,6 +99,8 @@ def _ask(about: str, want: dict[str, int], existing: list[str], rejected: list[d
         rule = ("写出用户身份、预算或使用情境，10 到 80 个字。" if strategy == "scenario"
                 else "明确指定推荐数量、对比维度或回答格式，10 到 120 个字。")
         instructions = SYS[:SYS.index("1. 一句话")] + "1. " + rule + "\n" + SYS[SYS.index("2. 每题"):]
+    if strategy == "structured":  # 这一类就是要写清数量、维度和格式，不能又叫它别像问卷、别像报告
+        instructions = re.sub(r"(?m)^- (?:问卷|报告)：.*\n", "", instructions)
     out = complete_json(instructions, about + _lines("已经有的题，不要重复", existing[-MAX_EXISTING:])
                         + _lines("上次这些题没有用上，不要再犯", [f"{r['text']}（{r['reason']}）" for r in rejected])
                         + _lines("每一层是什么意思，和真人会怎么说（只学口气，不要照着句子换词）",
@@ -198,12 +200,13 @@ def generate(brand: str | None = None, competitor: str | None = None, count: int
 def batch_add(version: str = CANDIDATE_VERSION, items: list[str] | None = None,
               *, product_id: str, layers: dict[str, str] | None = None, source: str = "manual", group: str = "",
               strategy: str = "natural", is_fixed: bool = False) -> dict[str, Any]:
-    """人自己加的题：只去重、分层，不拦。规则分不出的层留空，页面上由人来选。layers 是已经知道的层，行业模板里写好了。"""
+    """人自己加的题：只去重、分层，不拦；有诱导、不合规矩的写上 review_note，要人点名选了才定稿。规则分不出的层留空，页面上由人来选。layers 是已经知道的层，行业模板里写好了。"""
     items = items or []
     variants, exclude = brand_config(product_id)
-    words = category_names((col("products").find_one(live({"product_id": product_id})) or {}).get("category"))
+    category = (col("products").find_one(live({"product_id": product_id})) or {}).get("category")
+    words, scope = category_names(category), make_scope(category, usable_facts(product_id), variants, exclude)
     existing = [q["text"] for q in col("questions").find(live({"product_id": product_id}))]
-    added = skipped = unsorted = 0
+    added = skipped = unsorted = flagged = 0
     for text in items:
         text = (text or "").strip()
         if not text or any(alike(text, e) for e in existing):
@@ -211,17 +214,19 @@ def batch_add(version: str = CANDIDATE_VERSION, items: list[str] | None = None,
             continue
         existing.append(text)
         ours = bool(find_mentions(text, variants, exclude))
+        note = review_note(text, scope, strategy)
+        flagged += note is not None
         layer = "G" if ours else (layers or {}).get(text) or guess_layer(text, words, ours)
         col("questions").insert_one({
             "question_id": f"q-{uuid.uuid4().hex[:8]}", "question_set_version": version,
             "text": text, "intent_layer": layer, "contains_brand_word": ours,
             "is_time_sensitive": False, "status": "draft", "source": source,
             "frozen": False, "product_id": product_id, "group": group, "strategy": strategy, "is_fixed": is_fixed,
-            "created_at": datetime.now(timezone.utc),
+            "review_note": note, "created_at": datetime.now(timezone.utc),
         })
         added += 1
         unsorted += layer is None
-    return {"version": version, "added": added, "skipped": skipped, "unsorted": unsorted}
+    return {"version": version, "added": added, "skipped": skipped, "unsorted": unsorted, "flagged": flagged}
 
 
 def set_layer(question_id: str, layer: str, actor: dict[str, Any], *, product_id: str) -> dict[str, Any]:
@@ -254,6 +259,8 @@ def confirm(ids: list[str] | None = None, version: str = CANDIDATE_VERSION,
     q: dict[str, Any] = {"status": "draft", "question_set_version": version}
     if ids:
         q["question_id"] = {"$in": ids}
+    else:  # 整批定稿时，等人看的题不跟着进
+        q["review_note"] = None
     if product_id:
         q["product_id"] = product_id
     return col("questions").update_many(

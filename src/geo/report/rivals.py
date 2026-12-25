@@ -11,7 +11,7 @@ from ..collector.platforms import PLATFORMS, platform_label
 from ..db import col
 from ..publish.sites import clean_domain
 from ..utils.product_match import brand_config, find_mentions, product_name
-from ..utils.snapshots import finished_rounds, is_brand_question
+from ..utils.snapshots import finished_rounds, is_core
 from ..utils.soft_delete import audit, live
 from .metrics import rows_of
 from .sources import main_site, page_key
@@ -86,7 +86,7 @@ def owner_finder(product_id: str) -> Callable[[str], dict[str, str] | None]:
 
 
 def overview(version: str, product_id: str) -> dict[str, Any]:
-    """各家看最近采完的一轮，只算不含品牌名的问题。brands 第一个是我们自己。"""
+    """各家看最近采完的一轮，只算不含品牌名的自然原题。brands 第一个是我们自己。"""
     conf = config(product_id)
     words, exclude = brand_config(product_id)
     known = {w.lower() for w in words} | {w.lower() for r in conf["rivals"] for w in [r["name"], *r["aliases"]]}
@@ -96,7 +96,7 @@ def overview(version: str, product_id: str) -> dict[str, Any]:
         done = finished_rounds(version, p, product_id)
         if not done:
             continue
-        rows = [r for r in rows_of(version, p, done[-1], product_id) if not is_brand_question(r["question"])]
+        rows = [r for r in rows_of(version, p, done[-1], product_id) if is_core(r["question"])]
         hits, first = Counter(), Counter()
         for r in rows:
             text = r["snapshot"]["raw_answer_full"]

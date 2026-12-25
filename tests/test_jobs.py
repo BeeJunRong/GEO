@@ -534,7 +534,7 @@ def test_first_trial_round_fits_the_limit(env, monkeypatch):
     for i in range(41):
         col("questions").insert_one({"question_id": f"q{i}", "text": f"问{i}", "question_set_version": "formal",
                                      "frozen": True, "product_id": PID, "contains_brand_word": i >= 25})
-    jobs = [store.create_draft("formal", p, product_id=PID, scope="no_brand") for p in (API, "qwen_api")]
+    jobs = [store.create_draft("formal", p, product_id=PID, scope="no_brand", repeats=5) for p in (API, "qwen_api")]
     for job in jobs:
         e = estimate(job)
         assert (e["questions"], e["total"], e["problems"]) == (25, 125, [])
@@ -636,7 +636,7 @@ def test_confirm_only_once(env):
     store.confirm(draft, None)
     with pytest.raises(JobError, match="已经确认过"):
         store.confirm(draft, None)
-    assert col("collect_tasks").count_documents({}) == 10
+    assert col("collect_tasks").count_documents({}) == 6
 
 
 def test_same_platform_cannot_run_twice(env):

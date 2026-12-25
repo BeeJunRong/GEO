@@ -1,7 +1,7 @@
 """每家 AI 每一轮的几个数：提到率、首位率、推荐率、口气、综合分。docs/31 §2.1。
 
 算一次存进 metric_snapshots，走势、日报、周报和月报都读它。回答、打分或题目变了，下次读的时候自动重算。
-只算不含品牌名的问题，和内部报表的主指标是同一批回答。
+主指标只算不含品牌名的自然原题，和内部报表的主指标是同一批回答；消费者场景、结构化提问单独出数。
 """
 from __future__ import annotations
 
@@ -11,15 +11,18 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from typing import Any
 
+from ..analysis.compare import MIN_ANSWERS, compare_rounds
 from ..collector.platforms import PLATFORMS, channel_of, hide_when_empty, platform_label
 from ..db import col
 from ..scoring.engine import RULE_VERSION
 from ..scoring.persist import unmeasured
-from ..utils.snapshots import finished_rounds, is_brand_question, is_manual, latest_round, round_filter, valid_snapshots
+from ..utils.snapshots import (STRATEGIES, finished_rounds, group_of, is_brand_question, is_core, is_manual, latest_round, round_filter,
+                               same_questions, valid_snapshots)
 from ..utils.stats import mean_score, wilson
 from .generator import RECOMMENDED
+from .sources import source_change
 
-SHAPE = 2  # 存的内容改了就加一，旧的会重算
+SHAPE = 3  # 存的内容改了就加一，旧的会重算
 
 
 def scope_of(version: str, platform: str, collect_round: int, product_id: str) -> dict[str, Any]:
@@ -44,8 +47,7 @@ def metric_samples(rows: list[dict[str, Any]], metric: str) -> list[tuple[dict[s
     """看板数字与下钻共用同一个有效样本集合。"""
     samples = []
     for row in rows:
-        q = row["question"] or {}
-        if not row["score"] or is_brand_question(q) or q.get("strategy", "natural") != "natural":
+        if not row["score"] or not is_core(row["question"]):
             continue
         d = row["score"]["dimensions"]
         if metric == "mention":
@@ -61,8 +63,11 @@ def measure(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """纯计算。没测到的不算进那一项的 n，不当成没有。"""
     rows = [r for r in rows if r["score"] and not is_brand_question(r["question"])]
     by_strategy = {key: _rate([bool((r["score"]["dimensions"].get("mention") or {}).get("score"))
-                               for r in rows if (r["question"] or {}).get("strategy", "natural") == key])
-                   for key in ("natural", "scenario", "structured")}
+                               for r in rows if group_of(r["question"]) == key])
+                   for key in STRATEGIES}
+    every: dict[str, list[bool]] = defaultdict(list)  # 各种问法都在内，选题矩阵按题看时用
+    for r in rows:
+        every[r["snapshot"]["question_id"]].append(bool((r["score"]["dimensions"].get("mention") or {}).get("score")))
     samples = metric_samples(rows, "mention")
     rows = [r for r, _ in samples]
     dims = [r["score"]["dimensions"] for r in rows]
@@ -84,6 +89,7 @@ def measure(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "unmeasured": sum(unmeasured(r["score"]) for r in rows),
         "layers": {k: _rate(v) for k, v in sorted(layers.items())},
         "questions": {k: [sum(v), len(v)] for k, v in questions.items()},
+        "asked_questions": {k: [sum(v), len(v)] for k, v in every.items()},
     }
 
 
@@ -93,7 +99,7 @@ def _mark(version: str, platform: str, collect_round: int, product_id: str) -> s
         {**scope_of(version, platform, collect_round, product_id), "deleted_at": None}, {"collected_at": 1})]
     last = next(iter(col("scores").find({"product_id": product_id, "platform": platform, "rule_version": RULE_VERSION},
                                         {"computed_at": 1}).sort("computed_at", -1).limit(1)), {})
-    asked = [(q["question_id"], q.get("question_set_version"), bool(q.get("contains_brand_word")), q.get("intent_layer"), q.get("strategy"), bool(q.get("deleted_at")))
+    asked = [(q["question_id"], q.get("question_set_version"), bool(q.get("contains_brand_word")), q.get("intent_layer"), q.get("strategy"), q.get("text"), bool(q.get("deleted_at")))
              for q in col("questions").find({"product_id": {"$in": [product_id, None]}})]
     scored = col("scores").count_documents({"product_id": product_id, "platform": platform, "rule_version": RULE_VERSION})
     parts = [SHAPE, RULE_VERSION, sorted(snaps), str(last.get("computed_at")), scored, sorted(asked, key=str)]
@@ -116,29 +122,83 @@ def round_metrics(version: str, platform: str, collect_round: int, product_id: s
     return doc
 
 
-def visibility(version: str, product_id: str, *, common: bool = False) -> dict[str, Any]:
-    """每家 AI 采完的各轮，从早到晚。没有数据的平台也列出来，写明是没采过还是没采完；手动导入的、接口还没用过的，没有数据就不列。"""
+INNER = ("questions", "asked_questions", "product_id", "question_set_version", "platform")  # 只给后端用，不往页面上送
+
+
+def common_rows(version: str, platform: str, product_id: str, rounds: list[int]) -> dict[int, list[dict[str, Any]]]:
+    """这几轮都问过、问法也没改过的题，各轮的回答。看板和下钻都从这里取，分子分母才对得上。"""
+    rows = {r: rows_of(version, platform, r, product_id) for r in rounds}
+    ids = same_questions(*([(r["snapshot"], r["question"]) for r in group if not is_brand_question(r["question"])] for group in rows.values()))
+    return {r: [x for x in group if x["snapshot"]["question_id"] in ids] for r, group in rows.items()}
+
+
+def _jobs(version: str, platform: str, product_id: str) -> dict[int, dict[str, Any]]:
+    """每一轮问的是哪些题、每题几次、打算问多少次。补采过的合起来算；取消的不算。"""
+    out: dict[int, dict[str, Any]] = {}
+    for j in col("collect_jobs").find({"product_id": product_id, "platform": platform, "question_set_version": version, "kind": None,
+                                       "status": {"$in": ["done", "failed"]}}).sort("created_at", 1):
+        one = out.setdefault(j["collect_round"], {"scope": j.get("scope") or "unknown", "repeats": j.get("repeats"), "planned": 0})
+        one["planned"] += j.get("total") or 0
+    return out
+
+
+def visibility(version: str, product_id: str, *, common: bool = False, platform: str | None = None, rounds: list[int] | None = None) -> dict[str, Any]:
+    """每家 AI 采完的各轮，从早到晚。没有数据的平台也列出来，写明是没采过还是没采完；手动导入的、接口还没用过的，没有数据就不列。
+
+    一条回答都没采到的那一轮也列出来，提到率没有数，完成度是 0。common=True 时只留各轮共同的题；platform 和 rounds 指定比哪几轮。
+    """
     out = []
     for p in PLATFORMS:
-        rounds = [round_metrics(version, p, r, product_id) for r in finished_rounds(version, p, product_id)]
-        if rounds:
-            jobs = col("collect_jobs").find({"product_id": product_id, "platform": p,
-                                             "question_set_version": version, "collect_round": {"$in": [r["collect_round"] for r in rounds]}},
-                                            {"collect_round": 1, "scope": 1}).sort("created_at", 1)
-            scopes = {}
-            for job in jobs:
-                scopes.setdefault(job["collect_round"], job.get("scope") or "unknown")
-            for r in rounds:
-                r["scope"] = "manual" if r["manual"] else scopes.get(r["collect_round"], "unknown")
-            if common:
-                ids = set.intersection(*(set(r["questions"]) for r in rounds))
-                for r in rounds:
-                    selected = [x for x in rows_of(version, p, r["collect_round"], product_id)
-                                if x["snapshot"]["question_id"] in ids]
-                    r.update(measure(selected))
-        state = "ok" if rounds else "partial" if latest_round(version, p, product_id) else "none"
+        jobs = _jobs(version, p, product_id)
+        done = [round_metrics(version, p, r, product_id) for r in finished_rounds(version, p, product_id)]
+        extra: dict[str, Any] = {}
+        if common:
+            if p == platform and rounds:
+                done = [r for r in done if r["collect_round"] in rounds]
+            shared = common_rows(version, p, product_id, [r["collect_round"] for r in done])
+            done = [{**r, "answers": len(shared[r["collect_round"]]), **measure(shared[r["collect_round"]])} for r in done]
+            extra["common_questions"] = len({x["snapshot"]["question_id"] for group in shared.values() for x in group})
+        else:
+            got = {r["collect_round"] for r in done}
+            done += [{"collect_round": n, "answers": 0, "manual": False, "started_at": None, "ended_at": None, **measure([])}
+                     for n, j in jobs.items() if n not in got and j["planned"] and not rows_of(version, p, n, product_id)]
+            done.sort(key=lambda r: r["collect_round"])
+        for r in done:
+            job = jobs.get(r["collect_round"], {})
+            r["scope"] = "manual" if r["manual"] else job.get("scope", "unknown")
+            r["repeats"], r["few"] = job.get("repeats"), 0 < r["mention"]["n"] < MIN_ANSWERS
+            planned = job.get("planned")
+            r["completion"] = {"planned": planned, "answers": r["answers"], "failed": max(0, planned - r["answers"])} if planned and not common else None
+        state = "ok" if done else "partial" if latest_round(version, p, product_id) else "none"
         if hide_when_empty(p) and state == "none":
             continue
-        out.append({"platform": p, "label": platform_label(p), "state": state,
-                    "rounds": [{k: v for k, v in r.items() if k not in ("questions", "product_id", "question_set_version", "platform")} for r in rounds]})
+        out.append({"platform": p, "label": platform_label(p), "state": state, **extra,
+                    "rounds": [{k: v for k, v in r.items() if k not in INNER} for r in done]})
     return {"platforms": out}
+
+
+def samples(version: str, product_id: str, platform: str, collect_round: int, metric: str, *, common: bool = False, rounds: list[int] | None = None) -> dict[str, Any]:
+    """一个数是由哪几条回答算出来的。rounds 不填时，共同题按全部轮次取。"""
+    if common:
+        wanted = sorted({collect_round, *(rounds or finished_rounds(version, platform, product_id))})
+        rows = common_rows(version, platform, product_id, wanted)[collect_round]
+    else:
+        rows = rows_of(version, platform, collect_round, product_id)
+    pairs = metric_samples(rows, metric)
+    return {"n": len(pairs), "k": sum(hit for _, hit in pairs),
+            "items": [{"id": str(r["snapshot"]["_id"]), "hit": hit, "question": (r["question"] or {}).get("text") or r["snapshot"]["question_id"],
+                       "repeat": r["snapshot"].get("repeat_idx", 1), "collected_at": r["snapshot"].get("collected_at")} for r, hit in pairs]}
+
+
+def pair(version: str, product_id: str, platform: str, base: int, cur: int) -> dict[str, Any]:
+    """两轮放在一起看：共同题的提到率、对照题、能不能下结论，和引用的网站有什么变化。只在同一个平台里比。"""
+    c = compare_rounds(version, platform, cur, base, product_id=product_id, save=False)
+    shared = common_rows(version, platform, product_id, [base, cur])
+
+    def rate(g: dict[str, Any]) -> dict[str, Any]:
+        return {k: g[k] for k in ("k", "n", "ci")}
+    ctl = c["control"]
+    return {"platform": platform, "label": platform_label(platform), "base_round": base, "cur_round": cur,
+            **{k: c[k] for k in ("common_questions", "rewritten", "conclusion", "source_note")},
+            "base": rate(c["base"]), "cur": rate(c["cur"]), "control": ctl and {"questions": ctl["questions"], "base": rate(ctl["base"]), "cur": rate(ctl["cur"])},
+            "sources": {"kind": PLATFORMS[platform]["sources"], **source_change(shared[base], shared[cur])}}

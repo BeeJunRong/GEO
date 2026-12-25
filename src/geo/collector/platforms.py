@@ -9,6 +9,7 @@ from typing import Any
 WEB = "c_web"
 API = "official_api"  # 和 docs/02 的字段取值一致
 CHANNELS = (WEB, API)
+DEFAULT_REPEATS = 3  # 每题固定问几次（1.1 定稿）。采不到的不自动补，按拿到的回答统计
 CHANNEL_LABELS = {WEB: "网页", API: "官方 API"}
 
 # sources：存下来的来源是什么。cited 是回答引用的网页，searched 只是搜到的网页，不等于引用了（docs/27 §6.3）

@@ -27,11 +27,11 @@ from ..db import col
 from ..jobs import quota
 from ..report.sources import site
 from .answers import Answer, CollectError, save_answer
+from .platforms import DEFAULT_REPEATS  # noqa: F401  （别处从这里拿）
 
 ENTRY_URL = "https://www.doubao.com/chat/"
 PLATFORM = "doubao"
 MODEL = "未验证"              # 网页上看不到用的是哪个模型
-DEFAULT_REPEATS = 5          # 每轮同一问句问几次（工程取舍，论文没有给标准值）
 MAX_CONSECUTIVE_FAILS = 5    # 连续失败这么多次就停止本轮，多半是验证码没人处理
 
 # 选择器：输入框/用户角色已据 2026-12-18 --inspect 真实 DOM dump 校正；assistant 角色待最终确认。

@@ -103,6 +103,27 @@ def next_repeat_idx(question_id: str, version: str, platform: str, collect_round
     return max(idx, default=0) + 1
 
 
+def _kept_text(snaps: list[dict[str, Any]]) -> dict[str, str]:
+    """1.1 以前的回答没有存问法，从提问记录里找。返回 {task_id: 问的时候的原文}。"""
+    ids = [s["task_id"] for s in snaps if s.get("task_id") and not s.get("question_text")]
+    return {t["task_id"]: t["text"] for t in col("collect_tasks").find({"task_id": {"$in": ids}}, {"task_id": 1, "text": 1}) if t.get("text")} if ids else {}
+
+
+def _as_asked(question: dict[str, Any], snapshot: dict[str, Any], kept: dict[str, str]) -> dict[str, Any]:
+    """问法和策略用提问那时候的：题库后来改了，不能把旧回答算成新问法的。"""
+    was = {"text": snapshot.get("question_text") or kept.get(snapshot.get("task_id") or ""), "strategy": snapshot.get("strategy")}
+    return {**question, **{k: v for k, v in was.items() if v}}
+
+
+def same_questions(*rounds: list[tuple[dict[str, Any], dict[str, Any] | None]]) -> set[Any]:
+    """每一轮都有回答、而且问法没改过的题。rounds 是 valid_snapshots 的结果。"""
+    texts: dict[Any, set[str]] = defaultdict(set)
+    for pairs in rounds:
+        for s, q in pairs:
+            texts[s["question_id"]].add(((q or {}).get("text") or "").strip())
+    return {i for i in set.intersection(*({s["question_id"] for s, _ in pairs} for pairs in rounds)) if len(texts[i]) == 1} if rounds else set()
+
+
 def valid_snapshots(query: dict[str, Any]) -> list[tuple[dict[str, Any], dict[str, Any] | None]]:
     """返回可统计的 [(快照, 问句)]。
 
@@ -115,6 +136,7 @@ def valid_snapshots(query: dict[str, Any]) -> list[tuple[dict[str, Any], dict[st
     for q in col("questions").find({"question_id": {"$in": [s.get("question_id") for s in snaps]}}):
         by_id[q["question_id"]].append(q)
 
+    kept = _kept_text(snaps)
     out: list[tuple[dict[str, Any], dict[str, Any] | None]] = []
     for s in snaps:
         candidates = by_id.get(s.get("question_id"), [])
@@ -127,7 +149,7 @@ def valid_snapshots(query: dict[str, Any]) -> list[tuple[dict[str, Any], dict[st
             continue
         alive = [q for q in docs if not q.get("deleted_at")]
         if alive:
-            out.append((s, alive[0]))
+            out.append((s, _as_asked(alive[0], s, kept)))
         elif not candidates:
             # Preserve the legacy behavior only for a genuinely missing question.
             out.append((s, None))
@@ -135,6 +157,24 @@ def valid_snapshots(query: dict[str, Any]) -> list[tuple[dict[str, Any], dict[st
     return out
 
 
+STRATEGIES = {"natural": "自然原题", "scenario": "消费者场景", "structured": "结构化提问"}
+
+
+def strategy_of(question: dict[str, Any] | None) -> str:
+    """提问策略。以前的题没有这一项，都是自然原题。"""
+    return (question or {}).get("strategy") or "natural"
+
+
 def is_brand_question(question: dict[str, Any] | None) -> bool:
     """问句本身含品牌名（回答几乎必然提及，不能计入自然提及率）。"""
     return bool((question or {}).get("contains_brand_word"))
+
+
+def group_of(question: dict[str, Any] | None) -> str:
+    """统计时归到哪一组：branded（含品牌名），或者不含品牌名的三种问法之一。"""
+    return "branded" if is_brand_question(question) else strategy_of(question)
+
+
+def is_core(question: dict[str, Any] | None) -> bool:
+    """算不算进主提及率：只有不含品牌名的自然原题。"""
+    return group_of(question) == "natural"

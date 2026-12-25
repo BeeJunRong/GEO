@@ -33,7 +33,7 @@ def matrix(version: str, product_id: str) -> dict[str, Any]:
     for p in PLATFORMS:
         if done := finished_rounds(version, p, product_id):
             platforms.append({"platform": p, "label": platform_label(p), "round": done[-1]})
-            for qid, k_n in round_metrics(version, p, done[-1], product_id)["questions"].items():
+            for qid, k_n in round_metrics(version, p, done[-1], product_id)["asked_questions"].items():
                 hits.setdefault(qid, {})[p] = k_n
     published: dict[str, int] = {}
     out = set()

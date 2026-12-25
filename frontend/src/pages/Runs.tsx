@@ -132,7 +132,7 @@ function MonthlyCap({ platform, changed }: { platform: string; changed: () => vo
     {data && <form className="toolbar" onSubmit={async e => {
       e.preventDefault();
       const n = Number(new FormData(e.currentTarget).get('limit'));
-      try { setData(await api.monthlyCap(platform, n)); changed(); setNote('已保存'); }
+      try { setData(await api.saveMonthlyCap(platform, n)); changed(); setNote('已保存'); }
       catch { setNote('保存失败，请检查额度'); }
     }}>
       <label>每月最多提问 <input name="limit" type="number" defaultValue={data.limit} min={0} max={data.global_limit} required /> 次</label>

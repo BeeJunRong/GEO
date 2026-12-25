@@ -162,7 +162,7 @@ def test_report_separates_brand_questions(data):
     rows = generator.collect_run_data("formal", "doubao", product_id=PID)
     assert {r["snapshot"]["question_id"] for r in rows} == {"n1", "n2", "b1"}
     counts = generator.question_counts("formal", PID, rows)
-    assert counts == {"natural": 3, "branded": 1}
+    assert counts == {"natural": 3, "branded": 1, "scenario": 0, "structured": 0}
     html = generator.render_html(rows, "zh", "星澜", False, counts)
     assert "<tr><td>不含品牌名（主指标）</td><td>3</td><td>2</td>" in html
     assert "问句n1" in html and "问句d1" not in html

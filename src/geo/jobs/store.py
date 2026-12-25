@@ -21,10 +21,10 @@ from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
 from ..alerts import send_alert
-from ..collector.platforms import channel_of, platform_label
+from ..collector.platforms import DEFAULT_REPEATS, channel_of, platform_label
 from ..db import col
 from ..runs.trace import finish_eval_run, start_eval_run
-from ..utils.snapshots import MANUAL, ensure_snapshot_indexes, is_brand_question, next_repeat_idx, next_round
+from ..utils.snapshots import MANUAL, ensure_snapshot_indexes, is_brand_question, next_repeat_idx, next_round, strategy_of
 from ..utils.soft_delete import audit, live
 from . import quota
 
@@ -33,7 +33,7 @@ ACTIVE = ("queued", "running")  # 执行进程会去做的
 OPEN = (*ACTIVE, "paused")      # 还没结束的，同一品牌同一平台只能有一个
 LEASE = timedelta(minutes=2)
 DRAFT_TTL = timedelta(hours=1)  # 看了预估没确认的，过期作废
-SCOPES = ("standard", "quick", "no_brand", "priority")  # 全部问题、每个意图层随机抽几题、不含品牌名的问题
+SCOPES = ("standard", "quick", "no_brand", "priority")  # 全部问题、每个意图层随机抽几题、不含品牌名的问题、重点题（固定题和对照题）
 QUICK_K = 2                     # 快速范围：每个意图层随机抽几题
 
 SCORING = {"rescore": "重新打分", "retest": "复测对比", None: "采集后的打分"}  # kind -> 叫什么。采集任务没有 kind
@@ -41,7 +41,7 @@ SCORING = {"rescore": "重新打分", "retest": "复测对比", None: "采集后
 PAUSE_REASONS = {
     "manual": "已手动暂停",
     "quota_day": "今天的提问次数用完了，明天（北京时间）可以继续",
-    "quota_month": "这个月的提问次数用完了，下个月可以继续",
+    "quota_month": "这个月的提问次数用完了，下个月可以继续，或者请管理员调高月额度",
     "cost_round": "这一轮的费用到了上限",
     "cost_month": "这个月的费用到了上限",
     "failures": "连续失败次数太多",
@@ -50,6 +50,20 @@ PAUSE_REASONS = {
     "auth": "接口密钥没有配置、不正确，或者账户余额不足",
     "login": "浏览器打不开，或者没有登录",
 }
+
+
+ERRORS = {
+    "timeout": "等太久，没有回答", "empty_answer": "返回的内容是空的，没有回答", "no_api_key": "没有填接口密钥", "round_limit": "单轮次数用完了，没有问",
+    "not_filled": "没有填", "bad_json": "返回的内容读不懂", "bad_response": "返回的内容读不懂", "rate_limited": "平台提示请求太频繁"}
+
+
+def reason_of(error: str | None) -> str:
+    """没采到的原因，写成人看得懂的话。不认识的照原样给代号。"""
+    if not error:
+        return ""
+    if error.startswith("unfinished_"):
+        return "回答没有说完，或者被平台拦下"
+    return ERRORS.get(error) or (f"平台返回错误（{error}）" if error.startswith("http_") else f"网络不通（{error}）" if error.startswith("network_") else error)
 
 
 class JobError(ValueError):
@@ -90,11 +104,11 @@ def _pick_questions(version: str, product_id: str, scope: str, only: str | None)
               for q in random.sample(by_layer[layer], min(QUICK_K, len(by_layer[layer])))]
     if scope == "no_brand":
         qs = [q for q in qs if not is_brand_question(q)]
-    return [{"question_id": q["question_id"], "text": q["text"]} for q in qs
+    return [{"question_id": q["question_id"], "text": q["text"], "strategy": strategy_of(q)} for q in qs  # 定下来以后，题库再改也不影响这一轮
             if only in (None, q["question_id"])]
 
 
-def create_draft(version: str, platform: str, *, product_id: str, scope: str = "standard", repeats: int = 5,
+def create_draft(version: str, platform: str, *, product_id: str, scope: str = "standard", repeats: int = DEFAULT_REPEATS,
                  collect_round: int | None = None, only_question_id: str | None = None) -> dict[str, Any]:
     """待确认的任务。问句在这时就选定，确认的和看到的是同一批。"""
     ensure_indexes()
@@ -409,11 +423,11 @@ def resume(job_id: str, actor: dict[str, Any] | None) -> None:
     if blocked := quota.blocked(job):
         raise JobError(PAUSE_REASONS[blocked])
     # 先放回失败的，再改状态：反过来的话，执行进程可能以为已经全部问完
-    col("collect_tasks").update_many({"job_id": job_id, "status": "failed"}, {"$set": {"status": "queued"}})
+    again = col("collect_tasks").update_many({"job_id": job_id, "status": "failed"}, {"$set": {"status": "queued"}}).modified_count
     col("collect_jobs").update_one({"job_id": job_id, "status": "paused"},
                                    {"$set": {"status": "queued", "consecutive_failures": 0},
                                     "$unset": {"pause_kind": "", "pause_detail": "", "paused_at": ""}})
-    audit("collect_resume", actor=actor, target=job_id)
+    audit("collect_resume", actor=actor, target=job_id, detail={"asked_again": again})
 
 
 def cancel(job_id: str, actor: dict[str, Any] | None, reason: str | None = None) -> None:

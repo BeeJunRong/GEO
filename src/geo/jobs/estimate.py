@@ -7,7 +7,8 @@ from ..collector import api_engines, doubao
 from ..collector.platforms import API, AUTO, CHANNEL_LABELS, PLATFORMS, WEB, channel_of, platform_label
 from ..db import col
 from . import cost, machines, quota
-from .store import PAUSE_REASONS, open_job
+from ..utils.soft_delete import live
+from .store import PAUSE_REASONS, _pick_questions, open_job
 
 GUESS_S = {WEB: 60.0, API: 30.0}  # 还没有实测记录时，每次提问按这么久粗算
 HISTORY = 50
@@ -69,3 +70,29 @@ def estimate(job: dict[str, Any]) -> dict[str, Any]:
         "duration_s": seconds, "duration_basis": basis, "cost": money,
         "remaining": left, "round_limit": limit, "problems": problems, "notes": notes,
     }
+
+
+def four_weeks(product_id: str) -> dict[str, Any]:
+    """按现在开着的定时计划，算普通的一周、有全量的一周和四周各要问多少次。四周是 3 个普通周加 1 个全量周。只算不排队。"""
+    plans = list(col("schedules").find(live({"product_id": product_id, "kind": "collect", "on": True})))
+    size = {s: len(_pick_questions("formal", product_id, s, None)) for s in {p["scope"] for p in plans}}
+    out = []
+    for name in dict.fromkeys(p["platform"] for p in plans):
+        mine = [p for p in plans if p["platform"] == name]
+        asks = lambda p: size[p["scope"]] * p["repeats"]  # noqa: E731
+        monthly = sum(asks(p) for p in mine if p["every"] == "month")
+        full = any(p["every"] == "month" and p["scope"] == "standard" for p in mine)
+        daily = 7 * sum(asks(p) for p in mine if p["every"] == "day")
+        weekly = sum(asks(p) for p in mine if p["every"] == "week")
+        replaced = sum(asks(p) for p in mine if p["every"] == "week" and p["scope"] == "priority") if full else 0
+        ordinary, busy = daily + weekly, daily + weekly - replaced + monthly
+        out.append({"platform": name, "label": platform_label(name), "priority_week": ordinary, "full_week": busy, "four_weeks": 3 * ordinary + busy,
+                    "month_cap": quota.monthly_cap(name, product_id), "day_limit": quota._day_limit(name), "biggest": max(map(asks, mine))})
+    total = {k: sum(p[k] for p in out) for k in ("priority_week", "full_week", "four_weeks")}
+    warnings = [f"{p['label']}一次要问 {p['biggest']} 次，每天最多 {p['day_limit']} 次，会停一天再接着问" for p in out if p["biggest"] > p["day_limit"]]
+    warnings += [f"{p['label']}四周要问 {p['four_weeks']} 次，月额度只有 {p['month_cap']} 次" for p in out if p["four_weeks"] > p["month_cap"]]
+    if total["four_weeks"] > quota.PER_MONTH:
+        warnings.append(f"四周合计超过每月总上限 {quota.PER_MONTH} 次")
+    if out and (limit := min(quota.round_limit(p["platform"]) for p in out)) < sum(p["biggest"] for p in out):
+        warnings.append(f"各渠道一轮合计 {sum(p['biggest'] for p in out)} 次，超过单轮上限 {limit} 次，排在后面的渠道到时会问不了")
+    return {**total, "platforms": out, "warnings": warnings}
