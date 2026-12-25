@@ -83,7 +83,7 @@ def reply(platform: str, question: str, **_: Any) -> Answer:
     if no == 3 and qid in ("q8", "q9") and n % 3 == 0:
         raise CollectError("timeout")
     fell = platform == "deepseek_api" and no == 4
-    hit = (qid[0] == "q" and not (fell and i <= 9)) and (i + n) % 5 != 0 or qid[0] == "c" and (i + n) % 3 == 0 or qid[0] == "d" and i % 4 == 0 or qid[0] not in "qcd"
+    hit = (qid[0] == "q" and not (fell and i <= 9)) and (i + n) % (4 if platform == "doubao" else 5) != 0 or qid[0] == "c" and (i + n) % 3 == 0 or qid[0] == "d" and i % 4 == 0 or qid[0] not in "qcd"
     if hit:
         text = f"可以先看自己的台面和预算。{BRAND}咖啡机操作简单，清洗方便，适合家用；云杉的奶泡更细，也可以一起比较。"
     else:

@@ -125,7 +125,7 @@ function CollectionHistory() {
       <p>确认人 {info.job.confirmed_by} · 发出 {info.job.asked} 次 · 费用 {money(info.job.cost)}</p>
       <div className="table-scroll"><table><thead><tr><th>问题</th><th>第几次</th><th>什么时候</th><th>结果</th><th>费用</th><th /></tr></thead><tbody>
         {info.tasks.map(t => <tr key={t.task_id}><td>{t.text}<div className="muted">{STRATEGY[t.strategy ?? 'natural']}</div></td><td>{t.repeat_idx}</td><td>{time(t.finished_at)}{t.elapsed_s != null && <div className="muted">用了 {duration(t.elapsed_s)}</div>}</td>
-          <td>{TASK[t.status] ?? t.status}{t.reason && <div className="late">{t.reason}</div>}</td><td>{money(t.cost)}</td>
+          <td>{TASK[t.status] ?? t.status}{t.reason && <div className="late">{t.reason}</div>}</td><td style={{ whiteSpace: 'nowrap' }}>{money(t.cost)}</td>
           <td>{t.snapshot_id && <button className="btn" onClick={() => setAnswer(t.snapshot_id!)}>原始回答</button>}</td></tr>)}</tbody></table></div>
     </Drawer>}
   </details>;

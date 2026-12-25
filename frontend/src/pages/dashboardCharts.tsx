@@ -101,6 +101,7 @@ export function Trend({ series }: { series: Series[] }) {
   const x = (round: number) => rounds.length < 2 ? (L + W - R) / 2 : L + ((W - L - R) * rounds.indexOf(round)) / (rounds.length - 1);
   const y = (v: number) => T + (H - T - B) * (1 - v / top);
   const lead = series[0];
+  const dashed = (i: number) => series.slice(0, i).some((s) => s.color === series[i].color);  // 同一家公司的网页和 API 颜色一样，后一条画成虚线
   return (
     <div className="trend">
       <svg viewBox={`0 0 ${W} ${H}`} role="img"
@@ -125,18 +126,18 @@ export function Trend({ series }: { series: Series[] }) {
         {series.map((s, i) => (
           <g key={s.platform}>
             <path d={`M${s.points.map((p) => `${x(p.round)} ${y((p.k / p.n) * 100)}`).join('L')}`} fill="none" stroke={s.color}
-                  strokeWidth={i ? 2 : 3.5} strokeLinecap="round" strokeLinejoin="round" />
+                  strokeWidth={i ? 2 : 3.5} strokeDasharray={dashed(i) ? '7 6' : undefined} strokeLinecap="round" strokeLinejoin="round" />
             {s.points.map((p) => <circle key={p.round} cx={x(p.round)} cy={y((p.k / p.n) * 100)} r={i ? 4 : 5.5}
                                          fill={s.color} stroke="var(--surface)" strokeWidth="2" />)}
           </g>
         ))}
       </svg>
       <div className="trend-note">
-        {series.map((s) => {
+        {series.map((s, i) => {
           const p = hover == null ? last(s) : s.points.find((q) => q.round === hover);
           return (
             <span key={s.platform}>
-              <i style={{ background: s.color }} />{s.label}　{p ? <><b>{whole(p)}%</b>　{p.k}/{p.n}</> : '这一轮没有'}
+              <i style={{ background: dashed(i) ? `repeating-linear-gradient(90deg, ${s.color} 0 4px, transparent 4px 7px)` : s.color }} />{s.label}　{p ? <><b>{whole(p)}%</b>　{p.k}/{p.n}</> : '这一轮没有'}
             </span>
           );
         })}
