@@ -103,7 +103,7 @@ function Typed({ onDone }: { onDone: (msg: string) => void }) {
     e.preventDefault(); setErr(''); setBusy(true);
     try {
       const r = await api.batchAddQuestions('candidate', text.split('\n').map((s) => s.trim()).filter(Boolean), strategy);
-      onDone(`加了 ${r.added} 题到备选库${r.skipped ? `，${r.skipped} 题重复没有加` : ''}${r.unsorted ? `。有 ${r.unsorted} 题分不出是哪一类，标了「待分类」，请在表里选` : ''}`);
+      onDone(`加了 ${r.added} 题到备选库${r.skipped ? `，${r.skipped} 题重复没有加` : ''}${r.unsorted ? `。有 ${r.unsorted} 题分不出是哪一类，标了「待分类」，请在表里选` : ''}${r.flagged ? `。有 ${r.flagged} 题要再看一眼，原因写在题目下面` : ''}`);
     } catch (x) { setErr(errText(x)); setBusy(false); }
   };
   return <form className="form-col" onSubmit={go}>

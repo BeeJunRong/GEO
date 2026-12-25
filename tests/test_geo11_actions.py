@@ -1,7 +1,9 @@
 """1.1 第三阶段验收（AC14–AC15）：异常通知、负责人确认、专项诊断、转成任务、审稿追溯。品牌、问题和回答都是虚构的。"""
 from __future__ import annotations
 
+import re
 import threading
+from pathlib import Path
 
 import pytest
 
@@ -83,6 +85,14 @@ def test_ac14_a_real_drop_is_told_and_waits_for_the_boss(api, sent, monkeypatch)
     assert col("audit_logs").count_documents({"action": "special_confirmed", "actor.username": "boss"}) == 1
     assert decide(api, c["special_id"]).status_code == 409 and len(ran) == 1  # 不会再跑一次
     assert col("collect_jobs").count_documents({"status": {"$ne": "done"}}) == 0  # 不会自己去复测
+
+
+def test_the_message_points_at_a_page_that_exists(api, sent):
+    """通知里写的地方，要和页面上的名字一样，不然负责人找不到。"""
+    fall()
+    where = re.search("到「(优化[^」]*)」确认", sent[-1])[1].split(" › ")
+    pages = "".join(p.read_text(encoding="utf-8") for p in (Path(__file__).parents[1] / "frontend" / "src").rglob("*.tsx"))
+    assert len(where) == 3 and all(f"'{w}'" in pages for w in where)
 
 
 def test_ac14_only_a_drop_we_can_trust_opens_a_case(api, sent):

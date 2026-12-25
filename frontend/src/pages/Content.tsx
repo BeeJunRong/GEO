@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, getUser, isWeb, type ContentFormats, type Draft, type DraftDetail, type Pieces, type ReviewKind } from '../api';
 import type { Focus, PageKey } from '../App';
+import { CITED } from './Answers';
 import DraftSteps, { Paragraph } from '../components/DraftSteps';
 import OutsideCheck from '../components/OutsideCheck';
 import WriteModal, { queuedText, type Writing } from '../components/WriteModal';
@@ -111,6 +112,13 @@ function DraftModal({ id, onClose, onChanged }: { id: string; onClose: () => voi
               )}
             </div>
           </>}
+
+          {d.evidence.length > 0 && <><h3>这篇是由哪些回答引出来的</h3>
+            {d.evidence.map((e) => <details key={e.key} className="note-box"><summary>{e.platform_label}{e.rounds.length > 0 && `第 ${e.rounds.join('、')} 轮`}：{e.why}</summary>
+              {e.answers.map((a) => <div key={a.snapshot_id} className="quote"><b>{a.question}</b> <span className="muted">第 {a.round} 轮第 {a.repeat} 次{a.collected_at && `，${localTime(a.collected_at)}`}，{CITED[a.citation_state]}</span>
+                <div style={{ whiteSpace: 'pre-wrap' }}>{a.text}</div>
+                {a.urls.map((u) => <div key={u}>{isWeb(u) ? <a href={u} target="_blank" rel="noopener noreferrer">{u}</a> : u}</div>)}</div>)}
+              {e.total > e.answers.length && <div className="muted">共 {e.total} 条，这里列了 {e.answers.length} 条</div>}</details>)}</>}
 
           <DraftSteps d={d} />
 

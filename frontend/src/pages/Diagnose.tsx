@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, fmtTime, getUser, PLATFORMS, questionText, type Cause } from '../api';
 import type { Focus, PageKey } from '../App';
+import Specials from '../components/Specials';
 import { usePlatform } from '../usePlatform';
 
 interface Gap {
@@ -107,6 +108,15 @@ export default function Diagnose({ focus, onNavigate }: { focus: Focus | null; o
   const canJudge = ['admin', 'operator'].includes(getUser()?.role || '');
   const canWrite = ['admin', 'editor'].includes(getUser()?.role || '');
   const [fixing, setFixing] = useState('');
+  const [msg, setMsg] = useState('');
+  const canPlan = ['admin', 'operator', 'editor'].includes(getUser()?.role || '');
+  const make = async (kind: 'fact' | 'write') => {
+    setDetailErr(''); setMsg('');
+    try {
+      const t = await api.addTask({ title: `${kind === 'write' ? '写稿' : '补资料'}：${detail.question.text}`.slice(0, 200), kind, question_id: detail.question_id, gap_id: detail.report_id });
+      closeDetail(); setMsg(t.reused ? '这个问题已经有没做完的任务，没有重复建，依据记在那一条上，到「首页 › 任务」看' : '任务建好了，到「首页 › 任务」看');
+    } catch (e) { setDetailErr(errText(e)); }
+  };
   const patch = async (id: string) => {
     setErr(''); setFixing(id);
     try {
@@ -120,8 +130,10 @@ export default function Diagnose({ focus, onNavigate }: { focus: Focus | null; o
   return (
     <div>
       {err && <div className="error">{err}</div>}
+      {msg && <div className="ok">{msg}</div>}
+      <Specials onNavigate={onNavigate} />
 
-      <div className="toolbar">
+      <div className="toolbar" style={{ marginTop: 16 }}>
         <select aria-label="AI 平台" value={platform} onChange={(e) => { setPlatform(e.target.value); setRound(undefined); setGaps(null); last.current = ''; }}>
           {PLATFORMS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
         </select>
@@ -161,6 +173,8 @@ export default function Diagnose({ focus, onNavigate }: { focus: Focus | null; o
             </div>
             {detail.question?.text && <button className="btn" style={{ marginTop: 10 }} onClick={() => onNavigate('where', { question_id: detail.question_id })}>看这个问题去哪发</button>}
             {canWrite && detail.question?.text && <button className="btn" style={{ margin: '10px 0 0 8px' }} onClick={() => onNavigate('content', { question_id: detail.question_id })}>写一篇新的</button>}
+            {canPlan && detail.question?.text && <><button className="btn" style={{ margin: '10px 0 0 8px' }} onClick={() => make('fact')}>建补资料任务</button>
+              <button className="btn" style={{ margin: '10px 0 0 8px' }} onClick={() => make('write')}>建写稿任务</button></>}
 
             <h3>为什么没被引用</h3>
             {canJudge && <form className="toolbar" onSubmit={(e) => { e.preventDefault(); check(); }}>

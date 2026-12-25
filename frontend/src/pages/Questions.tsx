@@ -83,7 +83,8 @@ export default function Questions({ role = 'admin' }: { role?: string }) {
           <tbody>{rows.map((q) => (
             <tr key={q.question_id} title={q.question_id}>
               {canAdd && <td><input type="checkbox" aria-label={q.text} checked={selected.has(q.question_id)} onChange={() => toggle(q.question_id)} /></td>}
-              <td>{q.text} <small className="muted">{q.strategy === 'scenario' ? '场景' : q.strategy === 'structured' ? '结构化' : '自然'} · {q.is_control && !q.contains_brand_word ? '对照' : q.is_fixed ? '固定' : '动态'}</small>{q.contains_brand_word && <span className="badge badge-gray" style={{ marginLeft: 8 }}>带品牌名</span>}</td>
+              <td>{q.text} <small className="muted">{q.strategy === 'scenario' ? '场景' : q.strategy === 'structured' ? '结构化' : '自然'} · {q.is_control && !q.contains_brand_word ? '对照' : q.is_fixed ? '固定' : '动态'}</small>{q.contains_brand_word && <span className="badge badge-gray" style={{ marginLeft: 8 }}>带品牌名</span>}
+                {q.review_note && <div className="late">{q.review_note}</div>}</td>
               <td>{canAdd ? <select aria-label="类型" value={q.intent_layer || ''} onChange={(e) => changeLayer(q, e.target.value)}>
                 {!q.intent_layer && <option value="">待分类</option>}{choices(q).map((k) => <option key={k} value={k}>{LAYERS[k]}</option>)}</select>
                 : q.intent_layer ? LAYERS[q.intent_layer] ?? '' : '待分类'}</td>

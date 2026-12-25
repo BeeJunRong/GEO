@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, getUser, type Work, type WorkBoard, type WorkKind } from '../api';
 import type { Focus, PageKey } from '../App';
 import { Drawer, Seg, errText } from '../components/ui';
+import { Detail } from './Answers';
 
 /** 做这类事去哪一页。 */
 const GO: Partial<Record<WorkKind, PageKey>> = { fact: 'missing', write: 'content', page: 'diagnose', publish: 'publish', collect: 'runs' };
@@ -23,6 +24,7 @@ function TaskDrawer({ task, board, manager, me, start, onClose, onSaved, onNavig
   const [f, setF] = useState<Form>(task ? { title: task.title, kind: task.kind, assignee: task.assignee ?? '', due: task.due ?? '', note: task.note ?? '' }
     : { title: '', kind: 'other', assignee: '', due: '', note: '', ...start });
   const [err, setErr] = useState('');
+  const [answer, setAnswer] = useState('');
   const set = (part: Partial<Form>) => setF({ ...f, ...part });
   const run = async (fn: () => Promise<unknown>) => { setErr(''); try { await fn(); onSaved(); } catch (e) { setErr(errText(e)); } };
   const all = { title: f.title, kind: f.kind, assignee: f.assignee || null, due: f.due || null, note: f.note };
@@ -33,10 +35,14 @@ function TaskDrawer({ task, board, manager, me, start, onClose, onSaved, onNavig
   const move = (status: Work['status']) => run(() => api.setTask(task!.task_id, { status }));
   const can = manager || !task?.assignee || task.assignee === me;
   const to = task && GO[task.kind];
+  if (answer) return <Detail id={answer} onClose={() => setAnswer('')} />;
   return (
     <Drawer title={task ? task.title : '新任务'} onClose={onClose}>
       {err && <div className="error">{err}</div>}
       {task?.question_text && <p className="muted">对应的问题：{task.question_text}</p>}
+      {!!task?.evidence?.length && <><h3>为什么要做</h3>{task.evidence.map((e) => <div key={e.key} className="note-box">
+        {e.rounds.length > 0 && `第 ${e.rounds.join('、')} 轮，`}{e.why}
+        {e.snapshot_ids[0] && <button className="btn" style={{ marginLeft: 8 }} onClick={() => setAnswer(e.snapshot_ids[0])}>看回答</button>}</div>)}</>}
       {task && can && <div className="toolbar">
         {task.status === 'todo' && <button className="btn btn-primary" onClick={() => move('doing')}>开始做</button>}
         {task.status === 'doing' && <button className="btn btn-primary" onClick={() => move('done')}>做完了</button>}

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api, fmtTime, type Plan, type PlanKind } from '../api';
+import { api, fmtTime, type FourWeeks, type Plan, type PlanKind } from '../api';
 import { errText } from './ui';
 
 const WEEK = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
@@ -22,7 +22,7 @@ function Add({ kind, platforms, onDone, onClose }: { kind: PlanKind; platforms: 
         <select aria-label="问哪个 AI" value={f.platform} onChange={(e) => setF({ ...f, platform: e.target.value })}>{platforms.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}</select>
         <select aria-label="问哪些问题" value={f.scope} onChange={(e) => setF({ ...f, scope: e.target.value })}>
           <option value="priority">重点题（固定和对照）</option><option value="standard">全部问题</option><option value="no_brand">不含品牌名的问题</option><option value="quick">每类随机抽 2 题</option></select>
-        <select aria-label="每题问几次" disabled value={f.repeats} onChange={(e) => setF({ ...f, repeats: Number(e.target.value) })}>{[5, 3, 1].map((n) => <option key={n} value={n}>每题问 {n} 次</option>)}</select>
+        <span className="muted">每题问 3 次</span>
       </>}
       <select aria-label="多久一次" value={f.every} onChange={(e) => setF({ ...f, every: e.target.value, scope: e.target.value === 'week' ? 'priority' : 'standard', at_day: e.target.value === 'month' ? 1 : 0 })}>
         <option value="day">{kind === 'report' ? '每天，日报' : '每天'}</option><option value="week">{kind === 'report' ? '每周，周报' : '每周'}</option><option value="month">{kind === 'report' ? '每月，月报' : '每月'}</option></select>
@@ -36,12 +36,22 @@ function Add({ kind, platforms, onDone, onClose }: { kind: PlanKind; platforms: 
   );
 }
 
+/** 按打开的计划算，四周大约要问多少次。 */
+function Budget({ f }: { f: FourWeeks }) {
+  if (!f.platforms.length) return null;
+  return <details className="fold" open><summary>四周大约要问 {f.four_weeks} 次：普通的 3 周每周 {f.priority_week} 次，有全量的那周 {f.full_week} 次</summary>
+    <div className="table-scroll"><table><thead><tr><th>渠道</th><th>普通一周</th><th>有全量的一周</th><th>四周合计</th></tr></thead><tbody>
+      {f.platforms.map((p) => <tr key={p.platform}><td>{p.label}</td><td>{p.priority_week}</td><td>{p.full_week}</td><td>{p.four_weeks}</td></tr>)}</tbody></table></div>
+    {f.warnings.map((w) => <div key={w} className="warn">{w}</div>)}</details>;
+}
+
 /** 定时计划：到点自己做，不用人来点。采集页和日周月报页各放一块。 */
 export default function Plans({ kind, platforms = [] }: { kind: PlanKind; platforms?: { id: string; label: string }[] }) {
   const [v, setV] = useState<{ worker_alive: boolean; plans: Plan[] } | null>(null);
+  const [weeks, setWeeks] = useState<FourWeeks | null>(null);
   const [adding, setAdding] = useState(false);
   const [err, setErr] = useState('');
-  const load = () => { api.plans(kind).then(setV).catch((e) => setErr(errText(e))); };
+  const load = () => { api.plans(kind).then(setV).catch((e) => setErr(errText(e))); if (kind === 'collect') api.fourWeeks().then(setWeeks).catch(() => setWeeks(null)); };
   useEffect(load, [kind]);
   const act = async (fn: () => Promise<unknown>) => { setErr(''); try { await fn(); load(); } catch (e) { setErr(errText(e)); } };
   const t = TEXT[kind];
@@ -59,6 +69,7 @@ export default function Plans({ kind, platforms = [] }: { kind: PlanKind; platfo
           <small className={p.last && !p.last.ok ? 'plan-bad' : 'muted'}>{p.last ? `${fmtTime(p.last.at)} ${p.last.text}` : p.on ? `下次 ${fmtTime(p.next_at!)}` : '已关掉'}</small>
           <button className="btn" onClick={() => { if (window.confirm(`删掉这个定时（${p.when}，${p.title}）？`)) act(() => api.delPlan(p.schedule_id)); }}>删除</button>
         </li>))}</ul>
+      {weeks && <Budget f={weeks} />}
       {adding && <Add kind={kind} platforms={platforms} onClose={() => setAdding(false)} onDone={() => { setAdding(false); load(); }} />}
     </section>
   );

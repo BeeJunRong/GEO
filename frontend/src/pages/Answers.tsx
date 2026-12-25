@@ -7,6 +7,7 @@ const CATEGORY: Record<string, [string, string]> = {
   first: ['首选推荐', 'badge-green'], recommend: ['推荐', 'badge-green'], backup: ['当备选', 'badge-blue'],
   neutral: ['只是提到', 'badge-gray'], negative: ['说我们不好', 'badge-red'],
 };
+export const CITED: Record<AnswerRow['citation_state'], string> = { cited: '有引用', none: '无引用', unsupported: '渠道不提供正文引用', missing: '未取得引用信息' };
 const SHOW: [AnswerShow, string][] = [['all', '全部'], ['hit', '提到我们'], ['miss', '没提到'], ['bad', '说我们不好'], ['wrong', '说错了']];
 const VERDICT: Record<string, [string, string]> = {
   supported: ['说得对', 'badge-green'], contradicted: ['说错了', 'badge-red'], unverified: ['查不到依据', 'badge-gray'],
@@ -17,7 +18,7 @@ function Tags({ a }: { a: AnswerRow }) {
   return <>
     {!a.hit ? <span className="badge badge-gray">没提到我们</span> : cat ? <span className={`badge ${cat[1]}`}>{cat[0]}</span> : <span className="badge badge-blue">提到我们</span>}
     <span className="badge badge-gray">{{searched: '已搜索', not_searched: '未搜索', unknown: '搜索状态未知'}[a.search_state]}</span>
-    <span className="badge badge-gray">{{cited: '有引用', none: '无引用', unsupported: '渠道不提供正文引用', missing: '未取得引用信息'}[a.citation_state]}</span>
+    <span className="badge badge-gray">{CITED[a.citation_state]}</span>
     {a.rank && <span className="badge badge-blue">第 {a.rank} 个说到</span>}
     {a.wrong > 0 && <span className="badge badge-red">说错 {a.wrong} 处</span>}
     {!a.scored && <span className="badge badge-amber">还没打分</span>}

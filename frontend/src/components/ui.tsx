@@ -1,24 +1,24 @@
 // 几个页面共用的小零件：右侧抽屉、比例条、筛选按钮。
 import { useEffect, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { percent } from '../api';
 
 export const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** 点开看详情：从右边滑出来，不离开当前页。按 Esc 或点外面关掉。 */
+/** 点开看详情：从右边滑出来，不离开当前页。按 Esc 或点外面关掉。挂在页面最外层，放在卡片里也不会被裁掉。 */
 export function Drawer({ title, onClose, children }: { title: ReactNode; onClose: () => void; children: ReactNode }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
-  return (
+  return createPortal(
     <div className="drawer-mask" onClick={onClose}>
       <aside className="drawer" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
         <header><h2>{title}</h2><button className="btn" onClick={onClose} autoFocus>关闭</button></header>
         {children}
       </aside>
-    </div>
-  );
+    </div>, document.body);
 }
 
 export interface Count { k: number; n: number; ci?: [number, number] | null }

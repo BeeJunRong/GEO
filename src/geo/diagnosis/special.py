@@ -93,7 +93,7 @@ def _conclude(doc: dict[str, Any]) -> dict[str, Any]:
     fallen = {q["question_id"] for q in doc["questions"]}
     gaps = [{k: g[k] for k in ("report_id", "question_id", "gap_type", "severity", "evidence")} for g in run["gaps_detail"] if g["question_id"] in fallen]
     b, c, ctl = doc["base"], doc["cur"], doc["control"]
-    text = (f"第 {doc['base_round']} 轮到第 {doc['cur_round']} 轮，提到率从 {b['k']}/{b['n']} 降到 {c['k']}/{c['n']}；"
+    text = (f"第 {doc['base_round']} 轮到第 {doc['cur_round']} 轮，不算对照题，提到率从 {b['k']}/{b['n']} 降到 {c['k']}/{c['n']}；"
             f"对照题从 {ctl['base']['k']}/{ctl['base']['n']} 到 {ctl['cur']['k']}/{ctl['cur']['n']}，没有跟着降。"
             f"有 {len(doc['questions'])} 道题比上一轮少提到。"
             f"{'搜到' if sources['kind'] == 'searched' else '引用'}的网站少了 {len(sources['gone'])} 个，多了 {len(sources['added'])} 个，{len(sources['unsure'])} 个拿不准。"

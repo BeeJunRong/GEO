@@ -73,6 +73,7 @@ function withP(path: string): string {
 export interface Question {
   question_id: string; text: string; intent_layer: string | null;  // 空的是待分类
   contains_brand_word: boolean; is_time_sensitive: boolean; frozen: boolean; is_fixed?: boolean; strategy?: string; is_control?: boolean; source?: string; group?: string;
+  review_note?: string;  // 可能在引导 AI，要人看一眼
 }
 /** 意图层，和后端 questions/rules.py 的 LAYERS 一致。带品牌名的只能是 G，不带的不能是 G。 */
 export const LAYERS: Record<string, string> = {
@@ -193,6 +194,7 @@ export type Pieces = [text: string, changed: boolean][];
 export interface DraftDetail extends Draft {
   rev: number; summary?: string; body_paragraphs: string[]; page_url?: string; tips?: string[];
   changes?: { what: string }[]; facts: { fact_id: string; fact: string; source_url?: string }[];
+  evidence: EvidenceTrace[];
   last_text: { title: string; summary: string; body_paragraphs: string[] } | null; // 没写成的稿，给人接着改
   steps?: DraftStep[]; step_facts: { fact_id: string; fact: string }[]; material?: { total: number; given: number; conflicts: number };
   rows: { where: string; changed: boolean; before: Pieces; after: Pieces }[];
@@ -246,11 +248,43 @@ export interface AnswerDetail extends AnswerRow {
 }
 export interface RoundMetrics {
   scope: string; by_strategy: Record<string, Rate>;
+  repeats: number | null; few: boolean;  // few：回答不到 10 条，只能参考
+  completion: { planned: number; answers: number; failed: number } | null;
   collect_round: number; answers: number; manual: boolean; started_at: string | null; ended_at: string | null;
   mention: Rate; first: Rate; recommend: Rate; tone: { good: number; neutral: number; bad: number };
   score: number | null; unmeasured: number; layers: Record<string, Rate>;
 }
-export interface VisibilityPlatform { platform: string; label: string; state: 'ok' | 'partial' | 'none'; rounds: RoundMetrics[] }
+export interface VisibilityPlatform { platform: string; label: string; state: 'ok' | 'partial' | 'none'; rounds: RoundMetrics[]; common_questions?: number }
+// ---- 两轮对比、专项诊断 ----
+export interface SiteMove { site: string; base: string[]; cur: string[] }
+export interface SourceChange {
+  kind: 'cited' | 'searched'; added: SiteMove[]; gone: SiteMove[]; kept: SiteMove[]; unsure: SiteMove[];
+  base: { asked: number; known: number }; cur: { asked: number; known: number };
+}
+export interface RoundPair {
+  platform: string; label: string; base_round: number; cur_round: number; common_questions: number; rewritten: number; source_note: string | null;
+  conclusion: { status: string; text: string }; base: Rate; cur: Rate; control: null | { questions: number; base: Rate; cur: Rate }; sources: SourceChange;
+}
+export interface SpecialCase {
+  special_id: string; platform: string; platform_label: string; base_round: number; cur_round: number; common_questions: number; created_at: string;
+  status: 'pending' | 'running' | 'done' | 'rejected' | 'failed'; status_label: string; base: Rate; cur: Rate; control: { questions: number; base: Rate; cur: Rate };
+  questions: { question_id: string; text: string; base: [number, number]; cur: [number, number]; base_ids: string[]; cur_ids: string[] }[];
+  review: null | { by: string; at: string; ok: boolean; note: string };
+  result: null | { text?: string; error?: string; gaps?: { report_id: string; question_id: string; gap_type: string; evidence: string }[]; sources?: SourceChange };
+}
+export interface FourWeeks {
+  priority_week: number; full_week: number; four_weeks: number; warnings: string[];
+  platforms: { platform: string; label: string; priority_week: number; full_week: number; four_weeks: number }[];
+}
+export interface HistoryTask {
+  task_id: string; text: string; strategy: string | null; status: string; reason: string; repeat_idx: number;
+  finished_at: string | null; elapsed_s: number | null; cost: number | null; snapshot_id: string | null;
+}
+/** 一篇稿、一个任务是由哪些回答引出来的 */
+export interface EvidenceTrace {
+  key: string; why: string; rounds: number[]; platform_label: string; total: number;
+  answers: { snapshot_id: string; question: string; round: number; repeat: number; collected_at: string | null; text: string; urls: string[]; citation_state: AnswerRow['citation_state'] }[];
+}
 export interface Rival { name: string; aliases: string[]; domains: string[] }
 /** hits 和 first 里，空的名字是我们自己。 */
 export interface RivalsData {
@@ -264,6 +298,7 @@ export type WorkKind = 'fact' | 'write' | 'page' | 'publish' | 'collect' | 'othe
 export interface Work {
   task_id: string; title: string; kind: WorkKind; question_id: string | null; question_text: string; assignee: string | null; due: string | null;
   note: string | null; status: 'todo' | 'doing' | 'done' | 'dropped'; created_by: string; reused?: boolean;
+  evidence?: { key: string; why: string; rounds: number[]; platform: string; snapshot_ids: string[] }[];
 }
 export interface WorkBoard {
   tasks: Work[]; people: { username: string; role: string }[]; kinds: Record<WorkKind, string>; status: Record<Work['status'], string>;
@@ -505,7 +540,7 @@ export const api = {
   setLayer: (id: string, layer: string) =>
     req<{ question_id: string; intent_layer: string }>(`/questions/${encodeURIComponent(id)}/layer`, jsonBody('PUT', { product_id: curProduct, layer })),
   batchAddQuestions: (version: string, items: string[], strategy = "natural") =>
-    req<{ added: number; skipped: number; unsorted: number }>('/questions/batch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ version, items, strategy, product_id: curProduct }) }),
+    req<{ added: number; skipped: number; unsorted: number; flagged: number }>('/questions/batch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ version, items, strategy, product_id: curProduct }) }),
   fixQuestions: (ids: string[], is_fixed: boolean) =>
     req<{ updated: number }>('/questions/fixed', jsonBody('PUT', { product_id: curProduct, ids, is_fixed })),
   groupQuestions: (ids: string[], group: string) =>
@@ -646,15 +681,22 @@ export const api = {
   },
   answer: (id: string) => req<AnswerDetail>(`/answers/${id}`),
   collectionHistory: (offset: number) => req<{jobs: RunJob[]; more: boolean}>(withP(`/runs/history?offset=${offset}`)),
-  collectionDetail: (id: string) => req<{job: RunJob; tasks: {task_id: string; text: string; status: string; error?: string; repeat_idx: number; snapshot_id?: string}[]}>(withP(`/runs/history/${encodeURIComponent(id)}`)),
+  collectionDetail: (id: string) => req<{ job: RunJob; tasks: HistoryTask[] }>(withP(`/runs/history/${encodeURIComponent(id)}`)),
   monthlyCap: (platform: string) => req<MonthlyCap>(withP(`/runs/monthly-cap?platform=${encodeURIComponent(platform)}`)),
   saveMonthlyCap: (platform: string, limit: number) => req<MonthlyCap>(withP(`/runs/monthly-cap?platform=${encodeURIComponent(platform)}&limit=${limit}`), { method: 'PUT' }),
-  visibilitySamples: (platform: string, round: number, metric: string, common: boolean) =>
-    req<{ k: number; n: number; items: {id: string; hit: boolean; question: string; repeat: number}[] }>(
-      withP(`/visibility/samples?platform=${encodeURIComponent(platform)}&collect_round=${round}&metric=${metric}&common=${common}`)),
-  visibility: (common = false) => req<{ platforms: VisibilityPlatform[] }>(withP(`/visibility?common=${common}`)),
+  fourWeeks: () => req<FourWeeks>(withP('/runs/four-weeks')),
+  // rounds 只在看共同题时有用：只比选中的几轮，不选就是全部
+  visibilitySamples: (platform: string, round: number, metric: string, common: boolean, rounds: number[] = []) =>
+    req<{ k: number; n: number; items: { id: string; hit: boolean; question: string; repeat: number; collected_at: string | null }[] }>(
+      withP(`/visibility/samples?platform=${encodeURIComponent(platform)}&collect_round=${round}&metric=${metric}&common=${common}${rounds.map((r) => `&rounds=${r}`).join('')}`)),
+  visibility: (common = false, platform = '', rounds: number[] = []) =>
+    req<{ platforms: VisibilityPlatform[] }>(withP(`/visibility?common=${common}${platform ? `&platform=${encodeURIComponent(platform)}` : ''}${rounds.map((r) => `&rounds=${r}`).join('')}`)),
+  roundPair: (platform: string, base: number, cur: number) =>
+    req<RoundPair>(withP(`/visibility/pair?platform=${encodeURIComponent(platform)}&base=${base}&cur=${cur}`)),
+  specials: () => req<SpecialCase[]>(withP('/special-diagnoses')),
+  decideSpecial: (id: string, ok: boolean, note: string) => req<SpecialCase>(`/special-diagnoses/${encodeURIComponent(id)}/decision`, jsonBody('POST', { ok, note })),
   tasks: () => req<WorkBoard>(withP('/tasks')),
-  addTask: (t: { title: string; kind: WorkKind; question_id?: string | null; assignee: string | null; due: string | null; note: string }) =>
+  addTask: (t: { title: string; kind: WorkKind; question_id?: string | null; assignee?: string | null; due?: string | null; note?: string; gap_id?: string; special_id?: string }) =>
     req<Work>('/tasks', jsonBody('POST', { ...t, product_id: curProduct })),
   setTask: (id: string, t: { title?: string; kind?: WorkKind; assignee?: string | null; due?: string | null; note?: string; status?: Work['status'] }) =>
     req<Work>(`/tasks/${encodeURIComponent(id)}`, jsonBody('PUT', t)),

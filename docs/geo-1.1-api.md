@@ -28,3 +28,21 @@
 ## 以后开通
 
 参照仓库根目录的 .env.example 在服务端配置相应变量，重启后端和采集进程。密钥无需填入预览请求。先检查配置，再通过原有预估和确认流程小范围实测。逐家核对模型权限、搜索记录、回答、来源和用量后再扩大范围。缺少密钥时正式采集会被拦截。
+
+## 1.1 新增的业务接口
+
+都按登录账号的品牌权限检查，没有这个品牌权限的返回 403。路径前面都有 `/api`。
+
+| 接口 | 谁能用 | 做什么 |
+|---|---|---|
+| `PUT /questions/fixed` | 管理员、运营 | 设为固定题或取消 |
+| `GET /runs/four-weeks` | 管理员、运营 | 按开着的定时计划，算普通一周、有全量的一周和四周各问多少次 |
+| `GET /runs/history`、`GET /runs/history/{job_id}` | 管理员、运营 | 采集历史（每页 20 条）和一次采集的每条提问 |
+| `GET /runs/monthly-cap`、`PUT /runs/monthly-cap` | 管理员 | 看、改一个品牌在一个平台的月额度，不能超过总上限 |
+| `GET /visibility?common=&platform=&rounds=` | 内部人员 | 各轮走势。common 为 true 时只留各轮都问过、没改过问法的题 |
+| `GET /visibility/samples` | 内部人员 | 一个数是由哪几条回答算出来的 |
+| `GET /visibility/pair` | 内部人员 | 同一平台两轮的共同题、对照题、结论和来源变化 |
+| `GET /special-diagnoses` | 能看诊断的人 | 提到率真的变低的几次，和处理结果 |
+| `POST /special-diagnoses/{special_id}/decision` | 管理员 | 确认要不要查。`{"ok": true, "note": ""}`，不查时要写原因 |
+| `POST /tasks` 的 `gap_id`、`special_id` | 管理员、运营、编辑 | 从缺口或专项诊断建任务，依据记在任务上。同一个问题同一类的没做完任务只有一条 |
+| `GET /content/drafts/{draft_id}` 的 `evidence` | 能看稿件的人 | 这篇稿是由哪些回答引出来的 |

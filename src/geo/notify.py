@@ -79,7 +79,7 @@ def after_round(job: dict[str, Any]) -> None:
             return
         c, case = found["compare"], found["case"]
         detail = (f"和第 {c['base_round']} 轮比，共同题 {c['common_questions']} 道，提到的回答从 {c['base']['k']}/{c['base']['n']} 降到 {c['cur']['k']}/{c['cur']['n']}。{found['why']}。"
-                  + ("请负责人到「优化 › 诊断」确认要不要查" if case else "到「分析 › 可见度」看是哪些问题"))
+                  + ("请负责人到「优化 › 选题 › 查没被引用的原因」确认要不要查" if case else "到「分析 › 可见度」看是哪些问题"))
         send("rate_drop", f"{name}的提到率比上一轮低" + (f"（{case['special_id']}）" if case else ""), detail)
     except Exception as exc:  # noqa: BLE001
         log.warning("测完以后的检查没有做成：%s", type(exc).__name__)
