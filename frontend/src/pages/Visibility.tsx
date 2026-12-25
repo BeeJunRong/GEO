@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { api, LAYERS, type RoundMetrics, type VisibilityPlatform } from '../api';
 import type { Focus, PageKey } from '../App';
-import { Meter, Seg, errText } from '../components/ui';
+import { Detail } from './Answers';
+import { Drawer, Meter, Seg, errText } from '../components/ui';
 import { Trend } from './dashboardCharts';
 import { colorOf, last, moved, type Series } from './dashboardData';
 
@@ -13,21 +14,63 @@ const METRIC: Record<Metric, [string, string]> = {
 };
 const CHANGE = { 1: ['变高了', 'badge-green'], 0: ['没测出变化', 'badge-gray'], [-1]: ['变低了', 'badge-red'] } as const;
 
+function Evidence({ platform, round, metric, common, close }: {
+  platform: string; round: number; metric: Metric; common: boolean; close: () => void;
+}) {
+  const [data, setData] = useState<Awaited<ReturnType<typeof api.visibilitySamples>>>();
+  const [id, setId] = useState('');
+  const [err, setErr] = useState('');
+  useEffect(() => {
+    api.visibilitySamples(platform, round, metric, common).then(setData).catch(e => setErr(errText(e)));
+  }, [platform, round, metric, common]);
+  if (id) return <Detail id={id} onClose={() => setId('')} />;
+  return <Drawer title={`第 ${round} 轮 · ${METRIC[metric][0]}`} onClose={close}>
+    {!data ? err || '正在读取…' : <><p>命中 {data.k} 条，有效回答 {data.n} 条</p>
+      {data.items.map(item => <p key={item.id}><button className="btn" onClick={() => setId(item.id)}>
+        {item.hit ? '命中' : '未命中'} · {item.question} · 第 {item.repeat} 次
+      </button></p>)}</>}
+  </Drawer>;
+}
+
 /** 分析 › 可见度：提到率、首位率、推荐率，和 AI 说我们时的口气。 */
 export default function Visibility({ onNavigate }: { onNavigate: (page: PageKey, focus?: Focus) => void }) {
   const [platforms, setPlatforms] = useState<VisibilityPlatform[] | null>(null);
   const [metric, setMetric] = useState<Metric>('mention');
+  const [evidence, setEvidence] = useState<{platform: string; round: number} | null>(null);
+  const [scope, setScope] = useState('');
   const [err, setErr] = useState('');
-  useEffect(() => { api.visibility().then((d) => setPlatforms(d.platforms)).catch((e) => setErr(errText(e))); }, []);
+  const common = scope === 'common';
+  useEffect(() => {
+    let live = true;
+    setPlatforms(null); setErr('');
+    api.visibility(common).then(d => { if (live) setPlatforms(d.platforms); }).catch(e => { if (live) setErr(errText(e)); });
+    return () => { live = false; };
+  }, [common]);
+  const names: Record<string, string> = { priority: '重点题', standard: '全量', quick: '快速', no_brand: '无品牌词', manual: '人工', unknown: '未标记范围' };
+  const scopes = [...new Set((platforms ?? []).flatMap(p => p.rounds.map(r => r.scope)))];
+  const selected = scope || (scopes.includes('priority') ? 'priority' : scopes[0]);
 
   const head = <>
     <h1 className="page-title">AI 有没有想到我们？</h1>
-    <div className="page-sub">只算题目里没写品牌名的问题。每家 AI 看自己的走势，不同 AI 的数不要比高低。</div>
+    <div className="page-sub">主指标只算不含品牌名的自然原题。每家 AI 看自己的走势，不同 AI 的数不要比高低。</div>
+    <label>对比范围 <select value={selected || ''} onChange={e => setScope(e.target.value)}>
+      {scopes.map(k => <option key={k} value={k}>{names[k] || k}</option>)}
+      <option value="common">每个平台各轮的共同自然题</option>
+    </select></label>
     {err && <div className="error">{err}</div>}
   </>;
   if (!platforms) return <div>{head}{!err && <div className="empty">正在读取…</div>}</div>;
-  const have = platforms.filter((p) => p.rounds.some((r) => r.mention.n));
-  if (!have.length) return <div>{head}<div className="empty">还没有打完分的回答，先到「监测 › 采集」问一轮。</div></div>;
+  const visible = platforms.map(p => ({...p, rounds: p.rounds.filter(r => common || r.scope === selected)}));
+  const grouped = visible.flatMap(p => p.rounds.slice(-1).map(r => <tr key={p.platform}>
+    <td>{p.label} · 第 {r.collect_round} 轮</td>
+    {['natural', 'scenario', 'structured'].map(k => {
+      const rate = r.by_strategy[k];
+      return <td key={k}>{rate.n ? `${(100 * rate.k / rate.n).toFixed(1)}%（${rate.k}/${rate.n}）` : '无数据'}</td>;
+    })}
+  </tr>));
+  const table = !common && grouped.length > 0 && <section className="dash-card"><h2>最近一轮的提及率</h2><div className="table-scroll"><table><thead><tr><th>渠道</th><th>自然原题</th><th>消费者场景</th><th>结构化</th></tr></thead><tbody>{grouped}</tbody></table></div></section>;
+  const have = visible.filter((p) => p.rounds.some((r) => r.mention.n));
+  if (!have.length) return <div>{head}{table}<div className="empty">当前范围没有可比较的自然原题。</div></div>;
 
   const series: Series[] = have.map((p) => ({
     platform: p.platform, label: p.label, color: colorOf(p.platform),
@@ -39,6 +82,8 @@ export default function Visibility({ onNavigate }: { onNavigate: (page: PageKey,
   return (
     <div>
       {head}
+      {evidence && <Evidence {...evidence} metric={metric} common={common} close={() => setEvidence(null)} />}
+      {table}
       <div className="vis-pick"><Seg label="看哪个数" value={metric} onChange={setMetric} options={(Object.keys(METRIC) as Metric[]).map((k) => [k, METRIC[k][0]])} /><span className="muted">{METRIC[metric][1]}</span></div>
       <div className="vis-two">
         <section className="dash-card"><header><h2>各轮走势</h2></header>
@@ -47,7 +92,8 @@ export default function Visibility({ onNavigate }: { onNavigate: (page: PageKey,
           <ul className="vis-now">{have.map((p) => {
             const r = latest(p), s = series.find((x) => x.platform === p.platform);
             const [text, badge] = CHANGE[s && last(s).round === r.collect_round ? moved({ ...s, points: s.points.slice(-2) }) : 0];
-            return <li key={p.platform}><span>{p.label}<small className="muted">第 {r.collect_round} 轮{r.manual && '，人工录入'}</small></span>
+            return <li key={p.platform}><span>{p.label}<small className="muted">第 {r.collect_round} 轮{r.manual && '，人工录入'}</small>
+              <button className="btn" onClick={() => setEvidence({platform: p.platform, round: r.collect_round})}>查看 {r[metric].k}/{r[metric].n} 条依据</button></span>
               <Meter rate={r[metric]} color={colorOf(p.platform)} />
               {s && s.points.length > 1 ? <span className={`badge ${badge}`}>比上一轮{text}</span> : <small className="muted">只有一轮</small>}</li>;
           })}</ul></section>

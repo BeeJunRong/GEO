@@ -1,7 +1,7 @@
 """问句集路由。"""
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -32,7 +32,12 @@ def post_seed(user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, 
     return {**res, "product_id": BASELINE_PRODUCT_ID}
 
 
-class GenIn(BaseModel):
+class QuestionOptions(BaseModel):
+    strategy: Literal["natural", "scenario", "structured"] = "natural"
+    is_fixed: bool = False
+
+
+class GenIn(QuestionOptions):
     brand: str | None = None
     competitor: str | None = None
     audience: str | None = Field(None, max_length=200)
@@ -61,7 +66,7 @@ def post_generate(g: GenIn, user: dict = Depends(require_role(ADMIN, OPERATOR)))
     try:
         res = generate(brand=(g.brand or "").strip() or None, competitor=g.competitor, count=g.count,
                        intent_layers=g.intent_layers, language=g.language, audience=(g.audience or "").strip() or None,
-                       scene=(g.scene or "").strip() or None, product_id=pid)
+                       scene=(g.scene or "").strip() or None, product_id=pid, strategy=g.strategy, is_fixed=g.is_fixed)
     except NoCategory as e:
         raise HTTPException(status_code=422, detail=str(e))
     except Exception as e:  # LLMError/httpx/解析错误统一 502，带明细
@@ -72,7 +77,7 @@ def post_generate(g: GenIn, user: dict = Depends(require_role(ADMIN, OPERATOR)))
     return res
 
 
-class BatchIn(BaseModel):
+class BatchIn(QuestionOptions):
     version: str = "candidate"
     items: list[str]
     product_id: str
@@ -82,7 +87,7 @@ class BatchIn(BaseModel):
 def post_batch(b: BatchIn, user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
     check_product(b.product_id, user)
     from geo.questions.ai_gen import batch_add
-    res = batch_add(b.version, b.items, product_id=b.product_id)
+    res = batch_add(b.version, b.items, product_id=b.product_id, strategy=b.strategy, is_fixed=b.is_fixed)
     audit("add_questions", actor=user, target=b.product_id, detail=res)
     return res
 
@@ -144,6 +149,23 @@ def delete_question(question_id: str, user: dict = Depends(require_role(ADMIN)))
     marked = soft_delete("questions", {"question_id": question_id}, actor=user,
                          action="delete_question", target=question_id)
     return {"ok": marked > 0}
+
+
+class FixedIn(BaseModel):
+    product_id: str
+    ids: list[str] = Field(min_length=1, max_length=500)
+    is_fixed: bool
+
+
+@router.put("/fixed")
+def set_fixed(b: FixedIn, user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, int]:
+    from geo.db import col
+    from geo.utils.soft_delete import live
+    check_product(b.product_id, user)
+    n = col("questions").update_many(live({"product_id": b.product_id, "question_id": {"$in": b.ids}}),
+                                     {"$set": {"is_fixed": b.is_fixed}}).matched_count
+    audit("questions_fixed", actor=user, target=b.product_id, detail={"is_fixed": b.is_fixed, "questions": n})
+    return {"updated": n}
 
 
 class GroupIn(BaseModel):

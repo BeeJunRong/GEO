@@ -8,12 +8,15 @@ from typing import Any, Iterator, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
+from pydantic import BaseModel, Field
+
+from geo.collector import api_engines
 from geo.collector.doubao import DEFAULT_REPEATS
 from geo.collector.platforms import AUTO
 from geo.db import col
-from geo.jobs import store
+from geo.jobs import store, quota
 from geo.scoring.engine import RULE_VERSION
-from geo.utils.soft_delete import live
+from geo.utils.soft_delete import live, audit
 
 from .. import services
 from ..deps import ADMIN, OPERATOR, check_doc, check_product, require_role
@@ -28,6 +31,70 @@ Scope = Literal[store.SCOPES]  # type: ignore[valid-type]
 @router.get("/platforms")
 def get_platforms(user: dict = Depends(require_role(ADMIN, OPERATOR))) -> list[dict[str, Any]]:
     return services.auto_platforms()
+
+
+class ApiPreview(BaseModel):
+    platform: str
+    question: str = Field(min_length=1, max_length=4000)
+    mode: Literal["native", "forced"] = "native"
+
+
+@router.get("/api-engines")
+def list_api_engines(user: dict = Depends(require_role(ADMIN, OPERATOR))) -> list[dict[str, Any]]:
+    """列出本地模板和密钥配置状态，不探测上游。"""
+    return api_engines.api_capabilities()
+
+
+@router.post("/api-engines/preview")
+def preview_api_request(payload: ApiPreview,
+                        user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
+    """离线检查请求体，不提交任务，不附带鉴权头。"""
+    try:
+        body = api_engines.prepare_request(payload.platform, payload.question, mode=payload.mode)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"platform": payload.platform, "mode": payload.mode, "body": body,
+            "search_policy": "required" if payload.mode == "forced" else "auto"}
+
+
+@router.get("/history")
+def history(product_id: str, offset: int = Query(0, ge=0),
+            user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
+    check_product(product_id, user)
+    query = {"product_id": product_id, "confirmed_at": {"$ne": None}, "kind": None}
+    jobs = col("collect_jobs").find(query).sort([("confirmed_at", -1), ("job_id", 1)]).skip(offset).limit(21)
+    entries = list(jobs)
+    return {"more": len(entries) > 20, "jobs": [services.job_view(j) for j in entries[:20]]}
+
+
+@router.get("/history/{job_id}")
+def history_detail(job_id: str, product_id: str, user: dict = Depends(require_role(ADMIN, OPERATOR))) -> dict[str, Any]:
+    check_product(product_id, user)
+    job = col("collect_jobs").find_one({"product_id": product_id, "job_id": job_id, "kind": None,
+                                        "confirmed_at": {"$ne": None}})
+    if not job:
+        raise HTTPException(404, "未找到采集任务")
+    tasks = list(col("collect_tasks").find({"job_id": job_id, "product_id": product_id},
+                                          {"_id": 0, "text": 1, "repeat_idx": 1, "status": 1, "task_id": 1, "error": 1}).sort("seq", 1))
+    ids = {s["task_id"]: str(s["_id"]) for s in col("eval_snapshots").find(live({
+        "product_id": product_id, "task_id": {"$in": [t["task_id"] for t in tasks]}}), {"task_id": 1})}
+    return {"job": services.job_view(job), "tasks": [{**t, "snapshot_id": ids.get(t["task_id"])} for t in tasks]}
+
+
+@router.get("/monthly-cap")
+def read_cap(product_id: str, platform: Platform, user: dict = Depends(require_role(ADMIN))) -> dict[str, int]:
+    check_product(product_id, user)
+    return {"limit": quota.monthly_cap(platform, product_id), "global_limit": quota.PER_MONTH,
+            "remaining": quota.remaining(platform, product_id)["month"]}
+
+
+@router.put("/monthly-cap")
+def save_cap(product_id: str, platform: Platform, limit: int = Query(ge=0, le=quota.PER_MONTH),
+             user: dict = Depends(require_role(ADMIN))) -> dict[str, int]:
+    check_product(product_id, user)
+    col("settings").update_one({"_id": f"collection_cap:{product_id}:{platform}"}, {"$set": {"limit": limit}}, upsert=True)
+    audit("collection_cap", actor=user, target=product_id, detail={"platform": platform, "limit": limit})
+    return read_cap(product_id, platform, user)
 
 
 @router.post("/estimate")

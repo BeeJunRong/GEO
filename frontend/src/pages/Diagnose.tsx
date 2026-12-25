@@ -24,7 +24,7 @@ function Resident({ asked, judged, sites }: { asked: number; judged: boolean; si
     <div className="note-box">
       <b>这道题固定引用的网站</b><span className="muted">（这一轮八成以上的回答都引用）</span>
       {!asked ? <div>这一轮没有拿到来源数据，看不出来。</div>
-        : !judged ? <div>只有 {asked} 次回答带来源信息，次数太少，看不出来。</div>
+        : !judged ? <div>只有 {asked} 次回答带来源信息，少于 3 次，无法判断常驻来源。</div>
         : !sites.length ? <div>这道题没有固定引用的网站。</div>
         : sites.map(([host, times]) => <div key={host}>{host}，{asked} 次回答里引用了 {times} 次</div>)}
     </div>

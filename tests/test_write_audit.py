@@ -28,6 +28,7 @@ AT = datetime(2026, 12, 20, tzinfo=timezone.utc)
 SNAP = ObjectId("65f000000000000000000001")
 
 NO_LOG = {
+    "POST /api/runs/api-engines/preview": "仅读取请求模板，不保存问句，不调用上游",
     "POST /api/auth/login": "只建登录会话；密码连续输错另有 login_rate_limited",
     "POST /api/auth/logout": "只删自己的登录会话",
     "POST /api/runs/estimate": "只算预估，草稿一小时后作废；确认开始时记 collect_start",
@@ -74,6 +75,8 @@ CALLS: dict[str, dict] = {
     "POST /api/questions/batch": {"json": {"product_id": PID, "items": ["咖啡机多久清洗一次比较好"]}},
     "POST /api/questions/confirm": {"json": {"product_id": PID, "ids": ["q2"]}},
     "PUT /api/questions/{question_id}/layer": {"json": {"product_id": PID, "layer": "B"}},
+    "PUT /api/runs/monthly-cap": {"params": {"platform": "doubao", "limit": 100}},
+    "PUT /api/questions/fixed": {"json": {"product_id": PID, "ids": ["q1"], "is_fixed": True}},
     "POST /api/questions/group": {"json": {"product_id": PID, "ids": ["q1"], "group": "清洗"}},
     "POST /api/questions/templates/{key}": {"json": {"product_id": PID, "questions": ["性价比高的咖啡机有哪些值得买"]}},
     "POST /api/questions/batch_delete": {"json": {"product_id": PID, "ids": ["q1"]}},

@@ -95,11 +95,11 @@ def _reserve(job: dict[str, Any]) -> str | None:
     platform, job_id = job["platform"], job["job_id"]
     if job.get("manual"):  # 人已经问过了，不占次数
         return None if store.begin_ask(job_id, 1, count=0) else "stopped"
-    if stop := quota.over_cost(job) or quota.take(platform):
+    if stop := quota.over_cost(job) or quota.take(platform, job["product_id"]):
         return stop
     if store.begin_ask(job_id, quota.round_limit(platform) - quota.asked_before(job)):
         return None
-    quota.give_back(platform)
+    quota.give_back(platform, job["product_id"])
     return "round" if store.get_job(job_id)["status"] in ACTIVE else "stopped"
 
 

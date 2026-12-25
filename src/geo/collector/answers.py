@@ -38,6 +38,7 @@ class Answer:
     raw: dict[str, Any] = field(default_factory=dict)
     cited_urls_status: str | None = None  # ok | unavailable（没拿到来源，不等于没有引用）
     screenshot_path: str | None = None
+    search_state: str = "unknown"
     manual: dict[str, Any] = field(default_factory=dict)  # 人工录入的才有：collected_at（提问时间）、asked_by、imported_by、imported_at
 
 
@@ -83,6 +84,7 @@ def save_answer(q: dict[str, Any], ans: Answer, platform: str, collect_round: in
         "is_sample": False,
         "product_id": product_id,
     }
+    snap["search_state"] = ans.search_state
     if ans.cited_urls_status:
         snap["cited_urls_status"] = ans.cited_urls_status
     if ans.manual:

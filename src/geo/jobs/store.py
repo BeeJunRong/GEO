@@ -33,7 +33,7 @@ ACTIVE = ("queued", "running")  # 执行进程会去做的
 OPEN = (*ACTIVE, "paused")      # 还没结束的，同一品牌同一平台只能有一个
 LEASE = timedelta(minutes=2)
 DRAFT_TTL = timedelta(hours=1)  # 看了预估没确认的，过期作废
-SCOPES = ("standard", "quick", "no_brand")  # 全部问题、每个意图层随机抽几题、不含品牌名的问题
+SCOPES = ("standard", "quick", "no_brand", "priority")  # 全部问题、每个意图层随机抽几题、不含品牌名的问题
 QUICK_K = 2                     # 快速范围：每个意图层随机抽几题
 
 SCORING = {"rescore": "重新打分", "retest": "复测对比", None: "采集后的打分"}  # kind -> 叫什么。采集任务没有 kind
@@ -80,6 +80,8 @@ def ensure_indexes() -> None:
 def _pick_questions(version: str, product_id: str, scope: str, only: str | None) -> list[dict[str, Any]]:
     qs = list(col("questions").find(live({"question_set_version": version, "frozen": True,
                                           "product_id": product_id})))
+    if scope == "priority":
+        qs = [q for q in qs if q.get("is_fixed") or (q.get("is_control") and not is_brand_question(q))]
     if scope == "quick":
         by_layer: dict[str, list] = defaultdict(list)
         for q in qs:

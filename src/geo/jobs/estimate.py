@@ -29,7 +29,7 @@ def _duration(platform: str, total: int, past: list[dict[str, Any]]) -> tuple[in
 def estimate(job: dict[str, Any]) -> dict[str, Any]:
     """problems 有内容就不能开始；notes 只是提醒。"""
     platform, total = job["platform"], job["total"]
-    label, left, limit = platform_label(platform), quota.remaining(platform), quota.round_limit(platform)
+    label, left, limit = platform_label(platform), quota.remaining(platform, job["product_id"]), quota.round_limit(platform)
     price, cap, past = cost.price(platform), cost.round_cap(), _history(platform)
     seconds, basis = _duration(platform, total, past)
     costs = [t["cost"] for t in past if t.get("cost") is not None]

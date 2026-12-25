@@ -4,7 +4,7 @@ from __future__ import annotations
 # 分组 -> {操作: 说法}
 GROUPS: dict[str, dict[str, str]] = {
     "问题": {"add_questions": "加了问题", "generate_questions": "让 AI 出题", "confirm_questions": "问题定稿", "seed_questions": "导入示例题库", "question_layer_changed": "改了问题的类型",
-           "questions_grouped": "给问题归组", "template_used": "套用行业模板",
+           "collection_cap": "调整采集月额度", "questions_fixed": "更改固定题设置", "questions_grouped": "给问题归组", "template_used": "套用行业模板",
            "set_control_questions": "改了对照题", "delete_question": "删了问题", "delete_questions": "删了一批问题"},
     "采集": {"collect_start": "开始采集", "collect_pause": "暂停采集", "collect_resume": "继续采集", "collect_cancel": "取消采集", "collect_assist_input": "采集时远程输入", "answers_imported": "手动导入回答",
            "export_raw": "导出原始回答", "schedule_added": "加了定时计划", "schedule_on": "打开定时计划", "schedule_off": "关掉定时计划", "delete_schedule": "删了定时计划",

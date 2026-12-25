@@ -36,10 +36,33 @@ def get_answer(snapshot_id: str, user: dict = Depends(require_role(*STAFF))) -> 
 
 
 @router.get("/visibility")
-def get_visibility(version: str = "formal", product_id: str = Query(...),
+def get_visibility(version: str = "formal", common: bool = False, product_id: str = Query(...),
                    user: dict = Depends(require_role(*STAFF))) -> dict[str, Any]:
     check_product(product_id, user)
-    return metrics.visibility(version, product_id)
+    return metrics.visibility(version, product_id, common=common)
+
+
+@router.get("/visibility/samples")
+def visibility_samples(product_id: str, platform: str, collect_round: int,
+                       metric: Literal["mention", "first", "recommend"], common: bool = False,
+                       user: dict = Depends(require_role(*STAFF))) -> dict[str, Any]:
+    check_product(product_id, user)
+    from geo.collector.platforms import PLATFORMS
+    from geo.utils.snapshots import finished_rounds
+    if platform not in PLATFORMS:
+        raise HTTPException(422, "未知平台")
+    rounds = finished_rounds("formal", platform, product_id)
+    if collect_round not in rounds:
+        raise HTTPException(404, "找不到已完成轮次")
+    rows = metrics.rows_of("formal", platform, collect_round, product_id)
+    if common:
+        ids = set.intersection(*(set(metrics.round_metrics("formal", platform, n, product_id)["questions"]) for n in rounds))
+        rows = [r for r in rows if r["snapshot"]["question_id"] in ids]
+    pairs = metrics.metric_samples(rows, metric)
+    return {"n": len(pairs), "k": sum(hit for _, hit in pairs),
+            "items": [{"id": str(r["snapshot"]["_id"]), "hit": hit,
+                       "question": (r["question"] or {}).get("text") or r["snapshot"]["question_id"],
+                       "repeat": r["snapshot"].get("repeat_idx", 1)} for r, hit in pairs]}
 
 
 @router.get("/rivals")

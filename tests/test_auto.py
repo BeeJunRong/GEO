@@ -379,3 +379,31 @@ def test_offline_browser_code_never_touches_the_database(monkeypatch):
     doubao._pump(None)
     task = {"text": "问", "question_id": "q1", "collect_round": 1}
     assert doubao._ask(None, task).text and "sent_at" in task
+
+
+def test_priority_and_monthly_schedule(api, env):
+    for i in range(3, 26):
+        col("questions").insert_one({"question_id": f"q{i}", "text": f"问{i}", "product_id": PID,
+                                    "frozen": True, "question_set_version": "formal", "is_control": 12 <= i <= 15})
+    result = api("PUT", "/questions/fixed", json={"product_id": PID, "ids": [f"q{i}" for i in range(1, 12)], "is_fixed": True})
+    assert result.json()["updated"] == 11
+    assert len(store._pick_questions("formal", PID, "priority", None)) == 15
+    assert plan(api, scope="priority", repeats=3).status_code == 200
+    assert plan(api, every="month", at_day=20, repeats=3).status_code == 200
+    assert plan(api, every="month", at_day=21).status_code == 409
+    env.now = NOW + timedelta(days=5)
+    assert schedule.run_due() == 1
+    assert not col("collect_jobs").count_documents({})
+    env.now += timedelta(days=2)
+    assert schedule.run_due() == 1
+    assert col("collect_jobs").find_one({"status": "queued"})["total"] == 75
+
+
+def test_priority_month_boundary_and_pause(api, env):
+    plan(api, scope="priority", repeats=3)
+    result = plan(api, every="month", at_day=1, repeats=3)
+    p = col("schedules").find_one({"every": "week"})
+    p["next_at"] = datetime(2030, 4, 29, 3, tzinfo=BJ)
+    assert schedule._monthly_replaces(p)
+    api("PUT", "/schedules/" + result.json()["schedule_id"], json={"on": False})
+    assert not schedule._monthly_replaces(p)

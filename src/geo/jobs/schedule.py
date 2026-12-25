@@ -66,8 +66,8 @@ def create(product_id: str, b: dict[str, Any], user: dict[str, Any]) -> dict[str
     mine = {"product_id": product_id}
     if col("schedules").count_documents(live(mine)) >= MAX_PLANS:
         raise JobError(f"一个品牌最多 {MAX_PLANS} 个计划，请先删掉不用的")
-    if col("schedules").find_one(live({**mine, "kind": kind, **({"platform": b["platform"]} if kind == "collect" else {"every": every})})):
-        raise JobError(f"{platform_label(b['platform'])}已经有一个计划了，请先删掉它" if kind == "collect" else f"{period.KINDS[every]}已经有一个计划了")
+    if col("schedules").find_one(live({**mine, "kind": kind, **({"platform": b["platform"], "every": every} if kind == "collect" else {"every": every})})):
+        raise JobError(f"{platform_label(b['platform'])}已经有{EVERY[every]}的计划了，请先删掉它" if kind == "collect" else f"{period.KINDS[every]}已经有一个计划了")
     doc = {"schedule_id": f"sc-{uuid.uuid4().hex[:8]}", **mine, "kind": kind, "every": every, "at_day": day if every != "day" else 0, "hour": b["hour"], **what,
            "on": True, "next_at": next_time(every, b["hour"], day, _now()), "last": None, "created_by": user.get("username"), "created_at": _now()}
     col("schedules").insert_one(doc)
@@ -99,7 +99,25 @@ def listing(product_id: str, kind: str) -> list[dict[str, Any]]:
 
 
 # ---- 到点了 ----
+def _monthly_replaces(p: dict[str, Any]) -> bool:
+    """按原定北京时间的自然周合并，月计划先执行或跨月均可识别。"""
+    if p["every"] != "week" or p["scope"] != "priority":
+        return False
+    monthly = col("schedules").find_one(live({
+        "product_id": p["product_id"], "platform": p["platform"], "kind": "collect",
+        "on": True, "every": "month", "scope": "standard",
+    }))
+    if not monthly:
+        return False
+    due = p["next_at"]
+    day = due.replace(tzinfo=due.tzinfo or timezone.utc).astimezone(BEIJING).date()
+    monday = day - timedelta(days=day.weekday())
+    return any((monday + timedelta(days=i)).day == monthly["at_day"] for i in range(7))
+
+
 def _collect(p: dict[str, Any]) -> str:
+    if _monthly_replaces(p):
+        return "本周有每月全量计划，跳过重点采集"
     draft = store.create_draft("formal", p["platform"], product_id=p["product_id"], scope=p["scope"], repeats=p["repeats"])
     if problems := estimate(draft)["problems"]:
         raise JobError("；".join(problems))
@@ -153,7 +171,7 @@ def run_due() -> int:
         if not mine:
             continue  # 别的执行进程先拿到了
         if col("products").find_one(live({"product_id": p["product_id"]})):
-            _run(mine)
+            _run({**mine, "next_at": p["next_at"]})
             n += 1
     _remind()
     return n

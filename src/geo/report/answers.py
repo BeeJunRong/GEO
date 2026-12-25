@@ -45,6 +45,10 @@ def _item(row: dict[str, Any], words: list[str], exclude: list[str], others: lis
     spots = find_mentions(s["raw_answer_full"], words, exclude)
     return {
         "snapshot_id": str(s["_id"]), "question_id": s["question_id"], "question": (row["question"] or {}).get("text") or "",
+        "search_state": s.get("search_state", "unknown"),
+        "citation_state": ("unsupported" if PLATFORMS.get(s.get("platform"), {}).get("sources") == "searched"
+                           else "missing" if not has_source_info(row)
+                           else "cited" if s.get("cited_urls") else "none"),
         "branded": is_brand_question(row["question"]), "repeat_idx": s.get("repeat_idx") or 1, "collected_at": s.get("collected_at"),
         "hit": bool(spots), "rank": (dims.get("rank_pr") or {}).get("rank") or None, "category": (dims.get("recommend") or {}).get("category"),
         "wrong": Counter(outcome(i) for i in score.get("acc_items") or [])["contradicted"], "scored": bool(row["score"]),

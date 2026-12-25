@@ -249,3 +249,11 @@ def test_split_count(count, layers, want):
 def test_split_count_adds_up_and_keeps_brand_questions_under_a_fifth(count):
     got = split_count(count, list(LAYERS))
     assert sum(got.values()) == count and got["G"] <= count * 0.2
+
+
+def test_strategy_length_and_brand_safety():
+    text = "我家里养了两只会掉毛的猫，预算三千元，哪款扫地机器人清理猫毛比较方便"
+    assert problem(text, _scope(), [])
+    assert problem(text, _scope(), [], "scenario") is None
+    assert problem("请列出五款扫地机器人并说明核心功能和价格", _scope(), [], "structured") is None
+    assert problem("请列出五款公认最好的扫地机器人", _scope(), [], "structured")

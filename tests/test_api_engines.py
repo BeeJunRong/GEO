@@ -128,7 +128,7 @@ def test_qwen_answer_and_request(server):
     assert a.cited_urls == ["https://a.example.com/1", "https://b.example.com/2"]
     assert a.usage == {"input_tokens": 1200, "output_tokens": 300, "search_count": 1}
     p = server.seen[0][1]["parameters"]
-    assert p["enable_search"] is True and p["search_options"] == {"forced_search": True, "enable_source": True}
+    assert p["enable_search"] is True and p["search_options"] == {"forced_search": False, "enable_source": True}
 
 
 def test_qwen_list_content(server):
@@ -300,7 +300,7 @@ def test_new_engines_read_answer_sources_and_usage(server, platform):
         assert body["input"] == "眼线笔怎么选" and body["include"] == ["web_search_call.action.sources"] and body["tools"] == [{"type": "web_search"}]
     else:
         assert body["messages"] == [{"role": "user", "content": "眼线笔怎么选"}] and body["thinking"] == {"type": "disabled"} and "tools" not in body
-        assert body["web_search_options"] == {"doubao_api": {}, "hunyuan_api": {"enable": True}, "ernie_api": {"search_mode": "required"}}[platform]
+        assert body["web_search_options"] == {"doubao_api": {}, "hunyuan_api": {"enable": True}, "ernie_api": {"search_mode": "auto"}}[platform]
 
 
 @FOUR
@@ -364,3 +364,27 @@ def test_saved_snapshot_is_on_its_own_channel(server):
     assert s["model_or_product_version"] == api_engines.ENGINES["qwen_api"].model
     again = save_answer(q, api_engines.ask("qwen_api", "问"), "qwen_api", collect_round=1, repeat_idx=2, task_id="t1")
     assert again["_id"] == s["_id"] and col("eval_snapshots").count_documents({}) == 1  # 同一次提问只存一条
+
+
+@pytest.mark.parametrize("platform", list(api_engines.ENGINES))
+def test_missing_key_never_sends(platform, monkeypatch):
+    monkeypatch.delenv(api_engines.ENGINES[platform].key_env, raising=False)
+    monkeypatch.setattr(api_engines, "_post", lambda *a: pytest.fail("missing key"))
+    with pytest.raises(CollectError, match="no_api_key"):
+        api_engines.ask(platform, "护肤品怎么选？")
+
+
+@pytest.mark.parametrize("count, expected", [(0, "not_searched"), (1, "searched"), (None, "unknown")])
+def test_auto_search_signal_without_sources(server, count, expected):
+    data = json.loads(json.dumps(QWEN_OK))
+    data["output"].pop("search_info")
+    data["usage"]["plugins"]["search"] = {} if count is None else {"count": count}
+    server.reply = _json(200, data)
+    answer = api_engines.ask("qwen_api", "问")
+    assert answer.search_state == expected
+    assert answer.cited_urls_status == ("ok" if count == 0 else "unavailable")
+
+
+def test_forced_preview_does_not_mutate_native():
+    assert api_engines.prepare_request("ernie_api", "问", mode="forced")["web_search_options"]["search_mode"] == "required"
+    assert api_engines.prepare_request("ernie_api", "问")["web_search_options"]["search_mode"] == "auto"

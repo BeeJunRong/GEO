@@ -91,10 +91,15 @@ def _lines(title: str, rows: list[str]) -> str:
     return f"{title}：\n" + "\n".join(f"- {r}" for r in rows) + "\n" if rows else ""
 
 
-def _ask(about: str, want: dict[str, int], existing: list[str], rejected: list[dict[str, str]], wait: float) -> list[dict[str, Any]]:
+def _ask(about: str, want: dict[str, int], existing: list[str], rejected: list[dict[str, str]], wait: float, strategy: str = "natural") -> list[dict[str, Any]]:
     """要一次题。答得不是题目就抛 LLMError。"""
     want = {k: n for k, n in want.items() if n}
-    out = complete_json(SYS, about + _lines("已经有的题，不要重复", existing[-MAX_EXISTING:])
+    instructions = SYS
+    if strategy != "natural":
+        rule = ("写出用户身份、预算或使用情境，10 到 80 个字。" if strategy == "scenario"
+                else "明确指定推荐数量、对比维度或回答格式，10 到 120 个字。")
+        instructions = SYS[:SYS.index("1. 一句话")] + "1. " + rule + "\n" + SYS[SYS.index("2. 每题"):]
+    out = complete_json(instructions, about + _lines("已经有的题，不要重复", existing[-MAX_EXISTING:])
                         + _lines("上次这些题没有用上，不要再犯", [f"{r['text']}（{r['reason']}）" for r in rejected])
                         + _lines("每一层是什么意思，和真人会怎么说（只学口气，不要照着句子换词）",
                                  [f"{k} {name}：{what}。{how}。例如：「{'」「'.join(EXAMPLES[k])}」" for k, (name, what, how) in LAYERS.items() if k in want])
@@ -108,7 +113,8 @@ def _ask(about: str, want: dict[str, int], existing: list[str], rejected: list[d
 
 def generate(brand: str | None = None, competitor: str | None = None, count: int = 10,
              intent_layers: list[str] | None = None, language: str = "zh",
-             audience: str | None = None, scene: str | None = None, *, product_id: str) -> dict[str, Any]:
+             audience: str | None = None, scene: str | None = None, *, product_id: str,
+             strategy: str = "natural", is_fixed: bool = False) -> dict[str, Any]:
     variants, exclude = brand_config(product_id)
     category = (col("products").find_one(live({"product_id": product_id})) or {}).get("category")
     if not category_names(category):
@@ -135,7 +141,7 @@ def generate(brand: str | None = None, competitor: str | None = None, count: int
 
     def check(text: str, layer: Any) -> tuple[str | None, str | None]:
         """（层, 不合格的原因）。"""
-        if why := problem(text, scope, existing):
+        if why := problem(text, scope, existing, strategy):
             return None, why
         ours = is_brand(text, scope)
         layer = guess_layer(text, scope.words, ours) or (layer if layer in LAYERS and layer != "G" else None)
@@ -154,7 +160,7 @@ def generate(brand: str | None = None, competitor: str | None = None, count: int
         for k in sorted(layers, key=lambda k: got[k] - quota[k]):  # 缺得多的先补
             want[k] = min(left - sum(want.values()), max(0, quota[k] - got[k]))
         try:
-            qs = _ask(about, {k: want[k] for k in layers}, existing, rejected, wait)
+            qs = _ask(about, {k: want[k] for k in layers}, existing, rejected, wait, strategy)
         except Exception as e:  # noqa: BLE001  # 连不上、超时、格式不对
             if attempt == 1:
                 raise
@@ -178,7 +184,7 @@ def generate(brand: str | None = None, competitor: str | None = None, count: int
     if good:
         col("questions").insert_many([{
             "question_id": f"q-{uuid.uuid4().hex[:8]}", "question_set_version": CANDIDATE_VERSION, **q, "is_time_sensitive": False,
-            "status": "draft", "source": "ai", "frozen": False, "product_id": product_id, "created_at": now} for q in good])
+            "status": "draft", "source": "ai", "strategy": strategy, "is_fixed": is_fixed, "frozen": False, "product_id": product_id, "created_at": now} for q in good])
     brand_n = sum(q["contains_brand_word"] for q in good)
     if good and brand_n / len(good) > 0.2:
         warnings.append(f"带品牌名的题占 {brand_n / len(good):.0%}，超过两成")
@@ -190,7 +196,8 @@ def generate(brand: str | None = None, competitor: str | None = None, count: int
 
 
 def batch_add(version: str = CANDIDATE_VERSION, items: list[str] | None = None,
-              *, product_id: str, layers: dict[str, str] | None = None, source: str = "manual", group: str = "") -> dict[str, Any]:
+              *, product_id: str, layers: dict[str, str] | None = None, source: str = "manual", group: str = "",
+              strategy: str = "natural", is_fixed: bool = False) -> dict[str, Any]:
     """人自己加的题：只去重、分层，不拦。规则分不出的层留空，页面上由人来选。layers 是已经知道的层，行业模板里写好了。"""
     items = items or []
     variants, exclude = brand_config(product_id)
@@ -209,7 +216,7 @@ def batch_add(version: str = CANDIDATE_VERSION, items: list[str] | None = None,
             "question_id": f"q-{uuid.uuid4().hex[:8]}", "question_set_version": version,
             "text": text, "intent_layer": layer, "contains_brand_word": ours,
             "is_time_sensitive": False, "status": "draft", "source": source,
-            "frozen": False, "product_id": product_id, "group": group,
+            "frozen": False, "product_id": product_id, "group": group, "strategy": strategy, "is_fixed": is_fixed,
             "created_at": datetime.now(timezone.utc),
         })
         added += 1

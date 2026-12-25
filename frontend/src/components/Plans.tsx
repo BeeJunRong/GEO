@@ -4,12 +4,12 @@ import { errText } from './ui';
 
 const WEEK = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
 const TEXT: Record<PlanKind, { title: string; empty: string; note: string }> = {
-  collect: { title: '定时采集', empty: '没有定时，都要人来点。平台接好以后才能加。', note: '到点按标准库自动问一轮，问完接着打分、出报表。次数和费用的上限照样管用；没有填价格的，费用算不出来，也会照问。' },
+  collect: { title: '定时采集', empty: '没有定时，都要人来点。平台接好以后才能加。', note: '周计划包含固定题和对照题。同一平台安排了月度全量采集时，当周跳过重点题采集，问完接着打分、出报表。次数和费用的上限照样管用；没有填价格的，费用算不出来，也会照问。' },
   report: { title: '定时出报告', empty: '没有定时，都要人来点', note: '到点出好上一期的草稿，并在通知群里说一声。管理员审核通过后，客户才看得到。' },
 };
 
 function Add({ kind, platforms, onDone, onClose }: { kind: PlanKind; platforms: { id: string; label: string }[]; onDone: () => void; onClose: () => void }) {
-  const [f, setF] = useState({ every: 'week', at_day: 0, hour: kind === 'collect' ? 3 : 8, platform: platforms[0]?.id ?? '', scope: 'standard', repeats: 5 });
+  const [f, setF] = useState({ every: 'week', at_day: 0, hour: kind === 'collect' ? 3 : 8, platform: platforms[0]?.id ?? '', scope: 'priority', repeats: 3 });
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const go = async (e: React.FormEvent) => {
@@ -21,10 +21,10 @@ function Add({ kind, platforms, onDone, onClose }: { kind: PlanKind; platforms: 
       {kind === 'collect' && <>
         <select aria-label="问哪个 AI" value={f.platform} onChange={(e) => setF({ ...f, platform: e.target.value })}>{platforms.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}</select>
         <select aria-label="问哪些问题" value={f.scope} onChange={(e) => setF({ ...f, scope: e.target.value })}>
-          <option value="standard">全部问题</option><option value="no_brand">不含品牌名的问题</option><option value="quick">每类随机抽 2 题</option></select>
-        <select aria-label="每题问几次" value={f.repeats} onChange={(e) => setF({ ...f, repeats: Number(e.target.value) })}>{[5, 3, 1].map((n) => <option key={n} value={n}>每题问 {n} 次</option>)}</select>
+          <option value="priority">重点题（固定和对照）</option><option value="standard">全部问题</option><option value="no_brand">不含品牌名的问题</option><option value="quick">每类随机抽 2 题</option></select>
+        <select aria-label="每题问几次" disabled value={f.repeats} onChange={(e) => setF({ ...f, repeats: Number(e.target.value) })}>{[5, 3, 1].map((n) => <option key={n} value={n}>每题问 {n} 次</option>)}</select>
       </>}
-      <select aria-label="多久一次" value={f.every} onChange={(e) => setF({ ...f, every: e.target.value, at_day: e.target.value === 'month' ? 1 : 0 })}>
+      <select aria-label="多久一次" value={f.every} onChange={(e) => setF({ ...f, every: e.target.value, scope: e.target.value === 'week' ? 'priority' : 'standard', at_day: e.target.value === 'month' ? 1 : 0 })}>
         <option value="day">{kind === 'report' ? '每天，日报' : '每天'}</option><option value="week">{kind === 'report' ? '每周，周报' : '每周'}</option><option value="month">{kind === 'report' ? '每月，月报' : '每月'}</option></select>
       {f.every !== 'day' && <select aria-label="哪一天" value={f.at_day} onChange={(e) => setF({ ...f, at_day: Number(e.target.value) })}>
         {f.every === 'week' ? WEEK.map((d, i) => <option key={d} value={i}>{d}</option>) : Array.from({ length: 28 }, (_, i) => <option key={i} value={i + 1}>{i + 1} 号</option>)}</select>}
@@ -55,7 +55,7 @@ export default function Plans({ kind, platforms = [] }: { kind: PlanKind; platfo
       <ul>{v.plans.map((p) => (
         <li key={p.schedule_id}>
           <label className="plan-on"><input type="checkbox" checked={p.on} onChange={(e) => act(() => api.switchPlan(p.schedule_id, e.target.checked))} /><strong>{p.when}</strong></label>
-          <span>{p.title}{p.repeats ? `，每题问 ${p.repeats} 次` : ''}</span>
+          <span>{p.title}{p.scope === 'priority' ? ' · 重点题' : p.scope === 'standard' ? ' · 全量' : ''}{p.repeats ? `，每题问 ${p.repeats} 次` : ''}</span>
           <small className={p.last && !p.last.ok ? 'plan-bad' : 'muted'}>{p.last ? `${fmtTime(p.last.at)} ${p.last.text}` : p.on ? `下次 ${fmtTime(p.next_at!)}` : '已关掉'}</small>
           <button className="btn" onClick={() => { if (window.confirm(`删掉这个定时（${p.when}，${p.title}）？`)) act(() => api.delPlan(p.schedule_id)); }}>删除</button>
         </li>))}</ul>

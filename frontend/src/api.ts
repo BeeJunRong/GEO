@@ -72,7 +72,7 @@ function withP(path: string): string {
 
 export interface Question {
   question_id: string; text: string; intent_layer: string | null;  // 空的是待分类
-  contains_brand_word: boolean; is_time_sensitive: boolean; frozen: boolean; is_control?: boolean; source?: string; group?: string;
+  contains_brand_word: boolean; is_time_sensitive: boolean; frozen: boolean; is_fixed?: boolean; strategy?: string; is_control?: boolean; source?: string; group?: string;
 }
 /** 意图层，和后端 questions/rules.py 的 LAYERS 一致。带品牌名的只能是 G，不带的不能是 G。 */
 export const LAYERS: Record<string, string> = {
@@ -99,7 +99,7 @@ export interface PeriodStart { title: string; days: string; plan: string; platfo
 /** 能自动采集的平台。why 不是空的，就是现在还不能用的原因。 */
 export interface AutoPlatform { id: string; label: string; why: string }
 export type PlanKind = 'collect' | 'report';
-export interface Plan { schedule_id: string; kind: PlanKind; on: boolean; title: string; when: string; repeats: number | null; next_at: string | null; last: { at: string; ok: boolean; text: string } | null }
+export interface Plan { schedule_id: string; kind: PlanKind; on: boolean; scope?: string; title: string; when: string; repeats: number | null; next_at: string | null; last: { at: string; ok: boolean; text: string } | null }
 /** 行业模板：换上这个品牌的品类和名字以后的样子（docs/31 §6.3） */
 export interface Template {
   key: string; name: string; note: string; asks: string[]; avoid: { text: string; have: boolean }[];
@@ -228,6 +228,8 @@ export type AnswerShow = 'all' | 'hit' | 'miss' | 'bad' | 'wrong';
 export interface Owner { kind: 'own' | 'article' | 'rival'; name: string }
 /** sources 是有几个来源，null 是没拿到来源信息。 */
 export interface AnswerRow {
+  search_state: 'searched' | 'not_searched' | 'unknown';
+  citation_state: 'cited' | 'none' | 'unsupported' | 'missing';
   snapshot_id: string; question_id: string; question: string; branded: boolean; repeat_idx: number; collected_at: string | null;
   hit: boolean; rank: number | null; category: string | null; wrong: number; scored: boolean; rivals: string[]; sources: number | null; snippet: string;
 }
@@ -243,6 +245,7 @@ export interface AnswerDetail extends AnswerRow {
   score: null | { total: number; rule_version: string; parts: { key: string; label: string; weight: number | null; score: number | null; why: string }[] };
 }
 export interface RoundMetrics {
+  scope: string; by_strategy: Record<string, Rate>;
   collect_round: number; answers: number; manual: boolean; started_at: string | null; ended_at: string | null;
   mention: Rate; first: Rate; recommend: Rate; tone: { good: number; neutral: number; bad: number };
   score: number | null; unmeasured: number; layers: Record<string, Rate>;
@@ -496,12 +499,14 @@ export const api = {
   facts: (entity?: string) => req(withP(`/facts${entity ? `?entity=${encodeURIComponent(entity)}` : ''}`)),
   addFact: (b: { entity: string; fact: string; fact_type: string; source_url: string }) =>
     req(withP('/facts'), jsonBody('POST', b)),
-  genQuestions: (b: { brand?: string; competitor?: string; audience?: string; scene?: string; count?: number }) =>
+  genQuestions: (b: { strategy?: string; brand?: string; competitor?: string; audience?: string; scene?: string; count?: number }) =>
     req<GenQuestions>('/questions/generate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...b, product_id: curProduct }) }),
   setLayer: (id: string, layer: string) =>
     req<{ question_id: string; intent_layer: string }>(`/questions/${encodeURIComponent(id)}/layer`, jsonBody('PUT', { product_id: curProduct, layer })),
-  batchAddQuestions: (version: string, items: string[]) =>
-    req<{ added: number; skipped: number; unsorted: number }>('/questions/batch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ version, items, product_id: curProduct }) }),
+  batchAddQuestions: (version: string, items: string[], strategy = "natural") =>
+    req<{ added: number; skipped: number; unsorted: number }>('/questions/batch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ version, items, strategy, product_id: curProduct }) }),
+  fixQuestions: (ids: string[], is_fixed: boolean) =>
+    req<{ updated: number }>('/questions/fixed', jsonBody('PUT', { product_id: curProduct, ids, is_fixed })),
   groupQuestions: (ids: string[], group: string) =>
     req<{ grouped: number }>('/questions/group', jsonBody('POST', { product_id: curProduct, ids, group })),
   templates: () => req<{ key: string; name: string; example: string }[]>('/questions/templates'),
@@ -639,7 +644,14 @@ export const api = {
     return req<AnswerPage>(withP(`/answers?${q}`));
   },
   answer: (id: string) => req<AnswerDetail>(`/answers/${id}`),
-  visibility: () => req<{ platforms: VisibilityPlatform[] }>(withP('/visibility')),
+  collectionHistory: (offset: number) => req<{jobs: RunJob[]; more: boolean}>(withP(`/runs/history?offset=${offset}`)),
+  collectionDetail: (id: string) => req<{job: RunJob; tasks: {task_id: string; text: string; status: string; error?: string; repeat_idx: number; snapshot_id?: string}[]}>(withP(`/runs/history/${encodeURIComponent(id)}`)),
+  monthlyCap: (platform: string, limit?: number) =>
+    req<{limit:number; global_limit:number; remaining:number}>(withP(`/runs/monthly-cap?platform=${encodeURIComponent(platform)}${limit == null ? '' : '&limit=' + limit}`), {method: limit == null ? 'GET' : 'PUT'}),
+  visibilitySamples: (platform: string, round: number, metric: string, common: boolean) =>
+    req<{ k: number; n: number; items: {id: string; hit: boolean; question: string; repeat: number}[] }>(
+      withP(`/visibility/samples?platform=${encodeURIComponent(platform)}&collect_round=${round}&metric=${metric}&common=${common}`)),
+  visibility: (common = false) => req<{ platforms: VisibilityPlatform[] }>(withP(`/visibility?common=${common}`)),
   tasks: () => req<WorkBoard>(withP('/tasks')),
   addTask: (t: { title: string; kind: WorkKind; question_id?: string | null; assignee: string | null; due: string | null; note: string }) =>
     req<Work>('/tasks', jsonBody('POST', { ...t, product_id: curProduct })),

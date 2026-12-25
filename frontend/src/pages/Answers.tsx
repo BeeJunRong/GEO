@@ -16,6 +16,8 @@ function Tags({ a }: { a: AnswerRow }) {
   const cat = a.category ? CATEGORY[a.category] : null;
   return <>
     {!a.hit ? <span className="badge badge-gray">没提到我们</span> : cat ? <span className={`badge ${cat[1]}`}>{cat[0]}</span> : <span className="badge badge-blue">提到我们</span>}
+    <span className="badge badge-gray">{{searched: '已搜索', not_searched: '未搜索', unknown: '搜索状态未知'}[a.search_state]}</span>
+    <span className="badge badge-gray">{{cited: '有引用', none: '无引用', unsupported: '渠道不提供正文引用', missing: '未取得引用信息'}[a.citation_state]}</span>
     {a.rank && <span className="badge badge-blue">第 {a.rank} 个说到</span>}
     {a.wrong > 0 && <span className="badge badge-red">说错 {a.wrong} 处</span>}
     {!a.scored && <span className="badge badge-amber">还没打分</span>}
@@ -33,7 +35,7 @@ function Marked({ text, marks }: { text: string; marks: AnswerDetail['marks'] })
   </div>;
 }
 
-function Detail({ id, onClose }: { id: string; onClose: () => void }) {
+export function Detail({ id, onClose }: { id: string; onClose: () => void }) {
   const [d, setD] = useState<AnswerDetail | null>(null);
   const [err, setErr] = useState('');
   useEffect(() => { api.answer(id).then(setD).catch((e) => setErr(errText(e))); }, [id]);
