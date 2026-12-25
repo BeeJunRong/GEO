@@ -49,6 +49,15 @@ def test_topics_look_back_only_so_far():
     assert set(metrics.latest_by_question("formal", API_P, "p-11")) == {"q1"}
 
 
+def test_topics_always_reach_the_last_full_round():
+    """开始时跑过一次全量，之后一直只有每周的重点题：再久也找得到那次全量。"""
+    ask_question("q1", is_fixed=True), ask_question("q2")
+    put("q1", no=1), put("q2", True, no=1), round_job(1)
+    for no in range(2, metrics.LOOK_BACK + 4):
+        put("q1", no=no), round_job(no, "priority")
+    assert metrics.latest_by_question("formal", API_P, "p-11") == {"q1": [0, 1], "q2": [1, 1]}
+
+
 def test_opening_a_question_shows_the_round_that_asked_it(api):
     """从选题页点进来，要看得到那个数的依据。"""
     full_then_priority()

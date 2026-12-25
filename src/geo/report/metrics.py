@@ -24,7 +24,7 @@ from .generator import RECOMMENDED
 from .sources import source_change
 
 SHAPE = 3  # 存的内容改了就加一，旧的会重算
-LOOK_BACK = 8  # 按题看时最多往回找几轮。每周一轮重点、每月一轮全量，八轮里一定有全量
+LOOK_BACK = 8  # 按题看时往回找几轮；这几轮里没有全量的，一直找到最近一次全量
 
 
 def scope_of(version: str, platform: str, collect_round: int, product_id: str) -> dict[str, Any]:
@@ -154,8 +154,12 @@ def scopes_of(version: str, platform: str, product_id: str) -> dict[int, str]:
 def rounds_to_read(version: str, platform: str, product_id: str) -> list[int]:
     """按题看时要读哪几轮，从近到远。最近一轮可能只问了重点题，或者人工只填了几道，别的题要往回找最近一次问的。"""
     wanted = {q["question_id"] for q in col("questions").find(live({"product_id": product_id, "question_set_version": version, "frozen": True}), {"question_id": 1})}
+    done, scopes = finished_rounds(version, platform, product_id), scopes_of(version, platform, product_id)
+    full = max((r for r in done if scopes.get(r, "standard") == "standard"), default=None)
     out: list[int] = []
-    for r in finished_rounds(version, platform, product_id)[::-1][:LOOK_BACK]:
+    for i, r in enumerate(reversed(done)):
+        if i >= LOOK_BACK and (full is None or r < full):
+            break
         asked = {s["question_id"] for s in col("eval_snapshots").find(live(scope_of(version, platform, r, product_id)), {"question_id": 1})}
         if not out or asked & wanted:
             out.append(r)

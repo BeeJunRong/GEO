@@ -13,26 +13,21 @@ const FIXED = ['doubao', 'deepseek_api', 'qwen_api', 'deepseek_web', 'qwen_web',
 const SAME: Record<string, string> = { doubao_api: 'doubao', kimi_api: 'kimi_web', hunyuan_api: 'yuanbao_web', ernie_api: 'wenxin_web' };  // 只有八种颜色，同一家公司的接口和网页用同一种，靠名字区分
 export const colorOf = (platform: string) => COLORS[Math.max(0, FIXED.indexOf(SAME[platform] ?? platform))];
 
-const MONTH = 35 * 86400e3;  // 每周一轮重点、每月一轮全量：重点轮停了超过一个月，就改看全量
 const scopeOf = (r: ReportRun) => r.scope || 'standard';
 const usable = (reports: ReportRun[]) => reports.filter((r) => (r.question_set_version || 'formal') === 'formal' && r.summary?.n && r.collect_round != null);
 
-/** 首页看哪种范围的轮次，所有平台用同一种，合起来算才有意义。最近还在问重点题就看重点题；随机抽几题的每次题都不同，没有别的才用。 */
+/** 首页看哪种范围的轮次，所有平台用同一种，合起来算才有意义。
+ *  一个平台最近两轮（只数重点和全量）里有重点题，就算还在每周问重点题；这样的平台占到一半，首页就看重点题，不然看全量。
+ *  不含品牌名的、随机抽几题的，是临时加跑，没有别的才用。 */
 function homeScope(reports: ReportRun[]): string {
-  const at = new Map<string, number>();  // 每一轮第一次出报表的时间：旧的一轮重新出报表，不算新的一轮
-  const seen = new Map<string, number>();
+  const rounds = new Map<string, Map<number, string>>();
   for (const r of reports) {
-    const key = `${r.platform}:${r.collect_round}`, time = Date.parse(r.created_at.replace(' ', 'T'));
-    seen.set(key, Math.min(seen.get(key) ?? Infinity, time));
+    if (!['priority', 'standard'].includes(scopeOf(r))) continue;
+    rounds.set(r.platform, (rounds.get(r.platform) ?? new Map<number, string>()).set(r.collect_round as number, scopeOf(r)));
   }
-  for (const r of reports) {
-    const scope = scopeOf(r) === 'manual' ? 'standard' : scopeOf(r);
-    at.set(scope, Math.max(at.get(scope) ?? -Infinity, seen.get(`${r.platform}:${r.collect_round}`)!));
-  }
-  if (at.size > 1) at.delete('quick');
-  const latest = Math.max(...at.values());
-  if ((at.get('priority') ?? -Infinity) >= latest - MONTH) return 'priority';
-  return [...at.keys()].find((k) => at.get(k) === latest) ?? 'standard';
+  const weekly = [...rounds.values()].filter((m) => [...m].sort((a, b) => b[0] - a[0]).slice(0, 2).some(([, s]) => s === 'priority')).length;
+  if (weekly && weekly * 2 >= rounds.size) return 'priority';
+  return rounds.size || reports.some((r) => scopeOf(r) === 'manual') ? 'standard' : reports.some((r) => scopeOf(r) === 'no_brand') ? 'no_brand' : 'quick';
 }
 
 /** 首页的数看的是什么题，哪几家因为没有这种轮次没算进来。看全部题、一家都没落下时不用说。 */
@@ -48,7 +43,7 @@ export function homeNote(reports: ReportRun[]): string {
 /** 每个平台每一轮取最新的一份正式题报表，只留问题范围一样的几轮。人工录入的可能只填了几道，这个平台有自动采的就不用它。颜色跟着平台走，不跟着名次走。 */
 export function seriesOf(reports: ReportRun[]): Series[] {
   const all = usable(reports), scope = homeScope(all);
-  const auto = new Set(all.filter((r) => scopeOf(r) !== 'manual').map((r) => r.platform));
+  const auto = new Set(all.filter((r) => scopeOf(r) === scope).map((r) => r.platform));
   const newest = all
     .filter((r) => (scopeOf(r) === 'manual' ? scope === 'standard' && !auto.has(r.platform) : scopeOf(r) === scope))
     .sort((a, b) => b.created_at.localeCompare(a.created_at));
