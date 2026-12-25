@@ -23,6 +23,7 @@ KINDS: dict[str, tuple[str, str, bool]] = {
     "round_done": ("一轮测完", "问完、打完分、报表出来的时候", True),
     "rate_drop": ("提到率变低", "同样的题，新的一轮比上一轮低，而且不是正常波动", True),
     "report_ready": ("报告等审核", "日报、周报、月报自动出好草稿的时候", True),
+    "drafts_queued": ("定时写稿", "到点自动排了几篇新稿的时候", True),
     "task_due": ("任务到期", "每天早上一条：今天到期和已经过期的有几件", True),
 }
 HOSTS = {"qyapi.weixin.qq.com": "企业微信", "open.feishu.cn": "飞书", "open.larksuite.com": "飞书", "oapi.dingtalk.com": "钉钉"}

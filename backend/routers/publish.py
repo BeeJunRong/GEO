@@ -61,6 +61,8 @@ class Info(BaseModel):
     ai_used: bool
     ai_label: Literal["text", "platform", "both"] | None = None
     cover_url: str = Field("", max_length=2000)
+    categories: list[str] = Field([], max_length=50)  # 分类和标签只有发到自己官网时用
+    tags: list[str] = Field([], max_length=50)
 
 
 class NewTask(BaseModel):

@@ -120,8 +120,9 @@ export default function Facts({ product = '' }: { product?: string }) {
         {/* 左：导入 + 文档 + 事实 */}
         <div className="kb-left">
           <h2>导入资料</h2>
+          <p className="muted">PDF、Word、Excel、PPT 都可以，50 MB 以内。只读文字和表格，读不了图片里的字</p>
           <div className="toolbar">
-            <input ref={fileRef} type="file" accept=".pdf,.docx,.xlsx"
+            <input ref={fileRef} type="file" accept=".pdf,.docx,.xlsx,.pptx"
                    onChange={(e) => { const f = e.target.files?.[0]; if (f) onImport(f); e.target.value = ''; }} />
           </div>
           <h2>已导入文档</h2>

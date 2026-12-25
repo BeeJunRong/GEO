@@ -28,6 +28,7 @@ POSTS = "/wp-json/wp/v2/posts"
 ME = "/wp-json/wp/v2/users/me"
 HOOK = "/geo/receive"
 LINK = f"{SITE}/geo-d1-v1/"
+PLAIN = {**INFO, "cover_url": ""}  # 封面、分类、标签在 test_publish_extras.py 里测
 
 
 @pytest.fixture()
@@ -60,7 +61,7 @@ def site(monkeypatch):
     srv.replies = {
         ("GET", POSTS): (200, []),
         ("POST", POSTS): (201, {"id": 77, "link": LINK, "status": "publish"}),
-        ("GET", ME): (200, {"id": 3, "name": "geo-writer", "capabilities": {"publish_posts": True}}),
+        ("GET", ME): (200, {"id": 3, "name": "geo-writer", "capabilities": {"publish_posts": True, "upload_files": True}}),
         ("POST", HOOK): (200, {"url": LINK, "id": "n-1"}),
     }
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -82,7 +83,7 @@ def queued(api, keys, kind="wordpress", **more):
     """审过的稿、选好标识、官网账号启用，点了发布。返回任务编号。"""
     draft()
     aid = site_account(api, keys, kind, **more)
-    api("PUT", "/publish/drafts/d1/info", "ed", json=INFO)
+    api("PUT", "/publish/drafts/d1/info", "ed", json=PLAIN)
     return api("POST", "/publish/tasks", "ed", json={"draft_id": "d1", "rev": 1, "account_id": aid})["task_id"]
 
 
@@ -284,7 +285,7 @@ def test_official_site_may_publish_by_itself(api, keys, site):
     aid = site_account(api, keys)
     api("PUT", f"/publish/accounts/{aid}", "op", json={"auto": True})
     draft(at=datetime.now(timezone.utc) + timedelta(minutes=5))  # 要晚于上一行打开自动发；NOW 是开始跑测试时的，跑得慢就过期了
-    api("PUT", "/publish/drafts/d1/info", "ed", json=INFO)
+    api("PUT", "/publish/drafts/d1/info", "ed", json=PLAIN)
     run()
     assert col("publish_tasks").find_one({})["status"] == "published"
 

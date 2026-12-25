@@ -1,4 +1,4 @@
-"""定时计划：到点自动问一轮 AI，或者出好日报、周报、月报的草稿。docs/31 §5.1。
+"""定时计划：到点自动问一轮 AI，出好日报、周报、月报的草稿，或者排几篇新稿。docs/31 §5.1。
 
 没有另装定时软件：执行进程每半分钟看一次，到点就往现有的队列里建任务。限额、费用上限、暂停的规矩都和人点的一样。
 开几个执行进程都只会做一次：先把下次时间改掉的那个进程才去做。
@@ -15,15 +15,18 @@ from pymongo import ReturnDocument
 from .. import notify
 from ..alerts import send_alert
 from ..collector.platforms import AUTO, platform_label
+from ..content import hubs
+from ..content.formats import FORMATS
 from ..db import col
 from ..report import period
 from ..utils.soft_delete import audit, live, soft_delete
+from ..work import batch
 from . import store
 from .estimate import estimate
 from .quota import BEIJING
 from .store import JobError
 
-KINDS = ("collect", "report")
+KINDS = ("collect", "report", "write")
 EVERY = {"day": "每天", "week": "每周", "month": "每月"}
 MAX_PLANS = 12       # 一个品牌最多几个，免得把次数都占光
 REMIND_HOUR = 9      # 每天几点提醒任务到期
@@ -64,11 +67,18 @@ def create(product_id: str, b: dict[str, Any], user: dict[str, Any]) -> dict[str
         if b.get("platform") not in AUTO:
             raise ValueError("这个平台不能自动采集")
         what = {k: b[k] for k in ("platform", "scope", "repeats")}
+    if kind == "write":
+        if b.get("format") not in FORMATS or not 1 <= (b.get("count") or 0) <= batch.PER_PLAN:
+            raise ValueError(f"要选写哪种稿，每次 1 到 {batch.PER_PLAN} 篇")
+        what = {k: b[k] for k in ("format", "count")}
     mine = {"product_id": product_id}
     if col("schedules").count_documents(live(mine)) >= MAX_PLANS:
         raise JobError(f"一个品牌最多 {MAX_PLANS} 个计划，请先删掉不用的")
-    if col("schedules").find_one(live({**mine, "kind": kind, **({"platform": b["platform"], "every": every} if kind == "collect" else {"every": every})})):
-        raise JobError(f"{platform_label(b['platform'])}已经有{EVERY[every]}的计划了，请先删掉它" if kind == "collect" else f"{period.KINDS[every]}已经有一个计划了")
+    same, name = {"collect": lambda: ({"platform": b["platform"], "every": every}, f"{platform_label(b['platform'])}已经有{EVERY[every]}的计划了，请先删掉它"),
+                  "report": lambda: ({"every": every}, f"{period.KINDS[every]}已经有一个计划了"),
+                  "write": lambda: ({"format": b["format"]}, f"「{FORMATS[b['format']].label}」已经有一个计划了，请先删掉它")}[kind]()
+    if col("schedules").find_one(live({**mine, "kind": kind, **same})):
+        raise JobError(name)
     doc = {"schedule_id": f"sc-{uuid.uuid4().hex[:8]}", **mine, "kind": kind, "every": every, "at_day": day if every != "day" else 0, "hour": b["hour"], **what,
            "on": True, "next_at": next_time(every, b["hour"], day, _now()), "last": None, "created_by": user.get("username"), "created_at": _now()}
     col("schedules").insert_one(doc)
@@ -88,10 +98,16 @@ def remove(plan: dict[str, Any], user: dict[str, Any]) -> None:
     soft_delete("schedules", {"schedule_id": plan["schedule_id"]}, actor=user, action="delete_schedule", target=plan["schedule_id"])
 
 
+def _title(p: dict[str, Any]) -> str:
+    if p["kind"] == "write":
+        return f"{FORMATS[p['format']].label}，每次 {p['count']} 篇"
+    return platform_label(p["platform"]) if p["kind"] == "collect" else period.KINDS[p["every"]]
+
+
 def view(p: dict[str, Any]) -> dict[str, Any]:
     last = p.get("last")
     return {**{k: p.get(k) for k in ("schedule_id", "kind", "on", "platform", "scope", "repeats", "created_by")}, "when": _when(p),
-            "title": platform_label(p["platform"]) if p["kind"] == "collect" else period.KINDS[p["every"]],
+            "title": _title(p),
             "next_at": str(p["next_at"]) if p.get("next_at") else None, "last": {**last, "at": str(last["at"])} if last else None}
 
 
@@ -178,6 +194,14 @@ def _report(p: dict[str, Any]) -> dict[str, Any]:
     return {"text": f"草稿出好了：{start['days']}"}
 
 
+def _write(p: dict[str, Any]) -> dict[str, Any]:
+    """只排队，写出来的是草稿。"""
+    got = batch.write_next(p["product_id"], p["format"], p["count"], WHO)
+    if got["queued"]:
+        notify.send("drafts_queued", f"定时写稿排了 {len(got['queued'])} 篇", "写好以后到「优化 › 稿件」审核，两项都通过才能发")
+    return {"text": got["text"]}
+
+
 def _wait(p: dict[str, Any]) -> None:
     """同一个平台一次只能采一个。前面的没结束就过一会儿再来，不能把这一次丢掉：每月的丢了要再等一个月。"""
     again = min(next_time(p["every"], p["hour"], p["at_day"], _now()), _now() + RETRY)
@@ -189,20 +213,21 @@ def _wait(p: dict[str, Any]) -> None:
 
 def _run(p: dict[str, Any]) -> None:
     try:
-        ok, did = True, (_collect if p["kind"] == "collect" else _report)(p)
+        ok, did = True, {"collect": _collect, "report": _report, "write": _write}[p["kind"]](p)
     except Exception as exc:  # noqa: BLE001  # 一个计划出错，不能影响别的
         if p["kind"] == "collect" and store.open_job(p["product_id"], p["platform"]):
             return _wait(p)
         ok, did = False, {"text": str(exc)[:300] if isinstance(exc, ValueError) else f"出错了（{type(exc).__name__}）"}
-        what = f"{platform_label(p['platform'])}定时采集" if p["kind"] == "collect" else f"定时出{period.KINDS[p['every']]}"
-        send_alert("collect_failed" if p["kind"] == "collect" else "report_failed", f"{what}没有做成（{p['schedule_id']}）", "到页面上看原因")
+        kind, what = {"collect": lambda: ("collect_failed", f"{platform_label(p['platform'])}定时采集"), "write": lambda: ("write_failed", "定时写稿"),
+                      "report": lambda: ("report_failed", f"定时出{period.KINDS[p['every']]}")}[p["kind"]]()
+        send_alert(kind, f"{what}没有做成（{p['schedule_id']}）", "到页面上看原因")
     col("schedules").update_one({"schedule_id": p["schedule_id"]}, {"$set": {"last": {"at": _now(), "ok": ok, **did}}})
     if not ok:
         _wake_priority(p)
 
 
 def _remind() -> None:
-    """每天早上一条：今天到期和过期的任务有几件。"""
+    """每天早上一次：到日子的专题建成任务，再说一声今天到期和过期的任务有几件。"""
     now = _now().astimezone(BEIJING)
     if now.hour < REMIND_HOUR:
         return
@@ -210,6 +235,7 @@ def _remind() -> None:
     col("settings").update_one({"_id": "remind"}, {"$setOnInsert": {"day": ""}}, upsert=True)
     if not col("settings").update_one({"_id": "remind", "day": {"$ne": today}}, {"$set": {"day": today}}).modified_count:
         return
+    hubs.remind(_now(), today, WHO)
     brands = [p["product_id"] for p in col("products").find(live({}), {"product_id": 1})]
     due = [t["due"] for t in col("tasks").find(live({"product_id": {"$in": brands}, "status": {"$in": ["todo", "doing"]}, "due": {"$ne": None, "$lte": today}}), {"due": 1})]
     if due:

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, getUser, LAYERS, percent, questionText, type TopicCell, type TopicRow, type TopicsData } from '../api';
 import type { Focus, PageKey } from '../App';
+import Plans from '../components/Plans';
 import WriteModal, { queuedText, type Writing } from '../components/WriteModal';
 import { Seg, errText } from '../components/ui';
 import Diagnose from './Diagnose';
@@ -10,6 +11,7 @@ const STATE: Record<TopicCell['state'], [string, string]> = {
   review: ['等审核', 'badge-amber'], ready: ['可以发', 'badge-green'], out: ['发了', 'badge-green'],
 };
 const PAGE = 25;
+const MOST = 10; // 和后端 work/batch.py 的 MOST 一致
 type Show = 'miss' | 'blank' | 'all';
 
 /** 一个问题一行：AI 提没提到、缺不缺资料、每种稿写了没。空格子点一下就写。 */
@@ -21,6 +23,9 @@ function Matrix({ onNavigate }: { onNavigate: (page: PageKey, focus?: Focus) => 
   const [find, setFind] = useState('');
   const [all, setAll] = useState(false);
   const [writing, setWriting] = useState<Writing | null>(null);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [format, setFormat] = useState('qa');
+  const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
   const load = () => { api.topics().then(setData).catch((e) => setErr(errText(e))); };
@@ -34,6 +39,16 @@ function Matrix({ onNavigate }: { onNavigate: (page: PageKey, focus?: Focus) => 
   const count = (k: Show) => data.rows.filter(fits[k]).length;
   const rows = data.rows.filter(fits[show]).filter((r) => r.text.includes(find.trim()));
   const formats = Object.entries(data.formats);
+  const writeAll = async () => {
+    setErr(''); setMsg(''); setBusy(true);
+    try {
+      const r = await api.genMany(picked, format);
+      setMsg([r.queued.length ? `${r.queued.length} 篇已经排队，写好以后到「优化 › 稿件」审核。` : '一篇都没有排上。',
+        ...r.skipped.map((s) => `跳过「${s.text}」：${s.why}。`)].join(''));
+      setPicked([]); load();
+    } catch (e) { setErr(errText(e)); }
+    setBusy(false);
+  };
   const plan = async (r: TopicRow) => {
     setErr(''); setMsg('');
     try {
@@ -49,11 +64,22 @@ function Matrix({ onNavigate }: { onNavigate: (page: PageKey, focus?: Focus) => 
         ['miss', <>没次次提到 <small>{count('miss')}</small></>], ['blank', <>还没动手 <small>{count('blank')}</small></>], ['all', <>全部 <small>{count('all')}</small></>]]} />
       <input type="search" placeholder="找问题" value={find} onChange={(e) => setFind(e.target.value)} />
     </div>
+    {canWrite && <div className="toolbar">
+      <span className={picked.length ? undefined : 'muted'}>{picked.length ? `选了 ${picked.length} 题` : `勾选问题可以一起写，一次最多 ${MOST} 题`}</span>
+      {picked.length > 0 && <>
+        <select aria-label="写哪种稿" value={format} onChange={(e) => setFormat(e.target.value)}>{formats.map(([k, name]) => <option key={k} value={k}>{name}</option>)}</select>
+        <button className="btn btn-primary" disabled={busy} onClick={writeAll}>{busy ? '正在排队…' : `一起写 ${picked.length} 篇草稿`}</button>
+        <button className="btn" disabled={busy} onClick={() => setPicked([])}>不选了</button>
+        <span className="muted">每篇都要调用几次模型，写好后仍然要两个人审</span></>}
+    </div>}
     {!rows.length ? <div className="empty">没有符合的问题</div> : <div className="table-scroll"><table className="topic">
       <thead><tr><th>问题</th><th>AI 提到我们</th><th>缺的资料</th>{formats.map(([k, name]) => <th key={k}>{name}</th>)}<th>发出去</th><th>任务</th></tr></thead>
       <tbody>{rows.slice(0, all ? undefined : PAGE).map((r) => (
         <tr key={r.question_id}>
-          <td><strong>{questionText(r.question_id, r.text)}</strong><small className="muted">{LAYERS[r.layer ?? ''] ?? ''}{r.control && '，对照题，不要写'}</small></td>
+          <td>{canWrite && <input type="checkbox" aria-label={`选中「${r.text}」`} checked={picked.includes(r.question_id)}
+                                 disabled={busy || r.control || !r.text || (picked.length >= MOST && !picked.includes(r.question_id))}
+                                 onChange={(e) => setPicked(e.target.checked ? [...picked, r.question_id] : picked.filter((x) => x !== r.question_id))} />}
+            <strong>{questionText(r.question_id, r.text)}</strong><small className="muted">{LAYERS[r.layer ?? ''] ?? ''}{r.control && '，对照题，不要写'}</small></td>
           <td>{r.asked ? <button className="link" title={data.platforms.filter((p) => r.hits[p.platform]).map((p) => `${p.label} ${r.hits[p.platform][0]}/${r.hits[p.platform][1]}`).join('，')}
                                   onClick={() => onNavigate('answers', { question_id: r.question_id, platform: data.platforms.find((p) => r.hits[p.platform])?.platform })}>{percent({ k: r.mentioned, n: r.asked })} <small>{r.mentioned}/{r.asked}</small></button> : <span className="muted">没测过</span>}</td>
           <td>{r.lacks ? <button className="link" onClick={() => onNavigate('missing')}>{r.lacks} 项</button> : <span className="muted">—</span>}</td>
@@ -69,6 +95,7 @@ function Matrix({ onNavigate }: { onNavigate: (page: PageKey, focus?: Focus) => 
         </tr>))}</tbody></table></div>}
     {rows.length > PAGE && <button className="btn" style={{ marginTop: 12 }} onClick={() => setAll(!all)}>{all ? '收起' : `显示全部 ${rows.length} 个`}</button>}
     <p className="muted" style={{ marginTop: 12 }}>「AI 提到我们」是各家最近一轮合起来，只用来排先后；要看每家自己的，把鼠标停在数字上，或点进去看原话。对照题留着做比较，写了就不能再当对照。</p>
+    {canWrite && <Plans kind="write" formats={formats.map(([id, label]) => ({ id, label }))} />}
     {writing && <WriteModal start={writing} onClose={() => setWriting(null)} onQueued={(r) => { setWriting(null); setErr(''); setMsg(queuedText(r)); load(); }} />}
   </>;
 }

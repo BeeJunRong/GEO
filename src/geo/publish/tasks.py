@@ -11,6 +11,7 @@ from typing import Any
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
+from ..content import hubs
 from ..content.review import check_publishable, publish_block, version_of
 from ..db import col
 from ..scoring.claims import BEIJING
@@ -46,6 +47,13 @@ def ensure_indexes() -> None:
 
 # ---- 发之前要选的 ----
 
+def _names(items: list[str], what: str, most: int) -> list[str]:
+    names = list(dict.fromkeys(x.strip() for x in items if x.strip()))
+    if len(names) > most or any(len(x) > 30 for x in names):
+        raise BadInput(f"{what}最多 {most} 个，每个 30 字以内")
+    return names
+
+
 def save_info(draft: dict[str, Any], rev: int, info: dict[str, Any], user: dict[str, Any]) -> dict[str, Any]:
     """记下广告和 AI 标识的选择。还没发出去的任务跟着改。"""
     if info["ai_used"] and not info["ai_label"]:
@@ -54,11 +62,12 @@ def save_info(draft: dict[str, Any], rev: int, info: dict[str, Any], user: dict[
         raise PublishError("这篇是系统写的，要如实选「用了 AI」")
     if info["cover_url"] and not is_web(info["cover_url"]):
         raise BadInput("封面图网址要以 http:// 或 https:// 开头")
+    info = {**info, "categories": _names(info["categories"], "分类", 5), "tags": _names(info["tags"], "标签", 10)}
     info = {**info, "ai_label": info["ai_label"] if info["ai_used"] else None, "rev": rev, "by": user["username"], "at": _now()}
     if not col("content_drafts").update_one({**version_of(draft["draft_id"], rev), "status": "approved"}, {"$set": {"publish_info": info}}).matched_count:
         raise PublishError("内容刚被改过或者还没写成，请刷新后重新看一遍再选")
     col("publish_tasks").update_many({"draft_id": draft["draft_id"], "rev": rev, "status": {"$in": ["waiting", "failed"]}}, {"$set": {"info": info}})
-    audit("publish_info_saved", actor=user, target=draft["draft_id"], detail={k: info[k] for k in ("rev", "is_ad", "ai_used", "ai_label", "cover_url")})
+    audit("publish_info_saved", actor=user, target=draft["draft_id"], detail={k: info[k] for k in ("rev", "is_ad", "ai_used", "ai_label", "cover_url", "categories", "tags")})
     return info
 
 
@@ -68,6 +77,8 @@ def not_for(draft: dict[str, Any], platform: str) -> str:
     """审核过了、也选好标识的稿，为什么还不能发到这个平台；可以发时返回空串。"""
     if draft.get("kind") == "patch":
         return "这是改自己的页面的稿，改完网页后在「自己网站上发的」里登记"
+    if draft.get("kind") == hubs.HUB and not PLATFORMS[platform].takes_links:
+        return "专题只能发到自己的官网"
     return PLATFORMS[platform].problem(records.content_of(draft), records.info_of(draft))
 
 
@@ -127,6 +138,8 @@ def recheck(task: dict[str, Any]) -> str:
         return "稿子改过或者删掉了，这一版不能再发"
     if records.content_of(draft) != task["content"]:
         return "稿子的文字和审核时不一样，这一版不能再发"
+    if lost := hubs.gone(task["content"].get("items") or []):
+        return f"专题里有文章的登记删掉了：{'、'.join(lost[:5])}。到「优化 › 专题」去掉它，再重新审核"
     return publish_block(draft) or PLATFORMS[task["platform"]].problem(task["content"], task["info"])
 
 

@@ -16,7 +16,7 @@ from geo.publish.accounts import BadInput, PublishError
 from geo.utils.product_match import ProductNotFound
 
 from .routers import (auth, collect, content, deploy, diagnose, export, facts, goldset, health,
-                      helper, history, imports, insights, inspection, machines, open_api, products,
+                      helper, history, hubs, imports, insights, inspection, machines, open_api, products,
                       publish, questions, replies, reports, retest, runs, schedules, settings,
                       share, site, trash, verify, where, work)
 
@@ -69,6 +69,7 @@ app.include_router(facts.router, prefix="/api")
 app.include_router(collect.router, prefix="/api")
 app.include_router(diagnose.router, prefix="/api")
 app.include_router(content.router, prefix="/api")
+app.include_router(hubs.router, prefix="/api")
 app.include_router(publish.router, prefix="/api")
 app.include_router(helper.router, prefix="/api")
 app.include_router(replies.router, prefix="/api")

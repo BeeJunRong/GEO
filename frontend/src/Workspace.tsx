@@ -10,6 +10,7 @@ import Reports from './pages/Reports';
 import Facts from './pages/Facts';
 import Where from './pages/Where';
 import Content from './pages/Content';
+import Hubs from './pages/Hubs';
 import Publish from './pages/Publish';
 import Replies from './pages/Replies';
 import Retest from './pages/Retest';
@@ -34,7 +35,7 @@ const PAGE_ART = import.meta.glob<string>('./assets/art/page-*.webp', { eager: t
 
 /** 还没有自己的图的页面，先借用意思相近的。 */
 const ART: Partial<Record<PageKey, string>> = {
-  tasks: 'questions', brand: 'deploy', missing: 'facts', answers: 'replies', visibility: 'reports', rivals: 'retest', members: 'inspection', system: 'deploy', trash: 'facts', period: 'reports', notify: 'replies', history: 'questions',
+  hubs: 'content', tasks: 'questions', brand: 'deploy', missing: 'facts', answers: 'replies', visibility: 'reports', rivals: 'retest', members: 'inspection', system: 'deploy', trash: 'facts', period: 'reports', notify: 'replies', history: 'questions',
 };
 
 /** 登录后的工作台。 */
@@ -100,6 +101,7 @@ export default function Workspace({ user, logout }: { user: AuthUser; logout: ()
           {page === 'rivals' && <Rivals key={product} role={user.role} onNavigate={go} />}
           {page === 'where' && <Where key={product} focus={focus} onNavigate={go} />}
           {page === 'content' && <Content key={product} focus={focus} onNavigate={go} />}
+          {page === 'hubs' && <Hubs key={product} onNavigate={go} />}
           {page === 'publish' && <Publish key={product} />}
           {page === 'replies' && <Replies key={product} />}
           {page === 'retest' && <Retest key={product} role={user.role} />}

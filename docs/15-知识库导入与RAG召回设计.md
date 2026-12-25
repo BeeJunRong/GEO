@@ -14,13 +14,13 @@
 ## 2. 导入管线
 
 ```
-上传 pdf/docx/xlsx ──► parsers ──► documents + doc_chunks(定位符: 页/表/单元格)
+上传 pdf/docx/xlsx/pptx ──► parsers ──► documents + doc_chunks(定位符: 页/表/单元格)
                                         │
                                         ▼ (选项B) 事实化: 抽取结构化 brand_facts
                                         ▼ (索引) 向量/关键词索引 over facts 或 chunks
 ```
-- parsers：pdf=`pypdf`/`pdfplumber`；word=`python-docx`；excel=`openpyxl`/`pandas`。扫描版 PDF/OCR **不做**（标未验证/拒收）。
-- 导入前查红线（`08` §4）：Word 的隐藏字、白字、极小字，Excel 的白字，以及写给 AI 的指令。查到就整份不导入。PDF 只查显示不到 2 磅的字，白字查不出来，导入成功后页面提醒人工看一眼。
+- parsers：pdf=`pypdf`/`pdfplumber`；word=`python-docx`；excel=`openpyxl`/`pandas`；PPT=`python-pptx`，一页算一段，表格按行读。旧的 `.ppt` 要另存成 `.pptx`。PPT 里的备注、图表、图片上的字和隐藏的页不读，导入后页面会说明。扫描版 PDF/OCR **不做**（标未验证/拒收）。
+- 导入前查红线（`08` §4）：Word 的隐藏字、白字、极小字，Excel 的白字，PPT 里设了隐藏、放在页面外面和小到看不见的字，以及写给 AI 的指令。查到就整份不导入。PDF 只查显示不到 2 磅的字，白字查不出来，导入成功后页面提醒人工看一眼。
 - `documents`：`{doc_id, filename, filetype, imported_at, status}`。
 - `doc_chunks`：`{chunk_id, doc_id, locator, text}`。
 

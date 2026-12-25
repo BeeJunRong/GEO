@@ -59,7 +59,7 @@ function DraftModal({ id, onClose, onChanged }: { id: string; onClose: () => voi
   return (
     <div className="modal-mask" onClick={() => !form && onClose()}>
       <div className="modal modal-wide" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-head">{isPatch ? '改自己的页面' : FORMAT[d?.format || ''] || '新内容'}{d?.question_text && `：${d.question_text}`}</div>
+        <div className="modal-head">{isPatch ? '改自己的页面' : d?.kind === 'hub' ? '专题' : FORMAT[d?.format || ''] || '新内容'}{d?.question_text && `：${d.question_text}`}</div>
         {err && <div className="error">{err}</div>}
         {!d ? !err && <div className="muted">正在读取…</div> : <>
           {isWeb(d.page_url) && <div style={{ fontSize: 13 }}><a href={d.page_url} target="_blank" rel="noreferrer">打开现在的页面</a></div>}
@@ -105,9 +105,12 @@ function DraftModal({ id, onClose, onChanged }: { id: string; onClose: () => voi
                 </tr>))}
               </tbody>
             </table>
+            {d.items && <><h3>这一页收的文章</h3>
+              {d.items.map((x) => <div key={x.record_id} className="note-box">{isWeb(x.url) ? <a href={x.url} target="_blank" rel="noopener noreferrer">{x.title}</a> : x.title}<div className="muted">{x.summary}</div></div>)}</>}
             <div className="toolbar" style={{ margin: '10px 0 0' }}>
               {isPatch && same > 0 && <button className="btn" onClick={() => setAll(!all)}>{all ? '只看改动' : `显示没改的 ${same} 处`}</button>}
-              {KIND.editor.roles.includes(role) && d.status === 'approved' && (
+              {d.kind === 'hub' && <span className="muted">要修改，请到「优化 › 专题」</span>}
+              {KIND.editor.roles.includes(role) && d.status === 'approved' && d.kind !== 'hub' && (
                 <button className="btn" onClick={() => setForm({ title: d.title || '', summary: d.summary || '', body: d.body_paragraphs.join('\n\n') })}>修改内容</button>
               )}
             </div>
@@ -221,7 +224,7 @@ export default function Content({ focus, onNavigate }: { focus: Focus | null; on
               <td>{d.title || (BUSY.includes(d.status) ? <span className="badge badge-amber">{d.status === 'queued' ? '排队' : d.stage}</span>
                 : <span className="muted">{d.status === 'pending_fact' ? '缺资料，没有写' : '没写成'}{d.last_reasons?.length ? `：${d.last_reasons.slice(0, 2).join('；')}` : ''}</span>)}
                 <div className="muted">{d.question_text}</div></td>
-              <td>{d.kind === 'patch' ? '改页面' : FORMAT[d.format || ''] || '新内容'}{d.site && <div className="muted">{options?.sites.find((s) => s.site_id === d.site)?.name}</div>}</td>
+              <td>{d.kind === 'patch' ? '改页面' : d.kind === 'hub' ? '专题' : FORMAT[d.format || ''] || '新内容'}{d.site && <div className="muted">{options?.sites.find((s) => s.site_id === d.site)?.name}</div>}</td>
               {d.status === 'approved' ? <><td>{reviewBadge(d, 'editor')}</td><td>{reviewBadge(d, 'fact')}</td></> : <><td /><td /></>}
               <td>{d.publishable ? <span className="badge badge-green">可以投放</span> : <span className="muted">{d.block}</span>}</td>
               <td><div className="row-acts" style={{ justifyContent: 'flex-end' }}>

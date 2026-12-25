@@ -14,11 +14,12 @@ from datetime import datetime
 from typing import Any
 from urllib.parse import urlencode, urlsplit
 
+from ...diagnosis.fetch import fetch_image
 from ...jobs.quota import BEIJING
-from ...utils.jsonld import article_ld
+from ...utils.jsonld import article_ld, hub_ld
 from ...utils.product_match import product_name
 from .. import web
-from .base import Platform, Sent, Unclear, is_web, paragraphs, to_html
+from .base import AccountTrouble, Platform, Refused, Sent, Unclear, is_web, paragraphs, to_html
 
 
 class Website(Platform):
@@ -29,9 +30,11 @@ class Website(Platform):
 
 
 def _html(content: dict[str, Any], info: dict[str, Any], task: dict[str, Any]) -> str:
-    """正文，后面接人选好的相关阅读。"""
+    """正文，后面接人选好的相关阅读。专题的正文后面先接它收的文章。"""
+    inside = "".join(f'<h2><a href="{html.escape(x["url"])}">{html.escape(x["title"], quote=False)}</a></h2>' + to_html([x["summary"]] if x["summary"] else [])
+                     for x in content.get("items") or [])
     items = "".join(f'<li><a href="{html.escape(x["url"])}">{html.escape(x["title"], quote=False)}</a></li>' for x in task.get("links") or [])
-    return to_html(paragraphs(content, info)) + (f"<h2>相关阅读</h2><ul>{items}</ul>" if items else "")
+    return to_html(paragraphs(content, info)) + inside + (f"<h2>相关阅读</h2><ul>{items}</ul>" if items else "")
 
 
 def _json(body: Any) -> bytes:
@@ -40,16 +43,78 @@ def _json(body: Any) -> bytes:
 
 # ---- WordPress ----
 
-def _wp(account: dict[str, Any], keys: dict[str, str], method: str, path: str, body: Any = None) -> Any:
+def _wp(account: dict[str, Any], keys: dict[str, str], method: str, path: str, body: Any = None, file: dict[str, str] | None = None) -> Any:
+    """file：body 是文件的原始字节时，用这几个请求头。"""
     auth = "Basic " + base64.b64encode(f"{keys['username']}:{keys['app_password']}".encode()).decode()
     keys["authorization"] = auth  # 放进 keys，报错时一起遮住
-    headers = {"Authorization": auth, **({"Content-Type": "application/json; charset=utf-8"} if body is not None else {})}
-    return web.send(method, f"{account['origin_url'].rstrip('/')}/wp-json/wp/v2/{path}", headers, _json(body) if body is not None else b"")
+    headers = {"Authorization": auth, **(file or ({"Content-Type": "application/json; charset=utf-8"} if body is not None else {}))}
+    return web.send(method, f"{account['origin_url'].rstrip('/')}/wp-json/wp/v2/{path}", headers, body if file else _json(body) if body is not None else b"")
+
+
+def _rows(found: Any) -> list[dict[str, Any]]:
+    if not isinstance(found, list):
+        raise Unclear("网站的回答看不懂。检查网站地址，以及 WordPress 的 REST 接口有没有打开")
+    return [x for x in found if isinstance(x, dict)]
+
+
+def _new(account: dict[str, Any], keys: dict[str, str], path: str, what: str, body: Any, file: dict[str, str] | None = None) -> int:
+    """在网站上新建一张图片或一个标签，返回编号。没有这一项权限的，文章记没收下，不停账号。"""
+    try:
+        made = _wp(account, keys, "POST", path, body, file)
+    except Refused as exc:
+        raise Refused(f"{what}没有成功：{exc}") from None
+    except AccountTrouble as exc:
+        if exc.code != 403:
+            raise
+        raise Refused(f"这个用户不能{what}，要「作者」以上。也可以去掉这一项再发") from None
+    if not isinstance(made, dict) or not made.get("id"):
+        raise Unclear(f"{what}以后网站的回答看不懂")
+    return made["id"]
+
+
+def _cover(account: dict[str, Any], keys: dict[str, str], url: str, slug: str) -> int:
+    """把封面图传到网站的媒体库，返回编号。文件名由稿子和图片网址定下来，重发时用传过的那张。"""
+    name = f"{slug}-cover-{hashlib.sha256(url.encode()).hexdigest()[:8]}"
+    for x in _rows(_wp(account, keys, "GET", "media?" + urlencode({"slug": name, "_fields": "id,slug"}))):
+        if x.get("slug") == name:
+            return x["id"]
+    pic = fetch_image(url)
+    if pic.error:
+        raise Refused(f"封面图取不到：{pic.error}")
+    return _new(account, keys, "media", "上传图片", pic.html, {
+        "Content-Type": pic.kind, "Content-Disposition": f'attachment; filename="{name}.{pic.kind.split("/")[1]}"'})
+
+
+def _terms(account: dict[str, Any], keys: dict[str, str], kind: str, **search: str) -> dict[str, int]:
+    """网站上的分类或标签：名字 -> 编号，最多 100 个。WordPress 给的名字是转义过的。"""
+    rows = _rows(_wp(account, keys, "GET", f"{kind}?{urlencode({'per_page': 100, '_fields': 'id,name', **search})}"))
+    return {html.unescape(str(x.get("name") or "")).strip(): x["id"] for x in rows if x.get("id")}
+
+
+def _find(account: dict[str, Any], keys: dict[str, str], kind: str, name: str) -> int | None:
+    """名字一样的那个，不分大小写。"""
+    return next((n for x, n in _terms(account, keys, kind, search=name).items() if x.lower() == name.lower()), None)
+
+
+def _extras(info: dict[str, Any], account: dict[str, Any], keys: dict[str, str], slug: str) -> dict[str, Any]:
+    """封面、分类、标签在这个网站上的编号，没选的不带。标签没有就新建；分类是网站的栏目，没有就停下来问人。"""
+    out: dict[str, Any] = {}
+    for name in info.get("categories") or []:
+        if not (n := _find(account, keys, "categories", name)):
+            have = "、".join(list(_terms(account, keys, "categories"))[:20])
+            raise Refused(f"网站上没有「{name}」这个分类，改成网站上有的，或者先在网站后台建好。现在有：{have}")
+        out.setdefault("categories", []).append(n)
+    if info["cover_url"]:
+        out["featured_media"] = _cover(account, keys, info["cover_url"], slug)
+    for name in info.get("tags") or []:
+        out.setdefault("tags", []).append(_find(account, keys, "tags", name) or _new(account, keys, "tags", f"新建标签「{name}」", {"name": name}))
+    return out
 
 
 def _slug(task: dict[str, Any]) -> str:
-    """网址里的名字由稿子编号和版本定下来，重发时靠它认出已经发过。"""
-    return f"geo-{re.sub(r'[^a-z0-9]+', '-', task['draft_id'].lower()).strip('-')}-v{task['rev']}"
+    """网址里的名字由稿子编号和版本定下来，重发时靠它认出已经发过。专题不带版本：每一版都是同一页。"""
+    name = f"geo-{re.sub(r'[^a-z0-9]+', '-', task['draft_id'].lower()).strip('-')}"
+    return name if "items" in task["content"] else f"{name}-v{task['rev']}"
 
 
 def _sent(post: Any) -> Sent:
@@ -67,13 +132,12 @@ class WordPress(Website):
         slug = _slug(task)
         found = _wp(account, keys, "GET", "posts?" + urlencode({"slug": slug, "status": "publish,draft,pending,private,future",
                                                                 "_fields": "id,slug,link,status"}))
-        if not isinstance(found, list):
-            raise Unclear("网站的回答看不懂。检查网站地址，以及 WordPress 的 REST 接口有没有打开")
-        if mine := next((p for p in found if isinstance(p, dict) and p.get("slug") == slug), None):
+        mine = next((p for p in _rows(found) if p.get("slug") == slug), None)
+        if mine and "items" not in content:
             return _sent(mine)
-        return _sent(_wp(account, keys, "POST", "posts", {
+        return _sent(_wp(account, keys, "POST", f"posts/{mine['id']}" if mine else "posts", {
             "title": content["title"], "slug": slug, "status": "publish", "excerpt": content["summary"],
-            "content": _html(content, info, task)}))
+            "content": _html(content, info, task), **_extras(info, account, keys, slug)}))
 
     def check(self, account, keys) -> str:
         me = _wp(account, keys, "GET", "users/me?context=edit")
@@ -81,6 +145,8 @@ class WordPress(Website):
             raise Unclear("网站的回答看不懂。检查网站地址，以及 WordPress 的 REST 接口有没有打开")
         if not (me.get("capabilities") or {}).get("publish_posts"):
             raise Unclear("登录成功，但这个用户没有发布文章的权限，要「作者」以上")
+        if not me["capabilities"].get("upload_files"):
+            return "连通了，这个用户可以发布文章，但不能上传图片，带封面图的发不出去"
         return "连通了，这个用户可以发布文章"
 
 
@@ -101,11 +167,14 @@ def _hook(account: dict[str, Any], keys: dict[str, str], key: str, body: dict[st
 @dataclass
 class Webhook(Website):
     def send(self, content, info, account, keys, task) -> Sent:
-        out = _hook(account, keys, task["task_id"], {"version": "1", "event": "article.publish", "article": {
+        brand, day, items = product_name(task["product_id"]), datetime.now(BEIJING).date().isoformat(), content.get("items")
+        more = {"items": [{k: x[k] for k in ("title", "url", "summary")} for x in items]} if items else {}
+        out = _hook(account, keys, task["task_id"], {"version": "1", "event": "topic.publish" if items else "article.publish", "article": {
             "id": task["draft_id"], "rev": task["rev"], "title": content["title"], "summary": content["summary"],
             "paragraphs": paragraphs(content, info), "html": _html(content, info, task),
             "links": [{"title": x["title"], "url": x["url"]} for x in task.get("links") or []],
-            "jsonld": article_ld(content, product_name(task["product_id"]), datetime.now(BEIJING).date().isoformat()),
+            "cover_url": info["cover_url"], "categories": info.get("categories") or [], "tags": info.get("tags") or [],
+            "jsonld": hub_ld(content, brand, day) if items else article_ld(content, brand, day), **more,
             "is_ad": info["is_ad"], "ai_used": info["ai_used"]}})
         out = out if isinstance(out, dict) else {}
         ref, url = str(out.get("id") or ""), out.get("url")

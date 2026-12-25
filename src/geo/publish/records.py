@@ -21,7 +21,8 @@ def registered(query: dict[str, Any]) -> dict[str, Any]:
 
 
 def content_of(draft: dict[str, Any]) -> dict[str, Any]:
-    return {k: draft.get(k) or ([] if k == "body_paragraphs" else "") for k in FIELDS}
+    """要发出去的内容。专题还带着一组文章。"""
+    return {**{k: draft.get(k) or ([] if k == "body_paragraphs" else "") for k in FIELDS}, **({"items": draft["items"]} if draft.get("kind") == "hub" else {})}
 
 
 def info_of(draft: dict[str, Any]) -> dict[str, Any] | None:
@@ -68,10 +69,14 @@ def register_publish(draft_id: str, channel: str, published_url: str, owner: str
 
 
 def register_task(task: dict[str, Any], account: dict[str, Any], url: str, owner: str) -> None:
-    """发布任务标成已发布时登记。同一个任务只有一条，改网址就改这一条。"""
-    col("publish_records").update_one({"record_id": f"pub-{task['task_id']}"}, {
-        "$set": {"published_url": url, "site": site(url), "owner": owner, "deleted_at": None},
-        "$setOnInsert": {**{k: task[k] for k in ("task_id", "draft_id", "rev", "product_id", "question_id", "platform", "account_id",
-                                                 "info", "content", "reviews")},
-                         "links": task.get("links") or [], "channel": PLATFORMS[task["platform"]].label, "account": account["name"], "consent": account["consent"],
+    """发布任务标成已发布时登记。同一个任务只有一条，改网址就改这一条。
+
+    专题每次更新的是网站上同一页，所以一个账号只有一条，内容换成最新的；以前每一版的原文在发布任务里。
+    """
+    hub = "items" in task["content"]
+    sent = {**{k: task[k] for k in ("task_id", "rev", "info", "content", "reviews")}, "links": task.get("links") or []}
+    col("publish_records").update_one({"record_id": f"pub-{task['draft_id']}-{task['account_id']}" if hub else f"pub-{task['task_id']}"}, {
+        "$set": {"published_url": url, "site": site(url), "owner": owner, "deleted_at": None, **(sent if hub else {})},
+        "$setOnInsert": {**({} if hub else sent), **{k: task[k] for k in ("draft_id", "product_id", "question_id", "platform", "account_id")},
+                         "channel": PLATFORMS[task["platform"]].label, "account": account["name"], "consent": account["consent"],
                          "published_at": datetime.now(timezone.utc)}}, upsert=True)

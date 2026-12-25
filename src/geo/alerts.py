@@ -21,7 +21,7 @@ from .config import get_settings
 log = logging.getLogger(__name__)
 
 WINDOW_S = 30 * 60
-KIND_LABELS = {"service_down": "服务不通", "backup_failed": "备份失败", "report_failed": "定时出报告失败", "collect_failed": "采集失败",
+KIND_LABELS = {"service_down": "服务不通", "backup_failed": "备份失败", "report_failed": "定时出报告失败", "write_failed": "定时写稿失败", "collect_failed": "采集失败",
                "publish_failed": "发布出问题", "comment_urgent": "评论要处理"}
 
 
@@ -55,7 +55,7 @@ def _post(url: str, text: str) -> None:
 
 
 # 平时的进展，不是出了毛病。哪些发由 notify.py 管
-NEWS_LABELS = {"round_done": "一轮测完", "rate_drop": "提到率变低", "report_ready": "报告等审核", "task_due": "任务到期"}
+NEWS_LABELS = {"round_done": "一轮测完", "rate_drop": "提到率变低", "report_ready": "报告等审核", "drafts_queued": "定时写稿", "task_due": "任务到期"}
 
 
 def webhook_url() -> str:

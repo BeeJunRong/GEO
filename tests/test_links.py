@@ -10,7 +10,7 @@ from geo.db import col
 from geo.diagnosis.fetch import Page
 from geo.publish import links
 from tests.test_publish import INFO, NOW, PID, account, alerts, api, draft, keys, run, skip_gap, task  # noqa: F401
-from tests.test_publish_site import HOOK, POSTS, SITE, site, site_account  # noqa: F401
+from tests.test_publish_site import HOOK, PLAIN, POSTS, SITE, site, site_account  # noqa: F401
 
 CUP = f"{SITE}/cup"
 
@@ -125,7 +125,7 @@ def test_suggestions_put_matching_links_first_and_leave_out_unusable_ones(api, p
 def send(api, keys, kind, link_ids, want=200):  # noqa: F811
     draft()
     aid = site_account(api, keys, kind) if kind in ("wordpress", "webhook") else account(api, keys, kind)
-    api("PUT", "/publish/drafts/d1/info", "ed", json=INFO)
+    api("PUT", "/publish/drafts/d1/info", "ed", json=PLAIN)
     return api("POST", "/publish/tasks", "ed", want, json={"draft_id": "d1", "rev": 1, "account_id": aid, "link_ids": link_ids})
 
 

@@ -20,6 +20,7 @@ from geo.jobs.store import JobError, ensure_indexes, worker_alive
 from geo.publish import sites
 from geo.utils.product_match import own
 from geo.utils.soft_delete import audit, live
+from geo.work import batch
 from geo.work.evidence import trace
 
 from ..deps import ADMIN, ANNOTATOR, EDITOR, FACT_REVIEWER, OPERATOR, STAFF, check_doc, check_product, require_role
@@ -60,6 +61,20 @@ def post_generate(gap_id: str = "", question_id: str = "", format: Literal["qa",
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     audit("content_generated", actor=user, target=gap_id or question_id, detail={"status": res["status"], "draft_id": res.get("draft_id"), "format": format, "site": site})
     return res
+
+
+class BatchIn(BaseModel):
+    product_id: str
+    question_ids: list[str] = Field(min_length=1, max_length=batch.MOST)
+    format: Literal["qa", "compare", "product", "social"]
+
+
+@router.post("/generate/batch")
+def post_generate_batch(b: BatchIn, user: dict = Depends(_DRAFT)) -> dict[str, Any]:
+    """选好的几题各写一篇，只排队。写不了的跳过，说明原因。"""
+    check_product(b.product_id, user)
+    ensure_indexes()
+    return batch.write_many(b.product_id, b.question_ids, b.format, user)
 
 
 @router.post("/patch")

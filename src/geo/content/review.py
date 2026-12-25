@@ -120,6 +120,8 @@ def _by_hand(draft: dict[str, Any], new: dict[str, Any], rivals: list[str]) -> d
 def edit_draft(draft: dict[str, Any], new: dict[str, Any], rev: int, user: dict[str, Any]) -> dict[str, Any]:
     """人工修改内容。重新跑一遍检查；真的改了，两项审核都作废。"""
     from .generator import rivals  # generator 用到本文件，放在这里避免循环导入
+    if draft.get("kind") == "hub":
+        raise ReviewError("专题要到「优化 › 专题」里改")
     unfinished = last_text(draft)
     if draft.get("status") != "approved" and unfinished is None:
         raise ReviewError("内容还没写成，不能修改")
