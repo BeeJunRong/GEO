@@ -8,6 +8,7 @@ from geo.db import col
 from geo.jobs import store
 from geo.jobs.estimate import estimate
 from geo.questions.seed import seed_question_set
+from geo.report.metrics import scopes_of
 from geo.utils.product_match import BASELINE_PRODUCT_ID, product_name
 from geo.utils.snapshots import finished_rounds
 
@@ -72,10 +73,22 @@ def list_jobs(product_id: str, limit: int = 8) -> list[dict[str, Any]]:
     return [job_view(j) for j in jobs]
 
 
+def with_scope(reports: list[dict[str, Any]], product_id: str) -> list[dict[str, Any]]:
+    """写上每份报表那一轮问的是哪些题。首页只拿范围一样的几轮比，不然题不一样也会显示成变高变低。"""
+    known: dict[tuple[str, str], dict[int, str]] = {}
+    for d in reports:
+        key = (d.get("question_set_version") or "formal", d.get("platform") or "")
+        if key not in known:
+            known[key] = scopes_of(*key, product_id)
+        d["scope"] = "manual" if d.get("manual") else known[key].get(d.get("collect_round") or 1, "standard")
+    return reports
+
+
 def list_reports(product_id: str) -> list[dict[str, Any]]:
     from geo.utils.soft_delete import live
     docs = list(col("report_runs").find(live({"product_id": product_id, "period": None}), {"_id": 0})
                 .sort("created_at", -1))
+    with_scope(docs, product_id)
     for d in docs:
         d["_id"] = str(d.get("_id"))
         if d.get("created_at"):

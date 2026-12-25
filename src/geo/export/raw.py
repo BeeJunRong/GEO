@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from ..report.generator import collect_run_data
-from ..utils.snapshots import is_brand_question
+from ..utils.snapshots import is_brand_question, strategy_of
 
 
 def raw_rows(version: str, platform: str, *, product_id: str, collect_round: int | None = None) -> list[dict[str, Any]]:
@@ -24,7 +24,7 @@ def _row(s: dict[str, Any], q: dict[str, Any] | None) -> dict[str, Any]:
         "answerText": s["raw_answer_full"],
         "snapshotId": str(s["_id"]), "channel": s["collect_path"], "questionSet": s["question_set_version"],
         "round": s.get("collect_round") or 1, "repeat": s.get("repeat_idx") or 1,
-        "containsBrandWord": is_brand_question(q), "model": s.get("model_or_product_version") or "未知",
+        "containsBrandWord": is_brand_question(q), "strategy": strategy_of(q), "model": s.get("model_or_product_version") or "未知",
         "collectedAt": _utc(s.get("collected_at")), "collectMethod": s.get("collect_method"),
         "citedUrls": s.get("cited_urls") or [], "citedUrlsStatus": s.get("cited_urls_status"),
     }

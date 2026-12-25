@@ -226,7 +226,7 @@ def test_count_has_limits(ask, api, count):
 
 def test_batch_is_sorted_by_rule_and_unsure_is_left_empty(ask):
     res = ai_gen.batch_add(items=["两千块左右的扫地机器人买哪款", "扫地机器人的水箱多久洗一次", "呼噜蓝怎么样", "扫地机器人是不是智商税"], product_id=PID)
-    assert res == {"version": "candidate", "added": 4, "skipped": 0, "unsorted": 1}
+    assert res == {"version": "candidate", "added": 4, "skipped": 0, "unsorted": 1, "flagged": 1}  # 「呼噜蓝怎么样」太短，要人看一眼
     assert _library() == {"两千块左右的扫地机器人买哪款": "C", "扫地机器人的水箱多久洗一次": None, "呼噜蓝怎么样": "G", "扫地机器人是不是智商税": "F"}
 
 

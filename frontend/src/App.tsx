@@ -169,7 +169,7 @@ export default function App() {
         {product && <Fragment key={`${product}:${rev}`}>
         {page === 'dashboard' && <Dashboard key={product} onNavigate={go} role={user.role} pending={pending} />}
           {page === 'questions' && <Questions key={product} role={user.role} />}
-          {page === 'runs' && <Runs key={product} />}
+          {page === 'runs' && <Runs key={product} admin={user.role === 'admin'} />}
           {page === 'reports' && <Reports key={product} role={user.role} />}
           {page === 'period' && <Period key={product} role={user.role} />}
           {page === 'facts' && <Facts key={product} product={product} />}

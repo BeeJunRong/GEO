@@ -156,7 +156,7 @@ def is_brand(text: str, scope: Scope) -> bool:
     return bool(find_mentions(text, scope.brand, scope.exclude))
 
 
-def problem(text: str, scope: Scope, existing: list[str]) -> str | None:
+def problem(text: str, scope: Scope, existing: list[str], strategy: str = "natural") -> str | None:
     """这道题为什么不能进题库，没有问题返回 None。existing 是已有的题。"""
     flat, brand = _squash(text), is_brand(text, scope)
     ours = {n for n in scope.names.mentions(text) if n}
@@ -169,11 +169,12 @@ def problem(text: str, scope: Scope, existing: list[str]) -> str | None:
         return f"有自家型号「{code}」，却没写品牌名"
     if not any(w in flat for w in scope.words) and not (brand and ours):
         return f"看不出问的是什么品类，要写出{'或'.join(f'「{w}」' for w in scope.words[:3])}"
-    if not SHORTEST <= len(text) <= LONGEST:
-        return f"有 {len(text)} 个字，要 {SHORTEST} 到 {LONGEST} 个"
+    limit = {"natural": LONGEST, "scenario": 80, "structured": 120}[strategy]
+    if not SHORTEST <= len(text) <= limit:
+        return f"有 {len(text)} 个字，要 {SHORTEST} 到 {limit} 个"
     if not _ASKS.search(flat):
         return "不是一句完整的问话"
-    if m := _STIFF.search(flat):
+    if strategy == "natural" and _STIFF.search(flat):
         return "像问卷或者搜索词，不像真人在问"
     if m := _LEADING.search(flat):
         return f"「{m[0]}」有诱导"
@@ -182,6 +183,14 @@ def problem(text: str, scope: Scope, existing: list[str]) -> str | None:
     if old := next((e for e in existing if alike(text, e)), None):
         return f"和已有的「{old}」太像"
     return None
+
+
+def review_note(text: str, scope: Scope, strategy: str = "natural") -> str | None:
+    """人自己写的题要不要再看一眼，返回原因。品类没填时查不了别的，只查诱导。"""
+    if scope.words:
+        return problem(tidy(text), scope, [], strategy)
+    m = _LEADING.search(_squash(text))
+    return f"「{m[0]}」有诱导" if m else None
 
 
 def alike(a: str, b: str) -> bool:

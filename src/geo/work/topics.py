@@ -7,7 +7,7 @@ from ..collector.platforms import PLATFORMS, platform_label
 from ..content.formats import FORMATS
 from ..content.review import publish_block
 from ..db import col
-from ..report.metrics import round_metrics
+from ..report.metrics import latest_by_question
 from ..utils.snapshots import finished_rounds, is_brand_question
 from ..utils.soft_delete import live
 from .tasks import OPEN
@@ -26,14 +26,14 @@ def _state(d: dict[str, Any], out: set[str]) -> str:
 
 
 def matrix(version: str, product_id: str) -> dict[str, Any]:
-    """只列定稿的正式问题。最该做的在前：AI 提到得少的先，一样少的看有没有动手。"""
+    """只列定稿的正式问题，每题看最近一次问它的结果。最该做的在前：AI 提到得少的先，一样少的看有没有动手。"""
     mine = {"product_id": product_id}
     hits: dict[str, dict[str, list[int]]] = {}
     platforms = []
     for p in PLATFORMS:
         if done := finished_rounds(version, p, product_id):
             platforms.append({"platform": p, "label": platform_label(p), "round": done[-1]})
-            for qid, k_n in round_metrics(version, p, done[-1], product_id)["questions"].items():
+            for qid, k_n in latest_by_question(version, p, product_id).items():
                 hits.setdefault(qid, {})[p] = k_n
     published: dict[str, int] = {}
     out = set()

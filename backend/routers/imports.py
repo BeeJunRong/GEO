@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, UploadFi
 from pydantic import BaseModel, Field
 
 from geo.collector import manual
-from geo.collector.platforms import BY_HAND, platform_label
+from geo.collector.platforms import BY_HAND, DEFAULT_REPEATS, platform_label
 
 from .. import services
 from ..deps import ADMIN, OPERATOR, check_doc, check_product, require_role
@@ -21,7 +21,7 @@ XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
 @router.get("/template")
-def get_template(platform: Platform, version: str = "formal", repeats: int = Query(5, ge=1, le=manual.MAX_REPEATS),
+def get_template(platform: Platform, version: str = "formal", repeats: int = Query(DEFAULT_REPEATS, ge=1, le=manual.MAX_REPEATS),
                  product_id: str = Query(...), user: dict = Depends(_EDIT)) -> Response:
     check_product(product_id, user)
     name = quote(f"{platform_label(platform)}-每题{repeats}次.xlsx")
@@ -30,7 +30,7 @@ def get_template(platform: Platform, version: str = "formal", repeats: int = Que
 
 
 @router.get("/draft")
-def get_draft(platform: Platform, version: str = "formal", repeats: int = Query(5, ge=1, le=manual.MAX_REPEATS),
+def get_draft(platform: Platform, version: str = "formal", repeats: int = Query(DEFAULT_REPEATS, ge=1, le=manual.MAX_REPEATS),
               product_id: str = Query(...), user: dict = Depends(_EDIT)) -> dict[str, Any]:
     """自己的草稿和检查结果。没有草稿时按 repeats 给一份空的。"""
     check_product(product_id, user)

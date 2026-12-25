@@ -11,6 +11,7 @@ from geo.db import col
 from geo.report.effect import published, set_questions
 from geo.report.review import APPROVED
 from geo.utils.product_match import own
+from geo.utils.snapshots import is_core
 from geo.utils.soft_delete import audit, live
 
 from .. import services
@@ -45,9 +46,9 @@ def put_controls(c: ControlsIn, user: dict = Depends(require_role(ADMIN, OPERATO
     """设定对照题，整份替换。"""
     check_product(c.product_id, user)
     scope = live({"product_id": c.product_id, "question_set_version": c.version})
-    usable = {q["question_id"] for q in col("questions").find({**scope, "contains_brand_word": {"$ne": True}})}
+    usable = {q["question_id"] for q in col("questions").find(scope) if is_core(q)}
     if bad := [i for i in c.question_ids if i not in usable]:
-        raise HTTPException(status_code=422, detail=f"有 {len(bad)} 个问题不存在，或含品牌名，不能当对照题")
+        raise HTTPException(status_code=422, detail=f"有 {len(bad)} 个问题不能当对照题：只能选不含品牌名的自然原题")
     col("questions").update_many(scope, {"$set": {"is_control": False}})
     col("questions").update_many({**scope, "question_id": {"$in": c.question_ids}}, {"$set": {"is_control": True}})
     audit("set_control_questions", actor=user, target=c.product_id, detail={"question_ids": c.question_ids})

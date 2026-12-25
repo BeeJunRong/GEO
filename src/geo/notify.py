@@ -21,7 +21,7 @@ log = logging.getLogger(__name__)
 # 类别 -> (名称, 什么时候发, 默认发不发)
 KINDS: dict[str, tuple[str, str, bool]] = {
     "round_done": ("一轮测完", "问完、打完分、报表出来的时候", True),
-    "rate_drop": ("提到率变低", "新的一轮比上一轮低，而且不是正常波动", True),
+    "rate_drop": ("提到率变低", "同样的题，新的一轮比上一轮低，而且不是正常波动", True),
     "report_ready": ("报告等审核", "日报、周报、月报自动出好草稿的时候", True),
     "task_due": ("任务到期", "每天早上一条：今天到期和已经过期的有几件", True),
 }
@@ -70,17 +70,16 @@ def send(kind: str, title: str, detail: str = "") -> bool:
 
 
 def after_round(job: dict[str, Any]) -> None:
-    """一轮测完以后发。只看这家 AI 自己的前一轮。"""
+    """一轮测完以后发。只和这家 AI 自己的前一轮比。真的变低了，先建一条专项诊断等负责人确认，不自动去查。"""
+    name = f"{platform_label(job['platform'])}第 {job['collect_round']} 轮"
+    send("round_done", f"{name}测完了", "到「分析 › 可见度」看结果")
     try:
-        from .report.metrics import round_metrics
-        from .utils.snapshots import finished_rounds
-        name = f"{platform_label(job['platform'])}第 {job['collect_round']} 轮"
-        send("round_done", f"{name}测完了", "到「分析 › 可见度」看结果")
-        before = [r for r in finished_rounds(job["question_set_version"], job["platform"], job["product_id"]) if r < job["collect_round"]]
-        if not before:
+        from .diagnosis.special import watch
+        if not (found := watch(job)):
             return
-        was, now = (round_metrics(job["question_set_version"], job["platform"], r, job["product_id"])["mention"]["ci"] for r in (before[-1], job["collect_round"]))
-        if was and now and now[1] < was[0]:
-            send("rate_drop", f"{name}的提到率比上一轮低", "不是正常波动，到「分析 › 可见度」看是哪些问题")
+        c, case = found["compare"], found["case"]
+        detail = (f"和第 {c['base_round']} 轮比，共同题 {c['common_questions']} 道，提到的回答从 {c['base']['k']}/{c['base']['n']} 降到 {c['cur']['k']}/{c['cur']['n']}。{found['why']}。"
+                  + ("请负责人到「优化 › 选题 › 查没被引用的原因」确认要不要查" if case else "到「分析 › 可见度」看是哪些问题"))
+        send("rate_drop", f"{name}的提到率比上一轮低" + (f"（{case['special_id']}）" if case else ""), detail)
     except Exception as exc:  # noqa: BLE001
-        log.warning("测完以后的通知没有发出去：%s", type(exc).__name__)
+        log.warning("测完以后的检查没有做成：%s", type(exc).__name__)

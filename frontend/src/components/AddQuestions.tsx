@@ -60,14 +60,22 @@ function ByTemplate({ onDone }: { onDone: (msg: string) => void }) {
   </>;
 }
 
+function Strategy({value, change}: {value: string; change: (s: string) => void}) {
+  return <label>提问策略<select value={value} onChange={e => change(e.target.value)}>
+    <option value="natural">自然原题</option><option value="scenario">消费者场景</option>
+    <option value="structured">结构化提问</option>
+  </select></label>;
+}
+
 function ByAi({ onAdded }: { onAdded: () => void }) {
+  const [strategy, setStrategy] = useState('natural');
   const [f, setF] = useState({ competitor: '', audience: '', scene: '', count: 10 });
   const [res, setRes] = useState<GenQuestions | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const go = async (e: React.FormEvent) => {
     e.preventDefault(); setErr(''); setRes(null); setBusy(true);
-    try { setRes(await api.genQuestions({ competitor: f.competitor || undefined, audience: f.audience || undefined, scene: f.scene || undefined, count: f.count })); onAdded(); }
+    try { setRes(await api.genQuestions({ strategy, competitor: f.competitor || undefined, audience: f.audience || undefined, scene: f.scene || undefined, count: f.count })); onAdded(); }
     catch (x) { setErr(errText(x)); }
     setBusy(false);
   };
@@ -75,6 +83,7 @@ function ByAi({ onAdded }: { onAdded: () => void }) {
     <p className="muted">要先在品牌名旁边的 ✎ 里填好品类。每题都由程序检查，不合格的不加。</p>
     {err && <div className="error">{err}</div>}
     <form className="form-col" onSubmit={go}>
+      <Strategy value={strategy} change={setStrategy} />
       <label>目标客户（可以不填）<input placeholder="养宠物的上班族" value={f.audience} onChange={(e) => setF({ ...f, audience: e.target.value })} /></label>
       <label>使用场景（可以不填）<input placeholder="小户型、铺了地毯" value={f.scene} onChange={(e) => setF({ ...f, scene: e.target.value })} /></label>
       <label>竞品（可以不填，写到它们的题不要）<input placeholder="几个用顿号隔开" value={f.competitor} onChange={(e) => setF({ ...f, competitor: e.target.value })} /></label>
@@ -86,18 +95,20 @@ function ByAi({ onAdded }: { onAdded: () => void }) {
 }
 
 function Typed({ onDone }: { onDone: (msg: string) => void }) {
+  const [strategy, setStrategy] = useState('natural');
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const go = async (e: React.FormEvent) => {
     e.preventDefault(); setErr(''); setBusy(true);
     try {
-      const r = await api.batchAddQuestions('candidate', text.split('\n').map((s) => s.trim()).filter(Boolean));
-      onDone(`加了 ${r.added} 题到备选库${r.skipped ? `，${r.skipped} 题重复没有加` : ''}${r.unsorted ? `。有 ${r.unsorted} 题分不出是哪一类，标了「待分类」，请在表里选` : ''}`);
+      const r = await api.batchAddQuestions('candidate', text.split('\n').map((s) => s.trim()).filter(Boolean), strategy);
+      onDone(`加了 ${r.added} 题到备选库${r.skipped ? `，${r.skipped} 题重复没有加` : ''}${r.unsorted ? `。有 ${r.unsorted} 题分不出是哪一类，标了「待分类」，请在表里选` : ''}${r.flagged ? `。有 ${r.flagged} 题要再看一眼，原因写在题目下面` : ''}`);
     } catch (x) { setErr(errText(x)); setBusy(false); }
   };
   return <form className="form-col" onSubmit={go}>
     {err && <div className="error">{err}</div>}
+    <Strategy value={strategy} change={setStrategy} />
     <label>一行一题，照客户平时说话的样子写<textarea required rows={10} value={text} onChange={(e) => setText(e.target.value)} /></label>
     <div><button className="btn btn-primary" disabled={busy}>加上</button></div>
   </form>;

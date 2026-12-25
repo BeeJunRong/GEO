@@ -28,6 +28,7 @@ EVERY = {"day": "每天", "week": "每周", "month": "每月"}
 MAX_PLANS = 12       # 一个品牌最多几个，免得把次数都占光
 REMIND_HOUR = 9      # 每天几点提醒任务到期
 LOOK_EVERY_S = 30
+RETRY = timedelta(minutes=30)  # 前一个采集没结束时，过多久再来看
 WHO = {"username": "定时计划", "role": "system"}
 _looked = 0.0
 
@@ -66,8 +67,8 @@ def create(product_id: str, b: dict[str, Any], user: dict[str, Any]) -> dict[str
     mine = {"product_id": product_id}
     if col("schedules").count_documents(live(mine)) >= MAX_PLANS:
         raise JobError(f"一个品牌最多 {MAX_PLANS} 个计划，请先删掉不用的")
-    if col("schedules").find_one(live({**mine, "kind": kind, **({"platform": b["platform"]} if kind == "collect" else {"every": every})})):
-        raise JobError(f"{platform_label(b['platform'])}已经有一个计划了，请先删掉它" if kind == "collect" else f"{period.KINDS[every]}已经有一个计划了")
+    if col("schedules").find_one(live({**mine, "kind": kind, **({"platform": b["platform"], "every": every} if kind == "collect" else {"every": every})})):
+        raise JobError(f"{platform_label(b['platform'])}已经有{EVERY[every]}的计划了，请先删掉它" if kind == "collect" else f"{period.KINDS[every]}已经有一个计划了")
     doc = {"schedule_id": f"sc-{uuid.uuid4().hex[:8]}", **mine, "kind": kind, "every": every, "at_day": day if every != "day" else 0, "hour": b["hour"], **what,
            "on": True, "next_at": next_time(every, b["hour"], day, _now()), "last": None, "created_by": user.get("username"), "created_at": _now()}
     col("schedules").insert_one(doc)
@@ -99,32 +100,105 @@ def listing(product_id: str, kind: str) -> list[dict[str, Any]]:
 
 
 # ---- 到点了 ----
-def _collect(p: dict[str, Any]) -> str:
+def _week_of(at: datetime) -> tuple[datetime, datetime]:
+    """这个时间所在的自然周（北京时间周一零点起），[开始, 结束)。"""
+    day = at.replace(tzinfo=at.tzinfo or timezone.utc).astimezone(BEIJING).replace(hour=0, minute=0, second=0, microsecond=0)
+    first = day - timedelta(days=day.weekday())
+    return first, first + timedelta(days=7)
+
+
+def _monthly_replaces(p: dict[str, Any]) -> bool:
+    """这一周有没有全量来代替重点题：还没到点的算，已经做成的算；没做成的、被取消的、计划建晚了的都不算。"""
+    if p["every"] != "week" or p["scope"] != "priority":
+        return False
+    monthly = col("schedules").find_one(live({
+        "product_id": p["product_id"], "platform": p["platform"], "kind": "collect",
+        "on": True, "every": "month", "scope": "standard",
+    }))
+    if not monthly:
+        return False
+    def utc(at: datetime) -> datetime:
+        return at.replace(tzinfo=at.tzinfo or timezone.utc)
+    first, end = _week_of(max(utc(p["next_at"]), _now()))  # 停机错过的，按补做的这一周算
+    if utc(monthly["next_at"]) < end:
+        return True
+    last = monthly.get("last") or {}
+    if not last.get("ok") or not first <= utc(last["at"]) < end:
+        return False
+    return not _came_to_nothing(last.get("job_id"))
+
+
+def _came_to_nothing(job_id: str | None) -> bool:
+    """这次采集有没有白开始：被取消了，或者结束时一条回答都没有。回答采到了、只是打分没做完的不算，重新打分就行。"""
+    job = col("collect_jobs").find_one({"job_id": job_id}) if job_id else None
+    if not job or job["status"] in store.OPEN:
+        return False
+    return job["status"] == "cancelled" or job["status"] == "failed" and not col("collect_tasks").find_one({"job_id": job_id, "status": "done"})
+
+
+def _wake_priority(p: dict[str, Any]) -> None:
+    """全量没有做成：这一周因为它跳过的重点题，现在补上，免得一整周没有数。"""
+    if p["kind"] != "collect" or p["every"] != "month" or p["scope"] != "standard":
+        return
+    first, end = _week_of(_now())
+    col("schedules").update_many(live({
+        "product_id": p["product_id"], "platform": p["platform"], "kind": "collect", "on": True, "every": "week", "scope": "priority",
+        "last.skipped": True, "last.at": {"$gte": first.astimezone(timezone.utc), "$lt": end.astimezone(timezone.utc)}}),
+        {"$set": {"next_at": _now(), "last.skipped": False}})  # 一起改掉「跳过」，几个执行进程同时看到也只补一次
+
+
+def _check_full_rounds() -> None:
+    """全量开始时好好的，后来被取消或者一条都没采到：也要把这一周的重点题补上。补过就不再是「跳过」，不会补两次。"""
+    first, end = _week_of(_now())
+    for p in col("schedules").find(live({"kind": "collect", "on": True, "every": "month", "scope": "standard", "last.ok": True,
+                                         "last.at": {"$gte": first.astimezone(timezone.utc), "$lt": end.astimezone(timezone.utc)}})):
+        if _came_to_nothing(p["last"].get("job_id")):
+            _wake_priority(p)
+
+
+def _collect(p: dict[str, Any]) -> dict[str, Any]:
+    if _monthly_replaces(p):
+        return {"text": "本周有每月全量计划，跳过重点采集", "skipped": True}
+    if store.open_job(p["product_id"], p["platform"]):
+        raise JobError("上一个采集还没结束")
     draft = store.create_draft("formal", p["platform"], product_id=p["product_id"], scope=p["scope"], repeats=p["repeats"])
     if problems := estimate(draft)["problems"]:
         raise JobError("；".join(problems))
     job = store.confirm(draft["job_id"], WHO)
-    return f"开始问了，第 {job['collect_round']} 轮，共 {job['total']} 次"
+    return {"text": f"开始问了，第 {job['collect_round']} 轮，共 {job['total']} 次", "job_id": job["job_id"]}
 
 
-def _report(p: dict[str, Any]) -> str:
+def _report(p: dict[str, Any]) -> dict[str, Any]:
     """出上一期的：周一早上出的是上周的周报。"""
     first, _ = period.span(p["every"], _now().astimezone(BEIJING).date())
     last_day: date = first - timedelta(days=1)
     start = period.start_of(p["every"], last_day, p["product_id"])
     period.generate(p["product_id"], p["every"], last_day, plan=start["plan"], actor=WHO)
     notify.send("report_ready", "有报告草稿等审核", "到「报告 › 日周月报」看一遍，管理员通过后客户才看得到")
-    return f"草稿出好了：{start['days']}"
+    return {"text": f"草稿出好了：{start['days']}"}
+
+
+def _wait(p: dict[str, Any]) -> None:
+    """同一个平台一次只能采一个。前面的没结束就过一会儿再来，不能把这一次丢掉：每月的丢了要再等一个月。"""
+    again = min(next_time(p["every"], p["hour"], p["at_day"], _now()), _now() + RETRY)
+    col("schedules").update_one({"schedule_id": p["schedule_id"], "on": True}, {"$set": {
+        "next_at": again, "last": {"at": _now(), "ok": False, "waiting": True, "text": "上一个采集还没结束，等它结束后自动开始"}}})
+    if not (p.get("last") or {}).get("waiting"):
+        send_alert("collect_failed", f"{platform_label(p['platform'])}定时采集在等上一个采集结束（{p['schedule_id']}）", "上一个如果暂停了，要有人点继续或者取消")
 
 
 def _run(p: dict[str, Any]) -> None:
     try:
-        ok, text = True, (_collect if p["kind"] == "collect" else _report)(p)
+        ok, did = True, (_collect if p["kind"] == "collect" else _report)(p)
     except Exception as exc:  # noqa: BLE001  # 一个计划出错，不能影响别的
-        ok, text = False, str(exc)[:300] if isinstance(exc, ValueError) else f"出错了（{type(exc).__name__}）"
+        if p["kind"] == "collect" and store.open_job(p["product_id"], p["platform"]):
+            return _wait(p)
+        ok, did = False, {"text": str(exc)[:300] if isinstance(exc, ValueError) else f"出错了（{type(exc).__name__}）"}
         what = f"{platform_label(p['platform'])}定时采集" if p["kind"] == "collect" else f"定时出{period.KINDS[p['every']]}"
         send_alert("collect_failed" if p["kind"] == "collect" else "report_failed", f"{what}没有做成（{p['schedule_id']}）", "到页面上看原因")
-    col("schedules").update_one({"schedule_id": p["schedule_id"]}, {"$set": {"last": {"at": _now(), "ok": ok, "text": text}}})
+    col("schedules").update_one({"schedule_id": p["schedule_id"]}, {"$set": {"last": {"at": _now(), "ok": ok, **did}}})
+    if not ok:
+        _wake_priority(p)
 
 
 def _remind() -> None:
@@ -146,6 +220,7 @@ def _remind() -> None:
 def run_due() -> int:
     """把到点的都做掉，返回做了几个。停机时错过的，开机后只补一次。"""
     n = 0
+    _check_full_rounds()
     while p := col("schedules").find_one(live({"on": True, "next_at": {"$lte": _now()}}), sort=[("next_at", 1)]):
         new = next_time(p["every"], p["hour"], p["at_day"], _now())
         mine = col("schedules").find_one_and_update({"schedule_id": p["schedule_id"], "on": True, "next_at": p["next_at"]}, {"$set": {"next_at": new}},
@@ -153,7 +228,7 @@ def run_due() -> int:
         if not mine:
             continue  # 别的执行进程先拿到了
         if col("products").find_one(live({"product_id": p["product_id"]})):
-            _run(mine)
+            _run({**mine, "next_at": p["next_at"]})
             n += 1
     _remind()
     return n

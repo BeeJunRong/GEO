@@ -1,5 +1,7 @@
 import { useEffect, useState, type CSSProperties } from 'react';
 import { api, getProduct, PLATFORMS as ALL, type AutoPlatform, type RunCurrent, type RunEstimate, type RunJob } from '../api';
+import { Drawer } from '../components/ui';
+import { Detail } from './Answers';
 import ManualImport from '../components/ManualImport';
 import Plans from '../components/Plans';
 import { JOB_STATUS, ScoreCard } from '../components/ScoreJob';
@@ -14,11 +16,13 @@ const STAGES = [
   { key: 'report', label: '报表' },
 ];
 const VERSIONS: Record<string, string> = { formal: '标准库', candidate: '备选库' };  // 只采标准库；备选库只在以前的记录里有
-const SCOPES: Record<string, string> = { standard: '标准（全部问题）', no_brand: '不含品牌名的问题', quick: '快速（每类随机抽 2 题）' };
+const SCOPES: Record<string, string> = { priority: '重点题（固定和对照）', standard: '标准（全部问题）', no_brand: '不含品牌名的问题', quick: '快速（每类随机抽 2 题）' };
+const STRATEGY: Record<string, string> = { natural: '自然原题', scenario: '消费者场景', structured: '结构化提问' };
+const TASK: Record<string, string> = { pending: '还没问', running: '正在问', done: '采到了', failed: '没采到', cancelled: '取消了' };
 const RUN_STATUS: Record<string, string> = { running: '进行中', finished: '已完成', cancelled: '已取消' };
 
 const time = (s?: string | null) => (s ? new Date(`${s.replace(' ', 'T').slice(0, 19)}Z`).toLocaleString('zh-CN', { hour12: false }) : '-');
-const money = (v: number | null) => (v == null ? '未知' : `${v} 元`);
+const money = (v: number | null) => (v == null ? '未知' : `${+v.toFixed(4)} 元`);
 function duration(s: number) {
   if (s < 60) return `${Math.round(s)} 秒`;
   const m = Math.round(s / 60);
@@ -65,6 +69,9 @@ function JobCard({ job, busy, act }: { job: RunJob; busy: boolean; act: (a: 'pau
   const cancel = () => {
     if (window.confirm(job.manual ? '取消这次导入？填好的回答不会留在草稿里：用表格导的，要重新传一次文件；在页面上贴的，要一条条重新贴。' : `取消这次采集？已经采到的 ${job.done} 条回答会留着，剩下的不再问。`)) act('cancel');
   };
+  const again = () => {
+    if (!job.failed || window.confirm(`继续后，会把 ${job.failed} 条没采到的重新问一遍，次数和费用另外算。继续吗？`)) act('resume');
+  };
   return (
     <div className="card run-job">
       <div className="run-job-head">
@@ -72,7 +79,7 @@ function JobCard({ job, busy, act }: { job: RunJob; busy: boolean; act: (a: 'pau
         <span className="muted">第 {job.collect_round} 轮 · {time(job.confirmed_at)}{job.confirmed_by ? ` · ${job.confirmed_by}` : ''}</span>
         <span className="run-job-btns">
           {(job.status === 'queued' || job.status === 'running') && !reporting && !waiting && !job.manual && <button className="btn" disabled={busy} onClick={() => act('pause')}>暂停</button>}
-          {job.status === 'paused' && <button className="btn btn-primary" disabled={busy} onClick={() => act('resume')}>继续</button>}
+          {job.status === 'paused' && <button className="btn btn-primary" disabled={busy} onClick={again}>继续</button>}
           {['queued', 'running', 'paused'].includes(job.status) && !reporting && !waiting && <button className="btn" disabled={busy} onClick={cancel}>取消</button>}
         </span>
       </div>
@@ -93,7 +100,56 @@ function JobCard({ job, busy, act }: { job: RunJob; busy: boolean; act: (a: 'pau
   );
 }
 
-export default function Runs() {
+function CollectionHistory() {
+  const [page, setPage] = useState<Awaited<ReturnType<typeof api.collectionHistory>>>();
+  const [info, setInfo] = useState<Awaited<ReturnType<typeof api.collectionDetail>>>();
+  const [answer, setAnswer] = useState('');
+  const [offset, setOffset] = useState(0);
+  const [error, setError] = useState('');
+  const load = async (start: number) => {
+    try { setPage(await api.collectionHistory(start)); setOffset(start); setError(''); }
+    catch { setError('无法读取运行历史'); }
+  };
+  return <details className="fold" onToggle={e => { if (e.currentTarget.open) load(0); }}>
+    <summary>采集运行历史</summary>
+    {error && <p className="error">{error}</p>}
+    {page && <><div className="table-scroll"><table><thead><tr><th>确认时间</th><th>渠道</th><th>轮次</th><th>进度</th><th>状态</th><th>依据</th></tr></thead><tbody>
+      {page.jobs.map(j => <tr key={j.job_id}><td>{time(j.confirmed_at)}</td><td>{j.platform_label}</td><td>{j.collect_round}</td>
+        <td>成功 {j.done}/{j.total} · 失败 {j.failed}</td><td>{JOB_STATUS[j.status]?.text ?? j.status}</td>
+        <td><button className="btn" onClick={() => api.collectionDetail(j.job_id).then(setInfo).catch(() => setError('无法读取详情'))}>查看详情</button></td></tr>)}
+    </tbody></table></div>
+    {!page.jobs.length && <p>尚无已确认的采集任务</p>}
+    <button className="btn" disabled={!offset} onClick={() => load(offset - 20)}>上一页</button>
+    <button className="btn" disabled={!page.more} onClick={() => load(offset + 20)}>下一页</button></>}
+    {answer ? <Detail id={answer} onClose={() => setAnswer('')} /> : info && <Drawer title={`${info.job.platform_label} · 第 ${info.job.collect_round} 轮`} onClose={() => setInfo(undefined)}>
+      <p>确认人 {info.job.confirmed_by} · 发出 {info.job.asked} 次 · 费用 {money(info.job.cost)}</p>
+      <div className="table-scroll"><table><thead><tr><th>问题</th><th>第几次</th><th>什么时候</th><th>结果</th><th>费用</th><th /></tr></thead><tbody>
+        {info.tasks.map(t => <tr key={t.task_id}><td>{t.text}<div className="muted">{STRATEGY[t.strategy ?? 'natural']}</div></td><td>{t.repeat_idx}</td><td>{time(t.finished_at)}{t.elapsed_s != null && <div className="muted">用了 {duration(t.elapsed_s)}</div>}</td>
+          <td>{TASK[t.status] ?? t.status}{t.reason && <div className="late">{t.reason}</div>}</td><td style={{ whiteSpace: 'nowrap' }}>{money(t.cost)}</td>
+          <td>{t.snapshot_id && <button className="btn" onClick={() => setAnswer(t.snapshot_id!)}>原始回答</button>}</td></tr>)}</tbody></table></div>
+    </Drawer>}
+  </details>;
+}
+
+function MonthlyCap({ platform, changed }: { platform: string; changed: () => void }) {
+  const [data, setData] = useState<Awaited<ReturnType<typeof api.monthlyCap>>>();
+  const [note, setNote] = useState('');
+  useEffect(() => { api.monthlyCap(platform).then(setData).catch(() => setNote('读取额度失败')); }, [platform]);
+  return <details className="fold"><summary>当前品牌与渠道的月度额度</summary>
+    {data && <form className="toolbar" onSubmit={async e => {
+      e.preventDefault();
+      const n = Number(new FormData(e.currentTarget).get('limit'));
+      try { setData(await api.saveMonthlyCap(platform, n)); changed(); setNote('已保存'); }
+      catch { setNote('保存失败，请检查额度'); }
+    }}>
+      <label>每月最多提问 <input name="limit" type="number" defaultValue={data.limit} min={0} max={data.global_limit} required /> 次</label>
+      <span>当前可用 {data.remaining} 次，全部品牌合计上限 {data.global_limit} 次</span>
+      <button className="btn">保存</button>
+    </form>}{note}
+  </details>;
+}
+
+export default function Runs({ admin }: { admin: boolean }) {
   const [cur, setCur] = useState<RunCurrent | null>(null);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
@@ -103,7 +159,7 @@ export default function Runs() {
   const ready = auto.filter((p) => !p.why);
   const platform = (ready.find((p) => p.id === shared) ?? ready[0] ?? auto.find((p) => p.id === shared))?.id ?? 'deepseek_api';
   const [scope, setScope] = useState('standard');
-  const [repeats, setRepeats] = useState(5);
+  const repeats = 3;
   const [est, setEst] = useState<RunEstimate | null>(null);
   const [prodName, setProdName] = useState('');
   useEffect(() => {
@@ -161,13 +217,10 @@ export default function Runs() {
         <select value={scope} onChange={(e) => pick(setScope)(e.target.value)}>
           {Object.entries(SCOPES).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
         </select>
-        <select value={repeats} onChange={(e) => pick(setRepeats)(Number(e.target.value))} title="同一问句重复提问，用来看结果是否稳定；次数越多，采集时间越长">
-          <option value={5}>每题问 5 次</option>
-          <option value={3}>每题问 3 次</option>
-          <option value={1}>每题问 1 次</option>
-        </select>
+        <span className="muted">每题问 3 次</span>
         <button className="btn btn-primary" disabled={busy} onClick={look}>看预估</button>
       </div>
+      {admin && <MonthlyCap key={platform} platform={platform} changed={() => setEst(null)} />}
       <ManualImport onDone={refresh} />
       {est && <Estimate key={est.job_id} est={est} busy={busy} onStart={start} onClose={() => setEst(null)} />}
 
@@ -178,6 +231,7 @@ export default function Runs() {
       })}
       {cur && jobs.length === 0 && !est && <div className="empty">还没有采集任务。选好平台和次数，点「看预估」。</div>}
 
+      <CollectionHistory />
       <Plans kind="collect" platforms={ready} />
 
       {runInfo && (

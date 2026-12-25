@@ -41,7 +41,7 @@ def _deepseek_parse(model: str, data: dict[str, Any]) -> tuple[Answer, str | Non
 def _qwen_body(model: str, question: str) -> dict[str, Any]:
     return {"model": model, "input": {"messages": [{"role": "user", "content": [{"text": question}]}]},
             "parameters": {"result_format": "message", "enable_thinking": False, "enable_search": True,
-                           "search_options": {"forced_search": True, "enable_source": True}}}
+                           "search_options": {"forced_search": False, "enable_source": True}}}
 
 
 def _qwen_parse(model: str, data: dict[str, Any]) -> tuple[Answer, str | None]:
@@ -50,7 +50,7 @@ def _qwen_parse(model: str, data: dict[str, Any]) -> tuple[Answer, str | None]:
     content, usage = choice["message"].get("content"), data.get("usage") or {}
     if isinstance(content, list):
         content = "".join(part.get("text") or "" for part in content)
-    # 这里强制搜索，没有结果就是没搜成：被限流时接口不报错，search_info 没有或者是空的
+    # 没有搜索结果时，结合平台用量判断是否发起搜索。
     found = (out.get("search_info") or {}).get("search_results") or []
     return Answer(
         text=content or "", model=model,
@@ -64,7 +64,7 @@ def _chat_body(**search: Any) -> Callable[[str, str], dict[str, Any]]:
     """豆包、混元、文心的对话接口长得一样，只有联网搜索的开关不同。思考都关掉。"""
     def body(model: str, question: str) -> dict[str, Any]:
         return {"model": model, "messages": [{"role": "user", "content": question}], "stream": False,
-                "thinking": {"type": "disabled"}, "web_search_options": search}
+                "thinking": {"type": "disabled"}, "web_search_options": dict(search)}
     return body
 
 
@@ -91,7 +91,7 @@ def _hunyuan_parse(model: str, data: dict[str, Any]) -> tuple[Answer, str | None
 
 
 def _ernie_parse(model: str, data: dict[str, Any]) -> tuple[Answer, str | None]:
-    """这里强制搜索，没有结果就是没搜成。"""
+    """来源列表和搜索用量独立解析。"""
     found = data["choices"][0]["message"].get("search_results") or []
     searched = ((data.get("usage") or {}).get("prompt_tokens_details") or {}).get("web_search", 0)
     return _chat(model, data, [r["url"] for r in found], searched, "ok" if found else "unavailable")
@@ -135,8 +135,37 @@ ENGINES = {
     "hunyuan_api": Engine("https://tokenhub.tencentmaas.com/v1/chat/completions", "TOKENHUB_API_KEY",
                           "hy4", _chat_body(enable=True), _hunyuan_parse),
     "ernie_api": Engine("https://qianfan.baidubce.com/v2/chat/completions", "QIANFAN_API_KEY",
-                        "ernie-5.5-flash-preview", _chat_body(search_mode="required"), _ernie_parse),
+                        "ernie-5.5-flash-preview", _chat_body(search_mode="auto"), _ernie_parse),
 }
+
+
+# 仅描述现有请求模板，不代表已用真实账号验证过平台能力。
+FORCED_TEMPLATES = frozenset({"qwen_api", "ernie_api"})
+
+
+def prepare_request(platform: str, question: str, *, mode: str = "native") -> dict[str, Any]:
+    """离线预览和实际发送共用同一个请求构造入口，不读取凭证。"""
+    if platform not in ENGINES or mode not in ("native", "forced"):
+        raise ValueError("未知的 API 平台或模式")
+    if not question.strip():
+        raise ValueError("问题不能为空")
+    if mode == "forced" and platform not in FORCED_TEMPLATES:
+        raise ValueError("该平台尚未接入强制搜索参数")
+    engine = ENGINES[platform]
+    body = engine.body(engine.model, question)
+    if mode == "forced":
+        if platform == "qwen_api":
+            body["parameters"]["search_options"]["forced_search"] = True
+        else:
+            body["web_search_options"] = {"search_mode": "required"}
+    return body
+
+
+def api_capabilities() -> list[dict[str, Any]]:
+    """配置状态不代表鉴权成功，不能据此判断是否真的联网。"""
+    return [{"platform": name, "model": engine.model, "key_env": engine.key_env,
+             "configured": has_key(name), "forced_template": name in FORCED_TEMPLATES}
+            for name, engine in ENGINES.items()]
 
 
 def has_key(platform: str) -> bool:
@@ -189,12 +218,13 @@ def _raise_api_error(status: int, data: Any) -> None:
     raise CollectError(f"http_{status}" + (f":{code}" if code else ""), pause=pause)
 
 
-def ask(platform: str, question: str) -> Answer:
+def ask(platform: str, question: str, *, mode: str = "native") -> Answer:
     """问一句，返回回答。没拿到完整回答就抛 CollectError，不返回半截内容。"""
+    body = prepare_request(platform, question, mode=mode)
     e = ENGINES[platform]
     key = api_key(platform)
     t0 = time.monotonic()
-    status, raw = _post(e.url, key, e.body(e.model, question))
+    status, raw = _post(e.url, key, body)
     try:
         data = json.loads(raw)
     except ValueError:
@@ -213,5 +243,25 @@ def ask(platform: str, question: str) -> Answer:
         raise CollectError("empty_answer", usage=ans.usage)
     ans.cited_urls = list(dict.fromkeys(ans.cited_urls))
     ans.latency_s = round(time.monotonic() - t0, 2)
+    # 缺失计量字段与显式的 0 不同，不能用费用估算的默认值判断。
+    usage = data.get("usage") or {}
+    counters = {
+        "qwen_api": ("plugins", "search", "count"),
+        "ernie_api": ("prompt_tokens_details", "web_search"),
+        "doubao_api": ("tool_usage", "web_search"),
+        "hunyuan_api": ("tool_usage", "web_search_call"),
+        "deepseek_api": ("server_tool_use", "tool_search"),
+    }
+    count = usage
+    for field in counters.get(platform, ()):
+        count = count.get(field) if isinstance(count, dict) else None
+    if platform == "kimi_api":
+        count = ans.usage["search_count"]
+    if ans.cited_urls or (isinstance(count, (float, int)) and count > 0):
+        ans.search_state = "searched"
+    elif count == 0:
+        ans.search_state = "not_searched"
+        if platform in FORCED_TEMPLATES:
+            ans.cited_urls_status = "ok"
     ans.raw = data
     return ans

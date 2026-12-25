@@ -6,7 +6,7 @@ import { api, getProduct, getUser, fmtTime, percent, type ReportRun, type Questi
 import { PAGE_LABEL, PAGE_ROLES, type PageKey } from '../App';
 import Icon from '../components/icons';
 import { Bars3D, Radar, Ring, Spark, Trend, type Axis } from './dashboardCharts';
-import { combined, companies, first, last, moved, range, seriesOf, short, whole, type Series } from './dashboardData';
+import { combined, companies, first, homeNote, last, moved, range, seriesOf, short, whole, type Series } from './dashboardData';
 import { Articles, KpiCard, Mistakes, RawTable, Retests, citedNow } from './dashboardBlocks';
 import type { Pending } from './pending';
 
@@ -115,7 +115,7 @@ function ClientHome({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
           )}
           <Retests list={comps} onOpen={() => onNavigate('retest')} />
           <p className="muted">
-            综合得分是各平台提到次数相加再除以回答总数（{now.k} ÷ {now.n}），只用来看大趋势；各平台的数据来源不同，比高低请看每家自己的数。
+            综合得分是各平台提到次数相加再除以回答总数（{now.k} ÷ {now.n}），只用来看大趋势；各平台的数据来源不同，比高低请看每家自己的数。{homeNote(list ?? [])}
             最近一份报告：{fmtTime((list ?? []).map((r) => r.created_at).sort().pop()!)}
           </p>
           <div className="toolbar"><button className="btn btn-primary" onClick={() => onNavigate('reports')}>查看完整报告</button></div>
@@ -230,7 +230,7 @@ function StaffHome({ onNavigate, role, pending }: { onNavigate: (p: PageKey) => 
               </h1>
               <p className="muted">
                 {up.length ? `${up.join('、')}比开始时高。` : ''}{down.length ? `${down.join('、')}比开始时低。` : ''}
-                {!flat.length ? '' : flat.length <= 3 ? `${flat.join('、')}还没有测出变化。` : flat.length === series.length ? '各平台都还没有测出变化。' : `其余 ${flat.length} 个平台还没有测出变化。`}{!start ? '只测过一轮，复测后才能比。' : ''}
+                {!flat.length ? '' : flat.length <= 3 ? `${flat.join('、')}还没有测出变化。` : flat.length === series.length ? '各平台都还没有测出变化。' : `其余 ${flat.length} 个平台还没有测出变化。`}{!start ? '只测过一轮，复测后才能比。' : ''}{homeNote(staffReports)}
               </p>
               <div className="dash-score">
                 <Ring value={whole(now)} label={`综合得分 ${whole(now)}，满分 100`} />

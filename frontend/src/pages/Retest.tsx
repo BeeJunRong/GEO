@@ -31,7 +31,7 @@ export default function Retest({ role: roleProp }: { role?: string } = {}) {
 
   const load = () => { api.comparisons().then(setComps).catch((e) => setErr(String(e))); };
   const loadQs = () => api.questions().then((all) => {
-    const free = all.filter((q) => !q.contains_brand_word);
+    const free = all.filter((q) => !q.contains_brand_word && (q.strategy || 'natural') === 'natural');
     setQs(free);
     setPicked(new Set(free.filter((q) => q.is_control).map((q) => q.question_id)));
   }).catch((e) => setErr(String(e)));

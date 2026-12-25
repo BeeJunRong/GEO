@@ -24,7 +24,7 @@ from ..scoring.engine import RULE_VERSION
 from ..scoring.lexicon import RS_CATEGORY_SCORES, RS_NOT_MENTIONED
 from ..scoring.persist import reviewed, unmeasured
 from ..utils.product_match import product_name
-from ..utils.snapshots import is_brand_question, is_manual, latest_round, round_filter, valid_snapshots
+from ..utils.snapshots import STRATEGIES, group_of, is_manual, latest_round, round_filter, valid_snapshots
 from ..utils.soft_delete import live
 from ..utils.stats import mean_score, ppi_helps, ppi_rate, tally, wilson
 from ..verify import queue
@@ -46,6 +46,7 @@ LABELS: dict[str, dict[str, str]] = {
         "group": "问句分组",
         "natural": "不含品牌名（主指标）",
         "branded": "含品牌名（仅参考）",
+        **{k: f"{v}（单列）" for k, v in STRATEGIES.items() if k != "natural"},
         "total_questions": "问句数",
         "answered": "有效回答",
         "group_note": "含品牌名的问句，回答几乎都会提到品牌，所以单独统计，不计入主指标。有效回答不含未采到的回答。",
@@ -107,6 +108,8 @@ LABELS: dict[str, dict[str, str]] = {
         "group": "Question group",
         "natural": "Without brand name (primary)",
         "branded": "With brand name (reference only)",
+        "scenario": "Consumer scenario (separate)",
+        "structured": "Structured prompt (separate)",
         "total_questions": "Questions",
         "answered": "Valid answers",
         "group_note": "Questions that already name the brand almost always get a mention, so they are reported separately and excluded from the primary metrics. Uncollected answers are not counted as valid.",
@@ -200,15 +203,18 @@ def _other_platforms(version: str, platform: str, product_id: str) -> list[tuple
     return [(p, n, collect_run_data(version, p, product_id=product_id, collect_round=n)) for p, n in rounds if n]
 
 
+APART = ("scenario", "structured")  # 单独出数、不进主指标的两种问法
+
+
 def question_counts(question_set_version: str, product_id: str,
                     rows: list[dict[str, Any]]) -> dict[str, int]:
-    """两组问句各有多少题（含没采到回答的），用来看有效回答的覆盖情况。"""
-    group = {q["question_id"]: is_brand_question(q) for q in col("questions").find(
+    """各组问句有多少题（含没采到回答的），用来看有效回答的覆盖情况。"""
+    group = {q["question_id"]: group_of(q) for q in col("questions").find(
         live({"question_set_version": question_set_version, "frozen": True, "product_id": product_id}))}
     for r in rows:
-        group.setdefault(r["snapshot"].get("question_id"), is_brand_question(r["question"]))
-    branded = sum(group.values())
-    return {"natural": len(group) - branded, "branded": branded}
+        group.setdefault(r["snapshot"].get("question_id"), group_of(r["question"]))
+    n = Counter(group.values())
+    return {k: n[k] for k in ("natural", "branded", *APART)}
 
 
 def _stats(rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -246,14 +252,13 @@ def _reliability(rows: list[dict[str, Any]]) -> dict[str, int]:
 
 
 def build_report_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
-    """内部报表的概览汇总：顶层 k/n 是不含品牌名问题的主指标。"""
+    """内部报表的概览汇总：顶层 k/n 是主指标，只算不含品牌名的自然原题。"""
     def group(group_rows: list[dict[str, Any]]) -> dict[str, int]:
         rel = _reliability(group_rows)
         return {"k": rel["k"], "n": rel["n"], "k_q": rel["k_q"], "n_q": rel["n_q"]}
 
-    natural = group([r for r in rows if not is_brand_question(r["question"])])
-    branded = group([r for r in rows if is_brand_question(r["question"])])
-    return {**natural, "natural": natural, "branded": branded}
+    each = {k: group([r for r in rows if group_of(r["question"]) == k]) for k in ("natural", "branded", *APART)}
+    return {**each["natural"], **each}
 
 
 def _human_category(score: dict[str, Any]) -> str | None:
@@ -310,9 +315,10 @@ def render_html(rows: list[dict[str, Any]], language: str, brand_name: str, incl
                 counts: dict[str, int], collect_round: int | None = None,
                 others: list[tuple[str, int, list[dict[str, Any]]]] | None = None) -> str:
     L = LABELS.get(language, LABELS["zh"])
-    natural = [r for r in rows if not is_brand_question(r["question"])]
-    branded = [r for r in rows if is_brand_question(r["question"])]
+    natural, branded = ([r for r in rows if group_of(r["question"]) == k] for k in ("natural", "branded"))
+    apart = {k: g for k in APART if (g := [r for r in rows if group_of(r["question"]) == k])}  # 问过才列
     st, bst = _stats(natural), _stats(branded)
+    ast = {k: _stats(g) for k, g in apart.items()}
     e = html.escape
     now = datetime.now(timezone.utc).isoformat()
 
@@ -324,9 +330,9 @@ def render_html(rows: list[dict[str, Any]], language: str, brand_name: str, incl
         return L["acc_note"] if key == "acc" and s["scored"] else L["no_data"]
 
     overview_rows = "".join(
-        f"<tr><td>{e(L[key])}</td><td>{counts[key]}</td><td>{s['scored']}</td>"
+        f"<tr><td>{e(L[key])}</td><td>{counts.get(key, 0)}</td><td>{s['scored']}</td>"
         + "".join(f"<td>{e(show(s, k))}</td>" for k in ("avg_score", "mr", "pr", "rs", "acc")) + "</tr>"
-        for key, s in (("natural", st), ("branded", bst))
+        for key, s in (("natural", st), ("branded", bst), *ast.items())
     )
 
     def rate(k: int, n: int) -> str:
@@ -338,12 +344,12 @@ def render_html(rows: list[dict[str, Any]], language: str, brand_name: str, incl
         f"<tr><td>{e(L[key])}</td><td>{e(rate(x['k'], x['n']))}</td><td>{e(rate(x['k_q'], x['n_q']))}</td>"
         f"<td>{x['min_rep'] if x['min_rep'] == x['max_rep'] else str(x['min_rep']) + '–' + str(x['max_rep'])}</td>"
         f"<td>{x['unstable']}</td></tr>"
-        for key, x in (("natural", rel), ("branded", brel))
+        for key, x in (("natural", rel), ("branded", brel), *((k, _reliability(g)) for k, g in apart.items()))
     )
 
     known_n, known_b = ([r for r in g if has_source_info(r)] for g in (natural, branded))
     (site_n, cite_n), (site_b, cite_b) = count_sites(known_n), count_sites(known_b)
-    known = len(known_n) + len(known_b)
+    known, shown = len(known_n) + len(known_b), len(natural) + len(branded)
     top = sorted(set(site_n) | set(site_b), key=lambda h: (-site_n[h], -site_b[h], h))[:TOP_SITES]
     if top:
         site_rows = "".join(f"<tr><td>{e(h)}</td><td>{site_n[h]}/{len(known_n)}</td>"
@@ -353,11 +359,11 @@ def render_html(rows: list[dict[str, Any]], language: str, brand_name: str, incl
                       f"<p class=\"meta\">{e(L['sites_note'].format(n=cite_n + cite_b, total=known))}</p>")
     else:
         sites_html = f"<p class=\"meta\">{e(L['no_sites'] if known else L['no_source_data'])}</p>"
-    if known and known < len(rows):
-        sites_html += f"<p class=\"meta\">{e(L['sites_unknown'].format(n=len(rows) - known))}</p>"
+    if known and known < shown:
+        sites_html += f"<p class=\"meta\">{e(L['sites_unknown'].format(n=shown - known))}</p>"
 
     resident = [(q["question"], "、".join(f"{h}（{n}/{q['asked']}）" for h, n in q["sites"]))
-                for q in resident_sites(rows) if q["sites"]]
+                for q in resident_sites(natural + branded) if q["sites"]]
     if resident:
         resident_html = (f"<table><tr><th>{e(L['question'])}</th><th>{e(L['resident_sites'])}</th></tr>"
                          + "".join(f"<tr><td>{e(q)}</td><td>{e(hosts)}</td></tr>" for q, hosts in resident)
@@ -400,7 +406,7 @@ def render_html(rows: list[dict[str, Any]], language: str, brand_name: str, incl
     def order(r: dict[str, Any]) -> tuple:
         return str(r["snapshot"].get("question_id")), r["snapshot"].get("repeat_idx") or 1
 
-    for r in sorted(natural, key=order) + sorted(branded, key=order):
+    for r in [r for g in (natural, branded, *apart.values()) for r in sorted(g, key=order)]:
         q = r["question"] or {}
         s = r["snapshot"]
         sc = r["score"] or {}
@@ -420,7 +426,7 @@ def render_html(rows: list[dict[str, Any]], language: str, brand_name: str, incl
         rec_txt = f"{rs_d['category']}（{rs_d['score']}）" if rs_d else L["not_measured"] if sc else "-"
         q_rows += (
             f"<tr><td>{e(str(q.get('text') or s.get('question_id') or ''))}</td>"
-            f"<td>{e(L['branded'] if is_brand_question(q) else L['natural'])}</td>"
+            f"<td>{e(L[group_of(q)])}</td>"
             f"<td>{s.get('repeat_idx') or 1}</td>"
             f"<td>{'✓' if mr_d.get('score') else '✗'}</td>"
             f"<td>{e(rank_txt)}</td>"

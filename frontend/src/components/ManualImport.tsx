@@ -67,7 +67,7 @@ function RowForm({ view, row, busy, onSave, onClose }:
 export default function ManualImport({ onDone }: { onDone: () => Promise<unknown> }) {
   const [shared, share] = usePlatform();
   const [platform, setPlatform] = useState(BY_HAND.includes(shared) ? shared : BY_HAND[0]);
-  const [repeats, setRepeats] = useState(5);
+  const [repeats, setRepeats] = useState(3);
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<ImportView | null>(null);
   const [row, setRow] = useState<ImportRow | null>(null);

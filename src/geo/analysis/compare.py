@@ -1,7 +1,7 @@
 """对比上期（M4）：delta 总分/提及率/位次。确定性规则，非模型。docs/09 §2。
 
-主指标只算不含品牌名的问句；含品牌名的问句单列在 base/cur 的 branded 里。
-只比两轮都采到的问句：某一轮只抽了部分题时，题目不同不能直接比。
+主指标只算不含品牌名的自然原题；含品牌名的问句单列在 base/cur 的 branded 里。
+只比两轮都采到、问法也没改过的问句：某一轮只抽了部分题时，题目不同不能直接比。
 对照题是没有做过任何优化的问句，单独算：它跟着一起变，说明是平台自己变了，不能算成优化的效果。
 """
 from __future__ import annotations
@@ -15,8 +15,11 @@ from ..db import col
 from ..scoring.engine import RULE_VERSION
 from ..scoring.persist import unmeasured
 from ..utils.product_match import brand_config, find_mentions
-from ..utils.snapshots import is_brand_question, is_manual, round_filter, valid_snapshots
+from ..utils.snapshots import is_brand_question, is_core, is_manual, round_filter, same_questions, valid_snapshots
 from ..utils.stats import mean_score, percent, wilson
+
+
+MIN_ANSWERS = 10  # 前后两轮、要看的题和对照题各要有这么多条回答，少了不下结论（工程取舍）
 
 
 def _round_pairs(version: str, platform: str, round_no: int, product_id: str) -> list[tuple]:
@@ -35,15 +38,15 @@ def _round_stats(pairs: list[tuple], round_no: int, product_id: str) -> dict[str
     def stats(snaps: list[dict[str, Any]]) -> dict[str, Any]:
         # 两轮都按品牌现在的写法重新找，不用采集时存的结果：中途加过别名会被当成变化
         return _group_stats(snaps, sc, [bool(find_mentions(s["raw_answer_full"], words, exclude)) for s in snaps])
-    target = [s for s, q in pairs if not is_brand_question(q) and not is_control(q)]
+    target = [s for s, q in pairs if is_core(q) and not is_control(q)]
     branded = [s for s, q in pairs if is_brand_question(q)]
     control = [s for s, q in pairs if is_control(q)]
     return {"round": round_no, **stats(target), "branded": stats(branded), "control": stats(control)}
 
 
 def is_control(question: dict[str, Any] | None) -> bool:
-    """对照题。含品牌名的问句几乎总会提到品牌，看不出变化，标了也不算。"""
-    return bool((question or {}).get("is_control")) and not is_brand_question(question)
+    """对照题。含品牌名的问句几乎总会提到品牌，看不出变化；另两种问法和主指标不是一回事：标了也不算。"""
+    return bool((question or {}).get("is_control")) and is_core(question)
 
 
 def rate(mentions: list[bool]) -> dict[str, Any]:
@@ -104,6 +107,8 @@ def conclude(base: dict[str, Any], cur: dict[str, Any], control: dict[str, Any] 
         return {"status": "no_data", "text": "没有数据：除了对照题，没有两轮都采到回答的问题"}
     if not control:
         return {"status": "no_control", "text": "缺少对照题，不能下结论"}
+    if min(g["n"] for g in (base, cur, control["base"], control["cur"])) < MIN_ANSWERS:
+        return {"status": "too_few", "text": f"看不出来：回答太少，要看的问题和对照题，前后两轮各要有 {MIN_ANSWERS} 条以上"}
     if not _moved(base, cur):
         return {"status": "unchanged", "text": "没有测出变化：两轮的可能范围有重叠"}
     d, dc = _delta(base, cur), _delta(control["base"], control["cur"])
@@ -119,7 +124,8 @@ def compare_rounds(version: str, platform: str, cur_round: int, base_round: int,
                    *, product_id: str, save: bool = True) -> dict[str, Any]:
     cur_pairs = _round_pairs(version, platform, cur_round, product_id)
     base_pairs = _round_pairs(version, platform, base_round, product_id)
-    common = {s["question_id"] for s, _ in cur_pairs} & {s["question_id"] for s, _ in base_pairs}
+    both = {s["question_id"] for s, _ in cur_pairs} & {s["question_id"] for s, _ in base_pairs}
+    common = same_questions(base_pairs, cur_pairs)
     cur = _round_stats([p for p in cur_pairs if p[0]["question_id"] in common], cur_round, product_id)
     base = _round_stats([p for p in base_pairs if p[0]["question_id"] in common], base_round, product_id)
 
@@ -137,7 +143,7 @@ def compare_rounds(version: str, platform: str, cur_round: int, base_round: int,
         "base_round": base_round, "cur_round": cur_round,
         "rule_version": RULE_VERSION, "metric_scope": "non_brand_questions",
         "delta_total": None if reason else d("avg_total"), "total_reason": reason, "delta_mention": d("mention_rate"), "delta_rank": d("avg_rank"),
-        "common_questions": len(common),
+        "common_questions": len(common), "rewritten": len(both - common),
         "source_note": source_note((base_round, [s for s, _ in base_pairs]), (cur_round, [s for s, _ in cur_pairs])),
         "base": base, "cur": cur, "control": control, "conclusion": conclude(base, cur, control),
         "review": {"status": "draft", "by": None, "at": None, "note": ""},

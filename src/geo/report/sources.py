@@ -138,3 +138,40 @@ def cited_by_question(rows: list[dict[str, Any]],
     for r in rows:
         groups[r["snapshot"].get("question_id"), r["snapshot"].get("platform")].append(r)
     return {k: _cited(g, site_of) for k, g in groups.items()}
+
+
+def source_change(base: list[dict[str, Any]], cur: list[dict[str, Any]]) -> dict[str, Any]:
+    """两轮引用的网站有什么变化：added 新增、gone 消失、kept 持续出现、unsure 说不准。传进来的两轮要是同一平台、同一批没改过的题。
+
+    只有另一轮这道题的每条回答都拿到了来源信息，才能说「没有了」或「新出现」；缺一条就算说不准。
+    base、cur 是引用了它的回答编号，点开能看原文。
+    """
+    def by_question(rows: list[dict[str, Any]]) -> dict[Any, dict[str, Any]]:
+        out: dict[Any, dict[str, Any]] = {}
+        for r in rows:
+            one = out.setdefault(r["snapshot"]["question_id"], {"asked": 0, "known": 0, "sites": defaultdict(list), "text": (r["question"] or {}).get("text") or ""})
+            one["asked"] += 1
+            if has_source_info(r):
+                one["known"] += 1
+                for host in {h for u in r["snapshot"].get("cited_urls") or [] if (h := main_site(u))}:
+                    one["sites"][host].append(str(r["snapshot"]["_id"]))
+        return out
+    was, now = by_question(base), by_question(cur)
+    states: dict[str, set[str]] = defaultdict(set)
+    ids: dict[str, dict[str, list[str]]] = defaultdict(lambda: {"base": [], "cur": []})
+    for qid in was.keys() & now.keys():
+        a, b = was[qid], now[qid]
+        for host in a["sites"].keys() | b["sites"].keys():
+            ids[host]["base"] += a["sites"].get(host, [])
+            ids[host]["cur"] += b["sites"].get(host, [])
+            other = b if host in a["sites"] else a
+            sure = other["known"] == other["asked"]
+            states[host].add("kept" if host in a["sites"] and host in b["sites"] else ("gone" if other is b else "added") if sure else "unsure")
+    out: dict[str, list[dict[str, Any]]] = {k: [] for k in ("added", "gone", "kept", "unsure")}
+    for host, seen in ids.items():
+        kind = "kept" if seen["base"] and seen["cur"] else "unsure" if "unsure" in states[host] else next(iter(states[host]))
+        out[kind].append({"site": host, **seen})
+    for rows in out.values():
+        rows.sort(key=lambda s: (-len(s["base"]) - len(s["cur"]), s["site"]))
+    count = lambda side: {k: sum(q[k] for q in side.values()) for k in ("asked", "known")}  # noqa: E731
+    return {**out, "base": count(was), "cur": count(now)}

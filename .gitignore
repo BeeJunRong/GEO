@@ -50,3 +50,5 @@ artifacts/backup-*/
 /backup.pass
 /channel_secrets*.json
 /ops/VERSION
+# 离线演示出的报表（虚构数据）
+artifacts/demo/

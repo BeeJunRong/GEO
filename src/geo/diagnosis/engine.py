@@ -45,13 +45,13 @@ def _gap(qid: str, gap_type: str, severity: str, evidence: str,
     }
 
 
-def run_diagnosis(version: str, platform: str, entity: str | None = None, *, product_id: str) -> dict[str, Any]:
-    """诊断一次，并记下是这个品牌的第几次。网页和命令行都用它。"""
+def run_diagnosis(version: str, platform: str, entity: str | None = None, *, product_id: str, collect_round: int | None = None, special: bool = False) -> dict[str, Any]:
+    """诊断一次，并记下是这个品牌的第几次。网页和命令行都用它。不指定哪一轮就看最新的。special 是负责人确认后的专项诊断。"""
     entity = entity or product_name(product_id)
-    run = start_diagnose_run(product_id, version, platform, entity)
+    run = start_diagnose_run(product_id, version, platform, entity, special)
     ids = {k: run[k] for k in ("diagnose_run_id", "diagnose_number")}
     try:
-        result = diagnose(version, platform, entity, product_id=product_id, **ids)
+        result = diagnose(version, platform, entity, product_id=product_id, collect_round=collect_round, **ids)
     except Exception as exc:  # noqa: BLE001
         finish_diagnose_run(ids["diagnose_run_id"], {}, error=format_exc(exc))
         raise

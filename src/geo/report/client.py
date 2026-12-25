@@ -14,7 +14,7 @@ from ..collector.platforms import API, PLATFORMS, channel_of, platform_label
 from ..db import col
 from ..publish.records import registered
 from ..utils.product_match import brand_config, find_mentions, product_name
-from ..utils.snapshots import is_brand_question, is_manual, latest_round
+from ..utils.snapshots import STRATEGIES, group_of, is_brand_question, is_core, is_manual, latest_round
 from ..utils.soft_delete import audit, live
 from ..utils.stats import per_hundred, percent, tally, wilson
 from ..verify import queue
@@ -191,6 +191,18 @@ def _branded_html(s: dict[str, int], brand: str) -> str:
 </section>"""
 
 
+def _apart_html(groups: dict[str, dict[str, int]]) -> str:
+    """消费者场景、结构化提问：单独出数，不和主数字相加。"""
+    if not groups:
+        return ""
+    lines = "".join(f"<p>{STRATEGIES[k]}：{s['n_q']} 个问题，{s['n']} 个回答里有 {s['k']} 个提到，{_times(s['k'], s['n'], '次')}。</p>" for k, s in groups.items())
+    return f"""<section class="keep">
+<h2>换一种问法，单独看</h2>
+{lines}
+<p class="note">这些问题写明了用户的情况，或者指定了回答的格式，和平时随口问的不一样，所以没有算进上面的提及率。</p>
+</section>"""
+
+
 def _notes_html(s: dict[str, int], total: int, period: str, platform: str, collect_round: int,
                 words: list[str], exclude: list[str], by_hand: bool) -> str:
     def quoted(names: list[str]) -> str:
@@ -228,9 +240,10 @@ def render(rows: list[dict[str, Any]], *, brand: str, words: list[str], exclude:
         return tally((r["snapshot"].get("question_id"),
                       bool(find_mentions(r["snapshot"]["raw_answer_full"], words, exclude))) for r in group)
 
-    natural = [r for r in rows if not is_brand_question(r["question"])]
+    natural = [r for r in rows if is_core(r["question"])]
     s = count(natural)
     branded = count([r for r in rows if is_brand_question(r["question"])])
+    apart = {k: count(g) for k in generator.APART if (g := [r for r in rows if group_of(r["question"]) == k])}
     e, period, by_hand = html.escape, _period(rows), any(is_manual(r["snapshot"]) for r in rows)
     title = f"{e(brand)} · AI 回答提及报告"
     meta = " · ".join(filter(None, [platform_label(platform), f"{period}采集" if period else "", f"第 {collect_round} 轮",
@@ -244,6 +257,7 @@ def render(rows: list[dict[str, Any]], *, brand: str, words: list[str], exclude:
 {client_html(reviewed, answered=bool(rows))}
 {_sources_html(natural, own_sites, _searched(platform))}
 {_branded_html(branded, brand)}
+{_apart_html(apart)}
 {_notes_html(s, total_questions, period, platform, collect_round, words, exclude, by_hand)}
 </main></body></html>"""
     return page, s

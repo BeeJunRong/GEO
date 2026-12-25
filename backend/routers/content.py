@@ -20,6 +20,7 @@ from geo.jobs.store import JobError, ensure_indexes, worker_alive
 from geo.publish import sites
 from geo.utils.product_match import own
 from geo.utils.soft_delete import audit, live
+from geo.work.evidence import trace
 
 from ..deps import ADMIN, ANNOTATOR, EDITOR, FACT_REVIEWER, OPERATOR, STAFF, check_doc, check_product, require_role
 
@@ -106,7 +107,8 @@ def get_draft(draft_id: str, user: dict = Depends(_VIEW)) -> dict[str, Any]:
         return list(col("brand_facts").find(live({"fact_id": {"$in": ids}}), {"_id": 0, "fact_id": 1, "fact": 1, "source_url": 1}))
     planned = [i for s in d.get("steps") or [] if s["step"] == "plan" for p in s["out"]["points"] for i in p["fact_ids"]]
     return {**d, "_id": str(d["_id"]), **_state(d), "rows": diff_rows(d.get("before") or {}, d), "last_text": last_text(d),
-            "facts": facts(d.get("used_fact_ids") or []), "step_facts": facts(planned)}
+            "facts": facts(d.get("used_fact_ids") or []), "step_facts": facts(planned),
+            "evidence": trace(d["product_id"], d.get("question_id"), d.get("gap_id"))}
 
 
 class EditIn(BaseModel):

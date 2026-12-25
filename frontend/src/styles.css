@@ -781,3 +781,12 @@ button.badge { border: none; cursor: pointer; font-family: inherit; }
 td > select { padding: 5px 8px; border: 1px solid var(--hairline); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; font-size: 13px; }
 /* 手机上，宽的表格自己左右滑，不把整页撑宽 */
 @media (max-width: 760px) { .content table { display: block; overflow-x: auto; } }
+
+/* 来源的变化：四格，窄屏一列 */
+.moves { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; align-items: start; }
+.moves .note-box { margin: 0; }
+.move { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 4px 0; overflow-wrap: anywhere; }
+.move span { flex: 1; min-width: 120px; }
+/* 点开才看的一块 */
+.fold { margin: 0 0 14px; }
+.fold > summary { cursor: pointer; padding: 4px 0; }

@@ -8,16 +8,15 @@ from collections import Counter
 from datetime import datetime, timezone
 from typing import Any, Iterable
 
-from ..analysis.compare import _round_pairs, conclude, is_control, rate, source_note
+from ..analysis.compare import MIN_ANSWERS, _round_pairs, conclude, is_control, rate, source_note
 from ..collector.platforms import PLATFORMS, platform_label
 from ..db import col
 from ..publish import sites
 from ..utils.product_match import BASELINE_PRODUCT_ID, brand_config, find_mentions, own
-from ..utils.snapshots import finished_rounds, is_brand_question, is_manual
+from ..utils.snapshots import finished_rounds, is_core, is_manual, same_questions
 from ..utils.soft_delete import audit, live
 from .sources import has_source_info, page_key
 
-MIN_ANSWERS = 10  # 前后两轮、补过的题和对照题各要有这么多条回答，少了不下结论（工程取舍）
 
 
 def _utc(at: datetime) -> datetime:
@@ -88,13 +87,13 @@ def _change(platform: str, rounds: list[dict[str, Any]], ids: Iterable[str], spe
         return cannot("no_cur", "发布之后还没有采完新的一轮")
     if not base:
         return cannot("no_base", "没有发布之前采完的一轮，没法比")
-    common = {s["question_id"] for s, _ in base["pairs"]} & {s["question_id"] for s, _ in cur["pairs"]}
+    common = same_questions(base["pairs"], cur["pairs"])
 
     def pick(rnd: dict[str, Any], wanted: Any) -> dict[str, Any]:
         return {"round": rnd["round"], **rate([s["mentioned"] for s, q in rnd["pairs"] if s["question_id"] in common and wanted(s["question_id"], q)])}
 
     def target(qid: str, q: Any) -> bool:
-        return qid in ids and not is_brand_question(q)
+        return qid in ids and is_core(q)
 
     def control(qid: str, q: Any) -> bool:
         return is_control(q) and qid not in spent
@@ -103,7 +102,7 @@ def _change(platform: str, rounds: list[dict[str, Any]], ids: Iterable[str], spe
     ctl = {"base": pick(base, control), "cur": pick(cur, control)}
     out["control"] = ctl if ctl["base"]["n"] and ctl["cur"]["n"] else None
     said = conclude(out["base"], out["cur"], out["control"])
-    if said["status"] in ("changed", "unchanged") and min(g["n"] for g in (out["base"], out["cur"], *ctl.values())) < MIN_ANSWERS:
+    if said["status"] == "too_few":
         return cannot("too_few", f"看不出来：回答太少，补过内容的问题和对照题，前后两轮各要有 {MIN_ANSWERS} 条以上")
     return {**out, "conclusion": said}
 
@@ -114,7 +113,7 @@ def published(version: str, *, product_id: str) -> dict[str, Any]:
     rounds = {p: rs for p in PLATFORMS if records and (rs := _rounds(version, p, product_id))}
     bank = list(col("questions").find(live({"product_id": product_id, "question_set_version": version})))
     controls = {q["question_id"]: q.get("text") or "" for q in bank if is_control(q)}
-    usable = {q["question_id"] for q in bank if not is_brand_question(q)}
+    usable = {q["question_id"] for q in bank if is_core(q)}
     spent = {q for r in records for q in r["question_ids"]} & set(controls)  # 发过内容的题，不能再当对照
     profiles = sites.load()
     names, site_of = {p["site_id"]: p["name"] for p in profiles}, sites.finder(profiles)

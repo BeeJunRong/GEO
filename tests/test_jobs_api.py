@@ -195,3 +195,55 @@ def test_remote_input_endpoint_reaches_the_worker(client):
     r = client.post("/api/collect/assist", json={"text": "123", "keys": ["Enter"]}, headers=_login(client))
     assert r.json() == {"queued": 2}
     assert [d["value"] for d in col("assist_inputs").find()] == ["123", "Enter"]
+
+
+def test_offline_api_previews(client, monkeypatch):
+    path = "/api/runs/api-engines"
+    monkeypatch.setattr(api_engines, "_post", lambda *a: pytest.fail("不能访问上游"))
+    for e in api_engines.ENGINES.values():
+        monkeypatch.delenv(e.key_env, raising=False)
+    assert client.get(path).status_code == 401
+    h = _login(client, "op", "operator", ["p-a"])
+    rows = client.get(path, headers=h).json()
+    assert len(rows) == 6 and not any(row["configured"] for row in rows)
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "secret-must-not-appear")
+    listing = client.get(path, headers=h)
+    assert "secret-must-not-appear" not in listing.text
+    assert [row["platform"] for row in listing.json() if row["configured"]] == ["qwen_api"]
+    for row in rows:
+        name = row["platform"]
+        payload = {"platform": name, "question": "油皮怎么选粉底液？"}
+        response = client.post(path + "/preview", headers=h, json=payload)
+        assert response.status_code == 200 and "secret-must-not-appear" not in response.text
+        engine = api_engines.ENGINES[name]
+        assert response.json()["body"] == engine.body(engine.model, payload["question"])
+        forced = client.post(path + "/preview", headers=h, json={**payload, "mode": "forced"})
+        if name in ("qwen_api", "ernie_api"):
+            assert forced.json()["body"] != response.json()["body"]
+            assert response.json()["search_policy"] == "auto"
+            assert forced.json()["search_policy"] == "required"
+        else:
+            assert forced.status_code == 422
+    for invalid in ({"question": "  "}, {"platform": "unknown"}, {"mode": "offline"}):
+        assert client.post(path + "/preview", headers=h, json={**payload, **invalid}).status_code == 422
+    viewer = _login(client, "viewer", "client", ["p-a"])
+    assert client.get(path, headers=viewer).status_code == 403
+    assert client.post(path + "/preview", headers=viewer, json=payload).status_code == 403
+    assert col("collect_jobs").count_documents({}) == 0
+    assert col("collect_tasks").count_documents({}) == 0
+
+
+def test_monthly_caps_isolation_and_refund(client):
+    h = _login(client)
+    path = "/api/runs/monthly-cap?product_id=p-a&platform=deepseek_api"
+    assert client.put(path + "&limit=1", headers=h).json()["remaining"] == 1
+    assert client.put(path + "&limit=3000", headers=h).status_code == 422
+    assert client.put(path + "&limit=2", headers=_login(client, "op", "operator", ["p-a"])).status_code == 403
+    assert quota.take("deepseek_api", "p-a") is None
+    assert quota.take("deepseek_api", "p-a") == "quota_month"
+    assert quota.remaining("deepseek_api") == {"day": 299, "month": 2499}
+    assert quota.remaining("deepseek_api", "p-b")["month"] == 2499
+    assert quota.remaining("doubao_api", "p-a")["month"] == 2499
+    quota.give_back("deepseek_api", "p-a")
+    assert quota.remaining("deepseek_api", "p-a")["month"] == 1
+    assert quota.remaining("deepseek_api")["month"] == 2500

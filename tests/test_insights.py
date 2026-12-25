@@ -200,3 +200,23 @@ def test_where_says_whose_site_it_is(api):
     assert next(p for p in got["platforms"] if p["platform"] == "doubao")["whose"] == {"own": 1, "article": 1, "rival": 1}
     owner = {s["site"]: (s["owner"] or {}).get("kind") for s in got["sites"] if s["times"]}
     assert owner["xinglan.example"] == "own" and owner["yunshan.example"] == "rival" and owner["zhihu"] is None
+
+
+def test_common_rounds_and_metric_evidence(api):
+    put("q1", "星澜", rank=1, category="first")
+    put("q2", "云杉")
+    put("q1", "云杉", no=2)
+    for n, scope in [(1, "standard"), (2, "priority")]:
+        col("collect_jobs").insert_one({"platform": "doubao", "question_set_version": "formal",
+                                        "product_id": PID, "collect_round": n, "scope": scope, "status": "done"})
+    url = f"/visibility?product_id={PID}&common=true"
+    rounds = next(p["rounds"] for p in api("GET", url).json()["platforms"] if p["platform"] == "doubao")
+    assert [r["scope"] for r in rounds] == ["standard", "priority"]
+    assert [r["mention"]["n"] for r in rounds] == [1, 1]
+    for metric in ("mention", "first", "recommend"):
+        path = f"/visibility/samples?product_id={PID}&common=true&platform=doubao&collect_round=1&metric={metric}"
+        result = api("GET", path).json()
+        assert result["n"] == rounds[0][metric]["n"] == len(result["items"])
+        assert result["k"] == rounds[0][metric]["k"] == sum(i["hit"] for i in result["items"])
+        assert api("GET", path, user="other").status_code == 403
+        assert api("GET", "/answers/" + result["items"][0]["id"]).json()["text"] == "星澜"

@@ -45,26 +45,41 @@ def _used(key: str) -> int:
     return (col("collect_limits").find_one({"_id": key}) or {}).get("n", 0)
 
 
-def take(platform: str) -> str | None:
-    """占用一次提问。成功返回 None；到上限时返回 quota_day 或 quota_month，不占用。"""
+def monthly_cap(platform: str, product_id: str) -> int:
+    doc = col("settings").find_one({"_id": f"collection_cap:{product_id}:{platform}"})
+    return min(PER_MONTH, doc["limit"]) if doc else PER_MONTH
+
+
+def _limits(platform: str, product_id: str | None) -> list[tuple[str, int]]:
     day, month = _keys(platform)
-    if not _add_one(day, _day_limit(platform)):
-        return "quota_day"
-    if not _add_one(month, PER_MONTH):
-        col("collect_limits").update_one({"_id": day}, {"$inc": {"n": -1}})
-        return "quota_month"
-    return None
+    limits = [(day, _day_limit(platform)), (month, PER_MONTH)]
+    if product_id:
+        limits.append((f"{month}:{product_id}:{platform}", monthly_cap(platform, product_id)))
+    return limits
 
 
-def give_back(platform: str) -> None:
-    """占用之后没有真的发出去，退回来。"""
-    for key in _keys(platform):
+def _refund(keys: list[str]) -> None:
+    for key in keys:
         col("collect_limits").update_one({"_id": key, "n": {"$gt": 0}}, {"$inc": {"n": -1}})
 
 
-def remaining(platform: str) -> dict[str, int]:
-    day, month = _keys(platform)
-    return {"day": max(0, _day_limit(platform) - _used(day)), "month": max(0, PER_MONTH - _used(month))}
+def take(platform: str, product_id: str | None = None) -> str | None:
+    reserved = []
+    for key, cap in _limits(platform, product_id):
+        if not _add_one(key, cap):
+            _refund(reserved)
+            return "quota_month" if reserved else "quota_day"
+        reserved.append(key)
+    return None
+
+
+def give_back(platform: str, product_id: str | None = None) -> None:
+    _refund([key for key, _ in _limits(platform, product_id)])
+
+
+def remaining(platform: str, product_id: str | None = None) -> dict[str, int]:
+    day, *months = [max(0, cap - _used(key)) for key, cap in _limits(platform, product_id)]
+    return {"day": day, "month": min(months)}
 
 
 def mark_sent(platform: str, ago_s: float = 0) -> None:
@@ -129,5 +144,5 @@ def over_cost(job: dict[str, Any]) -> str | None:
 
 def blocked(job: dict[str, Any]) -> str | None:
     """现在能不能开始问：不能时返回原因，不占用次数。"""
-    left = remaining(job["platform"])
+    left = remaining(job["platform"], job.get("product_id"))
     return ("quota_month" if not left["month"] else "quota_day" if not left["day"] else over_cost(job))
