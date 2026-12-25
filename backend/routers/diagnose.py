@@ -5,11 +5,12 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from geo.db import col
 from geo.content.patch import ADVICE, TEXT_REASONS
 from geo.diagnosis.cause import LABELS, REASONS, cause_view, check_gap, resident, review_cause
+from geo.diagnosis import special
 from geo.diagnosis.engine import run_diagnosis
 from geo.runs.trace import diagnose_runs
 from geo.utils.soft_delete import audit, live
@@ -34,6 +35,32 @@ def post_diagnose(version: str = "formal", platform: str = "doubao", entity: str
     result = run_diagnosis(version, platform, entity, product_id=product_id)
     audit("diagnose", actor=user, target=result["diagnose_run_id"], detail={"product_id": product_id, "platform": platform})
     return result
+
+
+@router.get("/special-diagnoses")
+def get_special(product_id: str = Query(...), user: dict = Depends(_READ)) -> list[dict[str, Any]]:
+    """提到率真的掉了的几次：依据、谁批的、查出什么。"""
+    check_product(product_id, user)
+    return special.listing(product_id)
+
+
+class DecisionIn(BaseModel):
+    ok: bool
+    note: str = Field("", max_length=500)
+
+
+@router.post("/special-diagnoses/{special_id}/decision")
+def post_special(special_id: str, d: DecisionIn, user: dict = Depends(require_role(ADMIN))) -> dict[str, Any]:
+    """负责人确认要不要查。只有管理员能点；确认后才跑诊断，不会自动复测。"""
+    doc = check_doc("special_diagnoses", live({"special_id": special_id}), user)
+    if not doc:
+        raise HTTPException(status_code=404, detail="没有这条专项诊断")
+    try:
+        return special.decide(doc, d.ok, d.note, user)
+    except special.NotNow as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.get("/gaps/rounds")

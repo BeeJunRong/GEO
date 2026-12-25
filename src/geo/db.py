@@ -56,6 +56,8 @@ COLLECTIONS = {
     "products": "products",
     "eval_runs": "eval_runs",
     "diagnose_runs": "diagnose_runs",
+    # 提到率真的掉了：等负责人确认的专项诊断
+    "special_diagnoses": "special_diagnoses",
     "users": "users",
     "sessions": "sessions",
     "audit_logs": "audit_logs",

@@ -39,6 +39,13 @@ def _snippet(text: str, at: int | None) -> str:
     return ("…" if start else "") + cut + ("…" if start + 130 < len(text) else "")
 
 
+def citation_state(snapshot: dict[str, Any]) -> str:
+    """引用四态：cited 有引用、none 没有引用、missing 没拿到来源信息、unsupported 平台只给搜到的网页。"""
+    if PLATFORMS.get(snapshot.get("platform"), {}).get("sources") == "searched":
+        return "unsupported"
+    return "missing" if not has_source_info({"snapshot": snapshot}) else "cited" if snapshot.get("cited_urls") else "none"
+
+
 def _item(row: dict[str, Any], words: list[str], exclude: list[str], others: list[dict[str, Any]]) -> dict[str, Any]:
     s, score = row["snapshot"], row["score"] or {}
     dims = score.get("dimensions") or {}
@@ -46,9 +53,7 @@ def _item(row: dict[str, Any], words: list[str], exclude: list[str], others: lis
     return {
         "snapshot_id": str(s["_id"]), "question_id": s["question_id"], "question": (row["question"] or {}).get("text") or "",
         "search_state": s.get("search_state", "unknown"),
-        "citation_state": ("unsupported" if PLATFORMS.get(s.get("platform"), {}).get("sources") == "searched"
-                           else "missing" if not has_source_info(row)
-                           else "cited" if s.get("cited_urls") else "none"),
+        "citation_state": citation_state(s),
         "branded": is_brand_question(row["question"]), "repeat_idx": s.get("repeat_idx") or 1, "collected_at": s.get("collected_at"),
         "hit": bool(spots), "rank": (dims.get("rank_pr") or {}).get("rank") or None, "category": (dims.get("recommend") or {}).get("category"),
         "wrong": Counter(outcome(i) for i in score.get("acc_items") or [])["contradicted"], "scored": bool(row["score"]),

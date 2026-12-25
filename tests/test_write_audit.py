@@ -66,7 +66,7 @@ IDS = {"question_id": "q1", "job_id": "", "action": "cancel", "run_id": "r1", "f
        "report_id": "g1", "draft_id": "dr1", "pending_id": "pf1", "record_id": "pub1", "comparison_id": "c1",
        "user_id": "u1", "product_id": PID, "item_id": "i1", "review_id": "v1", "snapshot_id": str(SNAP), "account_id": "ca1", "task_id": "pt1", "site_id": "zhihu", "import_id": "",
        "comment_id": "cm1", "work_id": "t1", "answer_id": "ra1", "share_id": "sh1", "schedule_id": "sc1", "machine_id": "mc1", "post_id": "cp1",
-       "key": "appliance", "key_id": "ok1"}
+       "key": "appliance", "key_id": "ok1", "special_id": "sd1"}
 
 # 接口 -> 请求内容。product_id 每次都带
 CALLS: dict[str, dict] = {
@@ -116,6 +116,7 @@ CALLS: dict[str, dict] = {
     "DELETE /api/facts/{fact_id}": {},
     "POST /api/collect/assist": {"json": {"text": "246810", "keys": ["Enter"]}},
     "POST /api/diagnose": {},
+    "POST /api/special-diagnoses/{special_id}/decision": {"json": {"ok": False, "note": "已知原因"}},
     "POST /api/gaps/{report_id}/cause": {"json": {}},
     "POST /api/gaps/{report_id}/cause/review": {"json": {"seen": "buried", "ok": True}},
     "POST /api/content/generate": {"params": {"gap_id": "g1"}},
@@ -229,6 +230,7 @@ def library():
         "collect_round": 1, "platform": "doubao"})
     col("gap_reports").insert_one({**mine, "report_id": "g1", "question_id": "q1", "gap_type": "visibility", "severity": "high",
                                    "cause": {"stage": "usable", "reason": "buried", "evidence": []}})
+    col("special_diagnoses").insert_one({**mine, "_id": "s", "special_id": "sd1", "status": "pending", "platform": "doubao", "base_round": 1, "cur_round": 2})
     done = {"ok": True, "at": AT}
     col("content_drafts").insert_one({
         **mine, **DRAFT, "draft_id": "dr1", "status": "approved", "used_fact_ids": [], "publish_info": INFO,

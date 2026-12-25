@@ -16,7 +16,7 @@ GROUPS: dict[str, dict[str, str]] = {
            "fact_conflict_resolved": "处理了矛盾的事实", "fact_triples_edited": "改了事实的拆分", "fact_version_created": "存了一版事实", "facts_ai_extracted": "AI 从文件里抽事实", "facts_ai_reviewed": "AI 预审事实",
            "document_imported": "导入文件", "delete_fact": "删了事实", "delete_document": "删了文件", "checklist_asked": "把缺的资料记进清单", "evidence_imported": "导入客户填的资料", "evidence_rewrite": "资料补齐后重写稿",
            "delete_pending_fact": "删了缺的资料"},
-    "稿件": {"diagnose": "做诊断", "gap_cause_checked": "查没被引用的原因", "gap_cause_reviewed": "判了原因对不对", "content_generated": "写稿", "content_patched": "改页面里的一段", "draft_edited": "改了稿", "draft_reviewed": "审稿",
+    "稿件": {"diagnose": "做诊断", "special_confirmed": "确认专项诊断", "special_rejected": "不做专项诊断", "gap_cause_checked": "查没被引用的原因", "gap_cause_reviewed": "判了原因对不对", "content_generated": "写稿", "content_patched": "改页面里的一段", "draft_edited": "改了稿", "draft_reviewed": "审稿",
            "delete_draft": "删了稿", "site_profile_changed": "改了网站资料", "site_deploy_checked": "查官网部署", "site_checked": "检查官网", "site_visits_imported": "导入官网访问日志"},
     "发布": {"channel_account_added": "加了渠道账号", "channel_account_updated": "改了渠道账号", "channel_account_enabled": "启用渠道账号", "channel_account_stopped": "停用渠道账号", "publish_info_saved": "选了广告和 AI 标识",
            "publish_task_created": "建了发布任务", "publish_rescheduled": "改了发的日子", "publish_sent": "系统发出去了", "publish_result": "填了发布结果", "publish_registered": "登记发出去的文章",

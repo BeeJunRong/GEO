@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from geo.utils.soft_delete import live
-from geo.work import setup, tasks, topics
+from geo.work import evidence, setup, tasks, topics
 
 from ..deps import ADMIN, EDITOR, OPERATOR, STAFF, check_doc, check_product, require_role
 
@@ -24,6 +24,8 @@ class NewTask(BaseModel):
     assignee: str | None = None
     due: date | None = None
     note: str = Field("", max_length=1000)
+    gap_id: str | None = None  # 从哪条缺口、哪次专项诊断来的，记在任务上当依据
+    special_id: str | None = None
 
 
 class TaskChange(BaseModel):
@@ -46,7 +48,8 @@ def get_tasks(product_id: str = Query(...), user: dict = Depends(require_role(*S
 def post_task(t: NewTask, user: dict = Depends(require_role(*_MANAGE))) -> dict[str, Any]:
     check_product(t.product_id, user)
     try:
-        return tasks.create(t.product_id, t.model_dump(mode="json", exclude={"product_id"}), user)
+        why = evidence.collect(t.product_id, t.question_id, gap_id=t.gap_id, special_id=t.special_id)
+        return tasks.create(t.product_id, t.model_dump(mode="json", exclude={"product_id", "gap_id", "special_id"}), user, why)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
