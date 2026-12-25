@@ -9,7 +9,7 @@ import hashlib
 import hmac
 import json
 import threading
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
@@ -283,7 +283,7 @@ def test_official_site_has_no_platform_label(api, keys):
 def test_official_site_may_publish_by_itself(api, keys, site):
     aid = site_account(api, keys)
     api("PUT", f"/publish/accounts/{aid}", "op", json={"auto": True})
-    draft(at=NOW + timedelta(minutes=5))
+    draft(at=datetime.now(timezone.utc) + timedelta(minutes=5))  # 要晚于上一行打开自动发；NOW 是开始跑测试时的，跑得慢就过期了
     api("PUT", "/publish/drafts/d1/info", "ed", json=INFO)
     run()
     assert col("publish_tasks").find_one({})["status"] == "published"

@@ -61,7 +61,7 @@ from geo.publish import keys, sender
 from geo.publish.platforms import PLATFORMS
 from geo.publish.platforms.base import Sent
 
-def send(content, info, account, mine):
+def send(content, info, account, mine, task):
     get_db()["sent"].insert_one({"pid": os.getpid(), "title": content["title"]})
     time.sleep(SLOW)
     return Sent("in_review", "1")
