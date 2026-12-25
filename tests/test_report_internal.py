@@ -127,3 +127,69 @@ def test_report_summary_separates_natural_and_branded():
     assert summary["k"] == 1 and summary["n"] == 2
     assert summary["natural"]["k_q"] == 1 and summary["natural"]["n_q"] == 2
     assert summary["branded"] == {"k": 1, "n": 1, "k_q": 1, "n_q": 1}
+
+
+def _layer_row(layer: str, layer_score, *, scope="layered", status="ok", total=None):
+    return {
+        "question": {"intent_layer": layer, "contains_brand_word": layer == "G"},
+        "snapshot": {"question_id": f"q-{layer}"},
+        "score": {
+            "dimensions": {"mention": {"score": 1.0}},
+            "intent_layer": layer, "layer_score": layer_score,
+            "score_scope": scope, "score_status": status, "coverage": 1.0,
+            "core_missing": [], "total_score": total if total is not None else layer_score,
+        },
+    }
+
+
+def test_report_summary_has_layer_scores_and_separate_f_baseline():
+    rows = [
+        _layer_row("A", 0.8), _layer_row("C", 0.6), _layer_row("G", 0.675),
+        _layer_row("F", None, scope="common_sense_baseline", status="baseline_only", total=0.5),
+    ]
+    summary = generator.build_report_summary(rows)
+    assert summary["layers"]["A"]["score"] == 0.8
+    assert summary["layers"]["C"]["score"] == 0.6
+    assert summary["layers"]["G"]["score"] == 0.675
+    assert "F" not in summary["layers"]
+    assert summary["composite"] == pytest.approx(0.675)
+    assert summary["common_sense_baseline"] == {"n": 1, "score": 0.5}
+
+
+def test_report_summary_marks_insufficient_core_coverage():
+    rows = [_layer_row("A", None, status="insufficient_data"), _layer_row("C", 0.6)]
+    summary = generator.build_report_summary(rows)
+    assert summary["composite"] is None
+    assert summary["composite_status"] == "insufficient_data"
+    assert summary["composite_missing"] == ["A"]
+
+
+def test_general_knowledge_answers_count_towards_the_mention_rate():
+    """F 层不进综合分。提及率和回答页、走势用同一个口径，不能只在这里少几条。"""
+    rows = [_layer_row("A", 0.8), _layer_row("F", None, scope="common_sense_baseline", status="baseline_only", total=0.5)]
+    summary = generator.build_report_summary(rows)
+    assert summary["n"] == 2 and summary["composite"] == 0.8
+
+
+def test_other_ways_of_asking_stay_out_of_layer_scores():
+    """场景问法、结构化问法单独出数，不混进分层分。"""
+    scene = _layer_row("A", 0.2)
+    scene["question"]["strategy"] = "scenario"
+    summary = generator.build_report_summary([_layer_row("A", 0.8), scene])
+    assert summary["layers"]["A"]["score"] == 0.8 and summary["layers"]["A"]["n"] == 1
+
+
+def test_unmeasured_answers_do_not_drag_the_layer_score_down():
+    """没测到排第几的都是提到了品牌的回答。直接丢掉就只剩没提到的，分会变成 0。"""
+    lost = _layer_row("C", None, status="insufficient_data")
+    absent = _layer_row("C", 0.0)
+    absent["score"]["dimensions"]["mention"]["score"] = 0.0
+    layer = generator.build_report_summary([lost, absent])["layers"]["C"]
+    assert (layer["score"], layer["status"], layer["valid_n"]) == (None, "insufficient_data", 1)
+    layer = generator.build_report_summary([lost, _layer_row("C", 0.6), absent, absent])["layers"]["C"]
+    assert layer["score"] == 0.3  # 一半回答提到，提到的平均 0.6
+
+
+def test_report_shows_the_weights_really_used():
+    html = _html([_row(1)])
+    assert "推荐排行：30/45/25/—" in html and "0.35·MR" not in html

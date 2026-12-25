@@ -15,7 +15,7 @@ from ..analysis.compare import MIN_ANSWERS, compare_rounds
 from ..collector.platforms import PLATFORMS, channel_of, hide_when_empty, platform_label
 from ..db import col
 from ..scoring.engine import RULE_VERSION
-from ..scoring.persist import unmeasured
+from ..scoring.persist import score_pairs, unmeasured
 from ..utils.snapshots import (STRATEGIES, finished_rounds, group_of, is_brand_question, is_core, is_manual, latest_round, round_filter,
                                same_questions, valid_snapshots)
 from ..utils.soft_delete import live
@@ -87,7 +87,7 @@ def measure(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "first": _rate([value for _, value in metric_samples(rows, "first")]),
         "recommend": _rate([value for _, value in metric_samples(rows, "recommend")]),
         "tone": {k: said[k] for k in ("good", "neutral", "bad")},
-        "score": mean_score([(h, None if unmeasured(r["score"]) else r["score"]["total_score"]) for r, h in zip(rows, hit)]),
+        "score": mean_score(score_pairs(r["score"] for r in rows)),
         "unmeasured": sum(unmeasured(r["score"]) for r in rows),
         "layers": {k: _rate(v) for k, v in sorted(layers.items())},
         "questions": {k: [sum(v), len(v)] for k, v in questions.items()},

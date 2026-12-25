@@ -7,7 +7,7 @@ import { PAGE_LABEL, PAGE_ROLES, type PageKey, type Focus } from '../App';
 import Icon from '../components/icons';
 import { Bars3D, Radar, Ring, Spark, Trend, type Axis } from './dashboardCharts';
 import { combined, companies, first, homeNote, last, moved, range, seriesOf, short, whole, type Series } from './dashboardData';
-import { Articles, KpiCard, Mistakes, RawTable, Retests, citedNow } from './dashboardBlocks';
+import { Articles, KpiCard, LayerScores, Mistakes, RawTable, Retests, citedNow } from './dashboardBlocks';
 import type { Pending } from './pending';
 
 const LAYERS: Record<string, string> = { A: '品类发现', B: '场景需求', C: '推荐排行', D: '对比', E: '口碑', F: '事实核验' };
@@ -291,6 +291,7 @@ function StaffHome({ onNavigate, role, pending }: { onNavigate: (p: PageKey, foc
             <header><div><h2>各轮走势</h2><p className="muted">每家单独看，浅色带是{series[0].label}的可能范围</p></div></header>
             <Trend series={series} />
             <RawTable series={series} />
+            <LayerScores reports={staffReports} series={series} />
           </section>
           {axes.length >= 3 && (
             <section className="dash-card">

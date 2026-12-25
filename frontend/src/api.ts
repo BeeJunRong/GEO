@@ -36,18 +36,7 @@ async function req<T = any>(path: string, opts: RequestInit = {}): Promise<T> {
   return (await r.json()) as T;
 }
 
-async function saveFile(path: string, name: string) {
-  const r = await fetch(BASE + path, { headers: authHeaders() });
-  if (!r.ok) {
-    const body = await r.json().catch(() => null);
-    throw new Error(detailText(body?.detail) || `${r.status} 下载失败`);
-  }
-  const url = URL.createObjectURL(await r.blob());
-  const a = document.createElement('a');
-  a.href = url; a.download = name; a.click();
-  URL.revokeObjectURL(url);
-}
-async function authorizedBlobUrl(path: string): Promise<string> {
+async function fetchBlob(path: string, errorLabel = '资源加载失败'): Promise<Blob> {
   const r = await fetch(BASE + path, { headers: authHeaders() });
   if (r.status === 401) {
     if (token) { setAuth(null, null); window.dispatchEvent(new Event('geo-logout')); }
@@ -55,9 +44,20 @@ async function authorizedBlobUrl(path: string): Promise<string> {
   }
   if (!r.ok) {
     const body = await r.json().catch(() => null);
-    throw new Error(detailText(body?.detail) || `${r.status} 资源加载失败`);
+    throw new Error(detailText(body?.detail) || `${r.status} ${errorLabel}`);
   }
-  return URL.createObjectURL(await r.blob());
+  return r.blob();
+}
+
+async function saveFile(path: string, name: string) {
+  const url = URL.createObjectURL(await fetchBlob(path, '下载失败'));
+  const a = document.createElement('a');
+  a.href = url; a.download = name; a.click();
+  URL.revokeObjectURL(url);
+}
+
+async function authorizedBlobUrl(path: string): Promise<string> {
+  return URL.createObjectURL(await fetchBlob(path));
 }
 
 const jsonBody = (method: string, b: unknown): RequestInit =>
@@ -85,9 +85,20 @@ export interface GenQuestions {
   brand_ratio: number; warnings: string[]; matched_product?: { product_id: string; name: string };
 }
 export type ReviewStatus = 'draft' | 'approved' | 'withdrawn';
+export interface ReportGroup { k: number; n: number; k_q?: number; n_q?: number }
+export interface ReportLayer {
+  n: number; valid_n: number; score: number | null; coverage: number; status: string; core_missing?: string[];
+}
+export interface ReportSummary {
+  k: number; n: number; k_q?: number; n_q?: number;
+  natural?: ReportGroup; branded?: ReportGroup;
+  layers?: Record<string, ReportLayer>;
+  composite?: number | null; composite_status?: string; composite_missing?: string[];
+  common_sense_baseline?: { n: number; score: number | null };
+}
 export interface ReportRun {
   run_id: string; platform: string; platform_label: string; collect_round?: number; created_at: string;
-  summary?: { k: number; n: number };
+  summary?: ReportSummary;
   scope?: string;  // 这一轮问的是哪些题：standard 全部，priority 重点题，quick 随机抽几题，manual 人工录入
   manual?: boolean;  // 这一轮是人工录入的。早期报表没有存
   // 以下只有内部账号能拿到；旧报表没有 audience 和 review，按内部版处理
@@ -248,7 +259,7 @@ export interface AnswerDetail extends AnswerRow {
   platform: string; platform_label: string; round: number; model: string | null; manual: boolean;
   claims: { category: string; claim: string; span: string | null; basis: string | null; verdict: string }[];
   urls: { url: string; site: string | null; owner: Owner | null }[];
-  score: null | { total: number; rule_version: string; parts: { key: string; label: string; weight: number | null; score: number | null; why: string }[] };
+  score: null | { total: number | null; rule_version: string; parts: { key: string; label: string; weight: number | null; score: number | null; why: string }[] };
 }
 export interface RoundMetrics {
   scope: string; by_strategy: Record<string, Rate>;

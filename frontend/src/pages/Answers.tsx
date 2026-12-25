@@ -51,9 +51,9 @@ export function Detail({ id, onClose }: { id: string; onClose: () => void }) {
         <h3>这条的分是怎么来的</h3>
         <table><thead><tr><th>看什么</th><th>得分</th><th>占多少</th><th>依据</th></tr></thead><tbody>
           {d.score.parts.map((p) => <tr key={p.key}><td>{p.label}</td>
-            <td>{p.score == null ? '没算' : Math.round(p.score * 100)}</td><td>{p.weight == null ? '—' : `${Math.round(p.weight * 100)}%`}</td>
-            <td className="muted">{p.why || (p.key === 'acc' ? '没有能核对的说法，这一项不算' : '没有测到，这一项不算')}</td></tr>)}
-          <tr><td><b>合计</b></td><td><b>{Math.round(d.score.total * 100)}</b></td><td /><td className="muted">没算的项去掉，剩下的按比例重新分配。规则版本 {d.score.rule_version}</td></tr>
+            <td>{p.score == null ? '没算' : Math.round(p.score * 100)}</td><td>{!p.weight ? '—' : `${Math.round(p.weight * 100)}%`}</td>
+            <td className="muted">{p.score != null && p.weight === 0 ? '这类问题不拿它算分。' : ''}{p.why || (p.key === 'acc' ? '没有能核对的说法，这一项不算' : '没有测到，这一项不算')}</td></tr>)}
+          <tr><td><b>合计</b></td><td><b>{d.score.total == null ? '没算' : Math.round(d.score.total * 100)}</b></td><td /><td className="muted">{d.score.total == null ? '这类问题最看重的那一项没有测到，不出分。' : '没算的项去掉，剩下的按比例重新分配。'}规则版本 {d.score.rule_version}</td></tr>
         </tbody></table>
       </>}
       {d.claims.length > 0 && <>

@@ -20,7 +20,7 @@ from ..db import col
 from ..facts.versions import fact_marks
 from ..llm.client import service_failures, service_replies
 from ..scoring.engine import RULE_VERSION, TraceabilityError
-from ..scoring.persist import load_scoring_inputs, needs_scoring, score_and_store, scoring_key
+from ..scoring.persist import carry_over, load_scoring_inputs, needs_scoring, relayer, score_and_store, scoring_key
 from ..utils.product_match import BASELINE_PRODUCT_ID, product_name
 from ..utils.snapshots import latest_round, next_round, round_filter, valid_snapshots
 
@@ -51,6 +51,7 @@ def _score_step(version: str | None, platform: str, product_id: str,
          "collect_round": {"$ne": own}})]
     brand_word, fact_entries, brand_match = load_scoring_inputs(product_id)
     key, marks = scoring_key(brand_word, brand_match), fact_marks(fact_entries)
+    carry_over(product_id)
     scored = {s["snapshot_id"]: s for s in
               col("scores").find({"rule_version": RULE_VERSION, "product_id": product_id})}
     done = trace_bad = path_bad = 0
@@ -63,9 +64,15 @@ def _score_step(version: str | None, platform: str, product_id: str,
             col("scores").update_many({"snapshot_id": {"$in": stuck}, "rule_version": RULE_VERSION,
                                        "llm_down": False, "tries": {"$gt": 0}}, {"$inc": {"tries": -1}})
 
-    todo = [s for s, _ in valid_snapshots(query) if needs_scoring(s, scored.get(s["_id"]), key, marks)
+    pairs = list(valid_snapshots(query))
+    for s, q in pairs:
+        layer = (q or {}).get("intent_layer")
+        if (prev := scored.get(s["_id"])) and prev.get("intent_layer") != layer:
+            relayer(prev, layer)
+    todo = [(s, q) for s, q in pairs
+            if needs_scoring(s, scored.get(s["_id"]), key, marks)
             and (s.get("question_set_version"), s.get("collect_round") or 1) not in asking]
-    for i, snap in enumerate(todo):
+    for i, (snap, question) in enumerate(todo):
         if tick:
             try:
                 tick(i, len(todo))
@@ -74,7 +81,8 @@ def _score_step(version: str | None, platform: str, product_id: str,
                 raise
         failures, replies = service_failures(), service_replies()
         try:
-            score_and_store(snap, brand_word, fact_entries, brand_match=brand_match)
+            score_and_store(snap, brand_word, fact_entries, brand_match=brand_match,
+                            intent_layer=(question or {}).get("intent_layer"))
             done += 1
         except TraceabilityError:
             trace_bad += 1

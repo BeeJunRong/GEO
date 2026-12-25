@@ -13,7 +13,7 @@ from geo.db import col
 from geo.llm import client as llm_client
 from geo.pipeline.run import _score_step
 from geo.report import generator
-from geo.scoring.persist import needs_scoring, score_and_store
+from geo.scoring.persist import carry_over, needs_scoring, score_and_store, score_pairs, unmeasured
 from geo.scoring import r4
 from geo.scoring.r4 import RULE_VERSION, score_snapshot
 
@@ -75,7 +75,7 @@ def test_rank_unavailable(reply, out):
 def test_rank_ok_when_measured(reply):
     reply["extract"] = '{"brands": ["云岫", "星澜"], "facts": []}'
     doc, _, back = score_snapshot(_snap(), BRAND)
-    assert doc["rule_version"] == RULE_VERSION == "r4.7"
+    assert doc["rule_version"] == RULE_VERSION == "r4.8"
     assert (doc["rank_status"], back["brand_rank"], doc["dimensions"]["rank_pr"]["rank"]) == ("ok", 2, 2)
 
 
@@ -268,3 +268,86 @@ def test_replay_accepts_unmeasured(reply):
     good, bad = (r["score"] for r in _rows(reply, '{"brands": ["星澜"]}', '{"brands": []}'))
     assert replay.check_doc(good) == [] and replay.check_doc(bad) == []
     assert replay.check_doc({**bad, "rank_status": "ok"}) != []  # 说测到了却没有位次，要报出来
+
+
+# ---- 按问题类型分配权重（r4.8）----
+
+PRICE = [{"fact_id": "f-1", "entity": "星澜", "fact": "星澜精华售价 599 元"}]
+SAID_299 = '{"brands": ["星澜"], "facts": [{"category": "价格区间", "claim": "星澜精华售价 299 元", "span": "售价 299 元"}]}'
+
+
+def _ask(layer, answer: str = ANSWER) -> dict:
+    """库里放一道这种类型的题和它的一个回答。"""
+    col("products").insert_one({"product_id": PID, "name": BRAND})
+    col("questions").insert_one({"question_id": "q1", "text": "问", "question_set_version": "formal", "product_id": PID,
+                                 "frozen": True, "intent_layer": layer})
+    snap = _snap(answer, question_set_version="formal", is_sample=False)
+    col("eval_snapshots").insert_one(snap)
+    return snap
+
+
+@pytest.mark.parametrize("layer", ["A", "C"])
+def test_mistakes_still_reach_review_when_facts_carry_no_weight(reply, layer):
+    """「推荐哪个」这类题不拿事实算分，但回答里说错价格照样要有人看到。"""
+    reply["extract"] = SAID_299
+    doc = score_and_store(_snap("推荐星澜，星澜精华售价 299 元。"), BRAND, PRICE, intent_layer=layer)
+    assert doc["dimensions"]["acc"]["weight"] == 0 and doc["score_status"] == "ok"
+    assert col("review_queue").count_documents({"open": True}) == 1
+
+
+def test_facts_not_read_are_retried_even_without_weight(reply):
+    """事实没读到要重试；它不占分，所以这条的总分照样能用。"""
+    reply["extract"] = '{"brands": ["星澜"], "facts": "坏了"}'
+    doc = score_and_store(_snap(), BRAND, [], intent_layer="A")
+    prev = col("scores").find_one({"snapshot_id": "s1"})
+    assert doc["acc_status"] == "unavailable" and needs_scoring(_snap(collected_at=prev["computed_at"]), prev, prev["match_key"])
+    assert not unmeasured(prev)
+
+
+def test_nothing_to_check_is_not_retried(reply):
+    """品牌题里没有能核对的说法，不出分，但再问一遍模型也一样，不重打。"""
+    reply["extract"] = '{"brands": ["星澜"], "facts": []}'
+    score_and_store(_snap(), BRAND, [], intent_layer="G")
+    prev = col("scores").find_one({"snapshot_id": "s1"})
+    assert prev["total_score"] is None and unmeasured(prev)
+    assert not needs_scoring(_snap(collected_at=prev["computed_at"]), prev, prev["match_key"])
+
+
+def test_general_knowledge_questions_stay_out_of_the_average(reply):
+    reply["extract"] = '{"brands": ["星澜"], "facts": []}'
+    a, f = (score_snapshot(_snap(), BRAND, intent_layer=x)[0] for x in "AF")
+    assert score_pairs([a, f]) == [(True, a["total_score"])]
+
+
+def _as_old(**kw) -> None:
+    """把库里的分数改成 r4.7 存的样子。"""
+    new = ("intent_layer", "layer_weights", "layer_score", "score_scope", "score_status", "coverage", "core_missing", "mention_status")
+    col("scores").update_one({}, {"$set": {"rule_version": "r4.7", **kw}, "$unset": dict.fromkeys(new, "")})
+
+
+def test_old_scores_are_reweighted_without_asking_the_model(reply):
+    """r4.8 只改权重。r4.7 测好的指标直接换算，人工抽检也留着；旧的那份不动，退回旧版还能用。"""
+    _ask("A")
+    reply["extract"] = '{"brands": ["云岫", "星澜"], "facts": []}'
+    want = score_snapshot(_snap(), BRAND, intent_layer="A")[0]
+    _score_step("formal", "doubao", PID)
+    _as_old(total_score=0.1, manual_review={"agree": True})
+    reply["asked"].clear()
+    assert carry_over() == 1 and carry_over() == 0
+    got = col("scores").find_one({"rule_version": RULE_VERSION})
+    assert (got["total_score"], got["dimensions"], got["layer_weights"]) == (want["total_score"], want["dimensions"], want["layer_weights"])
+    assert got["manual_review"] == {"agree": True}
+    assert col("scores").find_one({"rule_version": "r4.7"})["total_score"] == 0.1
+    assert _score_step("formal", "doubao", PID)["scored"] == 0 and not reply["asked"]
+
+
+def test_changing_the_question_type_reweights_without_the_model(reply):
+    _ask("A")
+    reply["extract"] = '{"brands": ["云岫", "星澜"], "facts": []}'
+    _score_step("formal", "doubao", PID)
+    reply["asked"].clear()
+    col("questions").update_one({}, {"$set": {"intent_layer": "C"}})
+    _score_step("formal", "doubao", PID)
+    got = col("scores").find_one({"snapshot_id": "s1"})
+    assert (got["intent_layer"], got["dimensions"]["rank_pr"]["weight"]) == ("C", 0.45) and not reply["asked"]
+    assert got["total_score"] == score_snapshot(_snap(), BRAND, intent_layer="C")[0]["total_score"]

@@ -1,11 +1,11 @@
 // 仪表盘和客户首页上的几个区块。数据都由页面传进来，这里不发请求。
 import type { ReactNode } from 'react';
-import { percent, type Comparison, type PublishedCited, type PublishedItem, type ReviewItem } from '../api';
+import { LAYERS, percent, type ReportRun, type Comparison, type PublishedCited, type PublishedItem, type ReviewItem } from '../api';
 import mention from '../assets/art/mention.webp';
 import cite from '../assets/art/cite.webp';
 import article from '../assets/art/article.webp';
 import todo from '../assets/art/todo.webp';
-import { short, whole, type Series } from './dashboardData';
+import { last, short, whole, type Series } from './dashboardData';
 
 // ---- 指标卡：图标是个立体小方块 ----
 const TONES = { blue: mention, teal: cite, violet: article, orange: todo };
@@ -109,6 +109,41 @@ export function Mistakes({ items, onOpen }: { items: ReviewItem[]; onOpen: () =>
 }
 
 // ---- 各轮原始数字 ----
+/** 各类问题的得分：每家看最近一轮的报表。旧报表里没有这几个数，那一家就不列。 */
+export function LayerScores({ reports, series }: { reports: ReportRun[]; series: Series[] }) {
+  const cols = series.flatMap((s) => {
+    const newest = reports.filter((r) => r.platform === s.platform && r.collect_round === last(s).round && (r.question_set_version || 'formal') === 'formal')
+      .sort((a, b) => b.created_at.localeCompare(a.created_at))[0]?.summary;
+    return newest?.layers ? [{ ...s, summary: newest, layers: newest.layers }] : [];
+  });
+  if (!cols.length) return null;
+  const show = (v?: number | null) => (v == null ? '—' : Math.round(v * 100));
+  return (
+    <details className="dash-raw">
+      <summary>看各类问题的得分</summary>
+      <div className="table-scroll">
+        <table>
+          <thead><tr><th>问题类型</th>{cols.map((c) => <th key={c.platform}>{short(c.label)}</th>)}</tr></thead>
+          <tbody>
+            {Object.keys(LAYERS).filter((k) => k !== 'F' && cols.some((c) => c.layers[k]?.n)).map((k) => (
+              <tr key={k}>
+                <td>{LAYERS[k]}</td>
+                {cols.map((c) => {
+                  const it = c.layers[k];
+                  return <td key={c.platform}>{!it?.n ? '没问' : it.score == null ? '数据不够' : `${show(it.score)}（${it.valid_n}/${it.n} 个回答）`}</td>;
+                })}
+              </tr>
+            ))}
+            <tr><td><b>品牌综合分</b></td>{cols.map((c) => <td key={c.platform}><b>{c.summary.composite_missing?.length ? `缺${c.summary.composite_missing.map((k) => LAYERS[k] ?? k).join('、')}` : show(c.summary.composite)}</b></td>)}</tr>
+            {cols.some((c) => c.summary.common_sense_baseline?.n) && <tr><td>{LAYERS.F}</td>{cols.map((c) => <td key={c.platform}>{show(c.summary.common_sense_baseline?.score)}</td>)}</tr>}
+          </tbody>
+        </table>
+      </div>
+      <p className="muted">满分 100。每类问题看重的不一样，比如推荐排行最看重排第几。{LAYERS.F}问的是常识，单独列，不算进综合分。</p>
+    </details>
+  );
+}
+
 export function RawTable({ series }: { series: Series[] }) {
   const rounds = [...new Set(series.flatMap((s) => s.points.map((p) => p.round)))].sort((a, b) => a - b);
   return (
