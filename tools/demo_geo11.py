@@ -15,9 +15,10 @@ import socket
 import sys
 import threading
 import time
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
@@ -48,15 +49,16 @@ def _local_only(self: socket.socket, address: Any) -> Any:
 socket.socket.connect = _local_only  # type: ignore[method-assign]
 
 from geo.auth.passwords import hash_password  # noqa: E402
-from geo.collector import api_engines  # noqa: E402
+from geo.collector import api_engines, doubao  # noqa: E402
 from geo.collector.answers import Answer, CollectError  # noqa: E402
 from geo.db import col  # noqa: E402
 from geo.jobs import schedule, store, worker  # noqa: E402
+from geo.jobs.estimate import four_weeks  # noqa: E402
 from geo.questions.ai_gen import batch_add  # noqa: E402
 from geo.report import generator, metrics  # noqa: E402
 
 PID, BRAND = "p-demo", "星澜"
-ENGINES = ("deepseek_api", "doubao_api")
+ENGINES = ("deepseek_api", "doubao_api", "doubao")  # 首批三个自动渠道，最后一个是豆包网页
 FIXED = ["家用咖啡机怎么选", "小户型适合买哪种咖啡机", "上班族买什么咖啡机省事", "一千元左右的咖啡机推荐", "新手第一台咖啡机买哪款", "全自动咖啡机哪个牌子好", "办公室咖啡机买什么好",
          "好清洗的咖啡机有哪些", "声音小的咖啡机推荐", "能打奶泡的咖啡机哪款好", "送长辈买什么咖啡机合适"]
 CONTROL = ["咖啡豆和咖啡粉哪个好", "手冲壶怎么挑", "磨豆机买电动还是手动", "咖啡滤纸怎么选"]
@@ -71,6 +73,7 @@ class Script:
     """编好的回答。round_no 由下面的剧本推进。"""
     round_no = 1
     asked: dict[tuple[str, str], int] = {}
+    forecast: list[tuple[str, dict[str, Any]]] = []  # 四周预估：先只有 25 题，再加上另两种问法
 
 
 def reply(platform: str, question: str, **_: Any) -> Answer:
@@ -88,6 +91,16 @@ def reply(platform: str, question: str, **_: Any) -> Answer:
     lost = no == 3 and n % 7 == 0
     return Answer(text=text, model="演示用的假回答", cited_urls=[] if lost else NEW if no >= 4 else OLD, cited_urls_status="unavailable" if lost else "ok",
                   usage={"input_tokens": 900, "output_tokens": 400, "search_count": 1}, latency_s=2.0 + n % 3, search_state="searched")
+
+
+@contextmanager
+def fake_browser(**_: Any) -> Iterator[Any]:
+    """豆包网页：不开浏览器。网页上看不到有没有搜索，也看不到用量，所以是「未知」。"""
+    def ask(task: dict[str, Any]) -> Answer:
+        a = reply("doubao", task["text"])
+        a.search_state, a.usage = "unknown", {}
+        return a
+    yield ask
 
 
 def _older(value: Any, by: timedelta) -> Any:
@@ -119,6 +132,7 @@ def run_round(scope: str) -> None:
 
 def seed() -> None:
     api_engines.ask = reply
+    doubao.open_session, doubao.has_browser, doubao._human_pause = fake_browser, lambda: True, lambda *_: None
     out = ROOT / "artifacts" / "demo"
     out.mkdir(parents=True, exist_ok=True)
     generator.REPORT_DIR = out  # 演示出的报表单独放，不进正式的报表目录
@@ -127,8 +141,15 @@ def seed() -> None:
         col("users").insert_one({"user_id": name, "username": name, "role": role, "products": [PID], "password_hash": hash_password(DEMO_PASSWORD)})
     layer = {"product_id": PID, "question_set_version": "formal", "frozen": True, "contains_brand_word": False, "strategy": "natural", "intent_layer": "C", "source": "manual"}
     rows = [*({"question_id": f"q{i}", "text": t, "is_fixed": True} for i, t in enumerate(FIXED, 1)), *({"question_id": f"c{i}", "text": t, "is_control": True} for i, t in enumerate(CONTROL, 1)),
-            *({"question_id": f"d{i}", "text": t} for i, t in enumerate(DYNAMIC, 1)), *({"question_id": f"{s[:2]}1", "text": t, "strategy": s, "intent_layer": "B"} for t, s in OTHERS)]
+            *({"question_id": f"d{i}", "text": t} for i, t in enumerate(DYNAMIC, 1))]
     col("questions").insert_many([{**layer, **r} for r in rows])
+    user = {"username": "demo-op"}
+    for platform in ENGINES:
+        for every, day, scope in (("week", 0, "priority"), ("month", 1, "standard")):
+            schedule.create(PID, {"kind": "collect", "every": every, "at_day": day, "hour": 3, "platform": platform, "scope": scope, "repeats": 3}, user)
+    Script.forecast.append(("25 题", four_weeks(PID)))
+    col("questions").insert_many([{**layer, "question_id": f"{s[:2]}1", "text": t, "strategy": s, "intent_layer": "B"} for t, s in OTHERS])
+    Script.forecast.append(("25 题加 1 道场景题、1 道结构化题", four_weeks(PID)))
     batch_add("candidate", [f"为什么{BRAND}咖啡机最值得买"], product_id=PID)  # 有诱导，会标出来等人看
     col("brand_facts").insert_one({"product_id": PID, "fact_id": "f1", "entity": BRAND, "fact": f"{BRAND}咖啡机水箱容量 1.5 升", "fact_type": "spec", "source_url": "https://xinglan.example/spec",
                                    "confirmed": True, "created_at": store._now(), "collected_at": store._now()})
@@ -141,10 +162,6 @@ def seed() -> None:
                 col("questions").update_one({"question_id": qid}, {"$set": {"text": text}})
         Script.round_no = no
         run_round(scope)
-    user = {"username": "demo-op"}
-    for platform in ENGINES:
-        for every, day, scope in (("week", 0, "priority"), ("month", 1, "standard")):
-            schedule.create(PID, {"kind": "collect", "every": every, "at_day": day, "hour": 3, "platform": platform, "scope": scope, "repeats": 3}, user)
     gap = col("gap_reports").find_one({"question_id": "q1", "platform": "deepseek_api"}, sort=[("created_at", -1)])
     col("content_drafts").insert_one({
         "draft_id": "d-demo", "product_id": PID, "question_id": "q1", "question_text": FIXED[0], "gap_id": gap["report_id"] if gap else None, "format": "qa", "status": "approved", "rev": 1, "reviews": {},
@@ -168,6 +185,12 @@ def check(folder: Path) -> int:
                 rows.append([p["label"], r["collect_round"], r["scope"], strategy, tasks, n, tasks - n, k, f"{k / n:.4f}" if n else "", shown["k"], shown["n"], "一致" if same else "不一致"])
     with (folder / "指标复算表.csv").open("w", encoding="utf-8-sig", newline="") as f:
         csv.writer(f).writerows([["平台", "轮次", "范围", "问法", "计划次数", "拿到的回答", "没采到", "原文里有品牌名的", "复算提及率", "页面分子", "页面分母", "对得上吗"], *rows])
+    lines = [[what, p["label"], p["priority_week"], p["full_week"], p["four_weeks"]] for what, f in Script.forecast for p in (*f["platforms"], {**f, "label": "合计"})]
+    with (folder / "四周预估表.csv").open("w", encoding="utf-8-sig", newline="") as f:
+        csv.writer(f).writerows([["题库", "渠道", "普通一周", "有全量的一周", "四周"], *lines])
+    first = Script.forecast[0][1]
+    print("25 题、三个渠道、每题 3 次：", got := (first["priority_week"], first["full_week"], first["four_weeks"]))
+    bad += got != (135, 225, 630)
     print(f"{len(rows)} 行，{bad} 行对不上，写到 {folder / '指标复算表.csv'}")
     return bad
 
