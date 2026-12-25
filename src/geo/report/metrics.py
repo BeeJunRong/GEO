@@ -18,11 +18,13 @@ from ..scoring.engine import RULE_VERSION
 from ..scoring.persist import unmeasured
 from ..utils.snapshots import (STRATEGIES, finished_rounds, group_of, is_brand_question, is_core, is_manual, latest_round, round_filter,
                                same_questions, valid_snapshots)
+from ..utils.soft_delete import live
 from ..utils.stats import mean_score, wilson
 from .generator import RECOMMENDED
 from .sources import source_change
 
 SHAPE = 3  # 存的内容改了就加一，旧的会重算
+LOOK_BACK = 8  # 按题看时最多往回找几轮。每周一轮重点、每月一轮全量，八轮里一定有全量
 
 
 def scope_of(version: str, platform: str, collect_round: int, product_id: str) -> dict[str, Any]:
@@ -143,16 +145,22 @@ def _jobs(version: str, platform: str, product_id: str) -> dict[int, dict[str, A
 
 
 def scopes_of(version: str, platform: str, product_id: str) -> dict[int, str]:
-    """每一轮问的是哪些题。没有任务记录的早期轮次问的都是全部题，按 standard 算。"""
-    return {r: "standard" if j["scope"] == "unknown" else j["scope"] for r, j in _jobs(version, platform, product_id).items()}
+    """每一轮问的是哪些题。没有任务记录的早期轮次问的都是全部题，按 standard 算；人工录入的可能只填了几道，单独算一种。"""
+    out = {r: "standard" if j["scope"] == "unknown" else j["scope"] for r, j in _jobs(version, platform, product_id).items()}
+    by_hand = {"product_id": product_id, "platform": platform, "question_set_version": version, "manual": True, "status": {"$in": ["done", "failed"]}}
+    return {**out, **{j["collect_round"]: "manual" for j in col("collect_jobs").find(by_hand, {"collect_round": 1})}}
 
 
-def back_to_full(version: str, platform: str, product_id: str) -> list[int]:
-    """采完的轮次，从最近一轮往回到最近一次全量为止。重点轮只问一部分题，按题看时别的题要看全量那一轮。"""
-    scopes, out = scopes_of(version, platform, product_id), []
-    for r in reversed(finished_rounds(version, platform, product_id)):
-        out.append(r)
-        if scopes.get(r, "standard") == "standard":
+def rounds_to_read(version: str, platform: str, product_id: str) -> list[int]:
+    """按题看时要读哪几轮，从近到远。最近一轮可能只问了重点题，或者人工只填了几道，别的题要往回找最近一次问的。"""
+    wanted = {q["question_id"] for q in col("questions").find(live({"product_id": product_id, "question_set_version": version, "frozen": True}), {"question_id": 1})}
+    out: list[int] = []
+    for r in finished_rounds(version, platform, product_id)[::-1][:LOOK_BACK]:
+        asked = {s["question_id"] for s in col("eval_snapshots").find(live(scope_of(version, platform, r, product_id)), {"question_id": 1})}
+        if not out or asked & wanted:
+            out.append(r)
+        wanted -= asked
+        if not wanted:
             break
     return out
 
@@ -160,7 +168,7 @@ def back_to_full(version: str, platform: str, product_id: str) -> list[int]:
 def latest_by_question(version: str, platform: str, product_id: str) -> dict[str, list[int]]:
     """每道题最近一次问的结果：{问题: [提到几次, 问了几次]}。"""
     out: dict[str, list[int]] = {}
-    for r in back_to_full(version, platform, product_id):
+    for r in rounds_to_read(version, platform, product_id):
         out = {**round_metrics(version, platform, r, product_id)["asked_questions"], **out}
     return out
 

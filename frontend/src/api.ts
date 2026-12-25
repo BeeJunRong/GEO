@@ -87,7 +87,7 @@ export type ReviewStatus = 'draft' | 'approved' | 'withdrawn';
 export interface ReportRun {
   run_id: string; platform: string; platform_label: string; collect_round?: number; created_at: string;
   summary?: { k: number; n: number };
-  scope?: string;  // 这一轮问的是哪些题：standard 全部，priority 重点题
+  scope?: string;  // 这一轮问的是哪些题：standard 全部，priority 重点题，quick 随机抽几题，manual 人工录入
   manual?: boolean;  // 这一轮是人工录入的。早期报表没有存
   // 以下只有内部账号能拿到；旧报表没有 audience 和 review，按内部版处理
   question_set_version?: string; audience?: 'internal' | 'client'; review?: { status: ReviewStatus; note?: string };

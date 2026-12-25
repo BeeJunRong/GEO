@@ -413,3 +413,29 @@ def test_day_limit_warning_says_a_person_must_continue(api, env, monkeypatch):
     plan(api, every="month", at_day=20, scope="standard")
     [w] = [w for w in api("GET", f"/runs/four-weeks?product_id={PID}").json()["warnings"] if "每天最多" in w]
     assert "暂停" in w and "继续" in w and "再接着问" not in w
+
+
+def test_priority_is_woken_only_once(api, env, monkeypatch):
+    """两个执行进程同时发现全量没做成，重点题也只补一次。"""
+    bank()
+    env.now = datetime(2030, 4, 8, 1, tzinfo=BJ)
+    plan(api, scope="priority"), plan(api, every="month", at_day=10, scope="standard")
+    env.now = datetime(2030, 4, 8, 3, 1, tzinfo=BJ)
+    schedule.run_due()
+    env.now = datetime(2030, 4, 10, 3, 1, tzinfo=BJ)
+    schedule.run_due()
+    store.cancel(col("collect_jobs").find_one({"status": "queued"})["job_id"], {"username": "op"})
+    real = schedule._collect
+
+    def other_worker_looks_too(p):
+        monkeypatch.setattr(schedule, "_collect", real)
+        schedule.run_due()  # 这时这个计划的结果还没有写回去
+        return real(p)
+    monkeypatch.setattr(schedule, "_collect", other_worker_looks_too)
+    schedule.run_due()
+    weekly = col("schedules").find_one({"every": "week"})
+    assert weekly["last"]["ok"] and col("collect_jobs").count_documents({"status": "queued"}) == 1
+    close_jobs()
+    env.now += timedelta(hours=2)
+    schedule.run_due()
+    assert col("collect_jobs").count_documents({"status": "queued"}) == 0

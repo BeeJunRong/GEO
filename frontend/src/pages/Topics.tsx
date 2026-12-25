@@ -55,7 +55,7 @@ function Matrix({ onNavigate }: { onNavigate: (page: PageKey, focus?: Focus) => 
         <tr key={r.question_id}>
           <td><strong>{questionText(r.question_id, r.text)}</strong><small className="muted">{LAYERS[r.layer ?? ''] ?? ''}{r.control && '，对照题，不要写'}</small></td>
           <td>{r.asked ? <button className="link" title={data.platforms.filter((p) => r.hits[p.platform]).map((p) => `${p.label} ${r.hits[p.platform][0]}/${r.hits[p.platform][1]}`).join('，')}
-                                  onClick={() => onNavigate('answers', { question_id: r.question_id })}>{percent({ k: r.mentioned, n: r.asked })} <small>{r.mentioned}/{r.asked}</small></button> : <span className="muted">没测过</span>}</td>
+                                  onClick={() => onNavigate('answers', { question_id: r.question_id, platform: data.platforms.find((p) => r.hits[p.platform])?.platform })}>{percent({ k: r.mentioned, n: r.asked })} <small>{r.mentioned}/{r.asked}</small></button> : <span className="muted">没测过</span>}</td>
           <td>{r.lacks ? <button className="link" onClick={() => onNavigate('missing')}>{r.lacks} 项</button> : <span className="muted">—</span>}</td>
           {formats.map(([k]) => {
             const d = r.drafts[k];

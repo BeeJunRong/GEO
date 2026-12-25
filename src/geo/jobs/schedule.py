@@ -143,7 +143,8 @@ def _wake_priority(p: dict[str, Any]) -> None:
     first, end = _week_of(_now())
     col("schedules").update_many(live({
         "product_id": p["product_id"], "platform": p["platform"], "kind": "collect", "on": True, "every": "week", "scope": "priority",
-        "last.skipped": True, "last.at": {"$gte": first.astimezone(timezone.utc), "$lt": end.astimezone(timezone.utc)}}), {"$set": {"next_at": _now()}})
+        "last.skipped": True, "last.at": {"$gte": first.astimezone(timezone.utc), "$lt": end.astimezone(timezone.utc)}}),
+        {"$set": {"next_at": _now(), "last.skipped": False}})  # 一起改掉「跳过」，几个执行进程同时看到也只补一次
 
 
 def _check_full_rounds() -> None:

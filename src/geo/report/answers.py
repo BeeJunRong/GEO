@@ -10,6 +10,7 @@ from ..db import col
 from ..scoring.engine import RULE_VERSION
 from ..utils.product_match import brand_config, find_mentions
 from ..utils.snapshots import finished_rounds, is_brand_question, is_manual, latest_round
+from ..utils.soft_delete import live
 from . import rivals
 from .metrics import rows_of
 from .mistakes import outcome
@@ -68,7 +69,7 @@ def _keep(item: dict[str, Any], show: str) -> bool:
 
 def browse(version: str, product_id: str, *, platform: str | None = None, collect_round: int | None = None, question_id: str | None = None,
            show: str = "all", text: str = "", page: int = 1) -> dict[str, Any]:
-    """一家 AI 一轮的回答。没指定时，看有回答的第一家、最近的一轮。"""
+    """一家 AI 一轮的回答。没指定时，看有回答的第一家、最近的一轮；指定了问题，就看最近问过它的那一轮。"""
     have = []
     for p in PLATFORMS:
         rounds = finished_rounds(version, p, product_id) or [r for r in [latest_round(version, p, product_id)] if r]
@@ -77,7 +78,9 @@ def browse(version: str, product_id: str, *, platform: str | None = None, collec
     chosen = next((h for h in have if h["platform"] == platform), have[0] if have else None)
     if not chosen:
         return {"platforms": [], "platform": None, "round": None, "counts": dict.fromkeys(SHOW, 0), "questions": [], "items": [], "pages": 0, "page": 1}
-    number = collect_round if collect_round in chosen["rounds"] else chosen["rounds"][0]
+    asked = {s.get("collect_round") or 1 for s in col("eval_snapshots").find(live({"question_set_version": version, "platform": chosen["platform"], "product_id": product_id,
+                                                                                   "question_id": question_id}), {"collect_round": 1})} if question_id else set()
+    number = collect_round if collect_round in chosen["rounds"] else next((r for r in chosen["rounds"] if r in asked), chosen["rounds"][0])
     rows = rows_of(version, chosen["platform"], number, product_id)
     questions = {r["snapshot"]["question_id"]: (r["question"] or {}).get("text") or "" for r in rows}
     words, exclude = brand_config(product_id)

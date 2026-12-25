@@ -32,11 +32,30 @@ def test_topics_keep_questions_the_priority_round_did_not_ask():
     assert (rows["q2"]["mentioned"], rows["q2"]["asked"]) == (1, 1)
 
 
-def test_topics_do_not_reach_past_the_last_full_round():
+def test_a_partial_round_does_not_hide_the_other_questions():
+    """手动导入只填了一道题，任务上也写着全部题：别的题仍要看上一次问的。"""
+    ask_question("q1"), ask_question("q2")
+    put("q1", False, no=1), put("q2", True, no=1), put("q1", True, no=2, collect_method="manual_import")
+    round_job(1, total=2), round_job(2, total=2, manual=True)
+    assert metrics.latest_by_question("formal", API_P, "p-11") == {"q1": [1, 1], "q2": [1, 1]}
+    assert metrics.scopes_of("formal", API_P, "p-11") == {1: "standard", 2: "manual"}
+
+
+def test_topics_look_back_only_so_far():
+    ask_question("q1"), ask_question("q2"), ask_question("q9")
+    put("q9", no=1), round_job(1)
+    for no in range(2, metrics.LOOK_BACK + 2):
+        put("q1", no=no), round_job(no)
+    assert set(metrics.latest_by_question("formal", API_P, "p-11")) == {"q1"}
+
+
+def test_opening_a_question_shows_the_round_that_asked_it(api):
+    """从选题页点进来，要看得到那个数的依据。"""
     full_then_priority()
-    ask_question("q3")
-    put("q3", True, no=0), round_job(0, "standard", 1)
-    assert "q3" not in metrics.latest_by_question("formal", API_P, "p-11")
+    got = api("GET", f"/answers?product_id=p-11&platform={API_P}&question_id=q2").json()
+    assert (got["round"], len(got["items"])) == (1, 1)
+    assert api("GET", f"/answers?product_id=p-11&platform={API_P}&question_id=q1").json()["round"] == 2
+    assert api("GET", f"/answers?product_id=p-11&platform={API_P}").json()["round"] == 2
 
 
 def test_rivals_list_every_question_but_count_one_round():

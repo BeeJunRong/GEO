@@ -13,7 +13,7 @@ from ..publish.sites import clean_domain
 from ..utils.product_match import brand_config, find_mentions, product_name
 from ..utils.snapshots import is_core
 from ..utils.soft_delete import audit, live
-from .metrics import back_to_full, rows_of
+from .metrics import rounds_to_read, rows_of
 from .sources import main_site, page_key
 
 MAX_RIVALS = 20
@@ -93,7 +93,7 @@ def overview(version: str, product_id: str) -> dict[str, Any]:
     platforms, seen = [], Counter()
     cells: dict[str, dict[str, Any]] = {}
     for p in PLATFORMS:
-        back = back_to_full(version, p, product_id)
+        back = rounds_to_read(version, p, product_id)
         if not back:
             continue
         rows: list[dict[str, Any]] = []

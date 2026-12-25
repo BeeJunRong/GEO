@@ -80,7 +80,7 @@ def with_scope(reports: list[dict[str, Any]], product_id: str) -> list[dict[str,
         key = (d.get("question_set_version") or "formal", d.get("platform") or "")
         if key not in known:
             known[key] = scopes_of(*key, product_id)
-        d["scope"] = known[key].get(d.get("collect_round") or 1, "standard")
+        d["scope"] = "manual" if d.get("manual") else known[key].get(d.get("collect_round") or 1, "standard")
     return reports
 
 
