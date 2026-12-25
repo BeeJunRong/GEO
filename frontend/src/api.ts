@@ -22,9 +22,10 @@ const detailText = (detail: any): string | undefined => (Array.isArray(detail)
   : detail);
 
 async function req<T = any>(path: string, opts: RequestInit = {}): Promise<T> {
+  const requestToken = token;
   const r = await fetch(BASE + path, { ...opts, headers: authHeaders(opts.headers as Record<string, string>) });
   if (r.status === 401) {
-    if (token) { setAuth(null, null); window.dispatchEvent(new Event('geo-logout')); }
+    if (token && token === requestToken) { setAuth(null, null); window.dispatchEvent(new Event('geo-logout')); }
     const body = await r.json().catch(() => null);
     throw new Error(body?.detail || '401 未登录或会话过期');
   }
@@ -494,6 +495,13 @@ export const api = {
     return { username: r.username, role: r.role };
   },
   logout: () => req('/auth/logout', { method: 'POST' }).finally(() => setAuth(null, null)),
+  restoreSession: async (): Promise<AuthUser> => {
+    const session = token;
+    const { username, role } = await req<AuthUser>('/auth/me');
+    if (!session || session !== token) throw new Error('会话已变更');
+    setAuth(session, { username, role });
+    return { username, role };
+  },
   me: () => req<AuthUser & { products?: string[] }>('/auth/me'),
   questions: (version = 'formal') => req<Question[]>(withP(`/questions?version=${encodeURIComponent(version)}`)),
   reports: () => req<ReportRun[]>(withP('/reports')),

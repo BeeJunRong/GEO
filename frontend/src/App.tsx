@@ -1,8 +1,9 @@
 import { Fragment, useEffect, useState } from 'react';
-import { api, getProduct, getToken, getUser, setProduct as setApiProduct, type AnswerShow, type AuthUser } from './api';
+import { api, getProduct, getToken, setProduct as setApiProduct, type AnswerShow, type AuthUser } from './api';
 import Nav, { PageTabs } from './components/Nav';
 import { badges, usePending } from './pages/pending';
 import Login from './pages/Login';
+import Landing from './pages/Landing';
 import Dashboard from './pages/Dashboard';
 import Questions from './pages/Questions';
 import Runs from './pages/Runs';
@@ -109,7 +110,49 @@ const ART: Partial<Record<PageKey, string>> = {
 };
 
 export default function App() {
-  const [user, setUser] = useState<AuthUser | null>(getUser());
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [checking, setChecking] = useState(Boolean(getToken()));
+  const [login, setLogin] = useState(location.hash === '#login');
+
+  function resetRoute() {
+    history.replaceState(null, '', location.pathname + location.search);
+    setLogin(false);
+    window.scrollTo(0, 0);
+  }
+  useEffect(() => {
+    let active = true;
+    const route = () => {
+      setLogin(location.hash === '#login');
+      if (location.hash === '#login') window.scrollTo(0, 0);
+    };
+    const expired = () => { setUser(null); resetRoute(); };
+    window.addEventListener('hashchange', route);
+    window.addEventListener('geo-logout', expired);
+    if (getToken()) {
+      api.restoreSession().then(u => { if (active) setUser(u); })
+        .catch(() => { /* Missing or expired session stays outside the workspace. */ })
+        .finally(() => { if (active) setChecking(false); });
+    }
+    return () => {
+      active = false;
+      window.removeEventListener('hashchange', route);
+      window.removeEventListener('geo-logout', expired);
+    };
+  }, []);
+
+  if (checking) return <div className="login-wrap" role="status">正在确认登录状态…</div>;
+  if (!user) return login
+    ? <Login onAuthed={u => { resetRoute(); setUser(u); }} />
+    : <Landing />;
+  return <Workspace user={user} logout={() => {
+    setChecking(true);
+    setUser(null);
+    resetRoute();
+    api.logout().catch(() => {}).finally(() => setChecking(false));
+  }} />;
+}
+
+function Workspace({ user, logout }: { user: AuthUser; logout: () => void }) {
   const [page, setPage] = useState<PageKey>('dashboard');
   const [product, setProductState] = useState(getProduct());
   const [focus, setFocus] = useState<Focus | null>(null);
@@ -124,13 +167,6 @@ export default function App() {
     document.documentElement.dataset.theme = theme;
     localStorage.setItem('geo-theme', theme);
   }, [theme]);
-
-  useEffect(() => {
-    const onLogout = () => setUser(null);
-    window.addEventListener('geo-logout', onLogout);
-    if (!user && getToken()) api.me().then((u) => setUser({ username: u.username, role: u.role })).catch(() => {});
-    return () => window.removeEventListener('geo-logout', onLogout);
-  }, []);
 
   // 登录后只见授权产品：当前产品不在列表时自动切到第一个
   useEffect(() => {
@@ -148,10 +184,6 @@ export default function App() {
   }, [user, page]);
 
   const pending = usePending(user?.role ?? '', product, page);
-
-  if (!user) return <Login onAuthed={setUser} />;
-
-  const logout = () => { api.logout().catch(() => {}); setUser(null); setCompany(null); };
 
   return (
     <div className="app">

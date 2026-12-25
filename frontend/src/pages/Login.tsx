@@ -34,9 +34,9 @@ export default function Login({ onAuthed }: { onAuthed: (u: AuthUser) => void })
           <span className="brand-badge">GEO</span>
         </div>
         <div className="login-title">登录评测工作台</div>
-        <input autoFocus placeholder="用户名" value={username}
+        <input autoComplete="username" aria-label="用户名" autoFocus placeholder="用户名" value={username}
                onChange={(e) => setUsername(e.target.value)} />
-        <input type="password" placeholder="密码" value={password}
+        <input autoComplete="current-password" aria-label="密码" type="password" placeholder="密码" value={password}
                onChange={(e) => setPassword(e.target.value)} />
         {err && <div className="error">{err}</div>}
         <button className="btn btn-primary" type="submit" disabled={busy}>
@@ -45,6 +45,7 @@ export default function Login({ onAuthed }: { onAuthed: (u: AuthUser) => void })
         <div className="muted" style={{ fontSize: 12, textAlign: 'center' }}>
           忘记密码，请联系给你开账号的人
         </div>
+        <a href="#home" style={{ textAlign: 'center' }}>← 返回官网</a>
       </form>
     </div>
   );
