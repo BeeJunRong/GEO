@@ -29,6 +29,8 @@ BOTS = {"Bytespider": "字节跳动", "Baiduspider": "百度", "Sogou web spider
         "bingbot": "必应", "Googlebot": "谷歌", "GPTBot": "OpenAI", "OAI-SearchBot": "OpenAI", "ClaudeBot": "Anthropic", "PerplexityBot": "Perplexity"}
 HOME_BOTS = ("Bytespider", "Baiduspider", "Sogou web spider", "360Spider", "YisouSpider", "bingbot")  # 挡了这几家，国内的搜索和 AI 多半读不到
 MAX_PAGES = 10
+MAX_URLS = 2000          # 记下来做站点地图的网址，最多这么多
+FILES = re.compile(r"\.(jpe?g|png|gif|webp|svg|pdf|zip|rar|mp4|docx?|xlsx?|xml)$", re.I)
 MIN_CHARS = 200          # 正文少于这么多字，算读不到东西
 SENTENCES = 400          # 最多核对多少句，免得一次查太久
 AGAIN_AFTER = timedelta(seconds=30)
@@ -165,10 +167,17 @@ def _pick(urls: list[str], home: str) -> list[str]:
     seen = {home.rstrip("/")}
     out = []
     for u in sorted(urls, key=lambda u: (urlsplit(u).path.rstrip("/").count("/"), len(u))):
-        if u.rstrip("/") not in seen and not re.search(r"\.(jpe?g|png|gif|webp|svg|pdf|zip|rar|mp4|docx?|xlsx?|xml)$", urlsplit(u).path, re.I):
+        if u.rstrip("/") not in seen and not FILES.search(urlsplit(u).path):
             seen.add(u.rstrip("/"))
             out.append(u)
     return out[:MAX_PAGES - 1]
+
+
+def _found(pages: list[fetch.Page], mapped: list[str], robots: str | None, host: str) -> dict[str, Any]:
+    """官网上看到的网址，生成站点地图用（make.py）。带参数的多半是翻页和筛选，不要；robots.txt 不让进的也不要。"""
+    groups, _ = rules_of(robots or "")
+    links = [u for u in dict.fromkeys(u for p in pages for u in _links(p, host)) if not urlsplit(u).query and allowed(groups, "*", urlsplit(u).path or "/")]
+    return {"map": mapped[:MAX_URLS], "links": links[:MAX_URLS], "cut": max(len(mapped), len(links)) > MAX_URLS}
 
 
 # ---- 合成结论 ----
@@ -207,7 +216,7 @@ def judge(home: dict[str, Any], pages: list[dict[str, Any]], robots: str | None,
         say("noindex", "让不让收录", "ok", "没有发现 noindex")
     if dead := [p for p in pages if p["error"]]:
         say("dead", "里面的页能不能打开", "warn", f"打不开：{_names(dead)}", "修好，或者从网站地图和导航里去掉")
-    say("map", "网站地图", "ok" if maps else "warn", f"里面有 {maps} 个网址" if maps else "没有找到 sitemap.xml", "" if maps else "做一份 sitemap.xml，把网址写进 robots.txt")
+    say("map", "网站地图", "ok" if maps else "warn", f"里面有 {maps} 个网址" if maps else "没有找到 sitemap.xml", "" if maps else "用本页下面生成的 sitemap.xml，把网址写进 robots.txt")
 
     same = {t for t, n in Counter(p["title"] for p in good if p["title"]).items() if n > 1}
     vague = [p for p in good if not p["title"] or p["title"] in same]
@@ -219,7 +228,7 @@ def judge(home: dict[str, Any], pages: list[dict[str, Any]], robots: str | None,
     say("summary", "页面简介", "warn" if bare else "ok", f"没有写 description：{_names(bare)}" if bare else "都有", "每页写一两句话的简介" if bare else "")
     types = list(dict.fromkeys(t for p in good for t in p["types"]))
     say("schema", "结构化数据", "ok" if types else "warn", f"写了 {'、'.join(types[:8])}" if types else "没有发现",
-        "" if types else "用 JSON-LD 标出公司、产品和常见问题。它帮搜索引擎认内容，对 AI 引用有没有用，还没有定论")
+        "" if types else "用 JSON-LD 标出公司、产品和文章，本页下面可以生成。它帮搜索引擎认内容，对 AI 引用有没有用，还没有定论")
     if facts:
         say("facts", "和品牌资料对不对得上", "bad" if wrong else "ok", f"有 {len(wrong)} 句和品牌资料对不上" if wrong else f"拿 {facts} 条资料核对了 {read} 句，没有发现对不上的。程序只认得写得直接的说法，没发现不等于都对",
             "看下面列出来的话，改官网，或者改资料" if wrong else "")
@@ -270,6 +279,7 @@ def check(product_id: str, domain: str, user: dict[str, Any], *, get: Any = None
     before = {i["key"]: i["state"] for i in (latest(product_id) or {}).get("items", [])}
     doc = {"check_id": f"sk-{uuid.uuid4().hex[:8]}", "product_id": product_id, "domain": domain, "at": _now(), "by": user.get("username"),
            "items": [{**i, "was": before.get(i["key"])} for i in items], "wrong": wrong[:20],
+           "found": _found([home_page, *rest], urls, robots, host),
            "pages": [{k: v for k, v in p.items() if k != "text"} for p in pages]}
     col("site_checks").insert_one(dict(doc))
     audit("site_checked", actor=user, target=domain, detail={"product_id": product_id, "bad": sum(i["state"] == "bad" for i in items), "pages": len(pages)})

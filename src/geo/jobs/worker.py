@@ -23,7 +23,7 @@ from ..collector.platforms import PLATFORMS, WEB, channel_of
 from .. import notify, replies
 from ..content import generator as drafts
 from ..db import col
-from ..publish import sender
+from ..publish import links, sender
 from ..publish import tasks as publish_tasks
 from ..runs.trace import finish_eval_run
 from ..utils.product_match import ProductNotFound, brand_config
@@ -279,6 +279,7 @@ def run_forever() -> None:
                 while True:
                     sent = sender.publish_once(worker)  # 先发布：打一轮分可能要几十分钟
                     if not work_once(worker) and not sent:
+                        links.check_one()  # 闲着才查，一次一条，查完照样歇，不连着敲客户的网站
                         time.sleep(IDLE_S)
         except Exception as exc:  # noqa: BLE001  # 一次出错不能让整个进程退出
             # 换个名字重来：刚才领到一半的没人再续租，过期后会重新领

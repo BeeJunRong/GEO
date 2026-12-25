@@ -5,7 +5,7 @@
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from pymongo import ReturnDocument
@@ -15,10 +15,15 @@ from ..content.review import ReviewError
 from ..db import col
 from ..jobs.store import LEASE
 from ..utils.soft_delete import audit, live
-from . import accounts, keys, tasks
+from . import accounts, keys, links, records, tasks
 from .platforms import PLATFORMS
-from .platforms.base import AccountTrouble, Refused, Unclear
+from .platforms.base import AccountTrouble, Again, Refused, Unclear
 from .tasks import recheck as _recheck
+
+
+SYSTEM_OWNER = accounts.SYSTEM
+RETRIES = 4       # 能重发的平台最多再发几次
+FIRST_WAIT_S = 60  # 之后每次翻倍
 
 
 def _now() -> datetime:
@@ -32,11 +37,11 @@ def _claim(task: dict[str, Any], worker: str) -> dict[str, Any] | None:
         return_document=ReturnDocument.AFTER)
 
 
-def _finish(task: dict[str, Any], status: str, reason: str = "", ref: str = "") -> bool:
+def _finish(task: dict[str, Any], status: str, reason: str = "", ref: str = "", more: dict[str, Any] | None = None) -> bool:
     """记结果，返回记没记上。租约过期后才收到回答的也要记，那是真的结果；人已经处理过的不再改。"""
     done = col("publish_tasks").update_one(
         {"task_id": task["task_id"], "attempt": task["attempt"], "status": {"$in": ["sending", "unknown"]}},
-        {"$set": {"status": status, "reason": reason, "updated_at": _now(), **({"platform_ref": ref} if ref else {})},
+        {"$set": {"status": status, "reason": reason, "updated_at": _now(), **({"platform_ref": ref} if ref else {}), **(more or {})},
          "$unset": {"lease_owner": "", "lease_until": ""}}).modified_count
     if done and status != "waiting":
         audit("publish_sent", target=task["task_id"], detail={"status": status, "reason": reason, "attempt": task["attempt"]})
@@ -57,6 +62,29 @@ def _expire(worker: str) -> None:
     """正在发的进程没了，或者自己上一条发到一半出了错：不知道发没发出去。"""
     for t in col("publish_tasks").find({"status": "sending", "$or": [{"lease_until": {"$lt": _now()}}, {"lease_owner": worker}]}):
         _unclear(t, "发的时候程序中断了")
+
+
+def _again(task: dict[str, Any], why: str, maybe: bool) -> None:
+    """隔一会儿再发。试够了还不行：可能收到过的记结果不明，肯定没收到的记失败。"""
+    n, maybe = task.get("retries") or 0, maybe or bool(task.get("maybe_sent"))
+    if n >= RETRIES and maybe:  # 可能已经发出去了，这一篇照算
+        _unclear(task, f"试了 {n + 1} 次都没成：{why}")
+        return
+    accounts.give_back(task["account_id"])
+    if n >= RETRIES:
+        if _finish(task, "failed", f"试了 {n + 1} 次都没成：{why}"):
+            _alert(task, f"发布任务 {task['task_id']} 没有发出去", "连不上网站")
+        return
+    at = _now()
+    _finish(task, "waiting", why, more={"retries": n + 1, "retry_at": at + timedelta(seconds=FIRST_WAIT_S * 2 ** n), "updated_at": at,
+                                        "maybe_sent": maybe})
+
+
+def _done(task: dict[str, Any], acc: dict[str, Any], got: Any) -> None:
+    """平台收下了。网站直接给了网址的，当场登记。"""
+    more = {"links": task["links"], **({"published_url": got.url, "published_at": _now()} if got.status == "published" else {})}
+    if _finish(task, got.status, ref=got.ref, more=more) and got.status == "published":
+        records.register_task(task, acc, got.url, SYSTEM_OWNER)
 
 
 def _plan_auto() -> None:
@@ -86,6 +114,7 @@ def _send(task: dict[str, Any], worker: str) -> bool:
         _finish(task, "failed", f"发之前又查了一遍：{why}")
         _alert(task, f"发布任务 {task['task_id']} 没有发出去", "发之前的检查没有通过")
         return True
+    task["links"] = links.still_good(task.get("links") or [])
     mine: dict[str, str] = {}
     try:
         mine = keys.keys_of(acc)
@@ -97,7 +126,7 @@ def _send(task: dict[str, Any], worker: str) -> bool:
         return False
     platform = PLATFORMS[task["platform"]]
     try:
-        got = platform.send(task["content"], task["info"], acc, mine)
+        got = platform.send(task["content"], task["info"], acc, mine, task)
     except (Refused, AccountTrouble) as exc:
         why = keys.hide(str(exc), mine)
         if isinstance(exc, AccountTrouble):  # 先停账号：记完结果再停，中间断了，别的稿会接着发
@@ -108,12 +137,14 @@ def _send(task: dict[str, Any], worker: str) -> bool:
             _alert(task, f"账号 {acc['account_id']} 停用了", f"发布任务 {task['task_id']} 没有发出去，处理好以后由运营重新启用")
         else:
             _alert(task, f"发布任务 {task['task_id']} 第 {task['attempt']} 次没有发出去", "平台没有收下")
+    except Again as exc:
+        _again(task, keys.hide(str(exc), mine), exc.maybe)
     except Unclear as exc:
         _unclear(task, keys.hide(str(exc), mine))
     except Exception as exc:  # noqa: BLE001  # 报错内容里可能有密钥，只记类型
         _unclear(task, f"发的时候程序出错（{type(exc).__name__}）")
     else:
-        _finish(task, got.status, ref=got.ref)
+        _done(task, acc, got)
     return True
 
 

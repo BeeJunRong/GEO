@@ -941,7 +941,7 @@ def test_board_says_where_each_draft_went_and_who_is_next(api, keys, platform):
     [t] = api("GET", f"/publish/board?product_id={PID}", "ed")["tasks"]
     assert t["next"]["who"] == "编辑" and "先到平台" in t["next"]["what"]
     assert {p["key"]: p["way"] for p in b["platforms"]} == {
-        "baijiahao": "direct", "weixin": "draft_box", **dict.fromkeys(("zhihu", "sohu", "wangyi", "toutiao", "xiaohongshu", "douyin", "smzdm"), "manual")}
+        "baijiahao": "direct", "weixin": "draft_box", "wordpress": "direct", "webhook": "direct", **dict.fromkeys(("zhihu", "sohu", "wangyi", "toutiao", "xiaohongshu", "douyin", "smzdm"), "manual")}
 
 
 # ---- 不做的事 ----

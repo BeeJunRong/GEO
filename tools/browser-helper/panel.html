@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GEO 发稿助手</title>
+  <link rel="stylesheet" href="panel.css">
+</head>
+<body>
+  <header><h1>GEO 发稿助手</h1><button id="refresh" hidden>刷新</button><button id="leave" hidden>断开</button></header>
+  <p id="message" role="status" hidden></p>
+  <form id="connect" hidden>
+    <p>在系统里打开「优化 › 发布」，点「连接浏览器助手」，把钥匙贴到这里。</p>
+    <label>系统网址<input id="server" type="url" required placeholder="https://…"></label>
+    <label>钥匙<input id="token" type="password" required autocomplete="off" placeholder="geo-helper-…"></label>
+    <button class="main">连接</button>
+  </form>
+  <main id="view"></main>
+  <script type="module" src="panel.js"></script>
+</body>
+</html>

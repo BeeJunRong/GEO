@@ -93,6 +93,8 @@ COLLECTIONS = {
     # 官网：每次检查的结果、从访问日志里数出来的爬虫来访；对外接口的钥匙（只存哈希）
     "site_checks": "site_checks",
     "site_visits": "site_visits",
+    "link_pool": "link_pool",
+    "helpers": "helpers",
     "open_keys": "open_keys",
 }
 

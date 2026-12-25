@@ -7,13 +7,13 @@ from __future__ import annotations
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
-from urllib.parse import urlsplit
 
 from ..db import col
 from ..jobs.quota import BEIJING
 from ..utils.soft_delete import audit, live
-from .keys import KeysError, keys_of
+from .keys import KeysError, hide, keys_of
 from .platforms import PLATFORMS
+from .platforms.base import AccountTrouble, Again, Refused, Unclear, is_web
 
 SYSTEM = "系统"
 
@@ -38,15 +38,6 @@ def _today() -> date:
     return _now().astimezone(BEIJING).date()
 
 
-def is_web(url: str) -> bool:
-    """读者能打开的网址。占位的 dryrun://、带账号密码的都不算。"""
-    try:
-        u = urlsplit(url)
-        return u.scheme in ("http", "https") and bool(u.hostname) and "@" not in u.netloc
-    except ValueError:
-        return False
-
-
 def find(account_id: str) -> dict[str, Any] | None:
     return col("channel_accounts").find_one(live({"account_id": account_id}))
 
@@ -54,8 +45,12 @@ def find(account_id: str) -> dict[str, Any] | None:
 def _checked(platform: str, new: dict[str, Any]) -> dict[str, Any]:
     if "name" in new and not new["name"]:
         raise BadInput("显示名不能为空")
-    if "origin_url" in new and (new["origin_url"] or PLATFORMS[platform].needs_origin) and not is_web(new["origin_url"]):
-        raise BadInput("原文网址要以 http:// 或 https:// 开头" + ("。百家号必填，一般填品牌官网" if PLATFORMS[platform].needs_origin else ""))
+    p = PLATFORMS[platform]
+    if "origin_url" in new and (new["origin_url"] or p.needs_origin):
+        if p.secure and not (is_web(new["origin_url"]) and new["origin_url"].lower().startswith("https://")):
+            raise BadInput("网站地址要以 https:// 开头，密钥不能明文传")
+        if not is_web(new["origin_url"]):
+            raise BadInput("原文网址要以 http:// 或 https:// 开头" + ("。百家号必填，一般填品牌官网" if p.needs_origin else ""))
     return new
 
 
@@ -85,13 +80,31 @@ def update(account: dict[str, Any], new: dict[str, Any], user: dict[str, Any]) -
     if "consent" in change:
         change["consent"] = _consent(change["consent"], user)
     if change.get("auto") and PLATFORMS[account["platform"]].way != "direct":
-        raise PublishError("只有百家号能开「审核通过后自动发」，其他平台要由人来发")
+        raise PublishError("只有系统直接发的平台能开「审核通过后自动发」，这个平台要由人来发")
     if change.get("auto") and not account["auto"]:
         change["auto_since"] = _now()  # 以前审完的不会一下子全发出去
     if not change:
         raise BadInput("没有要改的内容")
     col("channel_accounts").update_one({"account_id": account["account_id"]}, {"$set": change})
     audit("channel_account_updated", actor=user, target=account["account_id"], detail=change)
+
+
+def check(account: dict[str, Any]) -> str:
+    """发一个测试请求。只是试一下：不管结果如何都不改账号。"""
+    platform = PLATFORMS[account["platform"]]
+    if not platform.can_check:
+        raise PublishError(f"{platform.label}没有测试连接的办法")
+    mine: dict[str, str] = {}
+    try:
+        mine = keys_of(account)
+        message = platform.check(account, mine)
+    except KeysError as exc:
+        raise PublishError(str(exc)) from None
+    except (Refused, AccountTrouble, Unclear, Again) as exc:
+        raise PublishError(hide(str(exc), mine)) from None
+    except Exception as exc:  # noqa: BLE001  # 报错内容里可能有密钥，只记类型
+        raise PublishError(f"测试的时候程序出错（{type(exc).__name__}）") from None
+    return message
 
 
 def set_enabled(account: dict[str, Any], on: bool, reason: str, user: dict[str, Any]) -> None:
