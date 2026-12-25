@@ -13,13 +13,17 @@ const FIXED = ['doubao', 'deepseek_api', 'qwen_api', 'deepseek_web', 'qwen_web',
 const SAME: Record<string, string> = { doubao_api: 'doubao', kimi_api: 'kimi_web', hunyuan_api: 'yuanbao_web', ernie_api: 'wenxin_web' };  // 只有八种颜色，同一家公司的接口和网页用同一种，靠名字区分
 export const colorOf = (platform: string) => COLORS[Math.max(0, FIXED.indexOf(SAME[platform] ?? platform))];
 
-/** 每个平台每一轮取最新的一份正式题报表。颜色跟着平台走，不跟着名次走。 */
+/** 每个平台每一轮取最新的一份正式题报表，只留问题范围一样的几轮：有重点题的看重点题，没有就看最近一轮的范围，和「可见度」页一样。颜色跟着平台走，不跟着名次走。 */
 export function seriesOf(reports: ReportRun[]): Series[] {
   const newest = [...reports]
     .filter((r) => (r.question_set_version || 'formal') === 'formal' && r.summary?.n && r.collect_round != null)
     .sort((a, b) => b.created_at.localeCompare(a.created_at));
+  const scopeOf = (r: ReportRun) => r.scope || 'standard';
+  const keep = new Map<string, string>();
+  for (const r of newest) if (!keep.has(r.platform) || scopeOf(r) === 'priority') keep.set(r.platform, scopeOf(r));
   const by = new Map<string, { label: string; rounds: Map<number, Point> }>();
   for (const r of newest) {
+    if (scopeOf(r) !== keep.get(r.platform)) continue;
     const s = by.get(r.platform) ?? { label: r.platform_label, rounds: new Map<number, Point>() };
     const round = r.collect_round as number;
     if (!s.rounds.has(round)) s.rounds.set(round, { round, k: r.summary!.k, n: r.summary!.n });

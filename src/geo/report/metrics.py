@@ -142,6 +142,29 @@ def _jobs(version: str, platform: str, product_id: str) -> dict[int, dict[str, A
     return out
 
 
+def scopes_of(version: str, platform: str, product_id: str) -> dict[int, str]:
+    """每一轮问的是哪些题。没有任务记录的早期轮次问的都是全部题，按 standard 算。"""
+    return {r: "standard" if j["scope"] == "unknown" else j["scope"] for r, j in _jobs(version, platform, product_id).items()}
+
+
+def back_to_full(version: str, platform: str, product_id: str) -> list[int]:
+    """采完的轮次，从最近一轮往回到最近一次全量为止。重点轮只问一部分题，按题看时别的题要看全量那一轮。"""
+    scopes, out = scopes_of(version, platform, product_id), []
+    for r in reversed(finished_rounds(version, platform, product_id)):
+        out.append(r)
+        if scopes.get(r, "standard") == "standard":
+            break
+    return out
+
+
+def latest_by_question(version: str, platform: str, product_id: str) -> dict[str, list[int]]:
+    """每道题最近一次问的结果：{问题: [提到几次, 问了几次]}。"""
+    out: dict[str, list[int]] = {}
+    for r in back_to_full(version, platform, product_id):
+        out = {**round_metrics(version, platform, r, product_id)["asked_questions"], **out}
+    return out
+
+
 def visibility(version: str, product_id: str, *, common: bool = False, platform: str | None = None, rounds: list[int] | None = None) -> dict[str, Any]:
     """每家 AI 采完的各轮，从早到晚。没有数据的平台也列出来，写明是没采过还是没采完；手动导入的、接口还没用过的，没有数据就不列。
 

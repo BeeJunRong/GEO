@@ -64,7 +64,7 @@ def finish_eval_run(eval_run_id: str, status: str = "finished",
 
 
 def start_diagnose_run(product_id: str, question_set_version: str, platform: str,
-                       entity: str) -> dict[str, Any]:
+                       entity: str, special: bool = False) -> dict[str, Any]:
     doc = {
         "diagnose_run_id": f"dr-{uuid.uuid4().hex[:8]}",
         "product_id": product_id,
@@ -72,6 +72,7 @@ def start_diagnose_run(product_id: str, question_set_version: str, platform: str
         "question_set_version": question_set_version,
         "platform": platform,
         "entity": entity,
+        "special": special,
         "status": "running",
         "started_at": _now(),
     }
@@ -92,8 +93,11 @@ def finish_diagnose_run(diagnose_run_id: str, result: dict[str, Any],
 
 
 def diagnose_runs(scope: dict[str, Any]) -> list[dict[str, Any]]:
-    """做完的诊断，新的在前。最新一次可能没有缺口，所以不能从缺口里找。"""
-    return list(col("diagnose_runs").find(live({**scope, "status": "finished"})).sort("diagnose_number", -1))
+    """做完的诊断，新的在前。最新一次可能没有缺口，所以不能从缺口里找。
+
+    专项诊断看的是当时那一轮，可能比最新的旧，不列进来：不然缺口列表会退回旧的一轮。它的结果在专项诊断里看。
+    """
+    return list(col("diagnose_runs").find(live({**scope, "status": "finished", "special": {"$ne": True}})).sort("diagnose_number", -1))
 
 
 def format_exc(exc: BaseException) -> str:

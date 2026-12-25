@@ -87,6 +87,7 @@ export type ReviewStatus = 'draft' | 'approved' | 'withdrawn';
 export interface ReportRun {
   run_id: string; platform: string; platform_label: string; collect_round?: number; created_at: string;
   summary?: { k: number; n: number };
+  scope?: string;  // 这一轮问的是哪些题：standard 全部，priority 重点题
   manual?: boolean;  // 这一轮是人工录入的。早期报表没有存
   // 以下只有内部账号能拿到；旧报表没有 audience 和 review，按内部版处理
   question_set_version?: string; audience?: 'internal' | 'client'; review?: { status: ReviewStatus; note?: string };
@@ -267,7 +268,7 @@ export interface RoundPair {
 }
 export interface SpecialCase {
   special_id: string; platform: string; platform_label: string; base_round: number; cur_round: number; common_questions: number; created_at: string;
-  status: 'pending' | 'running' | 'done' | 'rejected' | 'failed'; status_label: string; base: Rate; cur: Rate; control: { questions: number; base: Rate; cur: Rate };
+  status: 'pending' | 'running' | 'done' | 'rejected' | 'failed'; status_label: string; stuck?: boolean; base: Rate; cur: Rate; control: { questions: number; base: Rate; cur: Rate };
   questions: { question_id: string; text: string; base: [number, number]; cur: [number, number]; base_ids: string[]; cur_ids: string[] }[];
   review: null | { by: string; at: string; ok: boolean; note: string };
   result: null | { text?: string; error?: string; gaps?: { report_id: string; question_id: string; gap_type: string; evidence: string }[]; sources?: SourceChange };

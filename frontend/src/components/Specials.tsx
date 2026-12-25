@@ -25,11 +25,11 @@ function Case({ c, onClose, onChanged, onNavigate }: { c: SpecialCase; onClose: 
     {err && <div className="error">{err}</div>}{msg && <div className="ok">{msg} <button className="btn" onClick={() => onNavigate('tasks')}>去看任务</button></div>}
     <p><span className={`badge ${BADGE[c.status]}`}>{c.status_label}</span> 不算对照题，提到率从 {c.base.k}/{c.base.n} 降到 {c.cur.k}/{c.cur.n}；对照题从 {c.control.base.k}/{c.control.base.n} 到 {c.control.cur.k}/{c.control.cur.n}，没有跟着降。共同题 {c.common_questions} 道。</p>
     {c.review && <p className="muted">{c.review.by}，{fmtTime(c.review.at)}，{c.review.ok ? '同意查' : '不查'}{c.review.note && `：${c.review.note}`}</p>}
-    {(c.status === 'pending' || c.status === 'failed') && (role === 'admin' ? <div className="note-box">
-      <b>要不要查？</b><div className="muted">确认后用这两轮已有的回答查一次，不会再提问，也不花钱。之后要复测，到「监测 › 采集」看预估，另算次数和费用。</div>
+    {(c.status === 'pending' || c.status === 'failed' || c.stuck) && (role === 'admin' ? <div className="note-box">
+      <b>{c.stuck ? '上次查到一半断了，要不要重新查？' : '要不要查？'}</b><div className="muted">确认后用这两轮已有的回答查一次，不会再提问，也不花钱。之后要复测，到「监测 › 采集」看预估，另算次数和费用。</div>
       <div className="toolbar"><input aria-label="说明" placeholder="说明，不查时必填" maxLength={500} style={{ flex: 1, minWidth: 160 }} value={note} onChange={(e) => setNote(e.target.value)} />
         <button className="btn btn-primary" disabled={busy} onClick={() => decide(true)}>{busy ? '正在查…' : '确认，开始查'}</button>
-        <button className="btn" disabled={busy || !note.trim()} onClick={() => decide(false)}>不查</button></div>
+        <button className="btn" disabled={busy || c.stuck || !note.trim()} onClick={() => decide(false)}>不查</button></div>
     </div> : <p className="muted">等管理员确认，确认前不会去查。</p>)}
     {c.result?.text && <><h3>查出来的</h3><div className="note-box">{c.result.text}</div></>}
     {c.result?.error && <div className="error">没有查成（{c.result.error}），可以再确认一次。</div>}

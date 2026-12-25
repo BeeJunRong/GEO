@@ -178,7 +178,7 @@ def _current_payload(product_id: str) -> dict[str, Any]:
                                             "computed_at": {"$gte": started}})
 
     drun = next(iter(col("diagnose_runs")
-                     .find({**mine, "started_at": {"$gte": started}})
+                     .find({**mine, "started_at": {"$gte": started}, "special": {"$ne": True}})
                      .sort("started_at", -1).limit(1)), None)
     rep_count = col("report_runs").count_documents({**mine, "created_at": {"$gte": started}})
     last_rep = next(iter(col("report_runs")

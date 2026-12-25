@@ -28,6 +28,7 @@ EVERY = {"day": "每天", "week": "每周", "month": "每月"}
 MAX_PLANS = 12       # 一个品牌最多几个，免得把次数都占光
 REMIND_HOUR = 9      # 每天几点提醒任务到期
 LOOK_EVERY_S = 30
+RETRY = timedelta(minutes=30)  # 前一个采集没结束时，过多久再来看
 WHO = {"username": "定时计划", "role": "system"}
 _looked = 0.0
 
@@ -124,8 +125,15 @@ def _monthly_replaces(p: dict[str, Any]) -> bool:
     last = monthly.get("last") or {}
     if not last.get("ok") or not first <= utc(last["at"]) < end:
         return False
-    job = col("collect_jobs").find_one({"job_id": last.get("job_id")}) if last.get("job_id") else None
-    return not job or job["status"] not in ("cancelled", "failed")
+    return not _came_to_nothing(last.get("job_id"))
+
+
+def _came_to_nothing(job_id: str | None) -> bool:
+    """这次采集有没有白开始：被取消了，或者结束时一条回答都没有。回答采到了、只是打分没做完的不算，重新打分就行。"""
+    job = col("collect_jobs").find_one({"job_id": job_id}) if job_id else None
+    if not job or job["status"] in store.OPEN:
+        return False
+    return job["status"] == "cancelled" or job["status"] == "failed" and not col("collect_tasks").find_one({"job_id": job_id, "status": "done"})
 
 
 def _wake_priority(p: dict[str, Any]) -> None:
@@ -138,9 +146,20 @@ def _wake_priority(p: dict[str, Any]) -> None:
         "last.skipped": True, "last.at": {"$gte": first.astimezone(timezone.utc), "$lt": end.astimezone(timezone.utc)}}), {"$set": {"next_at": _now()}})
 
 
+def _check_full_rounds() -> None:
+    """全量开始时好好的，后来被取消或者一条都没采到：也要把这一周的重点题补上。补过就不再是「跳过」，不会补两次。"""
+    first, end = _week_of(_now())
+    for p in col("schedules").find(live({"kind": "collect", "on": True, "every": "month", "scope": "standard", "last.ok": True,
+                                         "last.at": {"$gte": first.astimezone(timezone.utc), "$lt": end.astimezone(timezone.utc)}})):
+        if _came_to_nothing(p["last"].get("job_id")):
+            _wake_priority(p)
+
+
 def _collect(p: dict[str, Any]) -> dict[str, Any]:
     if _monthly_replaces(p):
         return {"text": "本周有每月全量计划，跳过重点采集", "skipped": True}
+    if store.open_job(p["product_id"], p["platform"]):
+        raise JobError("上一个采集还没结束")
     draft = store.create_draft("formal", p["platform"], product_id=p["product_id"], scope=p["scope"], repeats=p["repeats"])
     if problems := estimate(draft)["problems"]:
         raise JobError("；".join(problems))
@@ -158,10 +177,21 @@ def _report(p: dict[str, Any]) -> dict[str, Any]:
     return {"text": f"草稿出好了：{start['days']}"}
 
 
+def _wait(p: dict[str, Any]) -> None:
+    """同一个平台一次只能采一个。前面的没结束就过一会儿再来，不能把这一次丢掉：每月的丢了要再等一个月。"""
+    again = min(next_time(p["every"], p["hour"], p["at_day"], _now()), _now() + RETRY)
+    col("schedules").update_one({"schedule_id": p["schedule_id"], "on": True}, {"$set": {
+        "next_at": again, "last": {"at": _now(), "ok": False, "waiting": True, "text": "上一个采集还没结束，等它结束后自动开始"}}})
+    if not (p.get("last") or {}).get("waiting"):
+        send_alert("collect_failed", f"{platform_label(p['platform'])}定时采集在等上一个采集结束（{p['schedule_id']}）", "上一个如果暂停了，要有人点继续或者取消")
+
+
 def _run(p: dict[str, Any]) -> None:
     try:
         ok, did = True, (_collect if p["kind"] == "collect" else _report)(p)
     except Exception as exc:  # noqa: BLE001  # 一个计划出错，不能影响别的
+        if p["kind"] == "collect" and store.open_job(p["product_id"], p["platform"]):
+            return _wait(p)
         ok, did = False, {"text": str(exc)[:300] if isinstance(exc, ValueError) else f"出错了（{type(exc).__name__}）"}
         what = f"{platform_label(p['platform'])}定时采集" if p["kind"] == "collect" else f"定时出{period.KINDS[p['every']]}"
         send_alert("collect_failed" if p["kind"] == "collect" else "report_failed", f"{what}没有做成（{p['schedule_id']}）", "到页面上看原因")
@@ -189,6 +219,7 @@ def _remind() -> None:
 def run_due() -> int:
     """把到点的都做掉，返回做了几个。停机时错过的，开机后只补一次。"""
     n = 0
+    _check_full_rounds()
     while p := col("schedules").find_one(live({"on": True, "next_at": {"$lte": _now()}}), sort=[("next_at", 1)]):
         new = next_time(p["every"], p["hour"], p["at_day"], _now())
         mine = col("schedules").find_one_and_update({"schedule_id": p["schedule_id"], "on": True, "next_at": p["next_at"]}, {"$set": {"next_at": new}},

@@ -11,9 +11,9 @@ from ..collector.platforms import PLATFORMS, platform_label
 from ..db import col
 from ..publish.sites import clean_domain
 from ..utils.product_match import brand_config, find_mentions, product_name
-from ..utils.snapshots import finished_rounds, is_core
+from ..utils.snapshots import is_core
 from ..utils.soft_delete import audit, live
-from .metrics import rows_of
+from .metrics import back_to_full, rows_of
 from .sources import main_site, page_key
 
 MAX_RIVALS = 20
@@ -86,31 +86,36 @@ def owner_finder(product_id: str) -> Callable[[str], dict[str, str] | None]:
 
 
 def overview(version: str, product_id: str) -> dict[str, Any]:
-    """各家看最近采完的一轮，只算不含品牌名的自然原题。brands 第一个是我们自己。"""
+    """只算不含品牌名的自然原题。各家的合计看最近采完的一轮；按题看时，这一轮没问到的题用它最近一次问的。brands 第一个是我们自己。"""
     conf = config(product_id)
     words, exclude = brand_config(product_id)
     known = {w.lower() for w in words} | {w.lower() for r in conf["rivals"] for w in [r["name"], *r["aliases"]]}
     platforms, seen = [], Counter()
     cells: dict[str, dict[str, Any]] = {}
     for p in PLATFORMS:
-        done = finished_rounds(version, p, product_id)
-        if not done:
+        back = back_to_full(version, p, product_id)
+        if not back:
             continue
-        rows = [r for r in rows_of(version, p, done[-1], product_id) if is_core(r["question"])]
+        rows: list[dict[str, Any]] = []
+        old: list[dict[str, Any]] = []  # 最近一轮没问到的题
+        for i, no in enumerate(back):
+            have = {r["snapshot"]["question_id"] for r in rows + old}
+            (old if i else rows).extend(r for r in rows_of(version, p, no, product_id) if is_core(r["question"]) and r["snapshot"]["question_id"] not in have)
         hits, first = Counter(), Counter()
-        for r in rows:
+        for i, r in enumerate(rows + old):
             text = r["snapshot"]["raw_answer_full"]
             spots = [{"name": "", "start": m["start"]} for m in find_mentions(text, words, exclude)] + names_in(text, conf["rivals"])
             names = {s["name"] for s in spots}
-            hits.update(names)
-            if spots:
+            if i < len(rows):
+                hits.update(names)
+            if spots and i < len(rows):
                 first[min(spots, key=lambda s: s["start"])["name"]] += 1
             seen.update({b for b in ((r["score"] or {}).get("dimensions", {}).get("rank_pr") or {}).get("order") or []
                          if b.lower() not in known})
             q = cells.setdefault(r["snapshot"]["question_id"], {"text": (r["question"] or {}).get("text") or "", "asked": 0, "hits": Counter()})
             q["asked"] += 1
             q["hits"].update(names)
-        platforms.append({"platform": p, "label": platform_label(p), "round": done[-1], "asked": len(rows), "hits": dict(hits), "first": dict(first)})
+        platforms.append({"platform": p, "label": platform_label(p), "round": back[0], "asked": len(rows), "hits": dict(hits), "first": dict(first)})
     best = lambda q: max((n for name, n in q["hits"].items() if name), default=0)  # noqa: E731
     questions = sorted(({"question_id": qid, **q, "hits": dict(q["hits"])} for qid, q in cells.items()),
                        key=lambda q: (q["hits"].get("", 0) - best(q), q["text"]))

@@ -274,7 +274,7 @@ def test_client_list_hides_internal_fields(api):
     rid = _make(api, admin)
     api.post(f"/api/reports/{rid}/review", headers=admin, json={"status": "approved", "note": "内部备注"})
     row = _list(api, cli)[0]
-    assert set(row) == {"run_id", "platform", "platform_label", "collect_round", "created_at", "summary"}
+    assert set(row) == {"run_id", "platform", "platform_label", "collect_round", "created_at", "summary", "scope"}
     assert row["platform_label"] == "豆包（网页）" and row["summary"]["k"] == 5
 
 

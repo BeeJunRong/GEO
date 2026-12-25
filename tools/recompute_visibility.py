@@ -4,7 +4,7 @@
 用法：
     python -I tools/recompute_visibility.py 回答.jsonl 品牌名 [别名 ...] [--exclude 剔除词 ...]
 
-输入每行一个 JSON，至少含 questionId、questionText、engine、answerText。
+输入每行一个 JSON，至少含 questionId、questionText、engine、answerText；strategy 是问法，没有就当自然原题。
 只用标准库，不引用 src/ 里的任何代码：它的用途就是核对系统算得对不对，两边必须各写各的。
 CI 用 tests/data/visibility_synthetic.jsonl（虚构品牌）对账，见 tests/test_recompute.py。
 """
@@ -83,10 +83,26 @@ def summarize(rows, names, exclude=(), times=5000):
 
 
 def split(rows, names, exclude=()):
-    """(题干不含品牌名, 题干含品牌名)"""
+    """(题干不含品牌名的自然原题, 题干含品牌名)。消费者场景和结构化提问两边都不算，见 others。"""
     out = ([], [])
     for r in rows:
-        out[mentioned(r.get("questionText"), names, exclude)].append(r)
+        branded = mentioned(r.get("questionText"), names, exclude)
+        if branded or _strategy(r) == "natural":
+            out[branded].append(r)
+    return out
+
+
+def _strategy(r):
+    """以前导出的文件没有这一项，那时都是自然原题。"""
+    return r.get("strategy") or "natural"
+
+
+def others(rows, names, exclude=()):
+    """题干不含品牌名、又不是自然原题的，按问法分开。"""
+    out = defaultdict(list)
+    for r in rows:
+        if _strategy(r) != "natural" and not mentioned(r.get("questionText"), names, exclude):
+            out[_strategy(r)].append(r)
     return out
 
 
@@ -116,6 +132,8 @@ def main():
     print(f"总回答 {len(rows)}；品牌词 {'、'.join(a.names)}；剔除词 {'、'.join(a.exclude) or '无'}")
     _show("题干不含品牌名（自然提及）", free, a.names, a.exclude)
     _show("题干含品牌名", branded, a.names, a.exclude)
+    for key, group in sorted(others(rows, a.names, a.exclude).items()):
+        _show({"scenario": "消费者场景", "structured": "结构化提问"}.get(key, key), group, a.names, a.exclude)
     for e in sorted({r.get("engine") or "-" for r in free}):
         _show(f"  自然提及 · {e}", [r for r in free if (r.get("engine") or "-") == e], a.names, a.exclude)
     print("Wilson 把每条回答当独立样本；聚类区间以问题为单位重抽样。命中很少时聚类区间偏窄，以 Wilson 和按问题数的一列为准。")

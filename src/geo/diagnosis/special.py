@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import timedelta
+from datetime import timedelta, timezone
 from typing import Any
 
 from pymongo.errors import DuplicateKeyError
@@ -78,8 +78,14 @@ def watch(job: dict[str, Any]) -> dict[str, Any] | None:
     return {"compare": c, "why": "对照题没有跟着降", "case": doc}
 
 
+def _stuck(doc: dict[str, Any]) -> bool:
+    """查到一半断了的，页面上要能重新确认。"""
+    at = (doc.get("review") or {}).get("at")
+    return doc["status"] == "running" and bool(at) and at.replace(tzinfo=at.tzinfo or timezone.utc) < now() - STUCK
+
+
 def view(doc: dict[str, Any]) -> dict[str, Any]:
-    return {**{k: v for k, v in doc.items() if k != "_id"}, "platform_label": platform_label(doc["platform"]), "status_label": STATUS[doc["status"]]}
+    return {**{k: v for k, v in doc.items() if k != "_id"}, "platform_label": platform_label(doc["platform"]), "status_label": STATUS[doc["status"]], "stuck": _stuck(doc)}
 
 
 def listing(product_id: str) -> list[dict[str, Any]]:
@@ -87,7 +93,7 @@ def listing(product_id: str) -> list[dict[str, Any]]:
 
 
 def _conclude(doc: dict[str, Any]) -> dict[str, Any]:
-    run = run_diagnosis(doc["question_set_version"], doc["platform"], product_id=doc["product_id"], collect_round=doc["cur_round"])
+    run = run_diagnosis(doc["question_set_version"], doc["platform"], product_id=doc["product_id"], collect_round=doc["cur_round"], special=True)
     rows = common_rows(doc["question_set_version"], doc["platform"], doc["product_id"], [doc["base_round"], doc["cur_round"]])
     sources = {"kind": PLATFORMS[doc["platform"]]["sources"], **source_change(rows[doc["base_round"]], rows[doc["cur_round"]])}
     fallen = {q["question_id"] for q in doc["questions"]}

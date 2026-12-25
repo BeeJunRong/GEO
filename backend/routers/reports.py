@@ -29,9 +29,9 @@ def get_reports(product_id: str = Query(...),
     if user["role"] != CLIENT:
         return [{**d, "platform_label": platform_label(d.get("platform") or "")}
                 for d in services.list_reports(product_id)]
-    docs = col("report_runs").find(live({"product_id": product_id, "period": None, **CLIENT_REPORT})).sort("created_at", -1)
+    docs = services.with_scope(list(col("report_runs").find(live({"product_id": product_id, "period": None, **CLIENT_REPORT})).sort("created_at", -1)), product_id)
     return [{"run_id": d["run_id"], "platform": d["platform"], "platform_label": platform_label(d["platform"]),
-             "collect_round": d["collect_round"], "created_at": str(d["created_at"]), "summary": d["summary"]}
+             "collect_round": d["collect_round"], "created_at": str(d["created_at"]), "summary": d["summary"], "scope": d["scope"]}
             for d in docs]
 
 

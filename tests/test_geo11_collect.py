@@ -359,3 +359,57 @@ def test_resume_says_failed_questions_will_be_asked_again(env):
     store.resume(job["job_id"], {"username": "op"})
     log = col("audit_logs").find_one({"action": "collect_resume"})
     assert log["detail"]["asked_again"] == 15
+
+
+# ---- 合并前审查发现的问题 ----
+def queued():
+    return [j["total"] for j in col("collect_jobs").find({"status": "queued"})]
+
+
+def test_monthly_full_round_waits_for_the_one_before_it(api, env):
+    """每天的计划和每月全量同一个钟点到：全量要等前一个问完，不能丢掉一个月。"""
+    bank()
+    plan(api, every="day", scope="priority"), plan(api, every="month", at_day=22, scope="standard")
+    env.now = datetime(2030, 3, 22, 3, 1, tzinfo=BJ)
+    schedule.run_due()
+    assert queued() == [45]
+    last = col("schedules").find_one({"every": "month"})["last"]
+    assert last["waiting"] and "等" in last["text"]
+    env.now += timedelta(minutes=31)
+    schedule.run_due()
+    assert queued() == [45] and len(env.alerts) == 1  # 还在等，只说一次
+    close_jobs()
+    env.now += timedelta(minutes=31)
+    schedule.run_due()
+    assert queued() == [75]
+    monthly = col("schedules").find_one({"every": "month"})
+    assert monthly["last"]["ok"] and schedule._when(monthly) and monthly["next_at"].month == 4
+    assert col("collect_jobs").count_documents({"status": "pending"}) == 0  # 等的时候不留没用的草稿
+
+
+@pytest.mark.parametrize("status,answered,again", [("cancelled", 0, True), ("failed", 0, True), ("failed", 3, False)])
+def test_priority_comes_back_when_the_full_round_ends_with_nothing(api, env, status, answered, again):
+    """周一的重点题让给了周三的全量，全量开始后又没做成：这一周要补上。回答采到了、只是打分失败的不用再问。"""
+    bank()
+    env.now = datetime(2030, 4, 8, 1, tzinfo=BJ)
+    plan(api, scope="priority"), plan(api, every="month", at_day=10, scope="standard")
+    env.now = datetime(2030, 4, 8, 3, 1, tzinfo=BJ)
+    schedule.run_due()
+    env.now = datetime(2030, 4, 10, 3, 1, tzinfo=BJ)
+    schedule.run_due()
+    [job] = col("collect_jobs").find({"status": "queued"})
+    assert job["total"] == 75
+    done = [t["task_id"] for t in col("collect_tasks").find({"job_id": job["job_id"]})][:answered]
+    col("collect_tasks").update_many({"task_id": {"$in": done}}, {"$set": {"status": "done"}})
+    col("collect_jobs").update_one({"job_id": job["job_id"]}, {"$set": {"status": status}, "$unset": {"open_key": ""}})
+    env.now += timedelta(hours=2)
+    schedule.run_due(), schedule.run_due()
+    assert queued() == ([45] if again else [])
+
+
+def test_day_limit_warning_says_a_person_must_continue(api, env, monkeypatch):
+    bank()
+    monkeypatch.setattr(quota, "_day_limit", lambda p: 50)
+    plan(api, every="month", at_day=20, scope="standard")
+    [w] = [w for w in api("GET", f"/runs/four-weeks?product_id={PID}").json()["warnings"] if "每天最多" in w]
+    assert "暂停" in w and "继续" in w and "再接着问" not in w

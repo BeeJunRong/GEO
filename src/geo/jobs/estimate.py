@@ -89,7 +89,7 @@ def four_weeks(product_id: str) -> dict[str, Any]:
         out.append({"platform": name, "label": platform_label(name), "priority_week": ordinary, "full_week": busy, "four_weeks": 3 * ordinary + busy,
                     "month_cap": quota.monthly_cap(name, product_id), "day_limit": quota._day_limit(name), "biggest": max(map(asks, mine))})
     total = {k: sum(p[k] for p in out) for k in ("priority_week", "full_week", "four_weeks")}
-    warnings = [f"{p['label']}一次要问 {p['biggest']} 次，每天最多 {p['day_limit']} 次，会停一天再接着问" for p in out if p["biggest"] > p["day_limit"]]
+    warnings = [f"{p['label']}一次要问 {p['biggest']} 次，每天最多 {p['day_limit']} 次，问满后会暂停，要有人第二天到「监测 › 采集」点「继续」" for p in out if p["biggest"] > p["day_limit"]]
     warnings += [f"{p['label']}四周要问 {p['four_weeks']} 次，月额度只有 {p['month_cap']} 次" for p in out if p["four_weeks"] > p["month_cap"]]
     if total["four_weeks"] > quota.PER_MONTH:
         warnings.append(f"四周合计超过每月总上限 {quota.PER_MONTH} 次")
