@@ -10,7 +10,7 @@ export function Ring({ value, label, light }: { value: number; label: string; li
       <circle cx="84" cy="84" r={r} fill="none" stroke={light ? 'rgba(255,255,255,.2)' : 'var(--soft)'} strokeWidth="18" />
       <circle cx="84" cy="84" r={r} fill="none" stroke={light ? '#fff' : 'var(--accent)'} strokeWidth="18" strokeLinecap="round"
               strokeDasharray={`${(c * value) / 100} ${c}`} transform="rotate(-90 84 84)" />
-      <text x="84" y="101" textAnchor="middle" className="ring-num" fill={light ? '#fff' : 'var(--text)'}>{value}</text>
+      <text x="84" y="101" textAnchor="middle" className="ring-num" fill={light ? '#fff' : 'var(--text)'}>{value}%</text>
     </svg>
   );
 }
@@ -26,7 +26,7 @@ export function Bars3D({ series, cited }: { series: Series[]; cited: number }) {
   // 上边只留到最高那根柱子的标签，免得矮柱时空出一大块
   const crown = Math.min(40, base - Math.max(6, ...series.map((s) => whole(last(s)) * 3.4)) - dy - 66);
   return (
-    <svg className={`bars3d${many ? ' many' : ''}`} viewBox={`0 ${crown} 640 ${512 - crown}`} role="img"
+    <svg className={`bars3d${many ? ' many' : ''}`} viewBox={`0 ${crown} 640 ${534 - crown}`} role="img"
          aria-label={series.map((s) => `${s.label} ${whole(last(s))}%`).join('，')}>
       <defs>
         <radialGradient id="b3-ball" cx=".32" cy=".3" r=".75">

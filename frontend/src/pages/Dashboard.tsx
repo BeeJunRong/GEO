@@ -3,7 +3,7 @@ import Setup from '../components/Setup';
 import { useEffect, useState } from 'react';
 import { api, getProduct, getUser, fmtTime, percent, type ReportRun, type Question, type WhereData,
   type PublishedData, type ReviewItem, type Comparison } from '../api';
-import { PAGE_LABEL, PAGE_ROLES, type PageKey } from '../App';
+import { PAGE_LABEL, PAGE_ROLES, type PageKey, type Focus } from '../App';
 import Icon from '../components/icons';
 import { Bars3D, Radar, Ring, Spark, Trend, type Axis } from './dashboardCharts';
 import { combined, companies, first, homeNote, last, moved, range, seriesOf, short, whole, type Series } from './dashboardData';
@@ -13,7 +13,7 @@ import type { Pending } from './pending';
 const LAYERS: Record<string, string> = { A: '品类发现', B: '场景需求', C: '推荐排行', D: '对比', E: '口碑', F: '事实核验' };
 
 export default function Dashboard({ onNavigate, role: roleProp, pending }: {
-  onNavigate: (p: PageKey) => void; role?: string; pending: Pending;
+  onNavigate: (p: PageKey, focus?: Focus) => void; role?: string; pending: Pending;
 }) {
   const role = roleProp ?? getUser()?.role ?? '';
   return role === 'client' ? <ClientHome onNavigate={onNavigate} /> : <StaffHome onNavigate={onNavigate} role={role} pending={pending} />;
@@ -88,10 +88,11 @@ function ClientHome({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
                 <p>用买家常问的问题反复提问，数出来的。AI 的回答每次都会变，这是抽样得到的比例。</p>
               </div>
               <div className="dash-client-score">
-                <Ring value={whole(now)} light label={`综合得分 ${whole(now)}`} />
-                综合得分{start ? `，开始时 ${whole(start)}` : ''}
+                <Ring value={whole(now)} label={`综合提及率 ${whole(now)}%`} />
+                综合提及率{start ? `，开始时 ${whole(start)}%` : ''}
               </div>
             </div>
+            <div className="client-chart"><Bars3D series={series} cited={0} /></div>
             <ul>
               {series.map((s) => {
                 const v = (last(s).k / last(s).n) * 10;
@@ -115,7 +116,7 @@ function ClientHome({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
           )}
           <Retests list={comps} onOpen={() => onNavigate('retest')} />
           <p className="muted">
-            综合得分是各平台提到次数相加再除以回答总数（{now.k} ÷ {now.n}），只用来看大趋势；各平台的数据来源不同，比高低请看每家自己的数。{homeNote(list ?? [])}
+            综合提及率是各平台提到次数相加再除以回答总数（{now.k} ÷ {now.n}），只用来看大趋势；各平台的数据来源不同，比高低请看每家自己的数。{homeNote(list ?? [])}
             最近一份报告：{fmtTime((list ?? []).map((r) => r.created_at).sort().pop()!)}
           </p>
           <div className="toolbar"><button className="btn btn-primary" onClick={() => onNavigate('reports')}>查看完整报告</button></div>
@@ -129,7 +130,7 @@ interface Extra {
   questions: Question[] | null; where: WhereData | null; published: PublishedData | null; mistakes: ReviewItem[] | null;
 }
 
-function StaffHome({ onNavigate, role, pending }: { onNavigate: (p: PageKey) => void; role: string; pending: Pending }) {
+function StaffHome({ onNavigate, role, pending }: { onNavigate: (p: PageKey, focus?: Focus) => void; role: string; pending: Pending }) {
   const [mongo, setMongo] = useState<boolean | null>(null);
   const [reports, setReports] = useState<ReportRun[] | null>(null);
   const [extra, setExtra] = useState<Extra>({ questions: null, where: null, published: null, mistakes: null });
@@ -152,6 +153,8 @@ function StaffHome({ onNavigate, role, pending }: { onNavigate: (p: PageKey) => 
 
   const staffReports = (reports ?? []).filter((r) => (r.audience || 'internal') === 'internal');
   const series = seriesOf(staffReports);
+  const [reviewPlatform, setReviewPlatform] = useState('');
+  const review = series.find(s => s.platform === reviewPlatform) ?? series[0];
   const now = combined(series, last);
   const start = series.some((s) => s.points.length > 1) ? combined(series, first) : null;
   const up = series.filter((s) => moved(s) > 0).map((s) => s.label);
@@ -233,8 +236,8 @@ function StaffHome({ onNavigate, role, pending }: { onNavigate: (p: PageKey) => 
                 {!flat.length ? '' : flat.length <= 3 ? `${flat.join('、')}还没有测出变化。` : flat.length === series.length ? '各平台都还没有测出变化。' : `其余 ${flat.length} 个平台还没有测出变化。`}{!start ? '只测过一轮，复测后才能比。' : ''}{homeNote(staffReports)}
               </p>
               <div className="dash-score">
-                <Ring value={whole(now)} label={`综合得分 ${whole(now)}，满分 100`} />
-                <div className="muted"><strong>综合得分（满分 100）</strong>各平台提到次数相加，除以回答总数：{now.k} ÷ {now.n}</div>
+                <Ring value={whole(now)} label={`综合提及率 ${whole(now)}%`} />
+                <div className="muted"><strong>综合提及率</strong>各平台提到次数相加，除以回答总数：{now.k} ÷ {now.n}</div>
               </div>
             </>
           ) : (
@@ -247,6 +250,15 @@ function StaffHome({ onNavigate, role, pending }: { onNavigate: (p: PageKey) => 
         </div>
         {series.length > 0 && <Bars3D series={series} cited={cited?.hits || 0} />}
       </section>
+      {review && can('answers') && <div className="review-links">
+        <strong>核对回答</strong>
+        <select aria-label="核对平台" value={review.platform} onChange={e => setReviewPlatform(e.target.value)}>
+          {series.map(s => <option key={s.platform} value={s.platform}>{s.label} · 第 {last(s).round} 轮</option>)}
+        </select>
+        <button className="btn" onClick={() => onNavigate('answers', { show: 'miss', platform: review.platform, round: last(review).round })}>查未提及</button>
+        <button className="btn" onClick={() => onNavigate('answers', { show: 'wrong', platform: review.platform, round: last(review).round })}>查错误说法</button>
+        <span className="muted">含本轮各类问法，主提及率只统计不带品牌的自然原题</span>
+      </div>}
       <Moved role={role} onNavigate={onNavigate} />
       <Setup role={role} onNavigate={onNavigate} />
 
@@ -384,7 +396,7 @@ function StaffHome({ onNavigate, role, pending }: { onNavigate: (p: PageKey) => 
 
       <p className="muted">
         数据库{mongo === null ? '…' : mongo ? '正常' : '断开'} · 问句 {extra.questions?.length ?? '…'} · 报表 {reports?.length ?? '…'}。
-        综合得分只看大趋势，各平台的数据来源不同，比高低请看每家自己的数。
+        综合提及率只看大趋势，各平台的数据来源不同，比高低请看每家自己的数。
       </p>
     </div>
   );

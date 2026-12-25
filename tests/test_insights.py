@@ -220,3 +220,22 @@ def test_common_rounds_and_metric_evidence(api):
         assert result["k"] == rounds[0][metric]["k"] == sum(i["hit"] for i in result["items"])
         assert api("GET", path, user="other").status_code == 403
         assert api("GET", "/answers/" + result["items"][0]["id"]).json()["text"] == "星澜"
+
+
+def test_matrix_pages_do_not_split_repeats(api):
+    for n in range(13):
+        qid = f"matrix-{n:02d}"
+        col("questions").insert_one({"product_id": PID, "question_set_version": "formal",
+                                     "question_id": qid, "text": qid, "frozen": True})
+        for rep in range(1, 4):
+            put(qid, "星澜" if rep == 1 else "其他", repeat=rep)
+    url = f"/answers?product_id={PID}"
+    base = api("GET", url).json()
+    a, b = [api("GET", url + f"&matrix=true&page={p}").json() for p in (1, 2)]
+    assert len(base["items"]) == 20
+    assert a["counts"] == b["counts"] == base["counts"]
+    assert [len(a["items"]), len(b["items"])] == [36, 3]
+    assert not {i["question_id"] for i in a["items"]} & {i["question_id"] for i in b["items"]}
+    assert len(api("GET", url + "&matrix=true&show=miss").json()["items"]) == 24
+    for user in ("other", "kehu"):
+        assert api("GET", url + "&matrix=true", user=user).status_code in (403, 404)

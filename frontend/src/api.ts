@@ -673,10 +673,11 @@ export const api = {
     req<{ version_id: string; count: number; reused: boolean; goldset_items: number }>(withP('/facts/versions'), { method: 'POST' }),
   // ---- 去哪发 ----
   where: () => req<WhereData>(withP('/where')),
-  answers: (w: { platform: string; round: number; question_id: string; show: AnswerShow; text: string; page: number }) => {
+  answers: (w: { matrix?: boolean; platform: string; round: number; question_id: string; show: AnswerShow; text: string; page: number }) => {
     const q = new URLSearchParams({ show: w.show, page: String(w.page), text: w.text });
     if (w.platform) q.set('platform', w.platform);
     if (w.round) q.set('collect_round', String(w.round));
+    if (w.matrix) q.set('matrix', 'true');
     if (w.question_id) q.set('question_id', w.question_id);
     return req<AnswerPage>(withP(`/answers?${q}`));
   },

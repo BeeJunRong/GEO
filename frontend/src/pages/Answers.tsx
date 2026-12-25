@@ -72,17 +72,19 @@ export function Detail({ id, onClose }: { id: string; onClose: () => void }) {
 
 /** 监测 › 回答：一条一条看 AI 的原话。 */
 export default function Answers({ focus }: { focus: Focus | null }) {
-  const [want, setWant] = useState({ platform: focus?.platform ?? '', round: 0, question_id: focus?.question_id ?? '', show: focus?.show ?? 'all' as AnswerShow, text: '', page: 1 });
+  const [want, setWant] = useState({ platform: focus?.platform ?? '', round: focus?.round ?? 0, question_id: focus?.question_id ?? '', show: focus?.show ?? 'all' as AnswerShow, text: '', page: 1, matrix: true });
   const [typed, setTyped] = useState('');
   const [data, setData] = useState<AnswerPage | null>(null);
   const [err, setErr] = useState('');
   const [open, setOpen] = useState<string | null>(null);
   const asked = useRef(0);
+  const [loading, setLoading] = useState(true);
   const set = (part: Partial<typeof want>) => setWant({ ...want, page: 1, ...part });
   useEffect(() => {
     const no = ++asked.current;  // 连着点几下时，只认最后一次的结果
+    setLoading(true);
     setErr('');
-    api.answers(want).then((d) => { if (no === asked.current) setData(d); }).catch((e) => { if (no === asked.current) setErr(errText(e)); });
+    api.answers(want).then((d) => { if (no === asked.current) setData(d); }).catch((e) => { if (no === asked.current) setErr(errText(e)); }).finally(() => { if (no === asked.current) setLoading(false); });
   }, [want]);
 
   const head = <>
@@ -96,6 +98,8 @@ export default function Answers({ focus }: { focus: Focus | null }) {
   return (
     <div>
       {head}
+      {focus?.round && want.round === focus.round && !loading && (data.round !== focus.round || data.platform !== focus.platform) &&
+        <p role="status">原平台或轮次已不可用，当前显示的是筛选栏中的回答。</p>}
       <form className="toolbar" onSubmit={(e) => { e.preventDefault(); set({ text: typed.trim() }); }}>
         <select aria-label="哪家 AI" value={data.platform} onChange={(e) => set({ platform: e.target.value, round: 0 })}>
           {data.platforms.map((p) => <option key={p.platform} value={p.platform}>{p.label}</option>)}</select>
@@ -107,9 +111,14 @@ export default function Answers({ focus }: { focus: Focus | null }) {
         <input type="search" placeholder="在回答里找字" value={typed} onChange={(e) => { setTyped(e.target.value); if (!e.target.value) set({ text: '' }); }} />
         <button className="btn">找</button>
       </form>
+      <div className="matrix-tools">
+        <Seg label="浏览方式" value={want.matrix ? 'matrix' : 'list'} options={[[ 'matrix', '采样矩阵' ], [ 'list', '原文列表' ]]} onChange={(v) => set({ matrix: v === 'matrix' })} />
+        <button className="btn" onClick={() => { setTyped(''); set({ show: 'all', text: '', question_id: '' }); }}>清除筛选</button>
+      </div>
+      {loading ? <div className="empty" role="status">正在读取…</div> : err ? <button className="btn" onClick={() => setWant({ ...want })}>重新加载</button> : <>
       <Seg label="只看哪些" value={want.show} onChange={(show) => set({ show })} options={SHOW.map(([k, name]) => [k, <>{name} <small>{data.counts[k]}</small></>])} />
       {!data.items.length && <div className="empty">没有符合的回答</div>}
-      <ul className="ans-list">
+      {want.matrix ? <SampleMatrix items={data.items} open={setOpen} /> : <ul className="ans-list">
         {data.items.map((a) => (
           <li key={a.snapshot_id}><button className="card" onClick={() => setOpen(a.snapshot_id)}>
             <strong>{questionText(a.question_id, a.question)}</strong>
@@ -119,13 +128,45 @@ export default function Answers({ focus }: { focus: Focus | null }) {
               <small className="muted">第 {a.repeat_idx} 次{a.sources ? `，${a.sources} 个来源` : ''}</small></span>
           </button></li>
         ))}
-      </ul>
+      </ul>}
       {data.pages > 1 && <div className="toolbar" style={{ justifyContent: 'center' }}>
         <button className="btn" disabled={data.page < 2} onClick={() => set({ page: data.page - 1 })}>上一页</button>
         <span className="muted">{data.page} / {data.pages}</span>
         <button className="btn" disabled={data.page >= data.pages} onClick={() => set({ page: data.page + 1 })}>下一页</button>
       </div>}
+      </>}
       {open && <Detail id={open} onClose={() => setOpen(null)} />}
     </div>
   );
+}
+
+function SampleMatrix({ items, open }: { items: AnswerRow[]; open: (id: string) => void }) {
+  const grouped = new Map<string, AnswerRow[]>();
+  for (const item of items) {
+    const group = grouped.get(item.question_id) ?? [];
+    group.push(item);
+    grouped.set(item.question_id, group);
+  }
+  if (!items.length) return null;
+  return <section className="card samples">
+    <h2>同一道题，每次回答都一样吗？</h2>
+    <p className="muted">仅显示本轮符合筛选的回答。序号沿用原始采样次序，未列出不代表未提及。点开核对原文和引用。</p>
+    {Array.from(grouped, ([id, rows]) => {
+      const hits = rows.filter(a => a.hit).length;
+      const mixed = hits > 0 && hits < rows.length;
+      return <div className="sample-row" key={id}>
+        <div><strong>{questionText(id, rows[0].question)}</strong>
+          <div className="muted">提及 {hits}/{rows.length}{rows[0].branded && ' · 带品牌名'}{mixed && ' · 提及结果不一致'}</div>
+        </div>
+        <div className="sample-cells">{rows.map(a => {
+          const label = a.wrong ? '有误' : a.hit ? '提到' : '未提';
+          return <button key={a.snapshot_id} className={'sample-cell ' + (a.wrong ? 'issue' : a.hit ? 'yes' : '')}
+            aria-label={questionText(id, a.question) + ' 第' + a.repeat_idx + '次 ' + label + ' ' + CITED[a.citation_state]}
+            title={CITED[a.citation_state] + ' · ' + a.snippet} onClick={() => open(a.snapshot_id)}>
+            第{a.repeat_idx}次 · {label}{a.citation_state === 'cited' && ' ↗'}
+          </button>;
+        })}</div>
+      </div>;
+    })}
+  </section>;
 }

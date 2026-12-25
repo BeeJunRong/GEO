@@ -68,7 +68,7 @@ def _keep(item: dict[str, Any], show: str) -> bool:
 
 
 def browse(version: str, product_id: str, *, platform: str | None = None, collect_round: int | None = None, question_id: str | None = None,
-           show: str = "all", text: str = "", page: int = 1) -> dict[str, Any]:
+           show: str = "all", text: str = "", page: int = 1, matrix: bool = False) -> dict[str, Any]:
     """一家 AI 一轮的回答。没指定时，看有回答的第一家、最近的一轮；指定了问题，就看最近问过它的那一轮。"""
     have = []
     for p in PLATFORMS:
@@ -89,12 +89,19 @@ def browse(version: str, product_id: str, *, platform: str | None = None, collec
             and (not text or text.lower() in r["snapshot"]["raw_answer_full"].lower())]
     items = sorted((_item(r, words, exclude, others) for r in rows), key=lambda i: (i["branded"], i["question"], i["repeat_idx"]))
     listed = [i for i in items if _keep(i, show)]
-    pages = -(-len(listed) // PAGE)
+    # 矩阵以整题分页，重复采样不能被分页边界拆开。统计仍按回答计算。
+    groups = list(dict.fromkeys(i["question_id"] for i in listed)) if matrix else []
+    pages = -(-len(groups) // 12) if matrix else -(-len(listed) // PAGE)
     page = min(max(page, 1), max(pages, 1))
+    if matrix:
+        selected = set(groups[(page - 1) * 12:page * 12])
+        visible = [i for i in listed if i["question_id"] in selected]
+    else:
+        visible = listed[(page - 1) * PAGE:page * PAGE]
     return {"platforms": have, "platform": chosen["platform"], "round": number,
             "counts": {k: sum(_keep(i, k) for i in items) for k in SHOW},
             "questions": [{"question_id": k, "text": v} for k, v in sorted(questions.items(), key=lambda x: x[1])],
-            "items": listed[(page - 1) * PAGE:page * PAGE], "pages": pages, "page": page}
+            "items": visible, "pages": pages, "page": page}
 
 
 def detail(snapshot: dict[str, Any]) -> dict[str, Any]:

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api, type AuthUser } from '../api';
 import { MENU, PAGE_LABEL, QUALITY, tabsOf, type PageKey } from '../App';
 import UserMenu from './UserMenu';
@@ -137,6 +137,7 @@ export default function Nav({ page, onNavigate, product, onProduct, role, compan
         </div>
         {company?.name && <span className="snav-company">{company.name}</span>}
         <div className="snav-right">
+          <PageFinder role={role} go={onNavigate} />
           <button className="snav-icon" title={theme === 'dark' ? '切到浅色' : '切到深色'} onClick={onTheme}>
             {theme === 'dark' ? '☀' : '☾'}
           </button>
@@ -182,4 +183,41 @@ export default function Nav({ page, onNavigate, product, onProduct, role, compan
       )}
     </>
   );
+}
+
+function PageFinder({ role, go }: { role: string; go: (p: PageKey) => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [query, setQuery] = useState('');
+  const choices = MENU.flatMap(m => tabsOf(m, role).map(page => ({ page, name: m.label + ' / ' + PAGE_LABEL[page] })))
+    .filter(item => item.name.includes(query.trim()));
+  function show() {
+    if (document.querySelector('dialog[open], .modal-mask, .drawer-mask')) return;
+    setQuery('');
+    dialog.current?.showModal();
+    dialog.current?.querySelector('input')?.focus();
+  }
+  useEffect(() => {
+    function shortcut(e: KeyboardEvent) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); show(); }
+    }
+    window.addEventListener('keydown', shortcut);
+    return () => window.removeEventListener('keydown', shortcut);
+  }, []);
+  function choose(page: PageKey) { dialog.current?.close(); go(page); }
+  return <>
+    <button className="snav-icon" aria-label="查找页面" title="查找页面 Ctrl / ⌘ + K" onClick={show}>
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+    </button>
+    <dialog ref={dialog} className="page-finder" aria-label="查找页面">
+      <div className="matrix-tools">
+        <input type="search" placeholder="查找页面，例如：竞品" aria-label="页面名称" value={query}
+          onChange={e => setQuery(e.target.value)} onKeyDown={e => {
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing && choices.length) choose(choices[0].page);
+          }} />
+        <button className="btn" onClick={() => dialog.current?.close()}>关闭</button>
+      </div>
+      {choices.map(item => <button key={item.page} className="find-choice" onClick={() => choose(item.page)}>{item.name}</button>)}
+      {!choices.length && <p className="muted">没有匹配页面</p>}
+    </dialog>
+  </>;
 }

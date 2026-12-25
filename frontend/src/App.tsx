@@ -38,7 +38,7 @@ export type PageKey =
   | 'publish' | 'replies' | 'retest' | 'deploy' | 'inspection' | 'verify' | 'goldset' | 'goldruns'
   | 'tasks' | 'brand' | 'missing' | 'answers' | 'visibility' | 'rivals' | 'members' | 'system' | 'trash' | 'period' | 'notify' | 'history';
 /** 跳到别的页面时带着哪个问题，写稿时还带着稿型和要发的网站。 */
-export interface Focus { question_id?: string; draft_id?: string; platform?: string; show?: AnswerShow; format?: string; site?: string }
+export interface Focus { round?: number; question_id?: string; draft_id?: string; platform?: string; show?: AnswerShow; format?: string; site?: string }
 
 export const PAGE_LABEL: Record<PageKey, string> = {
   dashboard: '今天', questions: '问题', runs: '采集', reports: '诊断报告',

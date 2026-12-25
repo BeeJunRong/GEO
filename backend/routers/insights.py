@@ -20,10 +20,10 @@ router = APIRouter(tags=["insights"])
 @router.get("/answers")
 def get_answers(version: str = "formal", platform: str | None = None, collect_round: int | None = None, question_id: str | None = None,
                 show: Literal[answers.SHOW] = "all", text: str = "", page: int = 1, product_id: str = Query(...),
-                user: dict = Depends(require_role(*STAFF))) -> dict[str, Any]:
+                matrix: bool = False, user: dict = Depends(require_role(*STAFF))) -> dict[str, Any]:
     check_product(product_id, user)
     return answers.browse(version, product_id, platform=platform, collect_round=collect_round, question_id=question_id,
-                          show=show, text=text.strip(), page=page)
+                          show=show, text=text.strip(), page=page, matrix=matrix)
 
 
 @router.get("/answers/{snapshot_id}")
