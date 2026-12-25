@@ -296,3 +296,42 @@ def test_very_long_sentence_does_not_hang(api):
     wrong, read, facts = wrong_claims(PID, [("", "".join(f"{n}元" for n in range(4000)))], limit=400)
     assert facts == 1 and read > 50 and not wrong  # 切成一段一段地看
     assert time.monotonic() - t0 < 10
+
+
+# ---- 文章里的链接有没有人点 ----
+
+def test_clicks_are_counted_from_where_the_visitor_came(api):
+    """不改链接、不跳转：日志里本来就记着访客从哪一页点过来。"""
+    home = f"https://{SITE}"
+    rec = {"product_id": PID, "published_at": datetime(2026, 12, 1, tzinfo=timezone.utc), "channel": "官网"}
+    col("publish_records").insert_many([
+        {**rec, "record_id": "a", "published_url": f"{home}/geo-a/", "content": {"title": "咖啡机怎么选"},
+         "links": [{"url": f"{home}/buy", "title": "去看看"}, {"url": f"{home}/%E4%BF%9D%E4%BF%AE/", "title": "保修"}, {"url": "https://shop.example/x", "title": "别的网站"}]},
+        {**rec, "record_id": "h", "published_url": f"{home}/geo-hub", "links": [], "content": {"title": "专题", "items": [{"url": f"{home}/geo-a/", "title": "咖啡机怎么选"}]}},
+        {**rec, "record_id": "none", "published_url": f"{home}/plain", "links": [], "content": {"title": "没有链接的"}},
+        {**rec, "record_id": "other", "product_id": "p-b", "published_url": f"{home}/geo-b", "links": [{"url": f"{home}/buy", "title": "别人的"}], "content": {"title": "别的品牌的"}}])
+
+    def line(path, came="-", ua="Mozilla/5.0 Chrome/120"):
+        return f'203.0.113.9 - - [05/Dec/2026:10:00:01 +0800] "GET {path} HTTP/1.1" 200 5 "{came}" "{ua}"\n'
+    log = "".join([
+        line("/geo-a/", f"{home}/geo-hub?phone=13800000000"), line("/geo-a", "https://www.baidu.com/s?wd=x"), line("/geo-a/", ua="Bytespider"),
+        line("/buy", f"{home}/geo-a/"), line("/buy?x=1", f"https://www.{SITE}/geo-a"), line("/buy", f"{home}/"), line("/buy", "http://[bad"), line("/buy", f"{home}/geo-a/", "GPTBot"),
+        line("/%e4%bf%9d%e4%bf%ae/", f"{home}/geo-a/"), f"2026-12-06 02:00:00 GET /buy - 203.0.113.7 Mozilla/5.0+Chrome {home}/geo-a/ 200\n"])
+    r = api("POST", f"/site/visits?product_id={PID}", files={"file": ("access.log", log.encode())}).json()
+    assert r["articles"] == [
+        {"title": "咖啡机怎么选", "url": f"{home}/geo-a/", "n": 2, "links": [{"title": "去看看", "url": f"{home}/buy", "n": 3}, {"title": "保修", "url": f"{home}/%E4%BF%9D%E4%BF%AE/", "n": 1},
+                                                                             {"title": "别的网站", "url": "https://shop.example/x", "n": None}]},
+        {"title": "专题", "url": f"{home}/geo-hub", "n": 0, "links": [{"title": "咖啡机怎么选", "url": f"{home}/geo-a/", "n": 1}]}]
+    assert r["came_from"] is True
+    kept = str(list(col("site_visits").find({})))
+    assert "203.0.113" not in kept and "13800000000" not in kept and "baidu.com/s" not in kept
+
+
+def test_log_without_referrers_says_so_instead_of_zero(api):
+    """日志没记来源时，不能说成没有人点。"""
+    home = f"https://{SITE}"
+    col("publish_records").insert_one({"product_id": PID, "record_id": "a", "published_url": f"{home}/geo-a", "published_at": datetime(2026, 12, 1, tzinfo=timezone.utc),
+                                       "content": {"title": "甲"}, "links": [{"url": f"{home}/buy", "title": "去看看"}]})
+    log = b'203.0.113.9 - - [05/Dec/2026:10:00:01 +0800] "GET /buy HTTP/1.1" 200 5\n'
+    r = api("POST", f"/site/visits?product_id={PID}", files={"file": ("a.log", log)}).json()
+    assert r["came_from"] is False and r["articles"][0]["links"][0]["n"] is None

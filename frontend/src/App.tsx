@@ -10,7 +10,7 @@ const Workspace = lazy(load);
 export type PageKey =
   | 'dashboard' | 'questions' | 'runs' | 'reports'
   | 'facts' | 'diagnose' | 'where' | 'content'
-  | 'publish' | 'replies' | 'retest' | 'deploy' | 'inspection' | 'verify' | 'goldset' | 'goldruns'
+  | 'hubs' | 'publish' | 'replies' | 'retest' | 'deploy' | 'inspection' | 'verify' | 'goldset' | 'goldruns'
   | 'tasks' | 'brand' | 'missing' | 'answers' | 'visibility' | 'rivals' | 'members' | 'system' | 'trash' | 'period' | 'notify' | 'history';
 /** 跳到别的页面时带着哪个问题，写稿时还带着稿型和要发的网站。 */
 export interface Focus { round?: number; question_id?: string; draft_id?: string; platform?: string; show?: AnswerShow; format?: string; site?: string }
@@ -18,7 +18,7 @@ export interface Focus { round?: number; question_id?: string; draft_id?: string
 export const PAGE_LABEL: Record<PageKey, string> = {
   dashboard: '今天', questions: '问题', runs: '采集', reports: '诊断报告',
   facts: '知识库', diagnose: '选题', where: '来源', content: '稿件',
-  publish: '发布', replies: '评论', retest: '优化效果', deploy: '官网', inspection: '打分抽检',
+  hubs: '专题', publish: '发布', replies: '评论', retest: '优化效果', deploy: '官网', inspection: '打分抽检',
   verify: '说错的', goldset: '评测集', goldruns: '考试成绩',
   tasks: '任务', brand: '品牌', missing: '缺什么资料', answers: '回答', visibility: '可见度', rivals: '竞品', members: '成员', system: '公司和接口', trash: '回收站', period: '日周月报', notify: '通知', history: '操作日志',
 };
@@ -29,7 +29,7 @@ export const MENU: { key: MenuKey; label: string; pages: PageKey[] }[] = [
   { key: 'home', label: '首页', pages: ['dashboard', 'tasks'] },
   { key: 'watch', label: '监测', pages: ['answers', 'questions', 'runs'] },
   { key: 'analyze', label: '分析', pages: ['visibility', 'rivals', 'where', 'verify'] },
-  { key: 'improve', label: '优化', pages: ['diagnose', 'content', 'publish', 'replies', 'deploy'] },
+  { key: 'improve', label: '优化', pages: ['diagnose', 'content', 'hubs', 'publish', 'replies', 'deploy'] },
   { key: 'report', label: '报告', pages: ['reports', 'period', 'retest'] },
   { key: 'brand', label: '品牌资料', pages: ['brand', 'facts', 'missing'] },
   { key: 'setup', label: '设置', pages: ['members', 'system', 'notify', 'history', 'inspection', 'goldset', 'goldruns', 'trash'] },
@@ -60,6 +60,7 @@ export const PAGE_ROLES: Record<PageKey, string[]> = {
   tasks: STAFF,
   brand: STAFF,
   missing: STAFF,
+  hubs: ['admin', 'operator', 'editor'],
   publish: ['admin', 'operator', 'editor'],
   replies: ['admin', 'operator', 'fact_reviewer', 'editor'],
   retest: ['admin', 'operator', 'client'],

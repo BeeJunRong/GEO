@@ -112,7 +112,7 @@ export interface PeriodReport {
 export interface PeriodStart { title: string; days: string; plan: string; platforms: number; posts: number; headline: string }
 /** 能自动采集的平台。why 不是空的，就是现在还不能用的原因。 */
 export interface AutoPlatform { id: string; label: string; why: string }
-export type PlanKind = 'collect' | 'report';
+export type PlanKind = 'collect' | 'report' | 'write';
 export interface Plan { schedule_id: string; kind: PlanKind; on: boolean; scope?: string; title: string; when: string; repeats: number | null; next_at: string | null; last: { at: string; ok: boolean; text: string } | null }
 /** 行业模板：换上这个品牌的品类和名字以后的样子（docs/31 §6.3） */
 export interface Template {
@@ -131,6 +131,7 @@ export interface SiteCheck {
 export interface SiteVisits {
   at: string; lines: number; first: string | null; last: string | null; absent: string[];
   bots: { bot: string; owner: string; n: number; paths: { path: string; n: number }[] }[];
+  articles: { title: string; url: string; n: number; links: { title: string; url: string; n: number | null }[] }[]; came_from: boolean;
 }
 export interface Helper { helper_id: string; name: string; expires_at: string; last_used: string | null }
 export interface OpenKey { key_id: string; name: string; created_by: string; last_used: string | null }
@@ -179,11 +180,20 @@ export interface Cause {
   reason: string; label: string; advice: string; patchable: boolean; evidence: Evidence[]; checked_at?: string;
   review?: { ok: boolean; reason: string | null; label: string | null; by: string; at: string }; // 人工抽查
 }
+// ---- 专题（docs/29 §14） ----
+export interface HubItem { record_id: string; url: string; title: string; summary: string }
+export interface HubText { title: string; summary: string; body_paragraphs: string[]; record_ids: string[]; every: number }
+export interface Hub {
+  draft_id: string; rev: number; title: string; summary: string; body_paragraphs: string[]; items: HubItem[]; every: number; checked_at: string;
+  block: string; published: { url: string; rev: number }[]; due: boolean; news: string[];
+}
+export interface HubBoard { hubs: Hub[]; articles: (HubItem & { published_at: string })[]; fewest: number; most: number }
+export interface BatchResult { queued: string[]; skipped: { question_id: string; text: string; why: string }[] }
 export interface GenResult { status: 'queued' | 'approved' | 'pending_fact' | 'advice'; draft_id?: string; reasons: string[]; message?: string }
 export type ReviewKind = 'editor' | 'fact';
 export interface Review { by: string; at: string; ok: boolean; note: string }
 export interface Draft {
-  draft_id: string; kind?: 'patch'; status: string; title?: string; question_text?: string; last_reasons?: string[];
+  draft_id: string; kind?: 'patch' | 'hub'; items?: HubItem[]; status: string; title?: string; question_text?: string; last_reasons?: string[];
   reviews: Partial<Record<ReviewKind, Review>>; publishable: boolean; block: string; created_at: string;
   question_id?: string; format?: string; site?: string; stage?: string; round?: number; // 按稿型写的才有
 }
@@ -336,7 +346,7 @@ export interface Brand {
 // ---- 发布（docs/29） ----
 export type PublishResult = 'published' | 'not_sent' | 'rejected' | 'cancelled';
 export type PublishStatus = 'waiting' | 'sending' | 'draft_box' | 'in_review' | 'published' | 'failed' | 'unknown' | 'cancelled';
-export interface PublishInfo { is_ad: boolean; ai_used: boolean; ai_label: 'text' | 'platform' | 'both' | null; cover_url: string }
+export interface PublishInfo { is_ad: boolean; ai_used: boolean; ai_label: 'text' | 'platform' | 'both' | null; cover_url: string; categories?: string[]; tags?: string[] }
 export interface Consent { agreed_by: string; agreed_on: string; note: string }
 export interface AccountSettings { name: string; per_day: number; gap_minutes: number; origin_url: string }
 export interface ChannelAccount extends AccountSettings {
@@ -350,7 +360,7 @@ export interface PoolLink {
 }
 export interface SuggestedLink { link_id: string; url: string; title: string; state: PoolLink['state']; hits: string[] }
 export interface PublishDraft {
-  draft_id: string; rev: number; kind?: 'patch' | null; title: string; question_text?: string | null; by_ai: boolean;
+  draft_id: string; rev: number; kind?: 'patch' | 'hub' | null; title: string; question_text?: string | null; by_ai: boolean;
   block: string; info: PublishInfo | null; not_for: Record<string, string>;
 }
 export interface PublishTask {
@@ -592,6 +602,7 @@ export const api = {
   // 截图也使用鉴权后的 Blob URL，不把令牌放进 img URL。
   gapShotBlob: (reportId: string) => authorizedBlobUrl(`/gaps/${encodeURIComponent(reportId)}/screenshot`),
   // 品牌名由后端按当前产品取，前端不传
+  genMany: (ids: string[], format: string) => req<BatchResult>('/content/generate/batch', jsonBody('POST', { product_id: curProduct, question_ids: ids, format })),
   genContent: (questionId: string, format: string, site: string) =>
     req<GenResult>(withP(`/content/generate?question_id=${encodeURIComponent(questionId)}&format=${encodeURIComponent(format)}&site=${encodeURIComponent(site)}`), { method: 'POST' }),
   contentFormats: () => req<ContentFormats>('/content/formats'),
@@ -620,6 +631,10 @@ export const api = {
     req<{ publishable: boolean }>(`/content/drafts/${encodeURIComponent(draftId)}/review`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }),
   drafts: () => req<Draft[]>(withP('/content/drafts')),
+  hubs: () => req<HubBoard>(withP('/hubs')),
+  addHub: (b: HubText) => req<{ draft_id: string }>('/hubs', jsonBody('POST', { product_id: curProduct, title: b.title, summary: b.summary, body_paragraphs: b.body_paragraphs, record_ids: b.record_ids, every: b.every })),
+  editHub: (id: string, b: HubText & { rev: number }) => req<{ rev: number }>(`/hubs/${encodeURIComponent(id)}`, jsonBody('PUT', { rev: b.rev, title: b.title, summary: b.summary, body_paragraphs: b.body_paragraphs, record_ids: b.record_ids, every: b.every })),
+  hubSeen: (id: string) => req(`/hubs/${encodeURIComponent(id)}/seen`, { method: 'POST' }),
   publishBoard: () => req<PublishBoard>(withP('/publish/board')),
   addAccount: (b: { platform: string; name: string; per_day: number; gap_minutes: number; origin_url: string }) =>
     req<{ account_id: string }>('/publish/accounts', jsonBody('POST', { ...b, product_id: curProduct })),
@@ -628,7 +643,7 @@ export const api = {
   accountState: (id: string, enabled: boolean, reason = '') =>
     req(`/publish/accounts/${encodeURIComponent(id)}/state`, jsonBody('POST', { enabled, reason })),
   checkAccount: (id: string) => req<{ message: string }>(`/publish/accounts/${encodeURIComponent(id)}/check`, { method: 'POST' }),
-  savePublishInfo: (draftId: string, b: { rev: number; is_ad: boolean; ai_used: boolean; ai_label: PublishInfo['ai_label']; cover_url: string }) =>
+  savePublishInfo: (draftId: string, b: { rev: number; is_ad: boolean; ai_used: boolean; ai_label: PublishInfo['ai_label']; cover_url: string; categories: string[]; tags: string[] }) =>
     req(`/publish/drafts/${encodeURIComponent(draftId)}/info`, jsonBody('PUT', b)),
   addPublishTask: (draftId: string, rev: number, accountId: string, notBefore: string | null, linkIds: string[] = []) =>
     req<{ task_id: string }>('/publish/tasks', jsonBody('POST', { draft_id: draftId, rev, account_id: accountId, not_before: notBefore, link_ids: linkIds })),
@@ -788,8 +803,8 @@ export const api = {
   // ---- 定时计划、采集机 ----
   autoPlatforms: () => req<AutoPlatform[]>('/runs/platforms'),
   plans: (kind: PlanKind) => req<{ worker_alive: boolean; plans: Plan[] }>(withP(`/schedules?kind=${kind}`)),
-  addPlan: (b: { kind: PlanKind; every: string; at_day: number; hour: number; platform: string; scope: string; repeats: number }) =>
-    req<Plan>('/schedules', jsonBody('POST', { product_id: curProduct, kind: b.kind, every: b.every, at_day: b.at_day, hour: b.hour, platform: b.platform || null, scope: b.scope, repeats: b.repeats })),
+  addPlan: (b: { kind: PlanKind; every: string; at_day: number; hour: number; platform: string; scope: string; repeats: number; format: string; count: number }) =>
+    req<Plan>('/schedules', jsonBody('POST', { product_id: curProduct, kind: b.kind, every: b.every, at_day: b.at_day, hour: b.hour, platform: b.platform || null, scope: b.scope, repeats: b.repeats, format: b.format, count: b.count })),
   switchPlan: (id: string, on: boolean) => req<Plan>(`/schedules/${encodeURIComponent(id)}`, jsonBody('PUT', { on })),
   delPlan: (id: string) => req(`/schedules/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   helpers: () => req<Helper[]>('/helpers'),

@@ -16,7 +16,7 @@ from ..utils.soft_delete import live
 from ..content.redlines import RedlineBlocked, blocked
 from ..db import col
 from ..utils.product_match import product_name
-from .parsers import hidden_text, parse_file
+from .parsers import hidden_text, notice, parse_file
 
 _SENTENCE = re.compile(r"(?<=[。！？；])|\n")
 _NUM = re.compile(r"\d+(?:\.\d+)?(?:元|万|亿|mm|mAh|fps|Hz|W|GB|TB|英寸)?")
@@ -76,4 +76,4 @@ def import_document(path: str | Path, entity: str | None = None,
         })
         candidates += 1
     return {"doc_id": doc_id, "reused": False, "chunks": len(chunks), "candidate_facts": candidates,
-            **({"notice": "PDF 里的白字查不出来，请人工看一眼"} if p.suffix.lower() == ".pdf" else {})}
+            **({"notice": tip} if (tip := notice(p, len(chunks))) else {})}

@@ -9,3 +9,10 @@ def article_ld(content: dict[str, Any], brand: str, day: str, url: str = "") -> 
     org = {"@type": "Organization", "name": brand}
     return {"@context": "https://schema.org", "@type": "Article", "headline": content["title"], "description": content["summary"],
             "datePublished": day, "inLanguage": "zh-CN", "author": org, "publisher": org, **({"url": url, "mainEntityOfPage": url} if url else {})}
+
+
+def hub_ld(content: dict[str, Any], brand: str, day: str) -> dict[str, Any]:
+    """专题页：一组文章的目录。"""
+    return {"@context": "https://schema.org", "@type": "CollectionPage", "name": content["title"], "description": content["summary"], "dateModified": day,
+            "inLanguage": "zh-CN", "publisher": {"@type": "Organization", "name": brand},
+            "hasPart": [{"@type": "Article", "headline": x["title"], "url": x["url"]} for x in content["items"]]}

@@ -35,7 +35,7 @@ def send(method: str, url: str, headers: dict[str, str], body: bytes = b"") -> A
     except Exception as exc:  # noqa: BLE001
         raise Again(f"和网站的连接断了或超时（{type(exc).__name__}）", maybe=True) from None
     if code in (401, 403, 429):
-        raise AccountTrouble(f"网站拒绝了请求（HTTP {code}）")
+        raise AccountTrouble(f"网站拒绝了请求（HTTP {code}）", code)
     if code >= 500:
         raise Again(f"网站出错（HTTP {code}）", maybe=True)
     if 300 <= code < 400:

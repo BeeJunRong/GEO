@@ -70,6 +70,8 @@ IDS = {"link_id": "lk1", "helper_id": "hp1", "question_id": "q1", "job_id": "", 
        "comment_id": "cm1", "work_id": "t1", "answer_id": "ra1", "share_id": "sh1", "schedule_id": "sc1", "machine_id": "mc1", "post_id": "cp1",
        "key": "appliance", "key_id": "ok1", "special_id": "sd1"}
 
+HUB = {"title": "咖啡机怎么选", "summary": "", "body_paragraphs": ["先看水箱大小，再看好不好洗。"], "record_ids": ["w1", "w2"], "every": 30}
+
 # 接口 -> 请求内容。product_id 每次都带
 CALLS: dict[str, dict] = {
     "POST /api/questions/seed": {},
@@ -122,6 +124,10 @@ CALLS: dict[str, dict] = {
     "POST /api/gaps/{report_id}/cause": {"json": {}},
     "POST /api/gaps/{report_id}/cause/review": {"json": {"seen": "buried", "ok": True}},
     "POST /api/content/generate": {"params": {"gap_id": "g1"}},
+    "POST /api/content/generate/batch": {"json": {"product_id": PID, "question_ids": ["q1"], "format": "compare"}},
+    "POST /api/hubs": {"json": {**HUB, "product_id": PID}},
+    "PUT /api/hubs/{draft_id}": {"ids": {"draft_id": "hub1"}, "json": {**HUB, "rev": 1}},
+    "POST /api/hubs/{draft_id}/seen": {"ids": {"draft_id": "hub1"}},
     "POST /api/content/patch": {"params": {"gap_id": "g1"}},
     "POST /api/content/evidence/import": {"params": {"confirm": True}, "files": {"file": ("资料.xlsx", form())}},
     "POST /api/content/evidence/rewrite": {"json": {"keys": ["e-1"]}},
@@ -204,6 +210,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr("backend.routers.diagnose.run_diagnosis", lambda *a, **k: {"diagnose_run_id": "dg2"})
     monkeypatch.setattr("backend.routers.diagnose.check_gap", lambda *a: {"stage": "unknown", "reason": "no_own_page", "evidence": []})
     monkeypatch.setattr("backend.routers.content.queue_draft", lambda *a, **k: {"status": "queued", "draft_id": "dr2"})
+    monkeypatch.setattr("geo.work.batch.queue_draft", lambda *a, **k: {"status": "queued", "draft_id": "dr2", "message": ""})
     monkeypatch.setattr("backend.routers.content.evidence.rewrite", lambda *a: {"queued": 1, "draft_ids": ["dr2"], "skipped": []})
     monkeypatch.setattr("backend.routers.content.patch_for_gap", lambda *a, **k: {"status": "approved", "draft_id": "dr2"})
     monkeypatch.setattr("geo.deploy.check.fetch.fetch_page", lambda url, **k: Page(url, error="没能连上这个网址"))
@@ -255,6 +262,10 @@ def library():
     col("pending_facts").insert_one({**mine, "pending_id": "pf1", "status": "pending"})
     col("scores").insert_one({**mine, "snapshot_id": SNAP, "rule_version": RULE_VERSION, "dimensions": {}, "total_score": None})
     col("publish_records").insert_one({**mine, "record_id": "pub1", "draft_id": "dr0"})
+    col("publish_records").insert_many([{**mine, "record_id": i, "draft_id": i, "platform": "wordpress", "published_url": f"https://xinglan.example/{i}",
+                                         "published_at": AT, "content": {"title": f"文章 {i}", "summary": ""}} for i in ("w1", "w2")])
+    col("content_drafts").insert_one({**mine, "draft_id": "hub1", "kind": "hub", "status": "approved", "title": "旧的", "summary": "", "body_paragraphs": ["旧的"],
+                                      "items": [], "used_fact_ids": [], "rev": 1, "every": 30, "checked_at": AT, "reviews": {"editor": None, "fact": None}})
     col("channel_accounts").insert_one({**mine, "account_id": "ca1", "platform": "zhihu", "name": "星澜", "enabled": True, "auto": False,
                                           "replies": {"limits": {"end_hour": 24}}})
     col("publish_tasks").insert_one({**mine, "task_id": "pt1", "draft_id": "dr0", "rev": 1, "account_id": "ca1", "platform": "zhihu",

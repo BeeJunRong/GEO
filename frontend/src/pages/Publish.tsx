@@ -25,7 +25,9 @@ const resultLabel = (t: PublishTask, r: PublishResult) => ({
 }[r]);
 const AI_LABEL = { text: '在正文最后写明', platform: '用平台的声明功能', both: '两样都做' };
 const infoText = (i: PublishInfo) =>
-  [i.is_ad ? '标「广告」' : '不标广告', i.ai_used ? `用了 AI，${AI_LABEL[i.ai_label || 'text']}` : '没用 AI', i.cover_url ? '有封面图' : '没有封面图'].join('；');
+  [i.is_ad ? '标「广告」' : '不标广告', i.ai_used ? `用了 AI，${AI_LABEL[i.ai_label || 'text']}` : '没用 AI', i.cover_url ? '有封面图' : '没有封面图',
+    ...(i.categories?.length ? [`分类：${i.categories.join('、')}`] : []), ...(i.tags?.length ? [`标签：${i.tags.join('、')}`] : [])].join('；');
+const names = (s: string) => [...new Set(s.split(/[,，、;；]/).map((x) => x.trim()).filter(Boolean))];
 
 /** 发一篇：先选标识，再选发到哪些账号。 */
 function SendModal({ d, board, onClose, onChanged }: { d: PublishDraft; board: PublishBoard; onClose: () => void; onChanged: () => Promise<void> }) {
@@ -33,6 +35,8 @@ function SendModal({ d, board, onClose, onChanged }: { d: PublishDraft; board: P
   const [ai, setAi] = useState<boolean | null>(d.info?.ai_used ?? null);
   const [label, setLabel] = useState<PublishInfo['ai_label']>(d.info?.ai_label ?? null);
   const [cover, setCover] = useState(d.info?.cover_url || '');
+  const [cats, setCats] = useState((d.info?.categories ?? []).join('，'));
+  const [tags, setTags] = useState((d.info?.tags ?? []).join('，'));
   const [picked, setPicked] = useState<string[]>([]);
   const [day, setDay] = useState('');
   const [links, setLinks] = useState<SuggestedLink[] | null>(null);
@@ -40,7 +44,8 @@ function SendModal({ d, board, onClose, onChanged }: { d: PublishDraft; board: P
   const [err, setErr] = useState('');
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
-  const saved = !!d.info && d.info.is_ad === ad && d.info.ai_used === ai && d.info.cover_url === cover.trim() && (!ai || d.info.ai_label === label);
+  const saved = !!d.info && d.info.is_ad === ad && d.info.ai_used === ai && d.info.cover_url === cover.trim() && (!ai || d.info.ai_label === label)
+    && names(cats).join() === (d.info.categories ?? []).join() && names(tags).join() === (d.info.tags ?? []).join();
 
   const toSite = (id: string) => !!board.platforms.find((p) => p.key === board.accounts.find((a) => a.account_id === id)?.platform)?.takes_links;
   const wantsLinks = picked.some(toSite);
@@ -52,7 +57,7 @@ function SendModal({ d, board, onClose, onChanged }: { d: PublishDraft; board: P
     e.preventDefault(); setErr(''); setMsg(''); setBusy(true);
     try {
       if (ad === null || ai === null) throw new Error('广告和 AI 两项都要选');
-      await api.savePublishInfo(d.draft_id, { rev: d.rev, is_ad: ad, ai_used: ai, ai_label: ai ? label : null, cover_url: cover.trim() });
+      await api.savePublishInfo(d.draft_id, { rev: d.rev, is_ad: ad, ai_used: ai, ai_label: ai ? label : null, cover_url: cover.trim(), categories: names(cats), tags: names(tags) });
       await onChanged();
     } catch (x) { setErr(errText(x)); } finally { setBusy(false); }
   };
@@ -94,8 +99,13 @@ function SendModal({ d, board, onClose, onChanged }: { d: PublishDraft; board: P
               <option value="">选一种</option>
               {Object.entries(AI_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </select></label>}
-          <label>封面图网址（公众号必须有；百家号没有就进草稿箱）
+          <label>封面图网址（公众号必须有；百家号没有就进草稿箱；发到官网会一起传上去）
             <input type="url" placeholder="https://…" value={cover} onChange={(e) => setCover(e.target.value)} /></label>
+          {board.accounts.some((a) => toSite(a.account_id)) && <>
+            <label>官网上的分类，可以不填，几个用逗号隔开（要和网站上的名字一样）
+              <input placeholder="例如：行业资讯" value={cats} onChange={(e) => setCats(e.target.value)} /></label>
+            <label>官网上的标签，可以不填，几个用逗号隔开（网站上没有的会新建）
+              <input placeholder="例如：保温杯，选购" value={tags} onChange={(e) => setTags(e.target.value)} /></label></>}
           <div><button className="btn btn-primary" disabled={busy || saved}>{saved ? '已保存' : '保存'}</button></div>
         </form>
         <h3>二、发到哪些账号</h3>

@@ -11,6 +11,8 @@ const path = (url: string) => { try { return decodeURI(new URL(url).pathname); }
 // 网址是从网页里读来的，不一定是正经网址
 const Page = ({ url }: { url: string }) => (isWeb(url) ? <a href={url} target="_blank" rel="noopener noreferrer">{path(url)}</a> : <>{url}</>);
 
+const Out = ({ url, text }: { url: string; text: string }) => (isWeb(url) ? <a href={url} target="_blank" rel="noopener noreferrer">{text}</a> : <>{text}</>);
+
 function Result({ c, onError }: { c: SiteCheck; onError: (e: string) => void }) {
   const [added, setAdded] = useState<string[]>([]);
   const add = async (i: SiteCheck['items'][number]) => {
@@ -58,7 +60,7 @@ function Visits({ v, onSaved, onError }: { v: SiteVisits | null; onSaved: (v: Si
   };
   return (
     <section className="dash-card">
-      <header><div><h2>哪些爬虫来过</h2><p className="muted">请网站的技术同事导一份访问日志（access log，50 MB 以内）。只数次数，访客的 IP 不保存</p></div>
+      <header><div><h2>谁来过官网</h2><p className="muted">请网站的技术同事导一份访问日志（access log，50 MB 以内），数一数哪些爬虫来过、文章里的链接有没有人点。只数次数，访客的 IP 不保存</p></div>
         <button className="btn" disabled={busy} onClick={() => file.current?.click()}>{busy ? '正在数…' : v ? '换一份日志' : '传访问日志'}</button>
         <input ref={file} type="file" hidden aria-label="访问日志" onChange={(e) => send(e.target.files?.[0])} /></header>
       {v && <>
@@ -68,6 +70,15 @@ function Visits({ v, onSaved, onError }: { v: SiteVisits | null; onSaved: (v: Si
             <td>{b.paths.slice(0, 3).map((p) => `${p.path}（${p.n}）`).join('、')}</td></tr>)}</tbody></table> : <p>这份日志里一家都没有。</p>}
         {v.absent.length > 0 && <p className="muted">没看到：{v.absent.join('、')}。</p>}
         <p className="muted">名字是访问的人自己报的，可能有假。来过也不等于会引用。</p>
+        {v.articles.length > 0 && <>
+          <h3>文章里的链接有没有人点</h3>
+          {!v.came_from && <div className="warn">这份日志没有记访客是从哪一页来的，数不出点击。请技术同事把日志格式改成带来源的（nginx 用 combined 格式），再导一份。</div>}
+          <table><thead><tr><th>文章</th><th>看了几次</th><th>里面的链接</th><th>点了几次</th></tr></thead>
+            <tbody>{v.articles.flatMap((a) => a.links.map((x, i) => <tr key={`${a.url} ${i}`}>
+              {i === 0 && <><td rowSpan={a.links.length}><Out url={a.url} text={a.title} /></td><td rowSpan={a.links.length}>{a.n}</td></>}
+              <td><Out url={x.url} text={x.title} /></td><td>{x.n ?? <span className="muted">看不出来</span>}</td></tr>))}</tbody></table>
+          <p className="muted">已经去掉报了名字的爬虫，没报名字的机器还在里面，数字会偏大。链接指到别的网站的看不出来。</p>
+        </>}
       </>}
     </section>
   );

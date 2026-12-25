@@ -28,7 +28,11 @@ class Refused(Exception):
 
 
 class AccountTrouble(Exception):
-    """限流、权限、账号异常：平台没有收下，账号也要停。"""
+    """限流、权限、账号异常：平台没有收下，账号也要停。code：对方返回的状态码，不知道的是 0。"""
+
+    def __init__(self, reason: str, code: int = 0):
+        super().__init__(reason)
+        self.code = code
 
 
 class Unclear(Exception):
@@ -60,7 +64,7 @@ class Platform:
     origin_label: str = "原文网址（百家号要求每篇都写，一般填品牌官网）"
     secure: bool = False              # 网址必须是 https，因为密钥会发过去
     can_check: bool = False           # 能不能发一个测试请求
-    takes_links: bool = False         # 正文后面能不能附「相关阅读」
+    takes_links: bool = False         # 是自己的官网：正文后面能附「相关阅读」，能带分类和标签
     title_max: int | None = None
     body_max: int | None = None
     limit_note: str = ""              # 字数是从哪里看来的
