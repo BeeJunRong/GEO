@@ -103,3 +103,9 @@ def test_pdf_falls_back_when_browser_is_missing(monkeypatch, tmp_path):
     page.write_text("<p>报表</p>", encoding="utf-8")
     path, note = html_to_pdf(page, tmp_path / "r.pdf")
     assert path is None and note
+
+
+def test_static_files_are_compressed_behind_another_proxy():
+    """公网测试站前面还有一层 nginx，用 HTTP/1.0 来取。默认不给它压，主程序要多传两倍。"""
+    conf = (ROOT / "frontend/nginx.conf").read_text(encoding="utf-8")
+    assert "gzip_http_version 1.0;" in conf and "gzip_proxied any;" in conf
