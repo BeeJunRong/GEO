@@ -1,9 +1,12 @@
-"""文档解析：pdf/docx/xlsx/pptx → (locator, text) chunks。扫描版 PDF/OCR 不做。"""
+"""文档解析：pdf/docx/xlsx/pptx/txt/md → (locator, text) chunks。扫描版 PDF/OCR 不做。"""
 from __future__ import annotations
 
 import math
+import re
 from pathlib import Path
 from typing import Any, Iterator
+
+from ..content.redlines import blocked
 
 
 def parse_pdf(path: Path) -> list[tuple[str, str]]:
@@ -108,6 +111,79 @@ def _hidden_pptx(path: Path) -> list[tuple[str, str]]:
     return found
 
 
+class UnreadableFile(ValueError):
+    """格式不支持，或者文件坏了。接口层统一转 422。"""
+
+
+def _read_text(path: Path) -> str:
+    """记事本存的文件不写明编码：先看开头的标记，再试 UTF-8 和 GB18030。"""
+    raw = path.read_bytes()
+    for code in ["utf-16"] if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else ["utf-8-sig", "gb18030"]:
+        try:
+            text = raw.decode(code)
+        except UnicodeDecodeError:
+            continue
+        if "\x00" not in text:
+            return text.replace("\r\n", "\n").replace("\r", "\n")
+    raise UnreadableFile("资料没有导入：读不出文字，这可能不是文字文件。用记事本打开，另存为 UTF-8 再导入")
+
+
+def _blocks(lines: list[str]) -> list[tuple[str, str]]:
+    """空行隔开的算一段，位置写第几行开始。"""
+    out: list[tuple[str, str]] = []
+    start, part = 0, []
+    for n, line in enumerate([*lines, ""], 1):
+        if line.strip():
+            start = start if part else n
+            part.append(line.strip())
+        elif part:
+            out.append((f"line{start}", "\n".join(part)))
+            part = []
+    return out
+
+
+def parse_txt(path: Path) -> list[tuple[str, str]]:
+    return _blocks(_read_text(path).split("\n"))
+
+
+_MD_NOTE = re.compile(r"<!--.*?(?:-->|\Z)|^[ \t]*\[[^\]\n]{0,300}\]:[^\n]*$", re.S | re.M)  # 注释和链接的定义，读者看不到
+
+
+def _md_text(path: Path) -> str:
+    """去掉开头的设置和注释，行数不变，位置才对得上。"""
+    text = _read_text(path)
+    if head := re.match(r"---\n[A-Za-z_-]+:.*?\n---(?=\n|\Z)", text, re.S):  # 只有一条横线的不算设置
+        text = "\n" * head[0].count("\n") + text[head.end():]
+    return _MD_NOTE.sub(lambda m: "\n" * m[0].count("\n"), text)
+
+
+def _md_line(line: str) -> str:
+    """一行 Markdown 去掉排版的记号，留下读者看到的字。"""
+    if re.fullmatch(r"\s*(?:```.*|~~~.*|[-*_=\s]{3,}|\|?(?:\s*:?-+:?\s*\|)+(?:\s*:?-+:?\s*)?)", line):
+        return ""
+    line = re.sub(r"^\s*(?:>\s*)*(?:#{1,6}\s+|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)?", "", line)
+    line = re.sub(r"!\[[^\[\]]{0,300}\]\([^()]{0,1000}\)", "", line)
+    line = re.sub(r"\[([^\[\]]{0,300})\]\([^()]{0,1000}\)", r"\1", line)
+    line = re.sub(r"</?[a-zA-Z][^<>]{0,1000}>", "", line)
+    line = re.sub(r"\*{2,3}|`+|~~|(?<!\w)_{1,3}(?=\S)|(?<=\S)_{1,3}(?!\w)", "", line)
+    line = re.sub(r"(?<!\d)\*(?![\s*])([^*]{1,300})(?<!\s)\*(?!\d)", r"\1", line)  # 尺寸 20*30*40 里的不是记号
+    if line.strip().startswith("|"):
+        line = " | ".join(c.strip() for c in line.strip().strip("|").split("|") if c.strip())
+    return line
+
+
+def parse_md(path: Path) -> list[tuple[str, str]]:
+    lines = _md_text(path).split("\n")
+    # 表格的分隔行去掉后是空的，补上记号，免得表头和内容被切成两段
+    rows = [_md_line(x) or ("|" if x.strip().startswith("|") else "") for x in lines]
+    return [(where, text) for where, part in _blocks(rows) if (text := "\n".join(x for x in part.split("\n") if x != "|"))]
+
+
+def _hidden_md(path: Path) -> list[tuple[str, str]]:
+    """Markdown 里能写网页标签，藏字的写法和网页一样。"""
+    return [("文件里", h.quote) for h in blocked(re.sub(r"\n\s*\n", "\n", _md_text(path))) if h.rule == "hidden"]
+
+
 def notice(path: str | Path, chunks: int) -> str:
     """导入以后要提醒人看一眼的；没有时返回空串。"""
     kind, out = Path(path).suffix.lower(), []
@@ -204,23 +280,21 @@ def _hidden_pdf(path: Path) -> list[tuple[str, str]]:
 def hidden_text(path: str | Path) -> list[tuple[str, str]]:
     """文件里读者看不见的文字 [(位置, 文字)]。"""
     p = Path(path)
-    find = {"pdf": _hidden_pdf, "docx": _hidden_docx, "xlsx": _hidden_xlsx, "pptx": _hidden_pptx}.get(p.suffix.lower().lstrip("."))
+    find = {"pdf": _hidden_pdf, "docx": _hidden_docx, "xlsx": _hidden_xlsx, "pptx": _hidden_pptx, "md": _hidden_md}.get(p.suffix.lower().lstrip("."))
     return find(p) if find else []
 
 
-PARSERS = {"pdf": parse_pdf, "docx": parse_docx, "xlsx": parse_xlsx, "pptx": parse_pptx}
-
-
-class UnreadableFile(ValueError):
-    """格式不支持，或者文件坏了。接口层统一转 422。"""
+PARSERS = {"pdf": parse_pdf, "docx": parse_docx, "xlsx": parse_xlsx, "pptx": parse_pptx, "txt": parse_txt, "md": parse_md}
 
 
 def parse_file(path: str | Path) -> list[tuple[str, str]]:
     p = Path(path)
     parse = PARSERS.get(p.suffix.lower().lstrip("."))
     if not parse:
-        raise UnreadableFile("资料没有导入：只支持 pdf、docx、xlsx、pptx。老格式的 doc、xls、ppt 请先另存为 docx、xlsx、pptx")
+        raise UnreadableFile("资料没有导入：只支持 pdf、docx、xlsx、pptx、txt、md。老格式的 doc、xls、ppt 请先另存为 docx、xlsx、pptx")
     try:
         return parse(p)
+    except UnreadableFile:
+        raise
     except Exception as exc:  # noqa: BLE001  # 几个解析库各报各的错
         raise UnreadableFile("资料没有导入：文件打不开，可能已经损坏或加了密码。请重新另存为 pdf、docx、xlsx 或 pptx 再导入") from exc

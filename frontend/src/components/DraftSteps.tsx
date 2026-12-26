@@ -1,4 +1,4 @@
-import type { DraftDetail, DraftStep, DraftText, Outline, Checked } from '../api';
+import type { DraftDetail, DraftStep, DraftText, Outline, Checked, Picked } from '../api';
 
 /** 正文的一段。Markdown 表格画成表格；脚本里的「画面」「文案」照原样分行。 */
 export function Paragraph({ text }: { text: string }) {
@@ -30,12 +30,17 @@ function Step({ s, facts }: { s: DraftStep; facts: Map<string, string> }) {
     return <>{all.length ? all.map((t, i) => <div key={i}>{t}</div>) : <div className="ok">没有必须改的地方</div>}
       {c.advice.map((t, i) => <div key={`a${i}`} className="muted">建议：{t}</div>)}</>;
   }
+  if (s.step === 'pictures') {
+    const p = s.out as Picked;
+    return <><div>看了图片库里 {p.looked} 张图的说明，{p.picked.length ? `挑了 ${p.picked.length} 张：` : '没有合适的'}</div>
+      {p.picked.map((x) => <div key={x.picture_id}>第 {x.after} 段后面：{x.note}</div>)}</>;
+  }
   const t = s.out as DraftText;
   return <><b>{t.title}</b><div className="muted">{t.summary}</div>{t.body_paragraphs.map((p, i) => <Paragraph key={i} text={p} />)}</>;
 }
 
 const name = (s: DraftStep) => ({
-  plan: '提纲', write: '第 1 版', revise: `第 ${s.round + 1} 版`, check: `第 ${s.round + 1} 版的检查和挑毛病`,
+  plan: '提纲', write: '第 1 版', revise: `第 ${s.round + 1} 版`, check: `第 ${s.round + 1} 版的检查和挑毛病`, pictures: '挑配图',
 }[s.step]);
 
 /** 写作过程：每一步的产物。 */

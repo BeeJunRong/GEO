@@ -7,7 +7,7 @@ import OpenKeys from '../components/OpenKeys';
 
 const KIND_LABEL: Record<string, string> = {
   product: '产品', document: '文档', question: '问句', fact: '事实', report: '报表',
-  draft: '草稿', pending: '待补事实', publish: '投放记录', comparison: '复测对比',
+  draft: '草稿', pending: '待补事实', publish: '投放记录', comparison: '复测对比', picture: '图片',
 };
 
 /** 勾选一个账号能看哪些品牌。 */

@@ -21,8 +21,9 @@ def registered(query: dict[str, Any]) -> dict[str, Any]:
 
 
 def content_of(draft: dict[str, Any]) -> dict[str, Any]:
-    """要发出去的内容。专题还带着一组文章。"""
-    return {**{k: draft.get(k) or ([] if k == "body_paragraphs" else "") for k in FIELDS}, **({"items": draft["items"]} if draft.get("kind") == "hub" else {})}
+    """要发出去的内容。有配图的带着配图，专题还带着一组文章。"""
+    return {**{k: draft.get(k) or ([] if k == "body_paragraphs" else "") for k in FIELDS}, **({"items": draft["items"]} if draft.get("kind") == "hub" else {}),
+            **({"images": draft["images"]} if draft.get("images") else {})}
 
 
 def info_of(draft: dict[str, Any]) -> dict[str, Any] | None:

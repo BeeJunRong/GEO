@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, FACT_TYPE, fmtTime, getUser, pointText, type FactPoint } from '../api';
+import { api, FACT_TYPE, fmtTime, getUser, isWeb, pointText, type FactPoint, type PageRead } from '../api';
 import FactPoints, { DuePoints } from '../components/FactPoints';
 import FactVersions from '../components/FactVersions';
 
@@ -10,7 +10,7 @@ interface Fact {
   resolved_by?: string | null; triples?: FactPoint[]; triples_edited?: { by: string; at: string } | null; triples_stale?: boolean;
   due: (FactPoint & { expired: boolean })[];
 }
-interface Doc { doc_id: string; filename: string; filetype: string; status: string }
+interface Doc { doc_id: string; filename: string; filetype: string; status: string; url?: string }
 interface Src { filename?: string; locator: string; excerpt: string }
 interface Msg { role: 'user' | 'assistant'; text: string; sources?: Src[]; srcCollapsed?: boolean; srcOpen?: number | null }
 
@@ -30,6 +30,9 @@ export default function Facts({ product = '' }: { product?: string }) {
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
+  const [urls, setUrls] = useState('');
+  const [pages, setPages] = useState<PageRead[] | null>(null);
+  const [reading, setReading] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
 
   const load = () => {
@@ -59,6 +62,11 @@ export default function Facts({ product = '' }: { product?: string }) {
         : `已导入 ${f.name}：分成 ${r.chunks} 段，找到 ${r.candidate_facts} 条待确认的事实。${r.notice || ''}`);
       load();
     } catch (e) { setErr(String(e)); }
+  };
+  const readPages = async (e: React.FormEvent) => {
+    e.preventDefault(); setErr(''); setMsg(''); setPages(null); setReading(true);
+    try { const { rows } = await api.importPages(urls.split(/\s+/)); setPages(rows); setUrls(rows.filter((r) => !r.ok).map((r) => r.url).join('\n')); load(); }
+    catch (x) { setErr(String(x)); } finally { setReading(false); }
   };
   const confirm = async (id: string) => {
     setErr('');
@@ -120,17 +128,23 @@ export default function Facts({ product = '' }: { product?: string }) {
         {/* 左：导入 + 文档 + 事实 */}
         <div className="kb-left">
           <h2>导入资料</h2>
-          <p className="muted">PDF、Word、Excel、PPT 都可以，50 MB 以内。只读文字和表格，读不了图片里的字</p>
+          <p className="muted">PDF、Word、Excel、PPT、TXT、Markdown 都可以，50 MB 以内。只读文字和表格，读不了图片里的字</p>
           <div className="toolbar">
-            <input ref={fileRef} type="file" accept=".pdf,.docx,.xlsx,.pptx"
+            <input ref={fileRef} type="file" accept=".pdf,.docx,.xlsx,.pptx,.txt,.md"
                    onChange={(e) => { const f = e.target.files?.[0]; if (f) onImport(f); e.target.value = ''; }} />
           </div>
+          <form className="kb-urls" onSubmit={readPages}>
+            <textarea aria-label="网址" rows={2} required placeholder="或者填客户官网上的网址，一行一个，最多 10 个" value={urls} onChange={(e) => setUrls(e.target.value)} />
+            <button className="btn btn-primary" disabled={reading}>{reading ? '正在读，最多要一分钟…' : '读网页'}</button>
+          </form>
+          {pages && <ul className="kb-read">{pages.map((p) => <li key={p.url}><span className={`badge ${p.ok ? 'badge-green' : 'badge-red'}`}>{p.ok ? '读到了' : '没读成'}</span> {p.title || p.url}
+            <div className="muted">{!p.ok ? p.why : p.reused ? '以前导入过，内容没有变，这次没有重复导入' : `分成 ${p.chunks} 段，找到 ${p.candidate_facts} 条待确认的事实`}{p.notice && `。${p.notice}`}</div></li>)}</ul>}
           <h2>已导入文档</h2>
           {docs.length === 0 ? <div className="empty">暂无文档</div> : (
             <div className="kb-pane kb-docs">
               <table><thead><tr><th>文件名</th><th>类型</th><th>状态</th><th>操作</th></tr></thead>
                 <tbody>{docs.map((d) => (
-                  <tr key={d.doc_id}><td>{d.filename}</td><td>{d.filetype}</td><td>{d.status}</td>
+                  <tr key={d.doc_id}><td>{isWeb(d.url) ? <a href={d.url} target="_blank" rel="noopener noreferrer">{d.filename}</a> : d.filename}</td><td>{d.filetype === 'web' ? '网页' : d.filetype}</td><td>{d.status}</td>
                     <td>{canReview && <button className="btn" onClick={() => delDoc(d.doc_id)}>删除</button>}</td></tr>))}
                 </tbody></table>
             </div>

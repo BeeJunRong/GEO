@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 import docx
 import openpyxl
 import pytest
+from PIL import Image
 from bson import ObjectId
 from fastapi.testclient import TestClient
 
@@ -55,6 +56,11 @@ FACT = {"fact": "星澜咖啡机水箱容量 1.5 升", "fact_type": "spec", "sou
 LOG = b'1.2.3.4 - - [20/Dec/2026:10:00:00 +0800] "GET /a HTTP/1.1" 200 1 "-" "Mozilla/5.0 (compatible; Baiduspider/2.0)"\n'
 
 
+def photo() -> bytes:
+    Image.new("RGB", (4, 4)).save(out := io.BytesIO(), "JPEG")
+    return out.getvalue()
+
+
 def form() -> bytes:
     """一份没有填的缺证据表格。"""
     wb, out = openpyxl.Workbook(), io.BytesIO()
@@ -68,7 +74,7 @@ IDS = {"link_id": "lk1", "helper_id": "hp1", "question_id": "q1", "job_id": "", 
        "report_id": "g1", "draft_id": "dr1", "pending_id": "pf1", "record_id": "pub1", "comparison_id": "c1",
        "user_id": "u1", "product_id": PID, "item_id": "i1", "review_id": "v1", "snapshot_id": str(SNAP), "account_id": "ca1", "task_id": "pt1", "site_id": "zhihu", "import_id": "",
        "comment_id": "cm1", "work_id": "t1", "answer_id": "ra1", "share_id": "sh1", "schedule_id": "sc1", "machine_id": "mc1", "post_id": "cp1",
-       "key": "appliance", "key_id": "ok1", "special_id": "sd1"}
+       "key": "appliance", "key_id": "ok1", "special_id": "sd1", "picture_id": "pic1"}
 
 HUB = {"title": "咖啡机怎么选", "summary": "", "body_paragraphs": ["先看水箱大小，再看好不好洗。"], "record_ids": ["w1", "w2"], "every": 30}
 
@@ -112,6 +118,11 @@ CALLS: dict[str, dict] = {
     "POST /api/facts/{fact_id}/review": {},
     "POST /api/facts/versions": {},
     "POST /api/facts/import": {"files": {"file": ("说明.docx", b"")}},
+    "POST /api/facts/import/url": {"json": {"product_id": PID, "urls": ["https://xinglan.example/a"]}},
+    "POST /api/pictures": {"files": {"file": ("a.jpg", photo())}, "data": {"note": "咖啡机的水箱"}},
+    "PATCH /api/pictures/{picture_id}": {"json": {"note": "新的说明"}},
+    "DELETE /api/pictures/{picture_id}": {},
+    "PUT /api/content/drafts/{draft_id}/pictures": {"json": {"rev": 1, "pictures": [{"picture_id": "pic1", "after": 1}]}},
     "POST /api/facts/conflict": {"params": {"fact_id": ""}},
     "POST /api/facts/resolve": {"params": {"fact_id": "", "keep_id": ""}},
     "POST /api/facts/{fact_id}/confirm": {},
@@ -207,6 +218,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(generator, "REPORT_DIR", tmp_path)
     monkeypatch.setattr("geo.questions.ai_gen.complete_json", lambda *a, **k: {"questions": [{"text": "一个人住买什么咖啡机好用"}]})
     monkeypatch.setattr("backend.routers.facts.import_document", lambda *a, **k: {"candidate_facts": 1, "chunks": 1, "reused": False})
+    monkeypatch.setattr("geo.ingest.store.fetch_page", lambda url: Page(url, 200, "<p>水箱容量 1.5 升。</p>".encode(), "utf-8"))
     monkeypatch.setattr("backend.routers.diagnose.run_diagnosis", lambda *a, **k: {"diagnose_run_id": "dg2"})
     monkeypatch.setattr("backend.routers.diagnose.check_gap", lambda *a: {"stage": "unknown", "reason": "no_own_page", "evidence": []})
     monkeypatch.setattr("backend.routers.content.queue_draft", lambda *a, **k: {"status": "queued", "draft_id": "dr2"})
@@ -280,6 +292,7 @@ def library():
                                                      "used_fact_ids": list(marks), "fact_marks": marks}})
     col("helpers").insert_one({"helper_id": "hp1", "name": "旧的", "user_id": "u1", "stopped_at": None})
     col("link_pool").insert_one({**mine, "_id": "lk1", "link_id": "lk1", "url": "https://example.com/a", "title": "旧的", "keywords": [], "enabled": True})
+    col("pictures").insert_one({**mine, "picture_id": "pic1", "note": "旧的", "kind": "image/jpeg", "data": b"x"})
     col("tasks").insert_one({**mine, "task_id": "t1", "title": "写一篇", "kind": "write", "status": "todo", "assignee": None, "due": None})
     col("users").insert_one({"user_id": "u1", "username": "yunying", "role": "operator", "password_hash": "x", "products": []})
     col("gold_items").insert_one({

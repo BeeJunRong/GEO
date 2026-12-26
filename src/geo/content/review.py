@@ -117,6 +117,12 @@ def _by_hand(draft: dict[str, Any], new: dict[str, Any], rivals: list[str]) -> d
     raise EditRejected("没有保存：" + "；".join(reasons if given else ["没有能用的已确认事实"]))
 
 
+def _follow(images: list[dict[str, Any]], old: list[str], new: list[str]) -> list[dict[str, Any]]:
+    """正文改了，配图跟着原来那一段走；那一段没有了就留在原来的位置。"""
+    at = lambda n: new.index(old[n - 1]) + 1 if old[n - 1] in new else min(n, len(new))  # noqa: E731
+    return sorted(({**x, "after": at(x["after"])} for x in images), key=lambda x: x["after"])
+
+
 def edit_draft(draft: dict[str, Any], new: dict[str, Any], rev: int, user: dict[str, Any]) -> dict[str, Any]:
     """人工修改内容。重新跑一遍检查；真的改了，两项审核都作废。"""
     from .generator import rivals  # generator 用到本文件，放在这里避免循环导入
@@ -146,8 +152,9 @@ def edit_draft(draft: dict[str, Any], new: dict[str, Any], rev: int, user: dict[
     ok, reasons = verify_draft({**what, **cited}, allowed, rivals=others, avoid=voice_of(draft.get("product_id"))["avoid"])
     if not ok:
         raise EditRejected("没有保存：" + "；".join(reasons))
+    images = _follow(draft.get("images") or [], draft.get("body_paragraphs") or [], new["body_paragraphs"])
     done = col("content_drafts").update_one({**version_of(draft["draft_id"], rev), "status": draft["status"]}, {"$set": {
-        **new, **more, **UNREVIEWED, "rev": rev + 1, "tips": tips(text, facts), "edited_by": user["username"],
+        **new, **more, **({"images": images} if images else {}), **UNREVIEWED, "rev": rev + 1, "tips": tips(text, facts), "edited_by": user["username"],
         "edited_at": datetime.now(timezone.utc)}})
     if not done.matched_count:
         raise ReviewError("内容刚被别人改过，请刷新后再改")

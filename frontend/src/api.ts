@@ -181,6 +181,9 @@ export interface Cause {
   review?: { ok: boolean; reason: string | null; label: string | null; by: string; at: string }; // 人工抽查
 }
 // ---- 专题（docs/29 §14） ----
+export interface Picture { picture_id: string; note: string; kind: string; width: number; height: number; created_by: string; created_at: string }
+export interface DraftImage { picture_id: string; after: number; note: string } // 放在第几段后面，从 1 数起
+export type Placement = Pick<DraftImage, 'picture_id' | 'after'>;
 export interface HubItem { record_id: string; url: string; title: string; summary: string }
 export interface HubText { title: string; summary: string; body_paragraphs: string[]; record_ids: string[]; every: number }
 export interface Hub {
@@ -193,7 +196,7 @@ export interface GenResult { status: 'queued' | 'approved' | 'pending_fact' | 'a
 export type ReviewKind = 'editor' | 'fact';
 export interface Review { by: string; at: string; ok: boolean; note: string }
 export interface Draft {
-  draft_id: string; kind?: 'patch' | 'hub'; items?: HubItem[]; status: string; title?: string; question_text?: string; last_reasons?: string[];
+  draft_id: string; kind?: 'patch' | 'hub'; items?: HubItem[]; images?: DraftImage[]; status: string; title?: string; question_text?: string; last_reasons?: string[];
   reviews: Partial<Record<ReviewKind, Review>>; publishable: boolean; block: string; created_at: string;
   question_id?: string; format?: string; site?: string; stage?: string; round?: number; // 按稿型写的才有
 }
@@ -201,9 +204,11 @@ export interface Draft {
 export interface Outline {
   can_answer: boolean; reader: string; answer: string; choose: string[]; points: { say: string; fact_ids: string[] }[]; missing: { need: string; why: string }[];
 }
+export interface PageRead { url: string; ok: boolean; why: string; title?: string; reused?: boolean; chunks?: number; candidate_facts?: number; notice?: string }
 export interface DraftText { title: string; summary: string; body_paragraphs: string[] }
 export interface Checked { rules: string[]; critic: { quote?: string; why: string }[]; advice: string[] }
-export interface DraftStep { step: 'plan' | 'write' | 'check' | 'revise'; round: number; out: Outline | DraftText | Checked }
+export interface Picked { looked: number; picked: DraftImage[] }
+export interface DraftStep { step: 'plan' | 'write' | 'check' | 'revise' | 'pictures'; round: number; out: Outline | DraftText | Checked | Picked }
 export interface ContentFormats {
   formats: { id: string; label: string; where: string }[]; worker_alive: boolean;
   sites: { site_id: string; name: string; formats: string[]; publish: PublishKey; ad_label: string }[];
@@ -354,14 +359,14 @@ export interface ChannelAccount extends AccountSettings {
   stopped: { reason: string; by: string; at: string } | null;
   consent: (Consent & { recorded_by: string; recorded_at: string }) | null;
 }
-export interface ChannelPlatform { key: string; label: string; way: 'direct' | 'draft_box' | 'manual'; needs_origin: boolean; key_fields: string[]; origin_label: string; can_check: boolean; takes_links: boolean }
+export interface ChannelPlatform { key: string; label: string; way: 'direct' | 'draft_box' | 'manual'; needs_origin: boolean; key_fields: string[]; origin_label: string; can_check: boolean; takes_links: boolean; takes_pictures: boolean }
 export interface PoolLink {
   link_id: string; url: string; title: string; keywords: string[]; enabled: boolean; state: 'ok' | 'dead' | 'unsure'; why: string; checked_at: string | null;
 }
 export interface SuggestedLink { link_id: string; url: string; title: string; state: PoolLink['state']; hits: string[] }
 export interface PublishDraft {
   draft_id: string; rev: number; kind?: 'patch' | 'hub' | null; title: string; question_text?: string | null; by_ai: boolean;
-  block: string; info: PublishInfo | null; not_for: Record<string, string>;
+  block: string; info: PublishInfo | null; not_for: Record<string, string>; pictures: number;
 }
 export interface PublishTask {
   task_id: string; draft_id: string; rev: number; account_id: string; title: string; platform_label: string; way: ChannelPlatform['way'];
@@ -401,7 +406,7 @@ export interface ReplyAnswer extends AnswerText {
 }
 export interface PublishPackage {
   title: string; summary: string; body: string; title_len: number; body_len: number; title_max: number | null; body_max: number | null;
-  limit_note: string; todo: string[]; warnings: string[];
+  limit_note: string; todo: string[]; warnings: string[]; images: DraftImage[];
 }
 export interface TrashItem { kind: string; id: string; title: string; deleted_at: string; deleted_by: string | null }
 // 评测集：答案格式和后端 K2 一致
@@ -627,6 +632,19 @@ export const api = {
   editDraft: (draftId: string, b: { rev: number; title: string; summary: string; body_paragraphs: string[] }) =>
     req<{ rev: number }>(`/content/drafts/${encodeURIComponent(draftId)}`, {
       method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }),
+  draftPictures: (draftId: string, b: { rev: number; pictures: Placement[] }) =>
+    req<{ rev: number }>(`/content/drafts/${encodeURIComponent(draftId)}/pictures`, jsonBody('PUT', b)),
+  exportDraft: (draftId: string, format: 'docx' | 'md', name: string) => saveFile(`/content/drafts/${encodeURIComponent(draftId)}/export?format=${format}`, name),
+  pictures: () => req<{ rows: Picture[]; most: number; per_article: number }>(withP('/pictures')),
+  addPicture: (file: File, note: string) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('note', note);
+    return req<{ picture_id: string }>(withP('/pictures'), { method: 'POST', body: fd });
+  },
+  editPicture: (id: string, note: string) => req(`/pictures/${encodeURIComponent(id)}`, jsonBody('PATCH', { note })),
+  delPicture: (id: string) => req(`/pictures/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  pictureBlob: (id: string) => authorizedBlobUrl(`/pictures/${encodeURIComponent(id)}/file`),
   reviewDraft: (draftId: string, b: { kind: ReviewKind; ok: boolean; rev: number; note: string }) =>
     req<{ publishable: boolean }>(`/content/drafts/${encodeURIComponent(draftId)}/review`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }),
@@ -706,6 +724,7 @@ export const api = {
     fd.append('file', file);
     return req(withP(`/facts/import${entity ? `?entity=${encodeURIComponent(entity)}` : ''}`), { method: 'POST', body: fd });
   },
+  importPages: (urls: string[]) => req<{ rows: PageRead[] }>('/facts/import/url', jsonBody('POST', { product_id: getProduct(), urls })),
   editFact: (factId: string, b: Record<string, unknown>) =>
     req<{ labels_to_review: number }>(`/facts/${encodeURIComponent(factId)}`, {
       method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }),

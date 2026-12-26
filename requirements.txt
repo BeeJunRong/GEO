@@ -11,6 +11,7 @@ pypdf>=4.0              # PDF 解析
 python-docx>=1.1        # Word 解析
 openpyxl>=3.1           # Excel 解析
 python-pptx>=1.0        # PPT 解析
+pillow>=10.1            # 图片库：缩小、去掉拍摄地点
 lxml>=5.0               # 网页正文解析（查没被引用的原因）
 python-xlib>=0.33       # 辅助虚拟屏 WM 检测（assist）
 sentence-transformers>=3.0  # 本地 embedding 召回

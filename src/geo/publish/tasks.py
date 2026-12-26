@@ -11,7 +11,7 @@ from typing import Any
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
-from ..content import hubs
+from ..content import hubs, pictures
 from ..content.review import check_publishable, publish_block, version_of
 from ..db import col
 from ..scoring.claims import BEIJING
@@ -20,7 +20,7 @@ from ..utils.soft_delete import audit, live
 from . import accounts, keys, links, records
 from .accounts import SYSTEM, BadInput, PublishError, is_web
 from .platforms import PLATFORMS
-from .platforms.base import paragraphs
+from .platforms.base import paragraphs, placed
 
 STATUS = {"waiting": "待发", "sending": "正在发", "draft_box": "已写进草稿箱", "in_review": "平台审核中", "published": "已发布",
           "failed": "失败", "unknown": "结果不明", "cancelled": "不发了"}
@@ -140,6 +140,8 @@ def recheck(task: dict[str, Any]) -> str:
         return "稿子的文字和审核时不一样，这一版不能再发"
     if lost := hubs.gone(task["content"].get("items") or []):
         return f"专题里有文章的登记删掉了：{'、'.join(lost[:5])}。到「优化 › 专题」去掉它，再重新审核"
+    if lost := pictures.gone(task["content"].get("images") or []):
+        return f"有配图从图片库删掉了：{'、'.join(lost)}。到「优化 › 稿件」换掉它，再重新审核"
     return publish_block(draft) or PLATFORMS[task["platform"]].problem(task["content"], task["info"])
 
 
@@ -185,13 +187,15 @@ def package(task: dict[str, Any], account: dict[str, Any] | None) -> dict[str, A
                 (("标题", content["title"], p.title_max), ("正文", body, p.body_max)) if top and len(text) > top]
     todo = ["登录客户的账号。由账号的持有人登录，系统不保存密码", "把标题和正文贴过去，不要改字。要改就到「优化 › 稿件」改，再重新审核",
             f"上传封面图：{info['cover_url']}" if info["cover_url"] else "选一张封面图"]
+    images = placed(content, info)
+    todo += [f"在第 {x['after']} 段后面插入配图：{x['note']}" for x in images]
     if info["ai_used"]:
         done = "正文最后已经写了 AI 说明。" if info["ai_label"] != "platform" else ""
         todo.append(f"{done}在发文页面找到创作声明一类的选项，选用了 AI")
     if info["is_ad"]:
         todo.append("正文第一行已经写了「广告」。发文页面有广告或商业推广的选项，也要选上")
     todo.append("发出去以后，复制读者能打开的网址，回来点「已发出，填网址」")
-    return {"title": content["title"], "summary": content["summary"], "body": body, "paragraphs": parts, "title_len": len(content["title"]), "body_len": len(body),
+    return {"title": content["title"], "summary": content["summary"], "body": body, "paragraphs": parts, "images": images, "title_len": len(content["title"]), "body_len": len(body),
             "title_max": p.title_max, "body_max": p.body_max, "limit_note": p.limit_note, "todo": todo, "warnings": warnings}
 
 
@@ -244,6 +248,8 @@ def _next(task: dict[str, Any], account: dict[str, Any] | None) -> dict[str, str
             "failed": (EDITOR, "按原因处理好，再点「重新发」；账号停用了的，先由运营启用"),
             "unknown": (EDITOR, "先到平台后台看一眼有没有发出去，再选。系统不会自己重发"),
         }.get(status, ("", ""))
+    if status in ("draft_box", "in_review") and task["content"].get("images") and not p.pictures:
+        what = f"这个平台的接口不收配图，配图没有带过去，要的话到后台自己插。{what}"
     return {"who": who, "what": what}
 
 
@@ -263,11 +269,12 @@ def board(product_id: Any) -> dict[str, Any]:
     for d in col("content_drafts").find(live({"product_id": product_id, "status": "approved"}), {"before": 0}).sort("created_at", -1):
         block, info = publish_block(d), records.info_of(d)
         drafts.append({"draft_id": d["draft_id"], "rev": d.get("rev") or 1, "kind": d.get("kind"), "title": d.get("title"),
-                       "question_text": d.get("question_text"), "block": block, "by_ai": bool(d.get("prompt_version")), "info": info,
+                       "question_text": d.get("question_text"), "block": block, "by_ai": bool(d.get("prompt_version")), "info": info, "pictures": len(d.get("images") or []),
                        "not_for": {a["account_id"]: why for a in accs if info and not block and (why := not_for(d, a["platform"]))}})
     return {
         "platforms": [{"key": p.key, "label": p.label, "way": p.way, "needs_origin": p.needs_origin, "key_fields": p.key_fields,
-                       "origin_label": p.origin_label, "can_check": p.can_check, "takes_links": p.takes_links}
+                       "origin_label": p.origin_label, "can_check": p.can_check, "takes_links": p.takes_links,
+                       "takes_pictures": p.pictures}
                       for p in PLATFORMS.values()],
         "accounts": [{**{k: v for k, v in a.items() if k not in ("day", "last_at", "auto_since", "replies")},
                       "day_used": accounts.used_today(a), "platform_label": PLATFORMS[a["platform"]].label,
