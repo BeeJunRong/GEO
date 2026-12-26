@@ -8,6 +8,7 @@ type Make = (type: any, props: any, key?: any) => any;
 function localize(type: unknown, props: Record<string, unknown>): Record<string, unknown> {
   if (props.translate === 'no') return props;  // 文章、回答这些原文，一个字不动
   const out = { ...props };
+  if (type === 'option' && out.value === undefined && typeof out.children === 'string') out.value = out.children;  // 选中的值还是原来的中文
   if (typeof type === 'string') for (const k of SHOWN) if (typeof out[k] === 'string') out[k] = tr(out[k] as string, true);
   if (typeof out.children === 'string') out.children = tr(out.children);
   else if (Array.isArray(out.children)) out.children = trChildren(out.children);

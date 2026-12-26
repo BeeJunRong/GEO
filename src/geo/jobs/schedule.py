@@ -235,9 +235,9 @@ def _remind() -> None:
     col("settings").update_one({"_id": "remind"}, {"$setOnInsert": {"day": ""}}, upsert=True)
     if not col("settings").update_one({"_id": "remind", "day": {"$ne": today}}, {"$set": {"day": today}}).modified_count:
         return
+    leads.erase_old()  # 放最前面：别的提醒出错，也不能耽误到期抹掉个人信息
     hubs.remind(_now(), today, WHO)
     stale.remind(today, WHO)
-    leads.erase_old()
     brands = [p["product_id"] for p in col("products").find(live({}), {"product_id": 1})]
     due = [t["due"] for t in col("tasks").find(live({"product_id": {"$in": brands}, "status": {"$in": ["todo", "doing"]}, "due": {"$ne": None, "$lte": today}}), {"due": 1})]
     if due:

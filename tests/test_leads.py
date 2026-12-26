@@ -138,6 +138,17 @@ def test_old_ones_are_erased_even_when_the_brand_is_in_the_trash(reader, form):
     assert sorted(x["message"] for x in col("leads").find({})) == ["", "新来的"]
 
 
+def test_old_ones_go_even_when_another_reminder_breaks(reader, form, monkeypatch):  # noqa: F811
+    from geo.jobs import schedule
+    send(reader, form)
+    col("leads").update_one({}, {"$set": {"erase_at": NOW - timedelta(days=900)}})
+    monkeypatch.setattr(schedule, "REMIND_HOUR", 0)
+    monkeypatch.setattr(schedule.hubs, "remind", lambda *a: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        schedule._remind()
+    assert col("leads").find_one()["contact"] == ""
+
+
 def test_only_admin_and_operator(api, reader, form):  # noqa: F811
     send(reader, form)
     api("GET", "/leads", "ed", 403, params=P)

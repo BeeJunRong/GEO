@@ -67,5 +67,13 @@ if (process.argv.includes('--check')) {
   same(trChildren(['改', '没见过']), ['Edit ', '没见过', '']);
   same(trChildren(['没有。', '问题']), ['No.', ' Questions']);
   same(trChildren(['没见过', el]), ['没见过', el]);
+  // 选项没写 value 时，选中的值得是原来的中文，不能跟着变成英文
+  const run = ts.transpileModule(fs.readFileSync(path.join(SRC, 'i18n', 'jsx-runtime.ts'), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const r = { exports: {} };
+  const seen = (type, props) => ({ type, props });
+  new Function('exports', 'module', 'require', run)(r.exports, r, (x) => (x === './index' ? m.exports : { jsx: seen, jsxs: seen }));
+  same(r.exports.jsx('option', { children: '任务' }).props, { children: 'Tasks', value: '任务' });
+  same(r.exports.jsx('option', { value: '', children: '任务' }).props, { value: '', children: 'Tasks' });
+  same(r.exports.jsx('p', { translate: 'no', children: '任务' }).props, { translate: 'no', children: '任务' });
   if (lack.length) { console.error('有句子没有英文：npm run i18n 看是哪些，补进 src/i18n/en.json'); process.exitCode = 1; }
 }

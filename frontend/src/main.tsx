@@ -16,7 +16,7 @@ window.addEventListener('vite:preloadError', (e) => {
 /** 英文的对照表只在用英文时才下载，下好了再画页面。 */
 async function start() {
   if (lang === 'en') {
-    load((await import('./i18n/en.json')).default);
+    try { load((await import('./i18n/en.json')).default); } catch { /* 没下载到就先显示中文 */ }
     document.documentElement.lang = 'en';
     document.title = tr(document.title);
     const ask = window.confirm.bind(window);
