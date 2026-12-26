@@ -8,6 +8,7 @@ from __future__ import annotations
 import html
 import json
 import logging
+import re
 from dataclasses import dataclass
 from typing import Any, Callable
 from urllib.parse import urlsplit
@@ -19,6 +20,8 @@ from ...db import col
 TIMEOUT_S = 30.0
 AI_LINE = "本文由 AI 辅助生成，经人工审核。"
 AD_LINE = "广告"
+CELL = "border:1px solid #ccc;padding:6px 10px;text-align:left"  # 发出去的表格每一格的样式
+_BAR = re.compile(r"(?<!\\)\|")
 
 # httpx 会把整个网址写进日志，公众号的凭据就在网址里
 for _name in ("httpx", "httpcore"):
@@ -68,6 +71,7 @@ class Platform:
     can_check: bool = False           # 能不能发一个测试请求
     takes_links: bool = False         # 是自己的官网：正文后面能附「相关阅读」，能带分类和标签
     pictures: bool = False            # 正文配图带不带得过去
+    updates: bool = False             # 改过再发，更新的是网站上原来那一篇；也能从这里撤下
     title_max: int | None = None
     body_max: int | None = None
     limit_note: str = ""              # 字数是从哪里看来的
@@ -99,6 +103,10 @@ class Platform:
         """发一篇。中途拿到的凭据也放进 keys，报错时才能一起遮住。"""
         raise NotImplementedError
 
+    def withdraw(self, account: dict[str, Any], keys: dict[str, str], task: dict[str, Any]) -> None:
+        """撤下发过的一篇，已经没有了也算成。没撤成的抛错。updates 的平台才要写。"""
+        raise NotImplementedError
+
     def check(self, account: dict[str, Any], keys: dict[str, str]) -> str:
         """试一下账号和密钥通不通，返回给人看的话。can_check 的平台才要写。"""
         raise NotImplementedError
@@ -119,8 +127,28 @@ def paragraphs(content: dict[str, Any], info: dict[str, Any]) -> list[str]:
     return [*([AD_LINE] if info["is_ad"] else []), *content["body_paragraphs"], *([AI_LINE] if label else [])]
 
 
+def table_rows(paragraph: str) -> list[list[str]] | None:
+    """整段是一张 Markdown 表格的，拆成格子，第一行是表头；不是就返回 None。格子里的竖线写成 \\|。"""
+    lines = [x.strip() for x in paragraph.split("\n") if x.strip()]
+    if len(lines) < 2 or not all(x.startswith("|") for x in lines):
+        return None
+    return [[c.strip().replace("\\|", "|") for c in _BAR.split(re.sub(r"(?<!\\)\|$", "", x[1:]))]
+            for x in lines if not re.fullmatch(r"[|\s:-]+", x)] or None
+
+
+def _table_html(rows: list[list[str]]) -> str:
+    """边框写在每一格上：公众号会去掉样式表。短的行补空格子。"""
+    wide = max(map(len, rows))
+    line = lambda row, tag: "<tr>" + "".join(  # noqa: E731
+        f'<{tag} style="{CELL}">{html.escape(c, quote=False)}</{tag}>' for c in [*row, *[""] * (wide - len(row))]) + "</tr>"
+    return (f'<table style="border-collapse:collapse"><thead>{line(rows[0], "th")}</thead>'
+            f'<tbody>{"".join(line(r, "td") for r in rows[1:])}</tbody></table>')
+
+
 def to_html(parts: list[str]) -> str:
-    return "".join(f"<p>{html.escape(p, quote=False)}</p>" for p in parts)
+    """一段一个 <p>，段里的换行照留；整段是表格的画成表格。字一个不动。"""
+    return "".join(_table_html(rows) if (rows := table_rows(p)) else "<p>" + html.escape(p, quote=False).replace("\n", "<br>") + "</p>"
+                   for p in parts)
 
 
 def placed(content: dict[str, Any], info: dict[str, Any]) -> list[dict[str, Any]]:

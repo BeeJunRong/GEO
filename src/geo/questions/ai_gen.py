@@ -15,6 +15,7 @@ from typing import Any
 from ..db import col
 from ..facts.store import usable_facts
 from ..llm.client import LLMError
+from ..llm import usage
 from ..llm.client import complete_json_at_once as complete_json
 
 FORMAL_VERSION = "formal"
@@ -162,7 +163,8 @@ def generate(brand: str | None = None, competitor: str | None = None, count: int
         for k in sorted(layers, key=lambda k: got[k] - quota[k]):  # 缺得多的先补
             want[k] = min(left - sum(want.values()), max(0, quota[k] - got[k]))
         try:
-            qs = _ask(about, {k: want[k] for k in layers}, existing, rejected, wait, strategy)
+            with usage.about("questions", product_id):
+                qs = _ask(about, {k: want[k] for k in layers}, existing, rejected, wait, strategy)
         except Exception as e:  # noqa: BLE001  # 连不上、超时、格式不对
             if attempt == 1:
                 raise

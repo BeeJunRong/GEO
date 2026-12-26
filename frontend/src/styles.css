@@ -810,3 +810,22 @@ td > select { padding: 5px 8px; border: 1px solid var(--hairline); border-radius
 .kb-urls { display: flex; gap: 10px; align-items: flex-start; margin: 8px 0; }
 .kb-urls textarea { flex: 1; padding: 8px 12px; border: 1px solid var(--hairline-strong); border-radius: 12px; background: var(--surface); color: var(--text); }
 .kb-read { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 6px; font-size: 13px; }
+
+/* ===== 模型花费、写稿要求、旧文章提醒 ===== */
+.content > div > .model-card { max-width: 640px; margin: 18px auto 0; }
+.model-card h3 { margin: 10px 0 0; font-size: 14px; }
+.model-card .note-box { display: grid; gap: 12px; }
+.model-card .note-box .btn { justify-self: start; }
+.model-card .table-scroll { margin-top: 14px; }
+.model-card .meter-bar { display: block; width: 100%; margin: 4px 0 12px; }
+.model-card select { padding: 7px 12px; border: 1px solid var(--hairline-strong); border-radius: 10px; background: var(--surface); color: var(--text); font: inherit; font-size: 13px; }
+.price-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.spend-total { font-size: 26px; }
+.recipe-form textarea, .recipe-form input, .recipe-form select { max-width: none; }
+.recipe-form textarea { line-height: 1.7; }
+.trial-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; margin-top: 10px; }
+.trial-pair .note-box { margin: 0; }
+.trial-pair .draft-text { margin-top: 8px; }
+.fact-diff { margin-top: 8px; overflow-wrap: anywhere; }
+.fact-diff del { background: rgba(196, 54, 29, .14); }
+.fact-diff ins { background: rgba(26, 127, 55, .16); text-decoration: none; }

@@ -138,6 +138,10 @@ CALLS: dict[str, dict] = {
     "POST /api/content/generate/batch": {"json": {"product_id": PID, "question_ids": ["q1"], "format": "compare"}},
     "POST /api/hubs": {"json": {**HUB, "product_id": PID}},
     "PUT /api/hubs/{draft_id}": {"ids": {"draft_id": "hub1"}, "json": {**HUB, "rev": 1}},
+    "POST /api/publish/records/{record_id}/seen": {},
+    "POST /api/recipes": {"json": {"product_id": PID, "format": "qa", "plan": "先想清楚", "write": "写短一点"}},
+    "PUT /api/recipes/use": {"json": {"product_id": PID, "format": "qa", "recipe_id": "wr1"}},
+    "POST /api/recipes/{recipe_id}/try": {"ids": {"recipe_id": "wr1"}, "json": {"question_id": "q1"}},
     "POST /api/hubs/{draft_id}/seen": {"ids": {"draft_id": "hub1"}},
     "POST /api/content/patch": {"params": {"gap_id": "g1"}},
     "POST /api/content/evidence/import": {"params": {"confirm": True}, "files": {"file": ("资料.xlsx", form())}},
@@ -166,6 +170,7 @@ CALLS: dict[str, dict] = {
     "POST /api/tasks": {"json": {"product_id": PID, "title": "补价格表", "kind": "fact"}},
     "PUT /api/tasks/{work_id}": {"json": {"status": "done"}},
     "POST /api/publish/tasks/{task_id}/result": {"json": {"result": "cancelled"}},
+    "POST /api/publish/tasks/{task_id}/withdraw": {"ids": {"task_id": "pt2"}, "json": {"reason": "过期了", "by_hand": True}},
     "POST /api/replies/paste": {"json": {"account_id": "ca1", "title": "怎么挑", "texts": ["多高？"]}},
     "PUT /api/replies/items/{comment_id}/text": {"json": {"no": 1, "text": "容量是 1.5 升。"}},
     "POST /api/replies/items/{comment_id}/send": {"json": {"no": 1}},
@@ -282,6 +287,8 @@ def library():
                                           "replies": {"limits": {"end_hour": 24}}})
     col("publish_tasks").insert_one({**mine, "task_id": "pt1", "draft_id": "dr0", "rev": 1, "account_id": "ca1", "platform": "zhihu",
                                      "status": "waiting", "attempt": 0})
+    col("publish_tasks").insert_one({**mine, "task_id": "pt2", "draft_id": "dr9", "rev": 1, "account_id": "ca1", "platform": "zhihu",
+                                     "status": "published", "attempt": 1, "published_url": "https://zhuanlan.zhihu.com/p/9"})
     marks = fact_marks([fact])
     answer_doc = {**mine, **ANSWER, "used_fact_ids": list(marks), "answer_id": "ra1", "about": "", "rev": 1, "status": "approved", "reviews": {}}
     col("reply_answers").insert_one(answer_doc)
@@ -290,6 +297,7 @@ def library():
         **mine, "comment_id": "cm1", "account_id": "ca1", "post_id": "cp1", "key": "k", "platform": "zhihu", "source": "paste", "text": "水箱多大？", "status": "ready",
         "type": "usage", "level": "click", "reply": {"no": 1, "text": "水箱 1.5 升。", "by_ai": True, "answer_id": None, "answer_rev": None,
                                                      "used_fact_ids": list(marks), "fact_marks": marks}})
+    col("writing_recipes").insert_one({**mine, "recipe_id": "wr1", "format": "qa", "no": 1, "plan": "甲", "write": "乙", "in_use": False, "trial": None})
     col("helpers").insert_one({"helper_id": "hp1", "name": "旧的", "user_id": "u1", "stopped_at": None})
     col("link_pool").insert_one({**mine, "_id": "lk1", "link_id": "lk1", "url": "https://example.com/a", "title": "旧的", "keywords": [], "enabled": True})
     col("pictures").insert_one({**mine, "picture_id": "pic1", "note": "旧的", "kind": "image/jpeg", "data": b"x"})

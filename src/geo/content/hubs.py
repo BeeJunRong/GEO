@@ -14,7 +14,7 @@ from ..db import col
 from ..facts.store import usable_facts
 from ..publish.accounts import BadInput
 from ..publish.platforms import PLATFORMS
-from ..publish.records import registered
+from ..publish.records import standing
 from ..report.rivals import config
 from ..report.sources import main_site
 from ..utils.product_match import product_name
@@ -40,7 +40,7 @@ def _utc(at: datetime) -> datetime:
 def articles(product_id: str) -> list[dict[str, Any]]:
     """能放进专题的：发在自己官网上的文章，新的在前，同一个网址只留最近一条。专题自己不算。"""
     ours, found = set(config(product_id)["domains"]), {}
-    for r in col("publish_records").find(registered({"product_id": product_id})).sort("published_at", -1):
+    for r in col("publish_records").find(standing({"product_id": product_id})).sort("published_at", -1):
         url, content = r.get("published_url") or "", r.get("content") or {}
         direct = PLATFORMS.get(r.get("platform") or "")
         if content.get("title") and "items" not in content and ((direct and direct.takes_links) or main_site(url) in ours):
@@ -49,8 +49,8 @@ def articles(product_id: str) -> list[dict[str, Any]]:
 
 
 def gone(items: list[dict[str, Any]]) -> list[str]:
-    """专题里哪几篇的登记已经删了，返回标题。"""
-    left = {r["record_id"] for r in col("publish_records").find(live({"record_id": {"$in": [x["record_id"] for x in items]}}), {"record_id": 1})}
+    """专题里哪几篇已经撤下、或者登记删掉了，返回标题。"""
+    left = {r["record_id"] for r in col("publish_records").find(standing({"record_id": {"$in": [x["record_id"] for x in items]}}), {"record_id": 1})}
     return [x["title"] for x in items if x["record_id"] not in left]
 
 
@@ -131,9 +131,9 @@ def board(product_id: str) -> dict[str, Any]:
         inside, at = {x["record_id"] for x in h["items"]}, _utc(h["checked_at"])
         fresh = [a["title"] for a in ours if a["record_id"] not in inside and _utc(a["published_at"]) > at]
         lost = gone(h["items"])
-        sent = [{"url": r["published_url"], "rev": r["rev"]} for r in col("publish_records").find(registered({"draft_id": h["draft_id"]})).sort("published_at", 1)]
+        sent = [{"url": r["published_url"], "rev": r["rev"]} for r in col("publish_records").find(standing({"draft_id": h["draft_id"]})).sort("published_at", 1)]
         hubs.append({**{k: h.get(k) for k in ("draft_id", *FIELDS, "items", "every", "rev")}, "checked_at": at, "block": publish_block(h), "published": sent, "due": _due(h, _now()),
-                     "news": [f"上次看过以后，官网又发了 {len(fresh)} 篇没放进来的：{'、'.join(fresh[:5])}"] * bool(fresh) + [f"有 {len(lost)} 篇的登记删掉了：{'、'.join(lost[:5])}"] * bool(lost)})
+                     "news": [f"上次看过以后，官网又发了 {len(fresh)} 篇没放进来的：{'、'.join(fresh[:5])}"] * bool(fresh) + [f"有 {len(lost)} 篇撤下了或者登记删掉了：{'、'.join(lost[:5])}"] * bool(lost)})
     return {"hubs": hubs, "articles": ours, "fewest": FEWEST, "most": MOST}
 
 

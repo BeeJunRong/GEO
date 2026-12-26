@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 from geo.auth import open_keys
 from geo.db import col
-from geo.publish.records import registered
+from geo.publish.records import standing
 from geo.report import metrics, period
 from geo.utils.product_match import product_name
 
@@ -72,6 +72,6 @@ def open_reports(product_id: str = Depends(brand_of_key)) -> dict[str, Any]:
 @router.get("/open/v1/articles")
 def open_articles(product_id: str = Depends(brand_of_key)) -> dict[str, Any]:
     """已经发出去的文章。"""
-    rows = col("publish_records").find(registered({"product_id": product_id})).sort("published_at", -1).limit(500)
+    rows = col("publish_records").find(standing({"product_id": product_id})).sort("published_at", -1).limit(500)
     return {"articles": [{"title": (r.get("content") or {}).get("title") or "", "site": r.get("site"), "url": r.get("published_url"),
                           "published_at": str(r["published_at"]) if r.get("published_at") else None} for r in rows]}

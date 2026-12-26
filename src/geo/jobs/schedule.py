@@ -15,7 +15,7 @@ from pymongo import ReturnDocument
 from .. import notify
 from ..alerts import send_alert
 from ..collector.platforms import AUTO, platform_label
-from ..content import hubs
+from ..content import hubs, stale
 from ..content.formats import FORMATS
 from ..db import col
 from ..report import period
@@ -236,6 +236,7 @@ def _remind() -> None:
     if not col("settings").update_one({"_id": "remind", "day": {"$ne": today}}, {"$set": {"day": today}}).modified_count:
         return
     hubs.remind(_now(), today, WHO)
+    stale.remind(today, WHO)
     brands = [p["product_id"] for p in col("products").find(live({}), {"product_id": 1})]
     due = [t["due"] for t in col("tasks").find(live({"product_id": {"$in": brands}, "status": {"$in": ["todo", "doing"]}, "due": {"$ne": None, "$lte": today}}), {"due": 1})]
     if due:

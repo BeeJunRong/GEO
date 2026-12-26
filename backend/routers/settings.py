@@ -5,12 +5,13 @@ import secrets
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
 
 from geo import alerts, notify
 from geo.db import col
-from geo.llm.client import LLMError, check_base_url, llm_conf, probe
+from geo.llm import models, usage
+from geo.llm.client import LLMError, backup_models, probe
 from geo.utils.soft_delete import live, soft_delete
 
 from ..deps import ADMIN, ALL_ROLES, STAFF, require_role
@@ -22,42 +23,51 @@ router = APIRouter(prefix="/settings", tags=["settings"])
 
 @router.get("/llm")
 def get_llm(user: dict = Depends(require_role(*STAFF))) -> dict[str, Any]:
-    base, model, key = llm_conf()
-    masked = (key[:6] + "…" + key[-4:]) if len(key) > 12 else ("*" * len(key) if key else "")
-    return {"base_url": base, "model": model, "api_key_masked": masked,
-            "api_key_set": bool(key)}
+    return models.view()
+
+
+class BackupIn(BaseModel):
+    id: str = ""  # 已经存过的那一个。密钥不填就保持原来的，换了地址要重新填
+    base_url: str = Field(max_length=500)
+    model: str = Field(max_length=200)
+    api_key: str = Field("", max_length=500)
+    price_in: float | None = None
+    price_out: float | None = None
 
 
 class LlmIn(BaseModel):
+    """只改填了的几项。单价是每百万 token 多少元，传 null 就是清掉。"""
     base_url: str | None = None
     model: str | None = None
     api_key: str | None = None
+    price_in: float | None = None
+    price_out: float | None = None
+    month_cap: float | None = None
+    backups: list[BackupIn] | None = None
 
 
 @router.put("/llm")
 def put_llm(b: LlmIn, user: dict = Depends(require_role(ADMIN))) -> dict[str, Any]:
-    from geo.utils.soft_delete import audit
-    upd = {k: v.strip() for k, v in
-           (("base_url", b.base_url), ("model", b.model), ("api_key", b.api_key))
-           if v and v.strip()}
-    if not upd:
-        raise HTTPException(status_code=422, detail="无可更新字段")
-    if "base_url" in upd:
-        try:
-            check_base_url(upd["base_url"])
-        except LLMError as e:
-            raise HTTPException(status_code=422, detail=str(e)) from e
-    upd["updated_at"] = datetime.now(timezone.utc)
-    col("settings").update_one({"_id": "llm"}, {"$set": upd}, upsert=True)
-    audit("update_llm_settings", actor=user, target="llm",
-          detail={"fields": [k for k in upd if k != "updated_at"]})
-    return get_llm(user)
+    new = b.model_dump(exclude_unset=True)
+    if new.get("backups", []) is None:
+        del new["backups"]
+    try:
+        return models.save(new, user)
+    except (LLMError, ValueError) as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
 
 
 @router.post("/llm/probe")
 def post_llm_probe(user: dict = Depends(require_role(ADMIN))) -> dict[str, Any]:
     ok, msg = probe()
-    return {"ok": ok, "msg": msg}
+    found = [(m["model"], *probe(m=m)) for m in backup_models()]
+    return {"ok": ok, "msg": msg, "backups": [{"model": name, "ok": o, "msg": why} for name, o, why in found]}
+
+
+@router.get("/llm/usage")
+def get_llm_usage(month: str | None = Query(None, pattern=r"^\d{4}-\d{2}$"), user: dict = Depends(require_role(ADMIN))) -> dict[str, Any]:
+    """这个月模型花了多少、花在哪里。各个品牌合在一起，只给管理员看。"""
+    return usage.summary(month)
 
 
 # ---- 公司（单公司部署：名称由用户在「输入公司」里填写） ----

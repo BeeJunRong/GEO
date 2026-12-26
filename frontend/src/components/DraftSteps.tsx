@@ -4,7 +4,7 @@ import type { DraftDetail, DraftStep, DraftText, Outline, Checked, Picked } from
 export function Paragraph({ text }: { text: string }) {
   const lines = text.split('\n').filter((l) => l.trim());
   if (lines.length < 3 || !lines.every((l) => l.trim().startsWith('|'))) return <div className="draft-text">{text}</div>;
-  const rows = lines.map((l) => l.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim()))
+  const rows = lines.map((l) => l.trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, '|')))
     .filter((r) => !r.every((c) => /^:?-+:?$/.test(c)));
   return (
     <div className="table-scroll"><table><thead><tr>{rows[0].map((c, i) => <th key={i}>{c}</th>)}</tr></thead>

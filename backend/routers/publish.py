@@ -10,9 +10,10 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from geo.content import stale
 from geo.db import col
 from geo.jobs import store
-from geo.publish import accounts, links, records, tasks
+from geo.publish import accounts, links, records, tasks, withdraw
 from geo.utils.product_match import own
 from geo.utils.soft_delete import audit, live, soft_delete
 
@@ -101,6 +102,11 @@ class Result(BaseModel):
     note: str = Field("", max_length=500)
 
 
+class Withdrawal(BaseModel):
+    reason: str = Field(max_length=500)
+    by_hand: bool = False  # 人已经自己到平台删掉了，只登记
+
+
 class PubIn(BaseModel):
     draft_id: str
     channel: str
@@ -167,6 +173,21 @@ def get_links(product_id: str = Query(...), user: dict = Depends(_SEE)) -> dict[
     return {"links": links.board(product_id), "per_article": links.PER_ARTICLE}
 
 
+# ---- 资料变了的旧文章 ----
+
+@router.get("/stale")
+def get_stale(product_id: str = Query(...), user: dict = Depends(_SEE)) -> dict[str, Any]:
+    check_product(product_id, user)
+    return {"rows": stale.listing(own(product_id))}
+
+
+@router.post("/records/{record_id}/seen")
+def post_stale_seen(record_id: str, user: dict = Depends(_PUB)) -> dict[str, Any]:
+    """看过了，这一篇不用改。"""
+    stale.seen(_found("publish_records", {"record_id": record_id}, user, "投放登记"), user)
+    return {"ok": True}
+
+
 @router.post("/links")
 def post_link(b: NewLink, user: dict = Depends(_SEE)) -> dict[str, Any]:
     check_product(b.product_id, user)
@@ -228,6 +249,12 @@ def get_package(task_id: str, user: dict = Depends(_PUB)) -> dict[str, Any]:
 @router.post("/tasks/{task_id}/result")
 def post_result(task_id: str, r: Result, user: dict = Depends(_PUB)) -> dict[str, Any]:
     tasks.set_result(_found("publish_tasks", {"task_id": task_id}, user, "发布任务"), r.result, r.url, r.note, user)
+    return {"ok": True}
+
+
+@router.post("/tasks/{task_id}/withdraw")
+def post_withdraw(task_id: str, w: Withdrawal, user: dict = Depends(_PUB)) -> dict[str, Any]:
+    withdraw.withdraw(_found("publish_tasks", {"task_id": task_id}, user, "发布任务"), w.reason, w.by_hand, user)
     return {"ok": True}
 
 

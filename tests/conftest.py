@@ -28,6 +28,8 @@ def _use_fake_db() -> None:
 @pytest.fixture(autouse=True)
 def fake_db():
     _use_fake_db()
+    from geo.llm import client
+    client._resting.clear()
     yield
     _use_fake_db()
 

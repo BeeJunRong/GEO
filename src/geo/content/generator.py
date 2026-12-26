@@ -11,14 +11,16 @@ from typing import Any
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError, PyMongoError
 
+from ..alerts import send_alert
 from ..db import col
 from ..facts.store import usable_facts
 from ..jobs.store import LEASE, JobError
-from ..llm.client import complete_json
+from ..llm import usage
+from ..llm.client import complete_json, last_model
 from ..rag.index import rank
 from ..utils.product_match import own, product_variants
 from ..utils.soft_delete import live
-from . import evidence, pictures, writer
+from . import evidence, pictures, recipes, writer
 from .formats import FORMATS
 from .redlines import tips
 from .review import UNREVIEWED
@@ -29,6 +31,7 @@ FACT_LIMIT, TEXT_LIMIT = 60, 8000  # 给定提纲这一步的事实：最多多�
 MAX_REVISE = 2                     # 最多按意见改几轮（M3-R2）
 MAX_TRIES = 3                      # 断在半路最多重来几次
 BUSY = ("queued", "writing")
+FULL = "排队（这个月模型花费到上限了）"
 STAGES = {"plan": "定提纲", "write": "写稿", "check": "检查和挑毛病", "revise": "按意见改", "pictures": "挑配图"}
 
 
@@ -140,7 +143,7 @@ def _save(d: dict[str, Any], worker: str, change: dict[str, Any], step: dict[str
     """写进草稿。不是自己在写的（被删、被接手）就停下。"""
     update: dict[str, Any] = {"$set": change}
     if step:
-        update["$push"] = {"steps": {**step, "at": _now()}}
+        update["$push"] = {"steps": {**step, "at": _now(), **({"model": m} if (m := last_model()) else {})}}
     if change.get("status"):
         update["$unset"] = {"open_key": "", "lease_owner": "", "lease_until": ""}
     if not col("content_drafts").update_one(live({"draft_id": d["draft_id"], "status": "writing", "lease_owner": worker}), update).matched_count:
@@ -172,15 +175,17 @@ def _write(d: dict[str, Any], worker: str) -> dict[str, Any]:
     product = col("products").find_one({"product_id": pid}) or {}
     site = col("site_profiles").find_one({"_id": d["site"]}) or {}
     facts, material = pick_facts(question, pid)
-    voice = voice_of(pid)
-    brief = writer.Brief(question, d["entity"], product.get("category") or "", fmt, site.get("name") or "", facts, evidence.known(pid), **voice)
+    voice, own = voice_of(pid), recipes.in_use(pid, fmt)
+    how = f"{FORMATS[fmt].version}，自己改的第 {own['no']} 版" if own else FORMATS[fmt].version
+    brief = writer.Brief(question, d["entity"], product.get("category") or "", fmt, site.get("name") or "", facts, evidence.known(pid),
+                         own=(own["plan"], own["write"]) if own else None, **voice)
     gap = {"report_id": d["gap_id"], "question_id": d["question_id"]}
 
     def begin(step: str, n: int = 0) -> None:
         _save(d, worker, {"stage": STAGES[step] + (f"（第 {n} 轮）" if n else "")})
 
     # 接手别人写到一半的，从头来，旧的步骤不要
-    _save(d, worker, {"stage": STAGES["plan"], "round": 0, "steps": [], "material": material})
+    _save(d, worker, {"stage": STAGES["plan"], "round": 0, "steps": [], "material": material, "prompt_version": how})
     outline = writer.plan(brief, complete_json)
     _save(d, worker, {}, {"step": "plan", "round": 0, "version": writer.PLAN_VERSION, "out": outline})
     evidence.resolve(pid, question_id=d["question_id"], source={"$in": ["draft", None]}, format={"$in": [fmt, None]})
@@ -194,7 +199,7 @@ def _write(d: dict[str, Any], worker: str) -> dict[str, Any]:
     done: dict[str, Any] | None = None  # 没有毛病的一版
     for n in range(MAX_REVISE + 1):
         _save(d, worker, {"round": n, "stage": STAGES["check"]}, {"step": "revise" if n else "write", "round": n, "out": text,
-                          "version": writer.REVISE_VERSION if n else FORMATS[fmt].version})
+                          "version": writer.REVISE_VERSION if n else how})
         used = [f for f in facts if f["fact_id"] in outline["fact_ids"]]
         content = {**text, "used_fact_ids": [f["fact_id"] for f in used],
                    "source_urls": sorted({f["source_url"] for f in used if f.get("source_url")})}
@@ -223,7 +228,8 @@ def run_draft(d: dict[str, Any], worker: str) -> dict[str, Any]:
     try:
         if d["tries"] > MAX_TRIES:
             return _end(d, worker, "failed", [f"写的时候断了 {MAX_TRIES} 次，没有写成。请再写一次，还是不行就找技术同事看执行进程"])
-        return _write(d, worker)
+        with usage.about("write", d["product_id"]):
+            return _write(d, worker)
     except writer.StepFailed as exc:
         return _end(d, worker, "failed", [str(exc)])
     except (Stopped, PyMongoError):
@@ -241,7 +247,11 @@ def _claim(worker: str, **which: Any) -> dict[str, Any] | None:
 
 
 def work_once(worker: str) -> bool:
-    """写最早排队的一篇，返回有没有做事。"""
+    """写最早排队的一篇，返回有没有做事。模型花费到了上限就先不领，不然一篇篇都会写失败。"""
+    if why := usage.blocked():
+        if col("content_drafts").update_many({"status": "queued", "stage": {"$ne": FULL}}, {"$set": {"stage": FULL}}).modified_count:
+            send_alert("model_cap", "这个月模型花费到上限，写稿先停下了", why)
+        return False
     if not (d := _claim(worker)):
         return False
     try:

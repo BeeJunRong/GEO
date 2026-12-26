@@ -305,7 +305,8 @@ def post_ask_stream(a: AskIn, user: dict = Depends(_READ)):
     import json as _json
     from fastapi.responses import StreamingResponse
     from geo.config import get_settings
-    from geo.llm.client import LLMError, stream_chat
+    from geo.llm import usage
+    from geo.llm.client import stream_chat
     from geo.rag.qa import QA_SYSTEM_TEXT, _build_user, recall
 
     def gen():
@@ -313,7 +314,9 @@ def post_ask_stream(a: AskIn, user: dict = Depends(_READ)):
         yield f"event: sources\ndata: {_json.dumps(sources, ensure_ascii=False)}\n\n"
         if get_settings().qa_mode == "generative" and hits:
             try:
-                for chunk in stream_chat(QA_SYSTEM_TEXT, _build_user(a.question, hits)):
+                with usage.about("ask", a.product_id):
+                    chunks = stream_chat(QA_SYSTEM_TEXT, _build_user(a.question, hits))
+                for chunk in chunks:
                     yield f"event: delta\ndata: {_json.dumps(chunk, ensure_ascii=False)}\n\n"
             except Exception:  # LLMError/httpx 传输错误均回退抽取式，避免流式 500
                 yield f"event: delta\ndata: {_json.dumps(extractive, ensure_ascii=False)}\n\n"

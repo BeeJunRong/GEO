@@ -13,6 +13,7 @@ from typing import Any, Callable, Iterable
 from ..db import col
 from ..diagnosis.cause import _norm, ask, find_quote
 from ..facts.store import usable, usable_facts
+from ..llm import usage
 from ..llm.client import complete_json_on_page as complete_json
 from ..rag.index import retrieve
 from ..utils.soft_delete import live
@@ -201,8 +202,9 @@ def patch_for_gap(gap_id: str, *, product_id: str) -> dict[str, Any]:
     question, entity = _question_text(gap), _brand_name(product_id)
     if not question:
         return {"status": "advice", "reasons": ["找不到这个缺口对应的问题，没法围绕问题改"]}
-    p = build_patch(cause, gap["own_page"], question,
-                    lambda q: retrieve(q, top_k=5, product_id=product_id), complete_json, rivals(product_id))
+    with usage.about("patch", product_id):
+        p = build_patch(cause, gap["own_page"], question,
+                        lambda q: retrieve(q, top_k=5, product_id=product_id), complete_json, rivals(product_id))
     reasons = [f"事实库里没有能用的资料：{'、'.join(p['missing'])}"] if p["missing"] else []
     needs.resolve(product_id, gap_id=gap_id, source="patch")
     for need in p["missing"]:

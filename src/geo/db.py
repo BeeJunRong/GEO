@@ -62,6 +62,7 @@ COLLECTIONS = {
     "sessions": "sessions",
     "audit_logs": "audit_logs",
     "settings": "settings",
+    "llm_usage": "llm_usage",  # 模型花费：按天、用途、品牌、模型加起来，不含内容
     # 评测集
     "gold_items": "gold_items",
     "gold_labels": "gold_labels",
@@ -96,6 +97,7 @@ COLLECTIONS = {
     "link_pool": "link_pool",
     # 图片库：图片本身也存在这里，跟着数据库一起备份
     "pictures": "pictures",
+    "writing_recipes": "writing_recipes",  # 品牌自己改的写稿要求，一版一条，试写的结果放在里面
     "helpers": "helpers",
     "open_keys": "open_keys",
 }

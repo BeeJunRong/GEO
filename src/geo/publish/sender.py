@@ -84,7 +84,7 @@ def _done(task: dict[str, Any], acc: dict[str, Any], got: Any) -> None:
     """平台收下了。网站直接给了网址的，当场登记。"""
     more = {"links": task["links"], **({"published_url": got.url, "published_at": _now()} if got.status == "published" else {})}
     if _finish(task, got.status, ref=got.ref, more=more) and got.status == "published":
-        records.register_task(task, acc, got.url, SYSTEM_OWNER)
+        records.register_task({**task, "platform_ref": got.ref}, acc, got.url, SYSTEM_OWNER)
 
 
 def _plan_auto() -> None:
@@ -115,6 +115,7 @@ def _send(task: dict[str, Any], worker: str) -> bool:
         _alert(task, f"发布任务 {task['task_id']} 没有发出去", "发之前的检查没有通过")
         return True
     task["links"] = links.still_good(task.get("links") or [])
+    task["earlier"] = tasks.earlier(task)
     mine: dict[str, str] = {}
     try:
         mine = keys.keys_of(acc)

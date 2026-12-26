@@ -17,7 +17,7 @@ from ..report.sources import main_site
 from ..utils.soft_delete import audit, live, soft_delete
 from .accounts import BadInput, PublishError
 from .platforms.base import is_web
-from .records import registered
+from .records import standing
 
 MAX_LINKS = 500      # 一个品牌最多登记多少条
 MAX_WORDS = 20
@@ -110,7 +110,7 @@ def collect(product_id: str, user: dict[str, Any]) -> int:
     """把我们发在官网的文章，和最近一次检查看到的官网页面收进来。人删掉的不再收。返回新加了几条。"""
     ours = set(config(product_id)["domains"])
     rows = [(r.get("published_url") or "", (r.get("content") or {}).get("title") or "")
-            for r in col("publish_records").find(registered({"product_id": product_id})).sort("published_at", -1)]
+            for r in col("publish_records").find(standing({"product_id": product_id})).sort("published_at", -1)]
     if last := col("site_checks").find_one(live({"product_id": product_id}), sort=[("at", -1)]):
         rows += [(p["url"], p["title"]) for p in last["pages"] if not p["error"] and not p["noindex"]]
     room, added = MAX_LINKS - col(POOL).count_documents(live({"product_id": product_id})), 0
