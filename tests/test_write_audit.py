@@ -36,6 +36,7 @@ NO_LOG = {
     "PUT /api/imports/draft": "只存自己的草稿；确认导入时记 answers_imported",
     "POST /api/imports/file": "只存自己的草稿；确认导入时记 answers_imported",
     "POST /api/facts/ask": "只问答，不写数据",
+    "POST /api/assistant": "只查，不写数据",
     "POST /api/facts/ask/stream": "只问答，不写数据",
     "POST /api/content/check": "只检查别人写的稿，不写数据",
     "POST /api/machine/poll": "采集机领问题，不是人的操作；任务开始和暂停另有 collect_start、collect_pause",
@@ -46,6 +47,7 @@ NO_LOG = {
     "POST /api/publish/accounts/{account_id}/check": "只试一下连得通不通，不写数据，不停账号",
     "POST /api/helper/tasks/{task_id}/published": "用助手的钥匙，不是登录的人；填好以后记 publish_result，由 test_helper.py 查",
     "POST /api/settings/llm/probe": "只测模型通不通，不写数据",
+    "POST /api/form": "读者留言，不是登录的人；内容是个人信息，不进日志，由 test_leads.py 查",
 }
 
 DRAFT = {"rev": 1, "title": "星澜咖啡机怎么选", "summary": "看容量和清洗", "body_paragraphs": ["先看容量，再看好不好清洗。"]}
@@ -70,7 +72,7 @@ def form() -> bytes:
 
 
 # 路径里的编号都对应 library() 里放好的数据
-IDS = {"link_id": "lk1", "helper_id": "hp1", "question_id": "q1", "job_id": "", "action": "cancel", "run_id": "r1", "fact_id": "", "doc_id": "d1",
+IDS = {"link_id": "lk1", "form_id": "lf-1", "lead_id": "ld1", "helper_id": "hp1", "question_id": "q1", "job_id": "", "action": "cancel", "run_id": "r1", "fact_id": "", "doc_id": "d1",
        "report_id": "g1", "draft_id": "dr1", "pending_id": "pf1", "record_id": "pub1", "comparison_id": "c1",
        "user_id": "u1", "product_id": PID, "item_id": "i1", "review_id": "v1", "snapshot_id": str(SNAP), "account_id": "ca1", "task_id": "pt1", "site_id": "zhihu", "import_id": "",
        "comment_id": "cm1", "work_id": "t1", "answer_id": "ra1", "share_id": "sh1", "schedule_id": "sc1", "machine_id": "mc1", "post_id": "cp1",
@@ -119,6 +121,11 @@ CALLS: dict[str, dict] = {
     "POST /api/facts/versions": {},
     "POST /api/facts/import": {"files": {"file": ("说明.docx", b"")}},
     "POST /api/facts/import/url": {"json": {"product_id": PID, "urls": ["https://xinglan.example/a"]}},
+    "POST /api/leads/forms": {"json": {"product_id": PID, "title": "留言", "owner": "星澜", "contact": "a@b.example", "public_url": "https://geo.example.com"}},
+    "PUT /api/leads/forms/{form_id}": {"json": {"title": "问问我们"}},
+    "DELETE /api/leads/forms/{form_id}": {},
+    "PUT /api/leads/{lead_id}": {"json": {"status": "doing"}},
+    "DELETE /api/leads/{lead_id}": {},
     "POST /api/pictures": {"files": {"file": ("a.jpg", photo())}, "data": {"note": "咖啡机的水箱"}},
     "PATCH /api/pictures/{picture_id}": {"json": {"note": "新的说明"}},
     "DELETE /api/pictures/{picture_id}": {},
@@ -300,6 +307,8 @@ def library():
     col("writing_recipes").insert_one({**mine, "recipe_id": "wr1", "format": "qa", "no": 1, "plan": "甲", "write": "乙", "in_use": False, "trial": None})
     col("helpers").insert_one({"helper_id": "hp1", "name": "旧的", "user_id": "u1", "stopped_at": None})
     col("link_pool").insert_one({**mine, "_id": "lk1", "link_id": "lk1", "url": "https://example.com/a", "title": "旧的", "keywords": [], "enabled": True})
+    col("lead_forms").insert_one({**mine, "form_id": "lf-1", "title": "旧的"})
+    col("leads").insert_one({**mine, "lead_id": "ld1", "status": "new"})
     col("pictures").insert_one({**mine, "picture_id": "pic1", "note": "旧的", "kind": "image/jpeg", "data": b"x"})
     col("tasks").insert_one({**mine, "task_id": "t1", "title": "写一篇", "kind": "write", "status": "todo", "assignee": None, "due": None})
     col("users").insert_one({"user_id": "u1", "username": "yunying", "role": "operator", "password_hash": "x", "products": []})

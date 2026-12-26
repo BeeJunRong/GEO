@@ -9,7 +9,7 @@ const before = (version?: string | null) => { const own = version?.match(/自己
 const trying = (r?: Recipe | null) => r?.trial?.status === 'queued' || r?.trial?.status === 'running';
 
 function Article({ name, t }: { name: string; t: DraftText }) {
-  return <div className="note-box"><div className="muted">{name}</div><b>{t.title}</b><div className="muted">{t.summary}</div>{t.body_paragraphs.map((p, i) => <Paragraph key={i} text={p} />)}</div>;
+  return <div className="note-box"><div className="muted">{name}</div><b translate="no">{t.title}</b><div className="muted" translate="no">{t.summary}</div>{t.body_paragraphs.map((p, i) => <Paragraph key={i} text={p} />)}</div>;
 }
 
 /** 试写的结果。左边是同一个问题以前写成的，右边是照这一版写的。 */

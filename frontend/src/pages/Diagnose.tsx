@@ -222,7 +222,7 @@ export default function Diagnose({ focus, onNavigate }: { focus: Focus | null; o
 
             <h3>大模型的回答</h3>
             {detail.snapshot ? (
-              <pre className="note-box" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', margin: 0, fontFamily: 'inherit' }}>
+              <pre className="note-box" translate={detail.snapshot.raw_answer_full ? 'no' : 'yes'} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', margin: 0, fontFamily: 'inherit' }}>
                 {detail.snapshot.raw_answer_full || '（空）'}
               </pre>
             ) : <div className="muted">没有对应的回答</div>}

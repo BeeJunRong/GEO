@@ -27,6 +27,7 @@ GROUPS: dict[str, dict[str, str]] = {
     "评论": {"comments_pasted": "粘贴评论", "comment_reply_edited": "改了回复", "comment_reply_clicked": "点了发送回复", "comment_reply_sent": "回复发出去了", "comment_result": "填了评论的结果", "reply_answer_added": "加了标准答案",
            "reply_answer_edited": "改了标准答案", "reply_answer_reviewed": "审了标准答案", "reply_answer_stopped": "停用标准答案", "reply_settings_updated": "改了评论设置", "auto_reply_on": "打开自动回复", "auto_reply_stopped": "关掉自动回复",
            "post_auto_reply_resumed": "恢复自动回复", "reply_on_duty": "今天值班"},
+    "客户留言": {"lead_form_added": "建了留言表", "lead_form_changed": "改了留言表", "lead_form_deleted": "删了留言表", "lead_changed": "跟进了留言", "lead_erased": "抹掉了一条留言", "leads_exported": "导出留言"},
     "任务": {"task_created": "建了任务", "task_changed": "改了任务"},
     "品牌和设置": {"create_product": "新建品牌", "update_product": "改了品牌资料", "delete_product": "删了品牌", "purge_product": "彻底删除品牌", "rivals_saved": "改了竞品名单", "voice_saved": "改了说话的口气", "update_company": "改了公司名",
               "update_llm_settings": "改了模型接口", "notify_saved": "改了通知", "open_key_added": "建了对外接口的钥匙", "open_key_stopped": "停用对外接口的钥匙", "create_user": "开了账号", "update_user": "改了账号", "delete_user": "停用账号", "login_rate_limited": "密码输错太多次"},

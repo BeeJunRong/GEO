@@ -112,7 +112,7 @@ export default function ChannelAccounts({ accounts, platforms, canEdit, onChange
         <tbody>{accounts.map((a) => (
           <tr key={a.account_id}>
             <td>{a.platform_label}：{a.name}<div className="muted">{a.account_id}{a.auto && '，审核通过后自动发'}</div></td>
-            <td><span className={`badge ${a.enabled ? 'badge-green' : a.stopped ? 'badge-red' : 'badge-gray'}`}>{a.enabled ? '启用' : a.stopped ? '停用' : '没启用'}</span>
+            <td><span className={`badge ${a.enabled ? 'badge-green' : a.stopped ? 'badge-red' : 'badge-gray'}`}>{a.enabled ? '在用' : a.stopped ? '已停用' : '没启用'}</span>
               {a.stopped && <div className="muted">{fmtTime(a.stopped.at)} {a.stopped.by}：{a.stopped.reason}</div>}</td>
             <td>{a.consent ? <>{a.consent.agreed_by}<div className="muted">{a.consent.agreed_on}</div></> : <span className="badge badge-amber">没有记录</span>}</td>
             <td>{!of(a.platform)?.key_fields.length ? <span className="muted">不用</span> : a.keys_ok ? '已填'

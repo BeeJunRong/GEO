@@ -15,6 +15,7 @@ from ..diagnosis import fetch
 from ..report.rivals import config
 from ..report.sources import main_site
 from ..utils.soft_delete import audit, live, soft_delete
+from ..work import leads
 from .accounts import BadInput, PublishError
 from .platforms.base import is_web
 from .records import standing
@@ -158,13 +159,16 @@ def suggest(draft: dict[str, Any]) -> list[dict[str, Any]]:
         hits = [w for w in x["keywords"] if w.lower() in head or w.lower() in body]
         if x["link_id"] not in own:
             rows.append((sum(3 if w.lower() in head else 1 for w in hits), {**{k: x[k] for k in ("link_id", "url", "title", "state")}, "hits": hits}))
-    return [x for _, x in sorted(rows, key=lambda r: -r[0])]
+    forms = [{"link_id": f["form_id"], "url": leads.address(f, draft["draft_id"]), "title": f["title"], "state": "ok", "hits": ["留言表"]} for f in leads.as_links(draft["product_id"])]
+    return forms + [x for _, x in sorted(rows, key=lambda r: -r[0])]
 
 
-def chosen(product_id: str, link_ids: list[str]) -> list[dict[str, str]]:
-    """人选好的几条，按选的顺序。有一条不能用就不建任务。"""
+def chosen(product_id: str, link_ids: list[str], draft_id: str = "") -> list[dict[str, str]]:
+    """人选好的几条，按选的顺序。有一条不能用就不建任务。留言表的网址里带上稿子编号，好知道留言是哪篇带来的。"""
     ids = list(dict.fromkeys(link_ids))
     found = {x["link_id"]: x for x in _usable(product_id, link_id={"$in": ids})} if ids else {}
+    if any(i.startswith(leads.ID) for i in ids):
+        found |= {f["form_id"]: {"link_id": f["form_id"], "url": leads.address(f, draft_id), "title": f["title"]} for f in leads.as_links(product_id) if f["form_id"] in ids}
     if len(found) < len(ids):
         raise PublishError("选的链接里有删掉、停用或打不开的，刷新后重新选")
     return [{k: found[i][k] for k in ("link_id", "url", "title")} for i in ids]
@@ -175,4 +179,5 @@ def still_good(links: list[dict[str, str]]) -> list[dict[str, str]]:
     if not links:
         return []
     ok = {x["link_id"] for x in col(POOL).find(live({"link_id": {"$in": [x["link_id"] for x in links]}, "enabled": True, "state": {"$ne": "dead"}}))}
+    ok |= {f["form_id"] for f in col("lead_forms").find(live({"form_id": {"$in": [x["link_id"] for x in links]}, "on": True}))}
     return [x for x in links if x["link_id"] in ok]

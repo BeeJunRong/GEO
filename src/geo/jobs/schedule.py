@@ -20,7 +20,7 @@ from ..content.formats import FORMATS
 from ..db import col
 from ..report import period
 from ..utils.soft_delete import audit, live, soft_delete
-from ..work import batch
+from ..work import batch, leads
 from . import store
 from .estimate import estimate
 from .quota import BEIJING
@@ -235,6 +235,7 @@ def _remind() -> None:
     col("settings").update_one({"_id": "remind"}, {"$setOnInsert": {"day": ""}}, upsert=True)
     if not col("settings").update_one({"_id": "remind", "day": {"$ne": today}}, {"$set": {"day": today}}).modified_count:
         return
+    leads.erase_old()  # 放最前面：别的提醒出错，也不能耽误到期抹掉个人信息
     hubs.remind(_now(), today, WHO)
     stale.remind(today, WHO)
     brands = [p["product_id"] for p in col("products").find(live({}), {"product_id": 1})]

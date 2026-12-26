@@ -23,7 +23,7 @@ export default function History() {
       {err && <div className="error">{err}</div>}
       <div className="toolbar">
         <select aria-label="谁" value={f.who} onChange={(e) => set({ who: e.target.value })}>
-          <option value="">所有人</option><option>系统</option>{data?.people.map((p) => <option key={p}>{p}</option>)}</select>
+          <option value="">所有人</option><option value="系统">系统</option>{data?.people.map((p) => <option key={p} value={p}>{p}</option>)}</select>
         <select aria-label="哪一类" value={f.group} onChange={(e) => set({ group: e.target.value })}>
           <option value="">所有操作</option>{data?.groups.map((g) => <option key={g}>{g}</option>)}</select>
         <input type="date" aria-label="从哪天" value={f.since} onChange={(e) => set({ since: e.target.value })} />

@@ -6,10 +6,10 @@ import { PAGE_ROLES, type PageKey } from '../App';
 
 export interface Pending {
   writing: number | null; toReview: number | null; toPublish: number | null;
-  comments: number | null; conflicts: number | null; tasks: number | null; periods: number | null;
+  comments: number | null; conflicts: number | null; tasks: number | null; periods: number | null; leads: number | null;
 }
 
-const NONE: Pending = { writing: null, toReview: null, toPublish: null, comments: null, conflicts: null, tasks: null, periods: null };
+const NONE: Pending = { writing: null, toReview: null, toPublish: null, comments: null, conflicts: null, tasks: null, periods: null, leads: null };
 
 /** 没权限或取不到的项保持 null，界面上就不显示。换页面时重新取一次，免得数字过时。 */
 export function usePending(role: string, product: string, page: PageKey): Pending {
@@ -24,6 +24,7 @@ export function usePending(role: string, product: string, page: PageKey): Pendin
     if (can('tasks')) put(api.tasks().then((b) => ({ // 分给我、今天该做完的
       tasks: b.tasks.filter((t) => t.assignee === getUser()?.username && ['todo', 'doing'].includes(t.status) && !!t.due && t.due <= today()).length,
     })));
+    if (can('leads')) put(api.leads().then((b) => ({ leads: b.leads.filter((x) => x.status === 'new').length })));
     if (can('content')) put(api.drafts().then((list) => ({
       writing: list.filter((d) => d.status !== 'approved').length,
       toReview: list.filter((d) => d.status === 'approved' && !d.publishable).length,
@@ -41,5 +42,5 @@ export function usePending(role: string, product: string, page: PageKey): Pendin
 
 /** 菜单上每个页面旁边的数字。 */
 export const badges = (p: Pending): Partial<Record<PageKey, number>> => ({
-  content: p.toReview ?? 0, publish: p.toPublish ?? 0, replies: p.comments ?? 0, verify: p.conflicts ?? 0, tasks: p.tasks ?? 0, period: p.periods ?? 0,
+  content: p.toReview ?? 0, publish: p.toPublish ?? 0, replies: p.comments ?? 0, verify: p.conflicts ?? 0, tasks: p.tasks ?? 0, leads: p.leads ?? 0, period: p.periods ?? 0,
 });

@@ -1,3 +1,4 @@
+import LangSwitch from '../components/LangSwitch';
 import { useRef, useState } from 'react';
 import monitor from '../assets/art/login.webp';
 import source from '../assets/art/page-where.webp';
@@ -52,6 +53,7 @@ export default function Landing() {
         <a href="#sample">看板体验</a><a href="#product">产品功能</a><a href="#workflow">使用流程</a>
         <a href="#media">发布渠道</a><a href="#team">团队协作</a><a href="#plan">监测计划</a><a href="#faq">常见问题</a>
       </nav>
+      <LangSwitch className="lp-lang"/>
       <a href="#login" className="lp-login">登录 <span aria-hidden="true">↗</span></a>
     </div></header>
     <main>

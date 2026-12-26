@@ -2,7 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import { api, type AuthUser } from '../api';
 import { MENU, PAGE_LABEL, QUALITY, tabsOf, type PageKey } from '../App';
 import UserMenu from './UserMenu';
+import { tr } from '../i18n';
+import Assistant from './Assistant';
 import Icon from './icons';
+import LangSwitch from './LangSwitch';
 
 const CATEGORY_HINT = '品类，例如 扫地机器人、扫地机';
 
@@ -137,10 +140,12 @@ export default function Nav({ page, onNavigate, product, onProduct, role, compan
         </div>
         {company?.name && <span className="snav-company">{company.name}</span>}
         <div className="snav-right">
+          {role !== 'client' && product && <Assistant key={product} go={onNavigate} />}
           <PageFinder role={role} go={onNavigate} />
           <button className="snav-icon" title={theme === 'dark' ? '切到浅色' : '切到深色'} onClick={onTheme}>
             {theme === 'dark' ? '☀' : '☾'}
           </button>
+          <LangSwitch className="snav-ask" />
           <UserMenu user={user} onLogout={onLogout} />
         </div>
       </div>
@@ -188,8 +193,8 @@ export default function Nav({ page, onNavigate, product, onProduct, role, compan
 function PageFinder({ role, go }: { role: string; go: (p: PageKey) => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [query, setQuery] = useState('');
-  const choices = MENU.flatMap(m => tabsOf(m, role).map(page => ({ page, name: m.label + ' / ' + PAGE_LABEL[page] })))
-    .filter(item => item.name.includes(query.trim()));
+  const choices = MENU.flatMap(m => tabsOf(m, role).map(page => ({ page, name: tr(m.label) + ' / ' + tr(PAGE_LABEL[page]) })))
+    .filter(item => item.name.toLowerCase().includes(query.trim().toLowerCase()));
   function show() {
     if (document.querySelector('dialog[open], .modal-mask, .drawer-mask')) return;
     setQuery('');

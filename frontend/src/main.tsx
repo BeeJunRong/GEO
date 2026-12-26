@@ -1,6 +1,7 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
+import { lang, load, tr } from './i18n';
 import './styles.css';
 import './blue.css';
 
@@ -12,8 +13,19 @@ window.addEventListener('vite:preloadError', (e) => {
   location.reload();
 });
 
-ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode>
-    <App />
-  </React.StrictMode>,
-);
+/** 英文的对照表只在用英文时才下载，下好了再画页面。 */
+async function start() {
+  if (lang === 'en') {
+    try { load((await import('./i18n/en.json')).default); } catch { /* 没下载到就先显示中文 */ }
+    document.documentElement.lang = 'en';
+    document.title = tr(document.title);
+    const ask = window.confirm.bind(window);
+    window.confirm = (text) => ask(tr(String(text ?? '')));
+  }
+  ReactDOM.createRoot(document.getElementById('root')!).render(
+    <React.StrictMode>
+      <App />
+    </React.StrictMode>,
+  );
+}
+start();

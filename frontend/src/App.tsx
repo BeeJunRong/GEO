@@ -11,7 +11,7 @@ export type PageKey =
   | 'dashboard' | 'questions' | 'runs' | 'reports'
   | 'facts' | 'diagnose' | 'where' | 'content'
   | 'hubs' | 'publish' | 'replies' | 'retest' | 'deploy' | 'inspection' | 'verify' | 'goldset' | 'goldruns'
-  | 'tasks' | 'brand' | 'missing' | 'pictures' | 'recipes' | 'answers' | 'visibility' | 'rivals' | 'members' | 'system' | 'trash' | 'period' | 'notify' | 'history';
+  | 'tasks' | 'leads' | 'brand' | 'missing' | 'pictures' | 'recipes' | 'answers' | 'visibility' | 'rivals' | 'members' | 'system' | 'trash' | 'period' | 'notify' | 'history';
 /** 跳到别的页面时带着哪个问题，写稿时还带着稿型和要发的网站。 */
 export interface Focus { round?: number; question_id?: string; draft_id?: string; platform?: string; show?: AnswerShow; format?: string; site?: string }
 
@@ -20,13 +20,13 @@ export const PAGE_LABEL: Record<PageKey, string> = {
   facts: '知识库', diagnose: '选题', where: '来源', content: '稿件',
   hubs: '专题', publish: '发布', replies: '评论', retest: '优化效果', deploy: '官网', inspection: '打分抽检',
   verify: '说错的', goldset: '评测集', goldruns: '考试成绩',
-  tasks: '任务', brand: '品牌', missing: '缺什么资料', pictures: '图片库', recipes: '写稿要求', answers: '回答', visibility: '可见度', rivals: '竞品', members: '成员', system: '公司和接口', trash: '回收站', period: '日周月报', notify: '通知', history: '操作日志',
+  tasks: '任务', leads: '留言', brand: '品牌', missing: '缺什么资料', pictures: '图片库', recipes: '写稿要求', answers: '回答', visibility: '可见度', rivals: '竞品', members: '成员', system: '公司和接口', trash: '回收站', period: '日周月报', notify: '通知', history: '操作日志',
 };
 
 /** 左侧菜单：最多 7 项、只有一层；每项里最多 6 个标签，一个标签只回答一个问题（docs/31 §1）。 */
 export type MenuKey = 'home' | 'watch' | 'analyze' | 'improve' | 'report' | 'brand' | 'setup';
 export const MENU: { key: MenuKey; label: string; pages: PageKey[] }[] = [
-  { key: 'home', label: '首页', pages: ['dashboard', 'tasks'] },
+  { key: 'home', label: '首页', pages: ['dashboard', 'tasks', 'leads'] },
   { key: 'watch', label: '监测', pages: ['answers', 'questions', 'runs'] },
   { key: 'analyze', label: '分析', pages: ['visibility', 'rivals', 'where', 'verify'] },
   { key: 'improve', label: '优化', pages: ['diagnose', 'content', 'hubs', 'publish', 'replies', 'deploy'] },
@@ -58,6 +58,7 @@ export const PAGE_ROLES: Record<PageKey, string[]> = {
   where: ['admin', 'operator', 'editor'],
   content: ['admin', 'fact_reviewer', 'editor'],
   tasks: STAFF,
+  leads: ['admin', 'operator'],
   brand: STAFF,
   missing: STAFF,
   pictures: STAFF,

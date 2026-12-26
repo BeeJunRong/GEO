@@ -19,7 +19,7 @@ BEIJING = timezone(timedelta(hours=8))
 # 打分不换：同一轮里换了模型，分数就不能前后比。评论不换：读者写的话只能给本机或内网的模型看
 PURPOSES: dict[str, tuple[str, bool]] = {
     "write": ("写稿", True), "try": ("试写", True), "patch": ("改页面", True), "cause": ("查没被引用的原因", True), "questions": ("出题", True),
-    "ask": ("知识库问答", True), "score": ("打分", False), "reply": ("评论", False), "other": ("其他", False),
+    "ask": ("知识库问答", True), "assistant": ("后台助手", True), "score": ("打分", False), "reply": ("评论", False), "other": ("其他", False),
 }
 _now_doing: ContextVar[tuple[str, str | None]] = ContextVar("llm_purpose", default=("other", None))
 _CJK = re.compile(r"[\u3000-\u9fff\uff00-\uffef]")

@@ -1,3 +1,4 @@
+import LangSwitch from '../components/LangSwitch';
 import { useState } from 'react';
 import { api, type AuthUser } from '../api';
 import art from '../assets/art/login.webp';
@@ -46,6 +47,7 @@ export default function Login({ onAuthed }: { onAuthed: (u: AuthUser) => void })
           忘记密码，请联系给你开账号的人
         </div>
         <a href="#home" style={{ textAlign: 'center' }}>← 返回官网</a>
+        <LangSwitch className="link" />
       </form>
     </div>
   );
