@@ -11,7 +11,7 @@ export type PageKey =
   | 'dashboard' | 'questions' | 'runs' | 'reports'
   | 'facts' | 'diagnose' | 'where' | 'content'
   | 'hubs' | 'publish' | 'replies' | 'retest' | 'deploy' | 'inspection' | 'verify' | 'goldset' | 'goldruns'
-  | 'tasks' | 'brand' | 'missing' | 'answers' | 'visibility' | 'rivals' | 'members' | 'system' | 'trash' | 'period' | 'notify' | 'history';
+  | 'tasks' | 'brand' | 'missing' | 'pictures' | 'answers' | 'visibility' | 'rivals' | 'members' | 'system' | 'trash' | 'period' | 'notify' | 'history';
 /** 跳到别的页面时带着哪个问题，写稿时还带着稿型和要发的网站。 */
 export interface Focus { round?: number; question_id?: string; draft_id?: string; platform?: string; show?: AnswerShow; format?: string; site?: string }
 
@@ -20,7 +20,7 @@ export const PAGE_LABEL: Record<PageKey, string> = {
   facts: '知识库', diagnose: '选题', where: '来源', content: '稿件',
   hubs: '专题', publish: '发布', replies: '评论', retest: '优化效果', deploy: '官网', inspection: '打分抽检',
   verify: '说错的', goldset: '评测集', goldruns: '考试成绩',
-  tasks: '任务', brand: '品牌', missing: '缺什么资料', answers: '回答', visibility: '可见度', rivals: '竞品', members: '成员', system: '公司和接口', trash: '回收站', period: '日周月报', notify: '通知', history: '操作日志',
+  tasks: '任务', brand: '品牌', missing: '缺什么资料', pictures: '图片库', answers: '回答', visibility: '可见度', rivals: '竞品', members: '成员', system: '公司和接口', trash: '回收站', period: '日周月报', notify: '通知', history: '操作日志',
 };
 
 /** 左侧菜单：最多 7 项、只有一层；每项里最多 6 个标签，一个标签只回答一个问题（docs/31 §1）。 */
@@ -31,7 +31,7 @@ export const MENU: { key: MenuKey; label: string; pages: PageKey[] }[] = [
   { key: 'analyze', label: '分析', pages: ['visibility', 'rivals', 'where', 'verify'] },
   { key: 'improve', label: '优化', pages: ['diagnose', 'content', 'hubs', 'publish', 'replies', 'deploy'] },
   { key: 'report', label: '报告', pages: ['reports', 'period', 'retest'] },
-  { key: 'brand', label: '品牌资料', pages: ['brand', 'facts', 'missing'] },
+  { key: 'brand', label: '品牌资料', pages: ['brand', 'facts', 'pictures', 'missing'] },
   { key: 'setup', label: '设置', pages: ['members', 'system', 'notify', 'history', 'inspection', 'goldset', 'goldruns', 'trash'] },
 ];
 /** 合成一个标签的几页，点进去再选。 */
@@ -60,6 +60,7 @@ export const PAGE_ROLES: Record<PageKey, string[]> = {
   tasks: STAFF,
   brand: STAFF,
   missing: STAFF,
+  pictures: STAFF,
   hubs: ['admin', 'operator', 'editor'],
   publish: ['admin', 'operator', 'editor'],
   replies: ['admin', 'operator', 'fact_reviewer', 'editor'],

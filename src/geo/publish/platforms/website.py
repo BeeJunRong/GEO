@@ -11,7 +11,7 @@ import secrets
 import time
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import urlencode, urlsplit
 
 from ...diagnosis.fetch import fetch_image
@@ -19,7 +19,7 @@ from ...jobs.quota import BEIJING
 from ...utils.jsonld import article_ld, hub_ld
 from ...utils.product_match import product_name
 from .. import web
-from .base import AccountTrouble, Platform, Refused, Sent, Unclear, is_web, paragraphs, to_html
+from .base import AccountTrouble, Platform, Refused, Sent, Unclear, body_html, is_web, paragraphs, picture_file, placed, to_html
 
 
 class Website(Platform):
@@ -29,12 +29,12 @@ class Website(Platform):
         return ""
 
 
-def _html(content: dict[str, Any], info: dict[str, Any], task: dict[str, Any]) -> str:
+def _html(content: dict[str, Any], info: dict[str, Any], task: dict[str, Any], upload: Callable[[str], str] | None = None) -> str:
     """正文，后面接人选好的相关阅读。专题的正文后面先接它收的文章。"""
     inside = "".join(f'<h2><a href="{html.escape(x["url"])}">{html.escape(x["title"], quote=False)}</a></h2>' + to_html([x["summary"]] if x["summary"] else [])
                      for x in content.get("items") or [])
     items = "".join(f'<li><a href="{html.escape(x["url"])}">{html.escape(x["title"], quote=False)}</a></li>' for x in task.get("links") or [])
-    return to_html(paragraphs(content, info)) + inside + (f"<h2>相关阅读</h2><ul>{items}</ul>" if items else "")
+    return body_html(content, info, upload) + inside + (f"<h2>相关阅读</h2><ul>{items}</ul>" if items else "")
 
 
 def _json(body: Any) -> bytes:
@@ -57,8 +57,8 @@ def _rows(found: Any) -> list[dict[str, Any]]:
     return [x for x in found if isinstance(x, dict)]
 
 
-def _new(account: dict[str, Any], keys: dict[str, str], path: str, what: str, body: Any, file: dict[str, str] | None = None) -> int:
-    """在网站上新建一张图片或一个标签，返回编号。没有这一项权限的，文章记没收下，不停账号。"""
+def _new(account: dict[str, Any], keys: dict[str, str], path: str, what: str, body: Any, file: dict[str, str] | None = None) -> dict[str, Any]:
+    """在网站上新建一张图片或一个标签，返回网站给的那条。没有这一项权限的，文章记没收下，不停账号。"""
     try:
         made = _wp(account, keys, "POST", path, body, file)
     except Refused as exc:
@@ -69,20 +69,32 @@ def _new(account: dict[str, Any], keys: dict[str, str], path: str, what: str, bo
         raise Refused(f"这个用户不能{what}，要「作者」以上。也可以去掉这一项再发") from None
     if not isinstance(made, dict) or not made.get("id"):
         raise Unclear(f"{what}以后网站的回答看不懂")
-    return made["id"]
+    return made
+
+
+def _media(account: dict[str, Any], keys: dict[str, str], name: str, get: Callable[[], tuple[bytes, str]]) -> dict[str, Any]:
+    """网站媒体库里叫这个名字的图，没有就取来传上去。所以重发时用的是传过的那张。"""
+    for x in _rows(_wp(account, keys, "GET", "media?" + urlencode({"slug": name, "_fields": "id,slug,source_url"}))):
+        if x.get("slug") == name:
+            return x
+    data, kind = get()
+    return _new(account, keys, "media", "上传图片", data, {
+        "Content-Type": kind, "Content-Disposition": f'attachment; filename="{name}.{kind.split("/")[1]}"'})
 
 
 def _cover(account: dict[str, Any], keys: dict[str, str], url: str, slug: str) -> int:
-    """把封面图传到网站的媒体库，返回编号。文件名由稿子和图片网址定下来，重发时用传过的那张。"""
-    name = f"{slug}-cover-{hashlib.sha256(url.encode()).hexdigest()[:8]}"
-    for x in _rows(_wp(account, keys, "GET", "media?" + urlencode({"slug": name, "_fields": "id,slug"}))):
-        if x.get("slug") == name:
-            return x["id"]
-    pic = fetch_image(url)
-    if pic.error:
-        raise Refused(f"封面图取不到：{pic.error}")
-    return _new(account, keys, "media", "上传图片", pic.html, {
-        "Content-Type": pic.kind, "Content-Disposition": f'attachment; filename="{name}.{pic.kind.split("/")[1]}"'})
+    """封面图在网站媒体库里的编号。文件名由稿子和图片网址定下来。"""
+    def get() -> tuple[bytes, str]:
+        pic = fetch_image(url)
+        if pic.error:
+            raise Refused(f"封面图取不到：{pic.error}")
+        return pic.html, pic.kind
+    return _media(account, keys, f"{slug}-cover-{hashlib.sha256(url.encode()).hexdigest()[:8]}", get)["id"]
+
+
+def _picture(account: dict[str, Any], keys: dict[str, str], picture_id: str) -> str:
+    """一张配图在网站上的网址。图存好以后不会变，几篇文章共用一张。"""
+    return str(_media(account, keys, f"geo-{picture_id}", lambda: picture_file(picture_id)).get("source_url") or "")
 
 
 def _terms(account: dict[str, Any], keys: dict[str, str], kind: str, **search: str) -> dict[str, int]:
@@ -107,7 +119,7 @@ def _extras(info: dict[str, Any], account: dict[str, Any], keys: dict[str, str],
     if info["cover_url"]:
         out["featured_media"] = _cover(account, keys, info["cover_url"], slug)
     for name in info.get("tags") or []:
-        out.setdefault("tags", []).append(_find(account, keys, "tags", name) or _new(account, keys, "tags", f"新建标签「{name}」", {"name": name}))
+        out.setdefault("tags", []).append(_find(account, keys, "tags", name) or _new(account, keys, "tags", f"新建标签「{name}」", {"name": name})["id"])
     return out
 
 
@@ -137,7 +149,7 @@ class WordPress(Website):
             return _sent(mine)
         return _sent(_wp(account, keys, "POST", f"posts/{mine['id']}" if mine else "posts", {
             "title": content["title"], "slug": slug, "status": "publish", "excerpt": content["summary"],
-            "content": _html(content, info, task), **_extras(info, account, keys, slug)}))
+            "content": _html(content, info, task, lambda i: _picture(account, keys, i)), **_extras(info, account, keys, slug)}))
 
     def check(self, account, keys) -> str:
         me = _wp(account, keys, "GET", "users/me?context=edit")
@@ -146,7 +158,7 @@ class WordPress(Website):
         if not (me.get("capabilities") or {}).get("publish_posts"):
             raise Unclear("登录成功，但这个用户没有发布文章的权限，要「作者」以上")
         if not me["capabilities"].get("upload_files"):
-            return "连通了，这个用户可以发布文章，但不能上传图片，带封面图的发不出去"
+            return "连通了，这个用户可以发布文章，但不能上传图片，带封面图或配图的发不出去"
         return "连通了，这个用户可以发布文章"
 
 
@@ -169,6 +181,10 @@ class Webhook(Website):
     def send(self, content, info, account, keys, task) -> Sent:
         brand, day, items = product_name(task["product_id"]), datetime.now(BEIJING).date().isoformat(), content.get("items")
         more = {"items": [{k: x[k] for k in ("title", "url", "summary")} for x in items]} if items else {}
+        if content.get("images"):  # 对方的网站取不到我们这里的图，所以把图一起发过去
+            files = [(x, *picture_file(x["picture_id"])) for x in placed(content, info)]
+            more["images"] = [{"after": x["after"], "alt": x["note"], "name": f"{x['picture_id']}.{kind.split('/')[1]}", "kind": kind,
+                               "data": base64.b64encode(data).decode()} for x, data, kind in files]
         out = _hook(account, keys, task["task_id"], {"version": "1", "event": "topic.publish" if items else "article.publish", "article": {
             "id": task["draft_id"], "rev": task["rev"], "title": content["title"], "summary": content["summary"],
             "paragraphs": paragraphs(content, info), "html": _html(content, info, task),
@@ -189,8 +205,8 @@ class Webhook(Website):
 
 PLATFORMS = [
     WordPress("wordpress", "官网（WordPress）", way="direct", key_fields=("username", "app_password"), needs_origin=True, secure=True,
-              can_check=True, takes_links=True, origin_label="网站地址，例如 https://www.example.com",
+              can_check=True, takes_links=True, pictures=True, origin_label="网站地址，例如 https://www.example.com",
               draft_todo="网站只存成了草稿或待审。到网站后台发布，再回来填网址"),
     Webhook("webhook", "官网（接收接口）", way="direct", key_fields=("secret",), needs_origin=True, secure=True,
-            can_check=True, takes_links=True, origin_label="网站接收文章的接口网址"),
+            can_check=True, takes_links=True, pictures=True, origin_label="网站接收文章的接口网址"),
 ]

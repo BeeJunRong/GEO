@@ -16,6 +16,7 @@ from .formats import FORMATS
 
 LLM = Callable[[str, str], Any]
 PLAN_VERSION, REVIEW_VERSION, REVISE_VERSION = "plan_v1", "critic_v3", "revise_v3"
+PICTURES_VERSION = "pictures_v1"
 TRIES = 2         # 同一步格式不对时最多问几次
 MAX_POINTS = 6
 
@@ -231,3 +232,24 @@ def critique(b: Brief, text: dict[str, Any], llm: LLM) -> tuple[list[dict[str, A
         + "\n\n这些不算毛病：讲怎么挑选的常识；从事实直接推得出来的好处；品牌方说「我们」；最后一段的作者说明；没有提到事实里缺的东西。\n"
           "拿不准的不要报。\n"
           '输出 {"problems": [{"kind": "上面的名称之一", "quote": "稿子里有毛病的原话，照抄一小段", "fact": 事实编号，没有就写 null, "why": "哪里不对", "fix": "怎么改"}]}'), read)
+
+
+# ---- 挑配图 ----
+def pick_pictures(text: dict[str, Any], notes: list[str], most: int, llm: LLM) -> list[tuple[int, int]]:
+    """按说明挑图，返回 [(第几张, 放在第几段后面)]，都从 1 数起。文字不动；没有合适的就是空的，不凑数。"""
+    body = text["body_paragraphs"][:-1] or text["body_paragraphs"]  # 最后一段是作者说明
+
+    def read(out: Any) -> list[tuple[int, int]]:
+        found: list[tuple[int, int]] = []
+        for row in _list(out if isinstance(out, list) else out["pictures"]):
+            no, after = row["picture"], row["after"]
+            if type(no) is int and type(after) is int and 1 <= no <= len(notes) and 1 <= after <= len(body) \
+                    and no not in [n for n, _ in found] and after not in [a for _, a in found]:
+                found.append((no, after))
+        return found[:most]
+
+    pics, lines = "\n".join(f"{i}. {n}" for i, n in enumerate(notes, 1)), "\n".join(f"[{i}] {p}" for i, p in enumerate(body, 1))
+    return _ask(llm, "挑配图", SYSTEM, (
+        f"给一篇写好的稿子挑配图。只看图片的说明，文字不要改。\n\n标题：{text['title']}\n正文：\n{lines}\n\n图片：\n{pics}\n\n"
+        f"图片画的正好是某一段在说的东西，才放在那一段后面。同一段最多一张，全篇最多 {most} 张。关系不大的不要放，没有合适的就给空列表。\n"
+        '输出 {"pictures": [{"picture": 图片编号, "after": 段落编号}]}'), read)

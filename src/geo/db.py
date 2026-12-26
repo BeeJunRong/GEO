@@ -94,6 +94,8 @@ COLLECTIONS = {
     "site_checks": "site_checks",
     "site_visits": "site_visits",
     "link_pool": "link_pool",
+    # 图片库：图片本身也存在这里，跟着数据库一起备份
+    "pictures": "pictures",
     "helpers": "helpers",
     "open_keys": "open_keys",
 }

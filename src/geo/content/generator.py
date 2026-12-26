@@ -18,7 +18,7 @@ from ..llm.client import complete_json
 from ..rag.index import rank
 from ..utils.product_match import own, product_variants
 from ..utils.soft_delete import live
-from . import evidence, writer
+from . import evidence, pictures, writer
 from .formats import FORMATS
 from .redlines import tips
 from .review import UNREVIEWED
@@ -29,7 +29,7 @@ FACT_LIMIT, TEXT_LIMIT = 60, 8000  # 给定提纲这一步的事实：最多多�
 MAX_REVISE = 2                     # 最多按意见改几轮（M3-R2）
 MAX_TRIES = 3                      # 断在半路最多重来几次
 BUSY = ("queued", "writing")
-STAGES = {"plan": "定提纲", "write": "写稿", "check": "检查和挑毛病", "revise": "按意见改"}
+STAGES = {"plan": "定提纲", "write": "写稿", "check": "检查和挑毛病", "revise": "按意见改", "pictures": "挑配图"}
 
 
 class Stopped(Exception):
@@ -152,6 +152,21 @@ def _end(d: dict[str, Any], worker: str, status: str, reasons: list[str], **more
     return {"status": status, "draft_id": d["draft_id"], "reasons": reasons}
 
 
+def _illustrated(d: dict[str, Any], worker: str, done: dict[str, Any]) -> dict[str, Any]:
+    """给定稿的文字挑配图。图片库是空的就不问模型；没挑成也不影响稿子。"""
+    pics = pictures.choices(d["product_id"], d["question_text"])
+    if not pics:
+        return done
+    _save(d, worker, {"stage": STAGES["pictures"]})
+    try:
+        picked = writer.pick_pictures(done, [p["note"] for p in pics], pictures.PER_ARTICLE, complete_json)
+    except writer.StepFailed:
+        return {**done, "tips": [*done["tips"], "配图没有挑成，可以在下面自己选"]}
+    images = pictures.placed([pics[n - 1] for n, _ in picked], [a for _, a in picked])
+    _save(d, worker, {}, {"step": "pictures", "round": done["round"], "version": writer.PICTURES_VERSION, "out": {"looked": len(pics), "picked": images}})
+    return {**done, "images": images} if images else done
+
+
 def _write(d: dict[str, Any], worker: str) -> dict[str, Any]:
     pid, question, fmt = d["product_id"], d["question_text"], d["format"]
     product = col("products").find_one({"product_id": pid}) or {}
@@ -194,7 +209,7 @@ def _write(d: dict[str, Any], worker: str) -> dict[str, Any]:
             label = [f"{site['name']}要求标明广告：{site['ad_label']}"] if site.get("ad_label") else []
             done = {**content, "round": n, "tips": label + tips("\n".join([text["title"], text["summary"], *text["body_paragraphs"]]), used) + advice}
         if done and (n or not advice):  # 第一版只是有句子别扭，改一次；改出新毛病就用回原来那版
-            return _end(d, worker, "approved", [], **done, **UNREVIEWED, fact_check_status="pass", absolutism_check="pass")
+            return _end(d, worker, "approved", [], **_illustrated(d, worker, done), **UNREVIEWED, fact_check_status="pass", absolutism_check="pass")
         if n == MAX_REVISE:
             return _end(d, worker, "failed", [(f"「{p['quote']}」" if p.get("quote") else "") + p["why"] for p in problems])
         outline["fact_ids"] += [p["fact_id"] for p in must if p.get("fact_id") and p["fact_id"] not in outline["fact_ids"]]

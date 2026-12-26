@@ -111,7 +111,7 @@ def test_unreachable_cover_is_not_skipped_silently(api, keys, wp, monkeypatch): 
 def test_connection_check_tells_when_pictures_cannot_be_uploaded(api, keys, wp):  # noqa: F811
     wp.replies[("GET", ME)] = (200, {"id": 3, "capabilities": {"publish_posts": True}})
     aid = site_account(api, keys)
-    assert "带封面图的发不出去" in api("POST", f"/publish/accounts/{aid}/check", "op")["message"]
+    assert "带封面图或配图的发不出去" in api("POST", f"/publish/accounts/{aid}/check", "op")["message"]
 
 
 # ---- 接收接口 ----

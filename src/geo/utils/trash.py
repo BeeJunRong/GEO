@@ -20,7 +20,7 @@ PRODUCT_CASCADE = ["questions", "brand_facts", "doc_chunks", "documents", "eval_
                    "collect_jobs", "collect_tasks", "collect_raw", "eval_runs", "diagnose_runs",
                    "channel_accounts", "publish_tasks", "comments", "comment_posts", "reply_answers",
                    "metric_snapshots", "special_diagnoses", "tasks", "report_shares", "schedules",
-                   "site_checks", "site_visits", "open_keys", "link_pool"]
+                   "site_checks", "site_visits", "open_keys", "link_pool", "pictures"]
 # 发布记录和回过的评论至少留三年（docs/25 §6.1）。彻底删除产品时，按这个时间字段只删更早的
 KEPT = {"publish_records": "published_at", "publish_tasks": "updated_at", "comments": "sent_at"}
 KEEP_FOR = timedelta(days=3 * 366)
@@ -38,6 +38,7 @@ KINDS: dict[str, tuple[str, str, str]] = {
     "pending": ("pending_facts", "pending_id", "missing_desc"),
     "publish": ("publish_records", "record_id", "published_url"),
     "comparison": ("retest_comparisons", "comparison_id", "comparison_id"),
+    "picture": ("pictures", "picture_id", "note"),
 }
 
 
@@ -54,6 +55,10 @@ def purge_product(product_id: str) -> dict[str, int]:
     old = datetime.now(timezone.utc) - KEEP_FOR
     kept = {name: {**mine, field: {"$lt": old}} for name, field in KEPT.items()}
     kept["comments"] = {**mine, "$or": [{"sent_at": None}, {"sent_at": {"$lt": old}}]}  # 没回过的没有理由再留着
+    # 留着的发布记录里用到的图也留着，不然档案不全
+    used = {x["picture_id"] for name in ("publish_records", "publish_tasks")
+            for d in col(name).find({**mine, KEPT[name]: {"$gte": old}}, {"content.images": 1}) for x in (d.get("content") or {}).get("images") or []}
+    kept["pictures"] = {**mine, "picture_id": {"$nin": list(used)}}
     return {name: purge(name, kept.get(name, mine)) for name in [*PRODUCT_CASCADE, "products"]}
 
 
@@ -90,7 +95,7 @@ def list_trash(product_id: str) -> list[dict[str, Any]]:
         skip = _with_document(product_id)
         for kind, (name, _, _) in KINDS.items():
             if kind != "product":
-                out += [_item(kind, d) for d in col(name).find({**gone, "product_id": own(product_id)})
+                out += [_item(kind, d) for d in col(name).find({**gone, "product_id": own(product_id)}, dict.fromkeys(KINDS[kind][1:] + ("deleted_at", "deleted_by"), 1))
                         if d["_id"] not in skip]
     return sorted(out, key=lambda x: x["deleted_at"], reverse=True)
 
@@ -102,6 +107,8 @@ def _check_conflict(kind: str, doc: dict[str, Any]) -> None:
     if kind == "document" and doc.get("file_hash") and col("documents").find_one(
             live({"file_hash": doc["file_hash"], "product_id": pid})):
         raise RestoreConflict("同一份文件已经重新导入，不能重复恢复")
+    if kind == "picture" and col("pictures").find_one(live({"file_hash": doc.get("file_hash"), "product_id": pid}), {"_id": 1}):
+        raise RestoreConflict("同一张图已经重新上传，不能重复恢复")
     if kind == "fact" and col("brand_facts").find_one(
             live({"fact": doc.get("fact"), "product_id": pid})):
         raise RestoreConflict("同一条事实已经重新录入，不能重复恢复")

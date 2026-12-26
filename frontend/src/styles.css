@@ -801,3 +801,12 @@ td > select { padding: 5px 8px; border: 1px solid var(--hairline); border-radius
 /* 点开才看的一块 */
 .fold { margin: 0 0 14px; }
 .fold > summary { cursor: pointer; padding: 4px 0; }
+
+/* 图片库和正文配图 */
+.pics { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 14px; margin: 10px 0; }
+.pics figure { margin: 0; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.pics figcaption { flex: 1; overflow-wrap: anywhere; }
+.pic { width: 100%; aspect-ratio: 4 / 3; object-fit: contain; border-radius: 10px; background: var(--surface-2); display: grid; place-items: center; text-align: center; }
+.kb-urls { display: flex; gap: 10px; align-items: flex-start; margin: 8px 0; }
+.kb-urls textarea { flex: 1; padding: 8px 12px; border: 1px solid var(--hairline-strong); border-radius: 12px; background: var(--surface); color: var(--text); }
+.kb-read { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 6px; font-size: 13px; }

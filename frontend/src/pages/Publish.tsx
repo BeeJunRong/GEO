@@ -8,6 +8,7 @@ import ChannelAccounts, { WAY } from '../components/ChannelAccounts';
 import BrowserHelper from '../components/BrowserHelper';
 import CopyField from '../components/CopyField';
 import LinkPool from '../components/LinkPool';
+import Pic from '../components/Pic';
 
 interface Rec { record_id: string; draft_id: string; channel: string; published_url: string; published_at: string; owner: string }
 
@@ -116,7 +117,7 @@ function SendModal({ d, board, onClose, onChanged }: { d: PublishDraft; board: P
             return <div key={a.account_id}><label className="gold-choice">
               <input type="checkbox" disabled={!!why || busy} checked={picked.includes(a.account_id)}
                      onChange={(e) => setPicked(e.target.checked ? [...picked, a.account_id] : picked.filter((x) => x !== a.account_id))} />
-              {a.platform_label}：{a.name}<span className="muted">（{why || (p && WAY[p.way])}）</span></label></div>;
+              {a.platform_label}：{a.name}<span className="muted">（{why || (p && WAY[p.way])}）</span>{!why && d.pictures > 0 && p?.way !== 'manual' && !p?.takes_pictures && <span className="muted">这里的接口不收配图，{d.pictures} 张配图要到后台自己插</span>}</label></div>;
           })}
           {board.accounts.length === 0 && <div className="muted">还没有渠道账号，由运营新建</div>}
           {wantsLinks && <fieldset className="link-pick"><legend>官网文章后面附上「相关阅读」（可以不选，最多 {MAX_LINKS} 条）</legend>
@@ -162,6 +163,8 @@ function TaskModal({ t, act, onClose, onDone }: { t: PublishTask; act: PublishRe
           <CopyField name="标题" text={p.title} rows={1} note={size(p.title_len, p.title_max)} />
           <CopyField name="正文" text={p.body} rows={12} note={size(p.body_len, p.body_max)} />
           {p.summary && <CopyField name="摘要" text={p.summary} rows={2} note="平台要填摘要时用" />}
+          {p.images.length > 0 && <><h3>配图</h3><div className="pics">{p.images.map((x) => <figure key={x.picture_id}><Pic id={x.picture_id} note={x.note} />
+            <figcaption>{x.note}<div className="muted">放在第 {x.after} 段后面。右键点图，选「图片另存为」</div></figcaption></figure>)}</div></>}
           {p.limit_note && <div className="muted">字数上限：{p.limit_note}，以平台页面为准</div>}
           <h3>发之前和发之后要做的</h3>
           <ol>{p.todo.map((x) => <li key={x}>{x}</li>)}</ol>

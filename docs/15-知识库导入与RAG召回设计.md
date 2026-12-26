@@ -14,14 +14,20 @@
 ## 2. 导入管线
 
 ```
-上传 pdf/docx/xlsx/pptx ──► parsers ──► documents + doc_chunks(定位符: 页/表/单元格)
+上传 pdf/docx/xlsx/pptx/txt/md，或填网址 ──► parsers ──► documents + doc_chunks(定位符: 页/表/单元格)
                                         │
                                         ▼ (选项B) 事实化: 抽取结构化 brand_facts
                                         ▼ (索引) 向量/关键词索引 over facts 或 chunks
 ```
 - parsers：pdf=`pypdf`/`pdfplumber`；word=`python-docx`；excel=`openpyxl`/`pandas`；PPT=`python-pptx`，一页算一段，表格按行读。旧的 `.ppt` 要另存成 `.pptx`。PPT 里的备注、图表、图片上的字和隐藏的页不读，导入后页面会说明。扫描版 PDF/OCR **不做**（标未验证/拒收）。
+- TXT、Markdown：空行隔开的算一段，定位符是从第几行开始。编码认 UTF-8、GB18030（GBK）和带标记的 UTF-16，都读不出来的不导入。Markdown 去掉排版记号、注释和开头的设置，表格按行读；里面写了网页标签来藏字的，整份不导入。
+- **网址**（`ingest/store.py` 的 `import_pages`）：一次最多 10 个，每个单独算，一个读不了不影响别的。
+  - 用查没被引用的原因那一套抓网页（`diagnosis/fetch.py`）：只连公网地址，每跳一次都重新检查，最多读 2 MB、15 秒。不执行脚本，也不顺着链接往下读，所以靠脚本显示的网页读不到，会说明。
+  - 导航、页脚和不显示的字不读，写给 AI 的指令照样整页不导入。
+  - 事实的来源就是网页的真实网址。同一个网址、内容没变的不重复导入；内容变了的另存一份，旧的事实还在，和新的对不上时按原来的办法标冲突。
+  - 不是登记过的官网也能导入，页面会提醒看清楚是谁说的。
 - 导入前查红线（`08` §4）：Word 的隐藏字、白字、极小字，Excel 的白字，PPT 里设了隐藏、放在页面外面和小到看不见的字，以及写给 AI 的指令。查到就整份不导入。PDF 只查显示不到 2 磅的字，白字查不出来，导入成功后页面提醒人工看一眼。
-- `documents`：`{doc_id, filename, filetype, imported_at, status}`。
+- `documents`：`{doc_id, filename, filetype, url, imported_at, status}`。网页的 `filetype` 是 `web`，`filename` 是网页标题，`url` 只有网页有。
 - `doc_chunks`：`{chunk_id, doc_id, locator, text}`。
 
 ## 3. 事实来源二选一（§8 待你拍板）
@@ -74,7 +80,7 @@
 
 - `ingest/`：parsers + 入库 + （选项B）事实抽取。
 - `rag/`：index + retrieve（embedding 或 BM25）。
-- 后端：`POST /api/facts/import`（multipart）、`GET /api/facts/documents`、`GET /api/facts/chunks`。
+- 后端：`POST /api/facts/import`（multipart）、`POST /api/facts/import/url`（`{product_id, urls}`，返回每个网址的结果）、`GET /api/facts/documents`、`GET /api/facts/chunks`。
 - 前端知识库页：加「导入文件」+ 文档/块列表；内容生成页召回来源可见。
 
 ## 8. 验收标准

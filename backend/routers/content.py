@@ -5,11 +5,12 @@ import os
 import tempfile
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel, Field
 
-from geo.content import checklist, evidence, outside
+from geo.content import checklist, evidence, export, outside, pictures
 from geo.content.compare import diff_rows
 from geo.content.formats import FORMATS
 from geo.content.generator import cancel_draft, queue_draft
@@ -35,6 +36,7 @@ _EVIDENCE = require_role(*STAFF)  # 看缺证据清单、导出表格
 _FILL = require_role(ADMIN, OPERATOR, FACT_REVIEWER)  # 导入客户填好的表格，和知识库导入一样
 
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+FILES = {"docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "md": "text/markdown; charset=utf-8", "zip": "application/zip"}
 
 
 @router.get("/formats")
@@ -126,6 +128,16 @@ def get_draft(draft_id: str, user: dict = Depends(_VIEW)) -> dict[str, Any]:
             "evidence": trace(d["product_id"], d.get("question_id"), d.get("gap_id"))}
 
 
+@router.get("/drafts/{draft_id}/export")
+def get_export(draft_id: str, format: Literal["docx", "md"] = "docx", user: dict = Depends(_VIEW)) -> Response:
+    """导出这一版。Markdown 带配图的是一个压缩包。"""
+    d = _draft(draft_id, user)
+    body, kind = (export.word(d), "docx") if format == "docx" else export.markdown(d)
+    audit("draft_exported", actor=user, target=draft_id, detail={"format": format, "rev": d.get("rev") or 1})
+    return Response(body, media_type=FILES[kind], headers={
+        "Content-Disposition": f"attachment; filename=\"draft.{kind}\"; filename*=UTF-8''{quote(d.get('title') or '稿子', safe='')}.{kind}"})
+
+
 class EditIn(BaseModel):
     rev: int
     title: str
@@ -138,6 +150,22 @@ def put_draft(draft_id: str, e: EditIn, user: dict = Depends(_DRAFT)) -> dict[st
     new = {"title": e.title.strip(), "summary": e.summary.strip(),
            "body_paragraphs": [p.strip() for p in e.body_paragraphs if p.strip()]}
     return edit_draft(_draft(draft_id, user), new, e.rev, user)
+
+
+class PlacedIn(BaseModel):
+    picture_id: str
+    after: int  # 放在第几段后面，从 1 数起
+
+
+class PicturesIn(BaseModel):
+    rev: int
+    pictures: list[PlacedIn]
+
+
+@router.put("/drafts/{draft_id}/pictures")
+def put_pictures(draft_id: str, p: PicturesIn, user: dict = Depends(_DRAFT)) -> dict[str, int]:
+    """换配图。变了就要重新审。"""
+    return {"rev": pictures.put(_draft(draft_id, user), p.rev, [(x.picture_id, x.after) for x in p.pictures], user)}
 
 
 class ReviewIn(BaseModel):

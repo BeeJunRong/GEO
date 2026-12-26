@@ -15,7 +15,7 @@ from geo.facts import triples
 from geo.facts.store import (DuplicateFact, add_fact, confirm_facts, conflicts, keep_fact, list_facts, mark_conflict,
                              resolve_conflict, update_fact, update_triples)
 from geo.facts.versions import create_version, get_version, list_versions
-from geo.ingest.store import import_document
+from geo.ingest.store import PAGES, import_document, import_pages
 from geo.rag.qa import answer_question
 from geo.utils.product_match import BASELINE_PRODUCT_ID
 from geo.utils.soft_delete import audit, live
@@ -190,6 +190,21 @@ async def post_import(file: UploadFile = File(...), entity: str = "",
         return res
     finally:
         os.unlink(tmp_path)
+
+
+class PagesIn(BaseModel):
+    product_id: str
+    urls: list[str]
+
+
+@router.post("/import/url")
+def post_import_url(b: PagesIn, user: dict = Depends(_WRITE)) -> dict[str, Any]:
+    """读几个网页，每个单独说结果。"""
+    check_product(b.product_id, user)
+    urls = list(dict.fromkeys(u.strip() for u in b.urls if u.strip()))
+    if not 1 <= len(urls) <= PAGES:
+        raise HTTPException(status_code=422, detail=f"一次填 1 到 {PAGES} 个网址，一行一个")
+    return {"rows": import_pages(urls, product_id=b.product_id, user=user)}
 
 
 @router.get("/documents")

@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
-import { api, getUser, isWeb, type ContentFormats, type Draft, type DraftDetail, type Pieces, type ReviewKind } from '../api';
+import { api, getUser, isWeb, type ContentFormats, type Draft, type DraftDetail, type Pieces, type Placement, type ReviewKind } from '../api';
 import type { Focus, PageKey } from '../App';
 import { CITED } from './Answers';
+import DraftPictures from '../components/DraftPictures';
+import Pic from '../components/Pic';
 import DraftSteps, { Paragraph } from '../components/DraftSteps';
 import OutsideCheck from '../components/OutsideCheck';
 import WriteModal, { queuedText, type Writing } from '../components/WriteModal';
@@ -36,6 +38,7 @@ function DraftModal({ id, onClose, onChanged }: { id: string; onClose: () => voi
   const [all, setAll] = useState(false);
   const [notes, setNotes] = useState<Record<ReviewKind, string>>({ editor: '', fact: '' });
   const [form, setForm] = useState<{ title: string; summary: string; body: string } | null>(null); // 非空表示正在修改
+  const [picking, setPicking] = useState(false); // 正在换配图
 
   const load = () => api.draft(id).then(setD);
   useEffect(() => { load().catch((e) => setErr(errText(e))); }, [id]);
@@ -51,13 +54,18 @@ function DraftModal({ id, onClose, onChanged }: { id: string; onClose: () => voi
     if (await act(() => api.editDraft(id, { rev: d.rev, title: form.title, summary: form.summary, body_paragraphs }))) setForm(null);
   };
 
+  const savePictures = async (pictures: Placement[]) => {
+    if (d && await act(() => api.draftPictures(id, { rev: d.rev, pictures }))) setPicking(false);
+  };
+  const download = (format: 'docx' | 'md') => act(() => api.exportDraft(id, format, `${(d?.title || '稿子').replace(/[\\/:*?"<>|]/g, ' ')}.${format === 'docx' ? 'docx' : d?.images?.length ? 'zip' : 'md'}`));
+
   const isPatch = d?.kind === 'patch';
   const done = d?.status === 'approved';
   const rows = d?.rows.filter((r) => all || !isPatch || r.changed) || [];
   const same = d?.rows.filter((r) => !r.changed).length || 0;
 
   return (
-    <div className="modal-mask" onClick={() => !form && onClose()}>
+    <div className="modal-mask" onClick={() => !form && !picking && onClose()}>
       <div className="modal modal-wide" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">{isPatch ? '改自己的页面' : d?.kind === 'hub' ? '专题' : FORMAT[d?.format || ''] || '新内容'}{d?.question_text && `：${d.question_text}`}</div>
         {err && <div className="error">{err}</div>}
@@ -105,6 +113,10 @@ function DraftModal({ id, onClose, onChanged }: { id: string; onClose: () => voi
                 </tr>))}
               </tbody>
             </table>
+            {!!d.images?.length && !picking && <><h3>配图</h3>
+              <div className="pics">{d.images.map((x) => <figure key={x.picture_id}><Pic id={x.picture_id} note={x.note} />
+                <figcaption>{x.note}<div className="muted">放在正文第 {x.after} 段后面</div></figcaption></figure>)}</div></>}
+            {picking && <DraftPictures images={d.images ?? []} paragraphs={d.body_paragraphs} busy={busy} onSave={savePictures} onClose={() => setPicking(false)} />}
             {d.items && <><h3>这一页收的文章</h3>
               {d.items.map((x) => <div key={x.record_id} className="note-box">{isWeb(x.url) ? <a href={x.url} target="_blank" rel="noopener noreferrer">{x.title}</a> : x.title}<div className="muted">{x.summary}</div></div>)}</>}
             <div className="toolbar" style={{ margin: '10px 0 0' }}>
@@ -113,6 +125,9 @@ function DraftModal({ id, onClose, onChanged }: { id: string; onClose: () => voi
               {KIND.editor.roles.includes(role) && d.status === 'approved' && d.kind !== 'hub' && (
                 <button className="btn" onClick={() => setForm({ title: d.title || '', summary: d.summary || '', body: d.body_paragraphs.join('\n\n') })}>修改内容</button>
               )}
+              {KIND.editor.roles.includes(role) && !d.kind && !picking && <button className="btn" onClick={() => setPicking(true)}>{d.images?.length ? '换配图' : '加配图'}</button>}
+              <button className="btn" disabled={busy} onClick={() => download('docx')}>导出 Word</button>
+              <button className="btn" disabled={busy} onClick={() => download('md')}>导出 Markdown</button>
             </div>
           </>}
 

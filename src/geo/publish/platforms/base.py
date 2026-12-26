@@ -9,10 +9,12 @@ import html
 import json
 import logging
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import urlsplit
 
 import httpx
+
+from ...db import col
 
 TIMEOUT_S = 30.0
 AI_LINE = "本文由 AI 辅助生成，经人工审核。"
@@ -65,6 +67,7 @@ class Platform:
     secure: bool = False              # 网址必须是 https，因为密钥会发过去
     can_check: bool = False           # 能不能发一个测试请求
     takes_links: bool = False         # 是自己的官网：正文后面能附「相关阅读」，能带分类和标签
+    pictures: bool = False            # 正文配图带不带得过去
     title_max: int | None = None
     body_max: int | None = None
     limit_note: str = ""              # 字数是从哪里看来的
@@ -118,6 +121,30 @@ def paragraphs(content: dict[str, Any], info: dict[str, Any]) -> list[str]:
 
 def to_html(parts: list[str]) -> str:
     return "".join(f"<p>{html.escape(p, quote=False)}</p>" for p in parts)
+
+
+def placed(content: dict[str, Any], info: dict[str, Any]) -> list[dict[str, Any]]:
+    """正文配图，after 换成在 paragraphs() 里是第几段：前面加了「广告」的要往后挪一段。"""
+    return [{**x, "after": x["after"] + info["is_ad"]} for x in content.get("images") or []]
+
+
+def picture_file(picture_id: str) -> tuple[bytes, str]:
+    """图的内容和类型。发之前 recheck 查过图还在，这里只管取。"""
+    pic = col("pictures").find_one({"picture_id": picture_id})
+    if not pic:
+        raise Refused("配图已经不在图片库里了")
+    return bytes(pic["data"]), pic["kind"]
+
+
+def body_html(content: dict[str, Any], info: dict[str, Any], upload: Callable[[str], str] | None = None) -> str:
+    """正文的网页写法。upload：把一张图传到平台，返回它在那里的网址；不给就不带图。"""
+    pics: dict[int, str] = {}
+    for x in placed(content, info) if upload else []:
+        url = upload(x["picture_id"])
+        if not is_web(url):
+            raise Unclear("图片传上去了，但是平台没有给图片的网址")
+        pics[x["after"]] = pics.get(x["after"], "") + f'<figure><img src="{html.escape(url)}" alt="{html.escape(x["note"])}"></figure>'
+    return "".join(to_html([p]) + pics.get(i, "") for i, p in enumerate(paragraphs(content, info), 1))
 
 
 def post(url: str, body: Any = None, **kw: Any) -> dict[str, Any]:

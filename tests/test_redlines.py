@@ -344,7 +344,7 @@ def test_upload_keeps_the_file_name_and_is_stored_once(upload):
     assert upload("甲手册.docx", _word("甲精华容量 50ml")).json()["reused"] is False
 
 
-@pytest.mark.parametrize("name", ["a.docx", "a.pdf", "a.xlsx", "a.doc", "a.xls", "a.txt", "没有后缀"])
+@pytest.mark.parametrize("name", ["a.docx", "a.pdf", "a.xlsx", "a.doc", "a.xls", "a.rtf", "没有后缀"])
 def test_unreadable_file_says_why(upload, name):
     r = upload(name, b"\xd0\xcf\x11\xe0 broken")
     assert r.status_code == 422 and "docx" in r.json()["detail"]
