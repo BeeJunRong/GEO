@@ -12,7 +12,7 @@ from xml.sax.saxutils import escape
 
 from ..db import col
 from ..facts.store import usable_facts
-from ..publish.records import registered
+from ..publish.records import standing
 from ..report.rivals import config
 from ..scoring.claims import BEIJING
 from ..utils.jsonld import article_ld
@@ -30,7 +30,7 @@ class NotReady(RuntimeError):
 def _articles(product_id: str, domain: str) -> list[dict[str, Any]]:
     """我们发在这个官网上的文章，同一个网址只留最近的一次。"""
     found: dict[str, dict[str, Any]] = {}
-    for r in col("publish_records").find(registered({"product_id": product_id})).sort("published_at", 1):
+    for r in col("publish_records").find(standing({"product_id": product_id})).sort("published_at", 1):
         url, content = r.get("published_url") or "", r.get("content") or {}
         if _host(url) == domain:
             at = r["published_at"]

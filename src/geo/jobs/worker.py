@@ -22,6 +22,7 @@ from ..collector.answers import save_answer
 from ..collector.platforms import PLATFORMS, WEB, channel_of
 from .. import notify, replies
 from ..content import generator as drafts
+from ..content import recipes
 from ..db import col
 from ..publish import links, sender
 from ..publish import tasks as publish_tasks
@@ -263,7 +264,7 @@ def run_job(job: dict[str, Any], worker: str, no_tty: bool = True) -> bool:
 
 def work_once(worker: str) -> bool:
     """先写一篇排队的稿，再按确认的先后，推进第一个能做的任务。一样做一件，谁也不会一直等。"""
-    wrote = drafts.work_once(worker)
+    wrote = drafts.work_once(worker) or recipes.work_once(worker)
     jobs = col("collect_jobs").find({"status": {"$in": ACTIVE}}).sort("confirmed_at", 1)
     return any(run_job(job, worker) for job in jobs) or wrote
 

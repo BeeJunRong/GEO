@@ -17,7 +17,7 @@ from docx.shared import Cm, Pt, RGBColor
 
 from ..db import col
 from ..jobs.quota import BEIJING
-from ..publish.platforms.base import AD_LINE, AI_LINE, picture_file
+from ..publish.platforms.base import AD_LINE, AI_LINE, picture_file, table_rows
 from ..publish.records import info_of
 from ..utils.soft_delete import live
 from . import pictures
@@ -48,14 +48,6 @@ def _parts(draft: dict[str, Any]) -> dict[str, Any]:
         "items": draft.get("items") or [], "facts": [(f["fact"], _where(f.get("source_url") or "")) for f in facts]}
 
 
-def _rows(paragraph: str) -> list[list[str]] | None:
-    """整段是一张表的，拆成格子；不是就返回 None。"""
-    lines = [x.strip() for x in paragraph.split("\n") if x.strip()]
-    if len(lines) < 2 or not all(x.startswith("|") for x in lines):
-        return None
-    return [[c.strip() for c in x.strip("|").split("|")] for x in lines if not re.fullmatch(r"[|\s:-]+", x)]
-
-
 # ---- Word ----
 
 def word(draft: dict[str, Any]) -> bytes:
@@ -77,7 +69,7 @@ def word(draft: dict[str, Any]) -> bytes:
     for text in [*p["head"], *([p["summary"]] if p["summary"] else [])]:
         put(text)
     for i, text in enumerate(p["body"], 1):
-        if rows := _rows(text):
+        if rows := table_rows(text):
             table = d.add_table(len(rows), max(map(len, rows)), "Table Grid")
             for r, row in enumerate(rows):
                 for c, cell in enumerate(row):
@@ -110,7 +102,7 @@ def word(draft: dict[str, Any]) -> bytes:
 def markdown(draft: dict[str, Any]) -> tuple[bytes, str]:
     """返回 (内容, 后缀)。有配图的连图一起打包。"""
     p = _parts(draft)
-    lines = lambda text: text if _rows(text) else re.sub(r" *\n", "  \n", text)  # noqa: E731  段内换行要写两个空格才会真的换行
+    lines = lambda text: text if table_rows(text) else re.sub(r" *\n", "  \n", text)  # noqa: E731  段内换行要写两个空格才会真的换行
     names = [f"配图{i}.{x[3].split('/')[1]}" for i, x in enumerate(p["images"], 1)]
     out = [f"# {p['title']}", f"> {p['state']}", *p["head"], *([p["summary"]] if p["summary"] else [])]
     for i, text in enumerate(p["body"], 1):

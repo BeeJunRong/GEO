@@ -1,4 +1,4 @@
-"""LLM 单次调用封装（M3）。OpenAI 兼容 /chat/completions。无循环。
+"""LLM 单次调用封装（M3）。OpenAI 兼容 /chat/completions。同一个模型只问一次；调不通时换备用的问一次。
 
 连通性未验证（R-05）：probe() 探活；落地/使用前先探。密钥走 .env，不进代码。
 提示词里有客户资料，只发给允许名单里的地址（LLM_ALLOWED_HOSTS，docs/28），每次调用都检查。
@@ -7,17 +7,29 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from ipaddress import ip_address, ip_network
-from typing import Any
+from typing import Any, Iterator
 
 import httpx
 
+from ..alerts import send_alert
 from ..config import get_settings
+from . import usage
 
 
 class LLMError(RuntimeError):
     pass
 
+
+class _Down(LLMError):
+    """这个模型现在调不通，可以换一个试。slow：等了很久没有答完。"""
+    slow = False
+
+
+REST_S = 300      # 调不通的模型，多久以内先问别的
+SWITCH_LEFT_S = 30  # 一共能等的时间只剩这么多时，不再换
+_resting: dict[tuple[str, str], float] = {}  # (地址, 模型) -> 歇到什么时候
 
 CONNECT_S = 10.0  # 建立连接最多等多久。主机不通时，不能也等满读取的 300 秒
 
@@ -35,6 +47,11 @@ def service_failures() -> tuple[int, int]:
 def service_replies() -> int:
     """这个线程里到现在为止，模型服务有过几次回应，内容能不能用不管。"""
     return getattr(_failed, "replies", 0)
+
+
+def last_model() -> str | None:
+    """这个线程里最近一次答上来的是哪个模型。"""
+    return getattr(_failed, "model", None)
 
 
 def _count_failure(slow: bool) -> None:
@@ -110,8 +127,56 @@ def check_base_url(base: str) -> None:
                        "确实要用它，请管理员把它加到 .env 的 LLM_ALLOWED_HOSTS 里再重启")
 
 
-def _client(timeout: float) -> httpx.Client:
-    base, _, key = llm_conf()
+def _model(base: str, model: str, key: str, p_in: float | None, p_out: float | None) -> dict[str, Any]:
+    return {"base": base, "model": model, "key": key, "host": _host(base), "local": is_local(base), "price": None if p_in is None or p_out is None else (p_in, p_out)}
+
+
+def _saved() -> dict[str, Any]:
+    try:
+        from ..db import col
+        return col("settings").find_one({"_id": "llm"}) or {}
+    except Exception:  # noqa: BLE001  # 库不可达
+        return {}
+
+
+def main_model() -> dict[str, Any]:
+    """主模型。单价是给哪个模型填的就只算那一个，换了模型还没填新的，算没有单价。"""
+    (base, model, key), d = llm_conf(), _saved()
+    mine = d.get("price_model") == model
+    return _model(base, model, key, d.get("price_in") if mine else None, d.get("price_out") if mine else None)
+
+
+def backup_models() -> list[dict[str, Any]]:
+    """备用的几个。地址已经不在允许名单里的不要。"""
+    found = []
+    for b in _saved().get("backups") or []:
+        try:
+            check_base_url(b["base_url"])
+        except LLMError:
+            continue
+        found.append(_model(b["base_url"], b["model"], b.get("api_key") or "", b.get("price_in"), b.get("price_out")))
+    return found
+
+
+def _to_ask(purpose: str) -> list[dict[str, Any]]:
+    """这次依次问哪几个：主的在前，刚调不通的放最后。不能换的用途只有主的。"""
+    if why := usage.blocked():
+        _count_failure(slow=False)  # 打分靠它停下来，不能当成「没测到」照样出分
+        raise LLMError(why)
+    main = main_model()
+    if not usage.PURPOSES[purpose][1] or not main["base"]:
+        return [main]
+    return sorted([main, *backup_models()], key=lambda m: _resting.get((m["base"], m["model"]), 0) > time.monotonic())
+
+
+def _rest(m: dict[str, Any], then: dict[str, Any] | None) -> None:
+    _resting[(m["base"], m["model"])] = time.monotonic() + REST_S
+    if then:
+        send_alert("model_switched", "一个模型调不通，已经换成备用的", f"调不通的是 {m['model']}，换成了 {then['model']}。到「设置 › 公司和接口」看")
+
+
+def _client(timeout: float, m: dict[str, Any] | None = None) -> httpx.Client:
+    base, _, key = (m["base"], m["model"], m["key"]) if m else llm_conf()
     if not base:
         raise LLMError("LLM_BASE_URL 未配置")
     check_base_url(base)
@@ -120,10 +185,10 @@ def _client(timeout: float) -> httpx.Client:
                         headers={"Authorization": f"Bearer {key}"} if key else {}, follow_redirects=False, trust_env=False)
 
 
-def probe(timeout: float = 8.0) -> tuple[bool, str]:
-    """探活：GET /models（OpenAI 兼容）。返回 (可达, 说明)。"""
+def probe(timeout: float = 8.0, m: dict[str, Any] | None = None) -> tuple[bool, str]:
+    """探活：GET /models（OpenAI 兼容）。返回 (可达, 说明)。m 不填就是主模型。"""
     try:
-        with _client(timeout) as c:
+        with _client(timeout, m) if m else _client(timeout) as c:
             r = c.get("/models")
             if r.is_redirect:
                 return False, f"HTTP {r.status_code}，这个地址会跳转到别处，请直接填最终地址"
@@ -138,11 +203,48 @@ def _thinking() -> dict[str, str]:
     return {"reasoning_effort": effort} if effort else {}
 
 
+def _down(r: httpx.Response) -> bool:
+    """密钥失效、欠费、模型名写错、太忙、服务出错：哪一条都调不通。"""
+    return r.status_code in (401, 402, 403, 404, 429) or r.status_code >= 500
+
+
+def _open(m: dict[str, Any], main: bool, timeout: float) -> httpx.Client:
+    return _client(timeout) if main else _client(timeout, m)
+
+
+def _ask(m: dict[str, Any], main: bool, payload: dict[str, Any], effort: str | None, timeout: float, what: tuple[str, str | None]) -> str:
+    """问一个模型一次，返回它写的内容。调不通抛 _Down。"""
+    sent = "".join(x["content"] for x in payload["messages"])
+    try:
+        with _open(m, main, timeout) as c:
+            r = c.post("/chat/completions", json={**payload, **({"reasoning_effort": effort} if effort else _thinking())})
+            if effort and r.status_code == 400:  # 有的服务不认这个设置，直接退回来，模型还没有开始答
+                r = c.post("/chat/completions", json={**payload, **_thinking()})
+    except httpx.HTTPError as e:  # 传输错误包装为 LLMError，避免裸 500
+        down = _Down(f"LLM 传输错误: {str(e)[:150]}")
+        down.slow = isinstance(e, httpx.TimeoutException) and not isinstance(e, httpx.ConnectTimeout)
+        if down.slow:  # 我们不等了，对方可能已经写了一半，照样收钱
+            usage.record(m, what, None, sent, "", failed=True)
+        raise down from e
+    if _down(r):
+        raise _Down(f"LLM HTTP {r.status_code}: {r.text[:200]}")
+    _failed.replies = service_replies() + 1
+    if r.status_code != 200:
+        raise LLMError(f"LLM HTTP {r.status_code}: {r.text[:200]}")
+    out = r.json()
+    content = out["choices"][0]["message"]["content"]
+    _failed.model = m["model"]
+    usage.record(m, what, out.get("usage"), sent, content or "")
+    return content
+
+
 def complete_json(system: str, user: str, model: str | None = None,
                   timeout: float = 300.0, temperature: float = 0.2, effort: str | None = None) -> dict[str, Any]:
-    """单次调用，要求 JSON 输出。无循环（重试由调用方有界控制）。effort 只管这一次，不填就按 .env 的设置。"""
+    """单次调用，要求 JSON 输出。无循环（重试由调用方有界控制）。effort 只管这一次，不填就按 .env 的设置。
+
+    主模型调不通时换备用的，合计不超过 timeout；能不能换看用途，见 usage.PURPOSES。
+    """
     payload = {
-        "model": model or llm_conf()[1],
         "messages": [
             {"role": "system", "content": system},
             {"role": "user", "content": user},
@@ -150,27 +252,27 @@ def complete_json(system: str, user: str, model: str | None = None,
         "response_format": {"type": "json_object"},
         "temperature": temperature,
     }
-    try:
-        with _client(timeout) as c:
-            r = c.post("/chat/completions", json={**payload, **({"reasoning_effort": effort} if effort else _thinking())})
-            if effort and r.status_code == 400:  # 有的服务不认这个设置，直接退回来，模型还没有开始答
-                r = c.post("/chat/completions", json={**payload, **_thinking()})
-    except httpx.HTTPError as e:  # 传输错误包装为 LLMError，避免裸 500
-        _count_failure(isinstance(e, httpx.TimeoutException) and not isinstance(e, httpx.ConnectTimeout))
-        raise LLMError(f"LLM 传输错误: {str(e)[:150]}") from e
-    if r.status_code in (401, 402, 403, 404, 429) or r.status_code >= 500:  # 密钥失效、欠费、模型名写错：哪一条都调不通
-        _count_failure(slow=False)
-    else:
-        _failed.replies = service_replies() + 1
-    if r.status_code != 200:
-        raise LLMError(f"LLM HTTP {r.status_code}: {r.text[:200]}")
-    content = r.json()["choices"][0]["message"]["content"]
+    what, start = usage.doing(), time.monotonic()
+    todo = _to_ask(what[0])
+    main = main_model()
+    while todo:
+        m = todo.pop(0)
+        try:
+            content = _ask(m, m == main, {"model": model or m["model"], **payload}, effort, timeout - (time.monotonic() - start), what)
+            break
+        except _Down as exc:
+            if timeout - (time.monotonic() - start) < SWITCH_LEFT_S:
+                todo = []
+            _rest(m, todo[0] if todo else None)
+            if not todo:
+                _count_failure(exc.slow)
+                raise
     try:
         return json.loads(content)
     except json.JSONDecodeError:
-        start, end = content.find("{"), content.rfind("}")
-        if start >= 0 and end > start:
-            return json.loads(content[start:end + 1])
+        first, last = content.find("{"), content.rfind("}")
+        if first >= 0 and last > first:
+            return json.loads(content[first:last + 1])
         raise LLMError("LLM 输出非 JSON") from None
 
 
@@ -184,29 +286,54 @@ def complete_json_at_once(system: str, user: str, timeout: float) -> dict[str, A
     return complete_json(system, user, timeout=timeout, effort="none")
 
 
-def stream_chat(system: str, user: str, model: str | None = None,
-                timeout: float = 120.0):
-    """流式单次调用：逐 token yield 内容片段。仅传输方式，不增加生成式调用次数。"""
-    payload = {
-        "model": model or llm_conf()[1],
-        "messages": [{"role": "system", "content": system},
-                     {"role": "user", "content": user}],
-        "stream": True, "temperature": 0.2, **_thinking(),
-    }
-    with _client(timeout) as c:
+def stream_chat(system: str, user: str, model: str | None = None, timeout: float = 120.0) -> Iterator[str]:
+    """流式单次调用：逐 token yield 内容片段。仅传输方式，不增加生成式调用次数。一个字都没出来就调不通的，换备用的。
+
+    用途在调用这一刻就记下：网页一段一段地取，取的时候已经不在 usage.about 里面了。
+    """
+    return _stream({"messages": [{"role": "system", "content": system}, {"role": "user", "content": user}], "stream": True, "temperature": 0.2, **_thinking()},
+                   model, timeout, usage.doing())
+
+
+def _stream(payload: dict[str, Any], model: str | None, timeout: float, what: tuple[str, str | None]) -> Iterator[str]:
+    todo, main = _to_ask(what[0]), main_model()
+    while todo:
+        m, got = todo.pop(0), []
+        try:
+            for piece in _pieces(m, m == main, {"model": model or m["model"], **payload}, timeout, what):
+                got.append(piece)
+                yield piece
+            return
+        except (_Down, httpx.TransportError) as exc:
+            if isinstance(exc, httpx.TimeoutException) and not isinstance(exc, httpx.ConnectTimeout):
+                todo = []
+            _rest(m, todo[0] if todo and not got else None)
+            if got or not todo:
+                raise
+
+
+def _pieces(m: dict[str, Any], main: bool, payload: dict[str, Any], timeout: float, what: tuple[str, str | None]) -> Iterator[str]:
+    got: list[str] = []
+    used = None
+    with _open(m, main, timeout) as c:
         with c.stream("POST", "/chat/completions", json=payload) as r:
             if r.status_code != 200:
-                raise LLMError(f"LLM HTTP {r.status_code}")
-            for line in r.iter_lines():
-                if not line or not line.startswith("data:"):
-                    continue
-                data = line[5:].strip()
-                if data == "[DONE]":
-                    break
-                try:
-                    obj = json.loads(data)
-                except json.JSONDecodeError:
-                    continue
-                delta = (obj.get("choices") or [{}])[0].get("delta", {}).get("content")
-                if delta:
-                    yield delta
+                raise (_Down if _down(r) else LLMError)(f"LLM HTTP {r.status_code}")
+            try:
+                for line in r.iter_lines():
+                    if not line or not line.startswith("data:"):
+                        continue
+                    data = line[5:].strip()
+                    if data == "[DONE]":
+                        break
+                    try:
+                        obj = json.loads(data)
+                    except json.JSONDecodeError:
+                        continue
+                    used = obj.get("usage") or used
+                    delta = (obj.get("choices") or [{}])[0].get("delta", {}).get("content")
+                    if delta:
+                        got.append(delta)
+                        yield delta
+            finally:  # 读到一半关掉页面的，也已经花了钱
+                usage.record(m, what, used, "".join(x["content"] for x in payload["messages"]), "".join(got))

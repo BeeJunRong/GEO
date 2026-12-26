@@ -12,7 +12,7 @@ from typing import Any
 from ..collector.platforms import PLATFORMS, platform_label
 from ..db import col
 from ..jobs.quota import BEIJING
-from ..publish.records import registered
+from ..publish.records import standing
 from ..utils.product_match import product_name
 from ..utils.snapshots import finished_rounds
 from ..utils.soft_delete import audit, live
@@ -91,7 +91,7 @@ def facts_of(product_id: str, first: date, last: date) -> dict[str, Any]:
                 hit.add(qid)
     texts = {q["question_id"]: q.get("text") or "" for q in col("questions").find(
         live({**mine, "question_set_version": VERSION, "is_control": {"$ne": True}, "question_id": {"$in": [q for q in missed if q not in hit]}}))}
-    posts = list(col("publish_records").find(registered({**mine, "published_at": during})).sort("published_at", 1))
+    posts = list(col("publish_records").find(standing({**mine, "published_at": during})).sort("published_at", 1))
     titles = {d["draft_id"]: d.get("title") for d in col("content_drafts").find({"draft_id": {"$in": [p.get("draft_id") for p in posts]}}, {"draft_id": 1, "title": 1})}
     return {
         "rates": [{k: v for k, v in r.items() if k != "questions"} for r in rates],

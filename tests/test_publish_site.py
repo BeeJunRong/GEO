@@ -50,7 +50,7 @@ def site(monkeypatch):
             self.end_headers()
             self.wfile.write(out)
 
-        do_GET = do_POST = _serve
+        do_GET = do_POST = do_DELETE = _serve
 
         def log_message(self, *args):
             pass

@@ -17,13 +17,13 @@ from ..db import col
 from ..scoring.claims import BEIJING
 from ..utils.product_match import BASELINE_PRODUCT_ID
 from ..utils.soft_delete import audit, live
-from . import accounts, keys, links, records
+from . import accounts, keys, links, records, withdraw
 from .accounts import SYSTEM, BadInput, PublishError, is_web
 from .platforms import PLATFORMS
-from .platforms.base import paragraphs, placed
+from .platforms.base import paragraphs, placed, table_rows
 
 STATUS = {"waiting": "待发", "sending": "正在发", "draft_box": "已写进草稿箱", "in_review": "平台审核中", "published": "已发布",
-          "failed": "失败", "unknown": "结果不明", "cancelled": "不发了"}
+          "failed": "失败", "unknown": "结果不明", "cancelled": "不发了", "withdrawn": "已撤下"}
 AI_LABELS = {"text": "正文最后写明", "platform": "用平台的声明功能", "both": "两样都做"}
 EDITOR, OPERATOR = "编辑", "运营"
 
@@ -109,11 +109,29 @@ def create(draft: dict[str, Any], rev: int, account: dict[str, Any], user: dict[
             **key, **fresh, "task_id": f"pt-{uuid.uuid4().hex[:10]}", "product_id": account["product_id"], "platform": account["platform"],
             "question_id": draft.get("question_id"), "question_text": draft.get("question_text"), "attempt": 0})
     except DuplicateKeyError:
-        if not user or not col("publish_tasks").update_one({**key, "status": "cancelled"}, {"$set": fresh}).modified_count:
+        # 撤下的重新发要换编号：编号也是幂等键，不换的话网站会当成收过了
+        again = {"$set": {**fresh, "task_id": f"pt-{uuid.uuid4().hex[:10]}", "attempt": 0}, "$unset": {"platform_ref": "", "published_url": "", "published_at": ""}}
+        if not user or not (col("publish_tasks").update_one({**key, "status": "cancelled"}, {"$set": fresh}).modified_count
+                            or col("publish_tasks").update_one({**key, "status": "withdrawn"}, again).modified_count):
             raise PublishError("这一版在这个账号上已经有一条发布任务了，在下面的列表里") from None
     task = col("publish_tasks").find_one(key)
     audit("publish_task_created", actor=user, target=task["task_id"], detail={**key, "platform": account["platform"], "auto": not user})
     return task
+
+
+def earlier(task: dict[str, Any]) -> list[dict[str, Any]]:
+    """这篇在同一个账号上以前发过、没有撤下的几版，新的在前。改过再发时，靠它找到网站上原来那一篇。"""
+    if not PLATFORMS[task["platform"]].updates or "items" in task["content"]:
+        return []
+    return list(col("publish_tasks").find(live({"draft_id": task["draft_id"], "account_id": task["account_id"], "rev": {"$lt": task["rev"]},
+                                                "status": {"$in": ["draft_box", "in_review", "published", "unknown"]}})).sort("rev", -1))
+
+
+def _still_up(task: dict[str, Any]) -> str:
+    """不能自动更新的平台：以前那一版还挂在网上时，返回它的网址。"""
+    old = col("publish_records").find_one(records.standing({"draft_id": task["draft_id"], "account_id": task["account_id"], "rev": {"$lt": task["rev"]}}),
+                                          sort=[("published_at", -1)])
+    return "" if PLATFORMS[task["platform"]].updates or not old else old["published_url"]
 
 
 def not_today(task: dict[str, Any]) -> str:
@@ -139,7 +157,7 @@ def recheck(task: dict[str, Any]) -> str:
     if records.content_of(draft) != task["content"]:
         return "稿子的文字和审核时不一样，这一版不能再发"
     if lost := hubs.gone(task["content"].get("items") or []):
-        return f"专题里有文章的登记删掉了：{'、'.join(lost[:5])}。到「优化 › 专题」去掉它，再重新审核"
+        return f"专题里有文章撤下了，或者登记删掉了：{'、'.join(lost[:5])}。到「优化 › 专题」去掉它，再重新审核"
     if lost := pictures.gone(task["content"].get("images") or []):
         return f"有配图从图片库删掉了：{'、'.join(lost)}。到「优化 › 稿件」换掉它，再重新审核"
     return publish_block(draft) or PLATFORMS[task["platform"]].problem(task["content"], task["info"])
@@ -189,11 +207,15 @@ def package(task: dict[str, Any], account: dict[str, Any] | None) -> dict[str, A
             f"上传封面图：{info['cover_url']}" if info["cover_url"] else "选一张封面图"]
     images = placed(content, info)
     todo += [f"在第 {x['after']} 段后面插入配图：{x['note']}" for x in images]
+    if tables := [str(i) for i, x in enumerate(parts, 1) if table_rows(x)]:
+        todo.append(f"第 {'、'.join(tables)} 段是表格。贴过去如果还是一串竖线，就用平台编辑器的表格功能照着画，字不要改")
     if info["ai_used"]:
         done = "正文最后已经写了 AI 说明。" if info["ai_label"] != "platform" else ""
         todo.append(f"{done}在发文页面找到创作声明一类的选项，选用了 AI")
     if info["is_ad"]:
         todo.append("正文第一行已经写了「广告」。发文页面有广告或商业推广的选项，也要选上")
+    if old := _still_up(task):
+        todo.insert(1, f"以前的一版还在网上：{old}。平台能改就改那一篇，不要再发一篇；改不了的先删掉它，再发新的")
     todo.append("发出去以后，复制读者能打开的网址，回来点「已发出，填网址」")
     return {"title": content["title"], "summary": content["summary"], "body": body, "paragraphs": parts, "images": images, "title_len": len(content["title"]), "body_len": len(body),
             "title_max": p.title_max, "body_max": p.body_max, "limit_note": p.limit_note, "todo": todo, "warnings": warnings}
@@ -203,6 +225,8 @@ def package(task: dict[str, Any], account: dict[str, Any] | None) -> dict[str, A
 
 def set_result(task: dict[str, Any], result: str, url: str, note: str, user: dict[str, Any]) -> None:
     """人到平台看过以后填。状态在这期间变了就不改。"""
+    if task.get("replaced_by"):
+        raise PublishError(f"这一篇已经更新成第 {task['replaced_by']} 版，到那一条里改")
     allowed, status = CHOICES[result]
     if task["status"] not in allowed:
         raise PublishError(f"现在是「{STATUS[task['status']]}」，不能这么选")
@@ -235,6 +259,8 @@ def set_result(task: dict[str, Any], result: str, url: str, note: str, user: dic
 def _next(task: dict[str, Any], account: dict[str, Any] | None) -> dict[str, str]:
     """下一步该谁做、做什么。"""
     p, status = PLATFORMS[task["platform"]], task["status"]
+    if task.get("replaced_by"):
+        return {"who": "", "what": ""}
     if status == "waiting":
         who, what = holding(task, account)
         if not what:
@@ -254,7 +280,7 @@ def _next(task: dict[str, Any], account: dict[str, Any] | None) -> dict[str, str
 
 
 _SHOWN = ("task_id", "draft_id", "rev", "account_id", "platform", "question_text", "status", "reason", "not_before", "published_url", "published_at",
-          "created_at", "created_by", "updated_at")
+          "created_at", "created_by", "updated_at", "replaced_by")
 
 
 def board(product_id: Any) -> dict[str, Any]:
@@ -262,8 +288,9 @@ def board(product_id: Any) -> dict[str, Any]:
     accs = list(col("channel_accounts").find(live({"product_id": product_id}), {"_id": 0}).sort("created_at", 1))
     by_id = {a["account_id"]: a for a in accs}
     shown = [{**{k: t.get(k) for k in _SHOWN}, "title": t["content"]["title"], "platform_label": PLATFORMS[t["platform"]].label,
-              "way": PLATFORMS[t["platform"]].way, "account": (by_id.get(t["account_id"]) or {}).get("name"), "status_label": STATUS[t["status"]],
-              "next": _next(t, by_id.get(t["account_id"])), "choices": [k for k, (allowed, _) in CHOICES.items() if t["status"] in allowed]}
+              "way": PLATFORMS[t["platform"]].way, "account": (by_id.get(t["account_id"]) or {}).get("name"), "status_label": f"已更新成第 {t['replaced_by']} 版" if t.get("replaced_by") else STATUS[t["status"]],
+              "can_withdraw": withdraw.block(t) == "",
+              "next": _next(t, by_id.get(t["account_id"])), "choices": [k for k, (allowed, _) in CHOICES.items() if t["status"] in allowed and not t.get("replaced_by")]}
              for t in col("publish_tasks").find(live({"product_id": product_id})).sort("created_at", -1)]
     drafts = []
     for d in col("content_drafts").find(live({"product_id": product_id, "status": "approved"}), {"before": 0}).sort("created_at", -1):
@@ -274,7 +301,7 @@ def board(product_id: Any) -> dict[str, Any]:
     return {
         "platforms": [{"key": p.key, "label": p.label, "way": p.way, "needs_origin": p.needs_origin, "key_fields": p.key_fields,
                        "origin_label": p.origin_label, "can_check": p.can_check, "takes_links": p.takes_links,
-                       "takes_pictures": p.pictures}
+                       "takes_pictures": p.pictures, "updates": p.updates}
                       for p in PLATFORMS.values()],
         "accounts": [{**{k: v for k, v in a.items() if k not in ("day", "last_at", "auto_since", "replies")},
                       "day_used": accounts.used_today(a), "platform_label": PLATFORMS[a["platform"]].label,

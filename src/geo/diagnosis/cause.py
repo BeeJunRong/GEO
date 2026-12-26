@@ -20,6 +20,7 @@ from pymongo import ReturnDocument
 from ..content.generator import _question_text
 from ..content.redlines import blocked
 from ..db import col
+from ..llm import usage
 from ..llm.client import complete_json_on_page as complete_json
 from ..rag.index import _bm25, _tokens
 from ..report.sources import resident_sites
@@ -255,7 +256,8 @@ def _check(gap: dict[str, Any], own_url: str) -> tuple[Cause, Page | None]:
         return unknown("no_cited_page"), None
     with ThreadPoolExecutor(MAX_CITED + 1) as pool:
         own, *pages = pool.map(fetch_page, [own_url, *urls])
-    return diagnose_cause(own, pages, question, complete_json), own
+    with usage.about("cause", gap.get("product_id")):
+        return diagnose_cause(own, pages, question, complete_json), own
 
 
 def check_gap(gap: dict[str, Any], own_url: str) -> dict[str, Any]:

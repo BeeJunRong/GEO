@@ -18,6 +18,7 @@ from ..runs.trace import (finish_diagnose_run, finish_eval_run, format_exc,
                           stage_eval_run, start_diagnose_run, start_eval_run)
 from ..db import col
 from ..facts.versions import fact_marks
+from ..llm import usage
 from ..llm.client import service_failures, service_replies
 from ..scoring.engine import RULE_VERSION, TraceabilityError
 from ..scoring.persist import carry_over, load_scoring_inputs, needs_scoring, relayer, score_and_store, scoring_key
@@ -81,8 +82,9 @@ def _score_step(version: str | None, platform: str, product_id: str,
                 raise
         failures, replies = service_failures(), service_replies()
         try:
-            score_and_store(snap, brand_word, fact_entries, brand_match=brand_match,
-                            intent_layer=(question or {}).get("intent_layer"))
+            with usage.about("score", product_id):
+                score_and_store(snap, brand_word, fact_entries, brand_match=brand_match,
+                                intent_layer=(question or {}).get("intent_layer"))
             done += 1
         except TraceabilityError:
             trace_bad += 1
@@ -96,7 +98,7 @@ def _score_step(version: str | None, platform: str, product_id: str,
             stuck, replied = [], False
         if len(stuck) >= STOP_AFTER:
             give_back()
-            raise ModelDown(f"模型服务没有回应（连续 {STOP_AFTER} 条回答都连不上或超时）")
+            raise ModelDown(usage.blocked() or f"模型服务没有回应（连续 {STOP_AFTER} 条回答都连不上或超时）")
     if tick:
         tick(len(todo), len(todo))
     return {"scored": done, "trace_invalid": trace_bad, "path_rejected": path_bad}

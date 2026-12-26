@@ -70,6 +70,7 @@ class Brief:
     known: list[str] = field(default_factory=list)  # 已经登记过缺的资料，同一项沿用原来的名字
     style: str = ""                                 # 品牌要求的口气
     avoid: list[str] = field(default_factory=list)  # 品牌不让用的词
+    own: tuple[str, str] | None = None              # 品牌自己写的（定提纲, 写稿）要求，没有就用稿型自带的
 
 
 def _norm(text: Any) -> str:
@@ -115,6 +116,14 @@ def _head(b: Brief) -> str:
             f"稿型：{fmt.label}，发到{b.site or fmt.where}\n")
 
 
+def _how(b: Brief, step: int) -> str:
+    """这一步的写稿说明：0 定提纲，1 写稿。自己写的只能换掉这一段，后面的规矩照样有效。"""
+    fmt = FORMATS[b.fmt]
+    if not b.own:
+        return (fmt.plan, fmt.write)[step].replace("{brand}", b.brand)
+    return f"{b.own[step].replace('{brand}', b.brand)}\n上面这一段是品牌自己定的要求。它和「只能用给出的事实」、和后面的规矩冲突时，以后面的为准。"
+
+
 # ---- 定提纲 ----
 def plan(b: Brief, llm: LLM) -> dict[str, Any]:
     """返回 {can_answer, reader, answer, choose[], points[{say, fact_ids}], missing[{need, why}], fact_ids[]}。"""
@@ -132,7 +141,7 @@ def plan(b: Brief, llm: LLM) -> dict[str, Any]:
                 "points": [{"say": p["say"], "fact_ids": [ids[n - 1] for n in p["facts"]]} for p in points]}
 
     return _ask(llm, "定提纲", SYSTEM, (
-        f"{_head(b)}{FORMATS[b.fmt].plan}\n\n事实：\n{_numbered(b.facts)}\n\n{known}"
+        f"{_head(b)}{_how(b, 0)}\n\n事实：\n{_numbered(b.facts)}\n\n{known}"
         "先不要写稿，只定提纲。输出：\n"
         '{"reader": "提问的人是什么情况，最担心什么", "best": [和问题关系最近的事实编号，最多 3 个，最近的放前面], '
         '"can_answer": true 或 false, "answer": "直接回答，一两句话", "choose": ["读者该看哪一点：为什么要看它"], '
@@ -168,10 +177,9 @@ def _read_text(b: Brief) -> Callable[[Any], dict[str, Any]]:
 
 def _material(b: Brief, outline: dict[str, Any]) -> str:
     text = {f["fact_id"]: f["fact"] for f in b.facts}
-    fmt = FORMATS[b.fmt]
     points = "\n".join(f"- {p['say']}" for p in outline["points"])
     choose = "\n".join(f"- {c}" for c in outline["choose"])
-    return (f"{_head(b)}{fmt.write.format(brand=b.brand)}\n\n提纲：\n提问的人：{outline['reader']}\n直接回答：{outline['answer']}\n"
+    return (f"{_head(b)}{_how(b, 1)}\n\n提纲：\n提问的人：{outline['reader']}\n直接回答：{outline['answer']}\n"
             f"读者该看：\n{choose}\n要讲的点：\n{points}\n\n只能用这些事实：\n" + "\n".join(f"- {text[i]}" for i in outline["fact_ids"])
             + f"\n\n{RULES}\n"
             + (f"这个品牌的口气：{b.style}。和上面的写法冲突时，以上面的为准。\n" if b.style else "")

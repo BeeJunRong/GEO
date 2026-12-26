@@ -26,6 +26,7 @@ import Tasks from './pages/Tasks';
 import Topics from './pages/Topics';
 import Missing from './pages/Missing';
 import Pictures from './pages/Pictures';
+import Recipes from './pages/Recipes';
 import Brand from './pages/Brand';
 import Period from './pages/Period';
 import History from './pages/History';
@@ -36,7 +37,7 @@ const PAGE_ART = import.meta.glob<string>('./assets/art/page-*.webp', { eager: t
 
 /** 还没有自己的图的页面，先借用意思相近的。 */
 const ART: Partial<Record<PageKey, string>> = {
-  hubs: 'content', tasks: 'questions', brand: 'deploy', missing: 'facts', pictures: 'content', answers: 'replies', visibility: 'reports', rivals: 'retest', members: 'inspection', system: 'deploy', trash: 'facts', period: 'reports', notify: 'replies', history: 'questions',
+  hubs: 'content', tasks: 'questions', brand: 'deploy', missing: 'facts', pictures: 'content', recipes: 'content', answers: 'replies', visibility: 'reports', rivals: 'retest', members: 'inspection', system: 'deploy', trash: 'facts', period: 'reports', notify: 'replies', history: 'questions',
 };
 
 /** 登录后的工作台。 */
@@ -98,13 +99,14 @@ export default function Workspace({ user, logout }: { user: AuthUser; logout: ()
           {page === 'brand' && <Brand key={product} onNavigate={go} onSaved={() => setRev((n) => n + 1)} />}
           {page === 'missing' && <Missing key={product} onNavigate={go} />}
           {page === 'pictures' && <Pictures key={product} />}
+          {page === 'recipes' && <Recipes key={product} />}
           {page === 'answers' && <Answers key={product} focus={focus} />}
           {page === 'visibility' && <Visibility key={product} onNavigate={go} />}
           {page === 'rivals' && <Rivals key={product} role={user.role} onNavigate={go} />}
           {page === 'where' && <Where key={product} focus={focus} onNavigate={go} />}
           {page === 'content' && <Content key={product} focus={focus} onNavigate={go} />}
           {page === 'hubs' && <Hubs key={product} onNavigate={go} />}
-          {page === 'publish' && <Publish key={product} />}
+          {page === 'publish' && <Publish key={product} onNavigate={go} />}
           {page === 'replies' && <Replies key={product} />}
           {page === 'retest' && <Retest key={product} role={user.role} />}
           {page === 'deploy' && <Site key={product} role={user.role} onNavigate={go} />}

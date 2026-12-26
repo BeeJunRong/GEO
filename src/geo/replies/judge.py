@@ -8,6 +8,7 @@ import json
 from typing import Any
 
 from ..content.verifier import verify_draft
+from ..llm import usage
 from ..llm.client import complete_json, is_local, llm_conf
 from ..rag.index import retrieve
 from . import kinds, rules
@@ -57,7 +58,8 @@ def ask_model(system: str, user: str) -> Any:
     """只问本机或内网的模型。"""
     if not is_local(llm_conf()[0]):
         raise NoModel("模型不在本机或内网")
-    return complete_json(system, user, timeout=TIMEOUT_S, temperature=0.0)
+    with usage.about("reply"):  # 这个用途不换备用的，读者写的话不会发到外面
+        return complete_json(system, user, timeout=TIMEOUT_S, temperature=0.0)
 
 
 def _ask(system: str, **material: Any) -> dict[str, Any] | None:

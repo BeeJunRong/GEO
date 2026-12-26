@@ -20,6 +20,11 @@ def registered(query: dict[str, Any]) -> dict[str, Any]:
     return live({**query, "channel": {"$ne": DRYRUN}})
 
 
+def standing(query: dict[str, Any]) -> dict[str, Any]:
+    """还在网上的：登记过、没有撤下。"""
+    return registered({**query, "withdrawn_at": None})
+
+
 def content_of(draft: dict[str, Any]) -> dict[str, Any]:
     """要发出去的内容。有配图的带着配图，专题还带着一组文章。"""
     return {**{k: draft.get(k) or ([] if k == "body_paragraphs" else "") for k in FIELDS}, **({"items": draft["items"]} if draft.get("kind") == "hub" else {}),
@@ -72,12 +77,20 @@ def register_publish(draft_id: str, channel: str, published_url: str, owner: str
 def register_task(task: dict[str, Any], account: dict[str, Any], url: str, owner: str) -> None:
     """发布任务标成已发布时登记。同一个任务只有一条，改网址就改这一条。
 
-    专题每次更新的是网站上同一页，所以一个账号只有一条，内容换成最新的；以前每一版的原文在发布任务里。
+    网站上同一页只有一条，更新以后内容换成最新的，以前每一版的原文在发布任务里。专题一个账号只有一页；
+    文章看网址：和以前那一版的网址一样，就是更新了同一页。
     """
-    hub = "items" in task["content"]
+    same = {"draft_id": task["draft_id"], "account_id": task["account_id"]}
+    old = col("publish_records").find_one(live({**same, "published_url": url, "task_id": {"$ne": task["task_id"]}}))
+    renew = bool(old) or "items" in task["content"]
     sent = {**{k: task[k] for k in ("task_id", "rev", "info", "content", "reviews")}, "links": task.get("links") or []}
-    col("publish_records").update_one({"record_id": f"pub-{task['draft_id']}-{task['account_id']}" if hub else f"pub-{task['task_id']}"}, {
-        "$set": {"published_url": url, "site": site(url), "owner": owner, "deleted_at": None, **(sent if hub else {})},
-        "$setOnInsert": {**({} if hub else sent), **{k: task[k] for k in ("draft_id", "product_id", "question_id", "platform", "account_id")},
+    record_id = old["record_id"] if old else f"pub-{task['draft_id']}-{task['account_id']}" if renew else f"pub-{task['task_id']}"
+    col("publish_records").update_one({"record_id": record_id}, {
+        "$unset": {"facts_seen": ""},  # 换了新的一版，以前看过的不算了
+        "$set": {"published_url": url, "site": site(url), "owner": owner, "deleted_at": None, "withdrawn_at": None, **(sent if renew else {}),
+                 **({"renewed_at": datetime.now(timezone.utc)} if old else {})},
+        "$setOnInsert": {**({} if renew else sent), **{k: task[k] for k in ("draft_id", "product_id", "question_id", "platform", "account_id")},
                          "channel": PLATFORMS[task["platform"]].label, "account": account["name"], "consent": account["consent"],
                          "published_at": datetime.now(timezone.utc)}}, upsert=True)
+    col("publish_tasks").update_many({**same, "task_id": {"$ne": task["task_id"]}, "rev": {"$lt": task["rev"]}, "$or": [
+        {"published_url": url}, *([{"platform_ref": task["platform_ref"]}] if task.get("platform_ref") else [])]}, {"$set": {"replaced_by": task["rev"]}})

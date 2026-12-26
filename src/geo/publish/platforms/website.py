@@ -129,6 +129,31 @@ def _slug(task: dict[str, Any]) -> str:
     return name if "items" in task["content"] else f"{name}-v{task['rev']}"
 
 
+_SEEN = {"_fields": "id,slug,link,status"}
+
+
+def _on_site(account: dict[str, Any], keys: dict[str, str], tasks: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """这几版里还在网站上的那一篇，前面的先算；都没有、或者在回收站里，返回 None。先按网址里的名字找，客户改过名字的按编号找。"""
+    if not tasks:
+        return None
+    slugs = [_slug(t) for t in tasks]
+    rows = _rows(_wp(account, keys, "GET", "posts?" + urlencode({"slug": ",".join(slugs), "status": "publish,draft,pending,private,future", **_SEEN})))
+    by_slug = {p.get("slug"): p for p in rows if p.get("id")}
+    for t, slug in zip(tasks, slugs):
+        if slug in by_slug:
+            return by_slug[slug]
+        ref = str(t.get("platform_ref") or "")
+        if not ref.isdigit():
+            continue
+        try:
+            post = _wp(account, keys, "GET", f"posts/{ref}?" + urlencode({"context": "edit", **_SEEN}))
+        except Refused:  # 没有这一篇了
+            continue
+        if isinstance(post, dict) and str(post.get("id")) == ref and post.get("status") != "trash":
+            return post
+    return None
+
+
 def _sent(post: Any) -> Sent:
     if not isinstance(post, dict) or not post.get("id"):
         raise Unclear("网站的回答看不懂，先到网站后台看有没有这篇")
@@ -142,14 +167,26 @@ def _sent(post: Any) -> Sent:
 class WordPress(Website):
     def send(self, content, info, account, keys, task) -> Sent:
         slug = _slug(task)
-        found = _wp(account, keys, "GET", "posts?" + urlencode({"slug": slug, "status": "publish,draft,pending,private,future",
-                                                                "_fields": "id,slug,link,status"}))
-        mine = next((p for p in _rows(found) if p.get("slug") == slug), None)
+        mine = _on_site(account, keys, [{**task, "platform_ref": ""}])
         if mine and "items" not in content:
             return _sent(mine)
+        mine = mine or _on_site(account, keys, task.get("earlier") or [])  # 以前那一版还在，就改那一篇，网址不变
         return _sent(_wp(account, keys, "POST", f"posts/{mine['id']}" if mine else "posts", {
-            "title": content["title"], "slug": slug, "status": "publish", "excerpt": content["summary"],
+            "title": content["title"], **({} if mine else {"slug": slug}), "status": "publish", "excerpt": content["summary"],
             "content": _html(content, info, task, lambda i: _picture(account, keys, i)), **_extras(info, account, keys, slug)}))
+
+    def withdraw(self, account, keys, task) -> None:
+        """移进网站的回收站，客户后悔了还能在网站后台恢复。"""
+        if not (post := _on_site(account, keys, [task])):
+            return
+        try:
+            out = _wp(account, keys, "DELETE", f"posts/{post['id']}")
+        except AccountTrouble as exc:
+            if exc.code != 403:
+                raise
+            raise Refused("这个用户不能删除发过的文章，要「作者」以上") from None
+        if not isinstance(out, dict) or out.get("status") != "trash":
+            raise Unclear("网站的回答看不懂，先到网站上看这篇还在不在")
 
     def check(self, account, keys) -> str:
         me = _wp(account, keys, "GET", "users/me?context=edit")
@@ -198,6 +235,13 @@ class Webhook(Website):
             return Sent("published", ref, url)
         return Sent("in_review", ref)
 
+    def withdraw(self, account, keys, task) -> None:
+        out = _hook(account, keys, f"{task['task_id']}-withdraw", {
+            "version": "1", "event": "topic.withdraw" if "items" in task["content"] else "article.withdraw",
+            "article": {"id": task["draft_id"], "rev": task["rev"], "url": task.get("published_url") or ""}})
+        if not isinstance(out, dict) or out.get("withdrawn") is not True:  # 没写这一步的网站也可能回 200
+            raise Unclear("网站收到了，但没有说已经撤下。对方的接口要支持撤下，见接口说明")
+
     def check(self, account, keys) -> str:
         _hook(account, keys, f"check-{secrets.token_hex(8)}", {"version": "1", "event": "health.check"})
         return "连通了，网站收下了测试请求"
@@ -205,8 +249,8 @@ class Webhook(Website):
 
 PLATFORMS = [
     WordPress("wordpress", "官网（WordPress）", way="direct", key_fields=("username", "app_password"), needs_origin=True, secure=True,
-              can_check=True, takes_links=True, pictures=True, origin_label="网站地址，例如 https://www.example.com",
+              can_check=True, takes_links=True, pictures=True, updates=True, origin_label="网站地址，例如 https://www.example.com",
               draft_todo="网站只存成了草稿或待审。到网站后台发布，再回来填网址"),
     Webhook("webhook", "官网（接收接口）", way="direct", key_fields=("secret",), needs_origin=True, secure=True,
-            can_check=True, takes_links=True, pictures=True, origin_label="网站接收文章的接口网址"),
+            can_check=True, takes_links=True, pictures=True, updates=True, origin_label="网站接收文章的接口网址"),
 ]

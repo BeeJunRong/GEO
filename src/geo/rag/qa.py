@@ -12,6 +12,7 @@ from ..config import get_settings
 from ..db import col
 from ..facts.store import usable_facts
 from ..utils.soft_delete import live
+from ..llm import usage
 from ..llm.client import LLMError, complete_json
 from .index import rank
 
@@ -83,7 +84,8 @@ def answer_question(question: str, entity: str | None = None, top_k: int = 5,
     answer = extractive
     if mode == "generative" and hits:
         try:
-            out = complete_json(QA_SYSTEM, _build_user(question, hits))
+            with usage.about("ask", product_id):
+                out = complete_json(QA_SYSTEM, _build_user(question, hits))
             if out.get("answer"):
                 answer = out["answer"]
         except LLMError:

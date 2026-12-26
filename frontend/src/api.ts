@@ -350,7 +350,7 @@ export interface Brand {
 }
 // ---- 发布（docs/29） ----
 export type PublishResult = 'published' | 'not_sent' | 'rejected' | 'cancelled';
-export type PublishStatus = 'waiting' | 'sending' | 'draft_box' | 'in_review' | 'published' | 'failed' | 'unknown' | 'cancelled';
+export type PublishStatus = 'waiting' | 'sending' | 'draft_box' | 'in_review' | 'published' | 'failed' | 'unknown' | 'cancelled' | 'withdrawn';
 export interface PublishInfo { is_ad: boolean; ai_used: boolean; ai_label: 'text' | 'platform' | 'both' | null; cover_url: string; categories?: string[]; tags?: string[] }
 export interface Consent { agreed_by: string; agreed_on: string; note: string }
 export interface AccountSettings { name: string; per_day: number; gap_minutes: number; origin_url: string }
@@ -359,7 +359,7 @@ export interface ChannelAccount extends AccountSettings {
   stopped: { reason: string; by: string; at: string } | null;
   consent: (Consent & { recorded_by: string; recorded_at: string }) | null;
 }
-export interface ChannelPlatform { key: string; label: string; way: 'direct' | 'draft_box' | 'manual'; needs_origin: boolean; key_fields: string[]; origin_label: string; can_check: boolean; takes_links: boolean; takes_pictures: boolean }
+export interface ChannelPlatform { key: string; label: string; way: 'direct' | 'draft_box' | 'manual'; needs_origin: boolean; key_fields: string[]; origin_label: string; can_check: boolean; takes_links: boolean; takes_pictures: boolean; updates: boolean }
 export interface PoolLink {
   link_id: string; url: string; title: string; keywords: string[]; enabled: boolean; state: 'ok' | 'dead' | 'unsure'; why: string; checked_at: string | null;
 }
@@ -371,11 +371,32 @@ export interface PublishDraft {
 export interface PublishTask {
   task_id: string; draft_id: string; rev: number; account_id: string; title: string; platform_label: string; way: ChannelPlatform['way'];
   account: string | null; status: PublishStatus; status_label: string; reason: string; next: { who: string; what: string };
-  choices: PublishResult[]; not_before?: string | null; published_url?: string | null; created_at: string; created_by: string; updated_at: string;
+  choices: PublishResult[]; can_withdraw: boolean; not_before?: string | null; published_url?: string | null; created_at: string; created_by: string; updated_at: string;
 }
 export interface PublishBoard {
   platforms: ChannelPlatform[]; accounts: ChannelAccount[]; drafts: PublishDraft[]; tasks: PublishTask[]; worker_alive: boolean;
 }
+export interface StaleArticle {
+  record_id: string; draft_id: string | null; hub: boolean; rev: number; draft_rev: number; title: string; url?: string; channel?: string; published_at?: string;
+  changes: { fact_id: string; why: string; was: string; now: string }[];
+}
+export interface LlmSettings {
+  base_url: string; model: string; api_key_masked: string; price_in: number | null; price_out: number | null; month_cap: number | null; most_backups: number;
+  backups: { id: string; base_url: string; model: string; api_key_masked: string; price_in: number | null; price_out: number | null }[];
+}
+export interface LlmProbe { ok: boolean; msg: string; backups: { model: string; ok: boolean; msg: string }[] }
+export interface LlmBackupIn { id: string; base_url: string; model: string; api_key: string; price_in: number | null; price_out: number | null }
+export interface SpendRow { name: string; calls: number; failed: number; guessed: number; no_price: number; input_tokens: number; output_tokens: number; cost: number }
+export interface LlmSpend {
+  month: string; months: string[]; cap: number | null; blocked: string; total: Omit<SpendRow, 'name'>; by_purpose: SpendRow[]; by_product: SpendRow[]; by_model: SpendRow[];
+}
+export interface Recipe {
+  recipe_id: string; no: number; plan: string; write: string; note: string; in_use: boolean; created_by: string; created_at: string;
+  trial: { status: 'queued' | 'running' | 'done' | 'failed'; question: string; at?: string; model?: string | null; text?: DraftText; problems?: string[]; advice?: string[]; reasons?: string[];
+    before?: (DraftText & { version?: string | null }) | null } | null;
+}
+export interface RecipeFormat { id: string; label: string; where: string; chars: [number, number]; own: { plan: string; write: string }; versions: Recipe[] }
+export interface RecipeBoard { formats: RecipeFormat[]; questions: { question_id: string; text: string }[]; plan_max: number; write_max: number; blocked: string }
 export type CommentTab = 'now' | 'wait' | 'done';
 export type CommentStatus = 'new' | 'ready' | 'sending' | 'human' | 'failed' | 'unknown' | 'replied' | 'ignored' | 'closed';
 export type CommentResult = 'replied' | 'not_sent' | 'ignored' | 'human' | 'again' | 'closed' | 'wrong';
@@ -677,6 +698,15 @@ export const api = {
   publishPackage: (taskId: string) => req<PublishPackage>(`/publish/tasks/${encodeURIComponent(taskId)}/package`),
   publishResult: (taskId: string, result: PublishResult, url = '', note = '') =>
     req(`/publish/tasks/${encodeURIComponent(taskId)}/result`, jsonBody('POST', { result, url, note })),
+  withdrawArticle: (taskId: string, reason: string, by_hand: boolean) =>
+    req(`/publish/tasks/${encodeURIComponent(taskId)}/withdraw`, jsonBody('POST', { reason, by_hand })),
+  staleArticles: () => req<{ rows: StaleArticle[] }>(withP('/publish/stale')),
+  staleSeen: (recordId: string) => req(`/publish/records/${encodeURIComponent(recordId)}/seen`, { method: 'POST' }),
+  recipes: () => req<RecipeBoard>(withP('/recipes')),
+  saveRecipe: (format: string, plan: string, write: string, note: string) =>
+    req<{ recipe_id: string }>('/recipes', jsonBody('POST', { product_id: curProduct, format, plan, write, note })),
+  useRecipe: (format: string, recipe_id: string | null) => req('/recipes/use', jsonBody('PUT', { product_id: curProduct, format, recipe_id })),
+  tryRecipe: (id: string, question_id: string) => req(`/recipes/${encodeURIComponent(id)}/try`, jsonBody('POST', { question_id })),
   replyBoard: (tab: CommentTab) => req<ReplyBoard>(withP(`/replies/board?tab=${tab}`)),
   pasteComments: (b: { account_id: string; title: string; url: string; texts: string[] }) =>
     req<{ added: number; same: number }>('/replies/paste', jsonBody('POST', b)),
@@ -867,7 +897,8 @@ export const api = {
     req('/products', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }),
   updateProduct: (id: string, b: Record<string, unknown>) =>
     req(`/products/${encodeURIComponent(id)}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }),
-  settingsLlm: () => req('/settings/llm'),
+  settingsLlm: () => req<LlmSettings>('/settings/llm'),
+  llmSpend: (month: string) => req<LlmSpend>(`/settings/llm/usage${month ? `?month=${month}` : ''}`),
   // ---- 抽检（ADR-002） ----
   inspection: () => req(withP('/inspection')),
   inspectionStats: () => req(withP('/inspection/stats')),
@@ -883,9 +914,9 @@ export const api = {
     req(`/settings/users/${encodeURIComponent(id)}`, {
       method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }),
   userDel: (id: string) => req(`/settings/users/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  llmSave: (b: { base_url?: string; model?: string; api_key?: string }) =>
-    req('/settings/llm', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }),
-  llmProbe: () => req<{ ok: boolean; msg: string }>('/settings/llm/probe', { method: 'POST' }),
+  llmSave: (b: { base_url?: string; model?: string; api_key?: string; price_in: number | null; price_out: number | null; month_cap: number | null; backups: LlmBackupIn[] }) =>
+    req<LlmSettings>('/settings/llm', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }),
+  llmProbe: () => req<LlmProbe>('/settings/llm/probe', { method: 'POST' }),
   reviewSample: (snapshotId: string, agree: boolean, note = '', category?: string) =>
     req(`/inspection/${encodeURIComponent(snapshotId)}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },

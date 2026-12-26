@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { api, fmtTime, type TrashItem } from '../api';
 import { ROLE_LABEL } from '../App';
 import Machines from '../components/Machines';
+import ModelSettings from '../components/ModelSettings';
 import OpenKeys from '../components/OpenKeys';
 
 const KIND_LABEL: Record<string, string> = {
@@ -109,57 +110,26 @@ export function Members() {
 export function System({ role, company, onCompany }: { role: string; company: any | null; onCompany: (c: any | null) => void }) {
   const isAdmin = role === 'admin';
   const [coName, setCoName] = useState('');
-  const [lf, setLf] = useState({ base_url: '', model: '', api_key: '', api_key_masked: '' });
   const [msg, setMsg] = useState('');
   useEffect(() => { setCoName(company?.name || ''); }, [company]);
-  useEffect(() => {
-    api.settingsLlm().then((c) => setLf({ base_url: c.base_url || '', model: c.model || '', api_key: '', api_key_masked: c.api_key_masked || '' }))
-      .catch((e) => setMsg(String(e)));
-  }, []);
   const saveCo = async () => {
     try { const c = await api.setCompany(coName); onCompany(c); setMsg('公司名已保存'); }
-    catch (e) { setMsg(String(e)); }
-  };
-  const saveLlm = async () => {
-    try {
-      await api.llmSave({ base_url: lf.base_url || undefined, model: lf.model || undefined, api_key: lf.api_key || undefined });
-      setLf({ ...lf, api_key: '' }); setMsg('API 配置已保存');
-    } catch (e) { setMsg(String(e)); }
-  };
-  const probeLlm = async () => {
-    setMsg('探活中…');
-    try { const r = await api.llmProbe(); setMsg(r.ok ? `API 可达（${r.msg}）` : `API 不可达：${r.msg}`); }
     catch (e) { setMsg(String(e)); }
   };
 
   return (
     <div>
       <h1 className="page-title">系统接了什么？</h1>
-      <div className="page-sub">公司名称，和写稿、判断用的模型接口。{isAdmin ? '' : '只有管理员能改。'}</div>
+      <div className="page-sub">公司名称，写稿、判断用的模型，和模型花了多少钱。{isAdmin ? '' : '只有管理员能改。'}</div>
       <div className="card set-form">
         <h2>公司名称</h2>
         <div className="set-row">
           <input placeholder="没有填" value={coName} disabled={!isAdmin} onChange={(e) => setCoName(e.target.value)} />
           {isAdmin && <button className="btn btn-primary" onClick={saveCo}>保存</button>}
         </div>
-        <h2>模型接口</h2>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-        <div className="muted">当前 Key：{lf.api_key_masked || '未设置'}</div>
-        <input placeholder="base_url（如 http://127.0.0.1:8082/v1）" value={lf.base_url}
-               onChange={(e) => setLf({ ...lf, base_url: e.target.value })} />
-        <input placeholder="model" value={lf.model}
-               onChange={(e) => setLf({ ...lf, model: e.target.value })} />
-        {isAdmin && (
-          <input placeholder="api_key（留空保持原值）" type="password" value={lf.api_key}
-                 onChange={(e) => setLf({ ...lf, api_key: e.target.value })} />
-        )}
-        <div style={{ textAlign: 'right' }}>
-          {isAdmin && <button className="btn" onClick={probeLlm}>探活</button>}{' '}
-          {isAdmin && <button className="btn btn-primary" onClick={saveLlm}>保存</button>}
-        </div>
-      </div>
         {msg && <div className="muted" style={{ marginTop: 10 }}>{msg}</div>}
       </div>
+      <ModelSettings isAdmin={isAdmin} />
       {isAdmin && <Machines />}
       {isAdmin && <OpenKeys />}
     </div>

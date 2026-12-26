@@ -9,6 +9,8 @@ import BrowserHelper from '../components/BrowserHelper';
 import CopyField from '../components/CopyField';
 import LinkPool from '../components/LinkPool';
 import Pic from '../components/Pic';
+import StaleArticles from '../components/StaleArticles';
+import type { Focus, PageKey } from '../App';
 
 interface Rec { record_id: string; draft_id: string; channel: string; published_url: string; published_at: string; owner: string }
 
@@ -17,7 +19,7 @@ const EMPTY = { draft_id: '', channel: '', published_url: '', owner: '' };
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const BADGE: Record<PublishStatus, string> = {
   waiting: 'badge-gray', sending: 'badge-blue', draft_box: 'badge-amber', in_review: 'badge-blue', published: 'badge-green',
-  failed: 'badge-red', unknown: 'badge-red', cancelled: 'badge-gray',
+  failed: 'badge-red', unknown: 'badge-red', cancelled: 'badge-gray', withdrawn: 'badge-gray',
 };
 const resultLabel = (t: PublishTask, r: PublishResult) => ({
   published: t.status === 'published' ? '改网址' : '已发出，填网址',
@@ -74,9 +76,10 @@ function SendModal({ d, board, onClose, onChanged }: { d: PublishDraft; board: P
     await onChanged(); setBusy(false);
   };
   const cannot = (id: string, enabled: boolean) => {
-    const had = board.tasks.find((t) => t.draft_id === d.draft_id && t.rev === d.rev && t.account_id === id && t.status !== 'cancelled');
+    const had = board.tasks.find((t) => t.draft_id === d.draft_id && t.rev === d.rev && t.account_id === id && !['cancelled', 'withdrawn'].includes(t.status));
     return had ? `已经有一条了，${had.status_label}` : !enabled ? '账号没有启用' : d.not_for[id] || '';
   };
+  const up = (id: string) => board.tasks.some((t) => t.draft_id === d.draft_id && t.account_id === id && t.rev < d.rev && t.can_withdraw);
   const pick = (name: string, value: boolean | null, set: (v: boolean) => void, yes: string, no: string, noOff = false) => (
     <div className="gold-choice">
       <label><input type="radio" name={name} required checked={value === true} onChange={() => set(true)} />{yes}</label>　
@@ -117,7 +120,7 @@ function SendModal({ d, board, onClose, onChanged }: { d: PublishDraft; board: P
             return <div key={a.account_id}><label className="gold-choice">
               <input type="checkbox" disabled={!!why || busy} checked={picked.includes(a.account_id)}
                      onChange={(e) => setPicked(e.target.checked ? [...picked, a.account_id] : picked.filter((x) => x !== a.account_id))} />
-              {a.platform_label}：{a.name}<span className="muted">（{why || (p && WAY[p.way])}）</span>{!why && d.pictures > 0 && p?.way !== 'manual' && !p?.takes_pictures && <span className="muted">这里的接口不收配图，{d.pictures} 张配图要到后台自己插</span>}</label></div>;
+              {a.platform_label}：{a.name}<span className="muted">（{why || (p && WAY[p.way])}{!why && up(a.account_id) && (p?.updates ? '；网站上有以前的一版，会改原来那一篇' : '；平台上还有以前的一版')}）</span>{!why && d.pictures > 0 && p?.way !== 'manual' && !p?.takes_pictures && <span className="muted">这里的接口不收配图，{d.pictures} 张配图要到后台自己插</span>}</label></div>;
           })}
           {board.accounts.length === 0 && <div className="muted">还没有渠道账号，由运营新建</div>}
           {wantsLinks && <fieldset className="link-pick"><legend>官网文章后面附上「相关阅读」（可以不选，最多 {MAX_LINKS} 条）</legend>
@@ -217,7 +220,37 @@ function OwnSite({ drafts, list, onChanged }: { drafts: PublishDraft[]; list: Re
   </>;
 }
 
-export default function Publish() {
+/** 撤下发过的文章。自己的官网系统去撤，别的平台人删掉以后回来登记。 */
+function WithdrawModal({ t, bySystem, onClose, onDone }: { t: PublishTask; bySystem: boolean; onClose: () => void; onDone: () => void }) {
+  const [reason, setReason] = useState('');
+  const [byHand, setByHand] = useState(!bySystem);
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault(); setErr(''); setBusy(true);
+    try { await api.withdrawArticle(t.task_id, reason, byHand); onDone(); } catch (x) { setErr(errText(x)); setBusy(false); }
+  };
+  return (
+    <div className="modal-mask" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-head">撤下：{t.title}</div>
+        {err && <div className="error">{err}</div>}
+        <form className="fact-edit" onSubmit={submit}>
+          <div className="muted">{t.platform_label}「{t.account}」。撤下以后读者打不开这个网址。发过的原文、审核和标识都留着备查。</div>
+          {bySystem && <div>
+            <label><input type="radio" name="how" checked={!byHand} onChange={() => setByHand(false)} />由系统去网站上撤（WordPress 会放进网站的回收站）</label><br />
+            <label><input type="radio" name="how" checked={byHand} onChange={() => setByHand(true)} />已经自己删掉了，只登记</label></div>}
+          {!bySystem && <div className="warn">这个平台不能从这里撤。先到平台后台删掉，确认打不开了，再点下面的按钮登记。</div>}
+          <label>为什么撤下<input required maxLength={500} placeholder="例如：价格过期了" value={reason} onChange={(e) => setReason(e.target.value)} /></label>
+          <div className="row-acts"><button className="btn btn-primary" disabled={busy}>{byHand ? '已经删掉了，登记' : '撤下'}</button>
+            <button type="button" className="btn" onClick={onClose}>取消</button></div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+export default function Publish({ onNavigate }: { onNavigate: (page: PageKey, focus?: Focus) => void }) {
   const role = getUser()?.role || '';
   const canSend = ['admin', 'editor'].includes(role);
   const canEdit = ['admin', 'operator'].includes(role);
@@ -225,6 +258,7 @@ export default function Publish() {
   const [list, setList] = useState<Rec[]>([]);
   const [draftId, setDraftId] = useState('');
   const [open, setOpen] = useState<{ t: PublishTask; act: PublishResult | 'copy' } | null>(null);
+  const [away, setAway] = useState<PublishTask | null>(null);  // 正要撤下的那一篇
   const [err, setErr] = useState('');
 
   const load = async () => {
@@ -253,6 +287,7 @@ export default function Publish() {
       {err && <div className="error">{err}</div>}
       {!board ? !err && <div className="muted">正在读取…</div> : <>
         {running && !board.worker_alive && <div className="warn">执行进程没有在运行，要系统发的会一直排队。请管理员启动它。</div>}
+        <StaleArticles canSend={canSend} onNavigate={onNavigate} />
         <h2>稿件</h2>
         {board.drafts.length === 0 ? <div className="empty">还没有写好的稿，到「优化 › 稿件」里写</div> : (
           <div className="table-scroll"><table><thead><tr><th>内容</th><th>现在</th>{canSend && <th />}</tr></thead>
@@ -281,6 +316,7 @@ export default function Publish() {
                   {t.way === 'manual' && t.status === 'waiting' && <button className="btn btn-primary" onClick={() => setOpen({ t, act: 'copy' })}>复制去发</button>}
                   {t.status === 'waiting' && t.not_before && <button className="btn" onClick={() => now(t)}>不等了，现在就发</button>}
                   {t.choices.map((r) => <button key={r} className="btn" onClick={() => (r === 'cancelled' ? cancel(t) : setOpen({ t, act: r }))}>{resultLabel(t, r)}</button>)}
+                  {t.can_withdraw && <button className="btn" onClick={() => setAway(t)}>撤下</button>}
                 </div></td>}
               </tr>))}</tbody></table></div>)}
         <ChannelAccounts accounts={board.accounts} platforms={board.platforms} canEdit={canEdit} onChanged={load} />
@@ -289,6 +325,8 @@ export default function Publish() {
         {canSend && <OwnSite drafts={board.drafts} list={list} onChanged={load} />}
       </>}
       {board && draft && <SendModal d={draft} board={board} onClose={() => setDraftId('')} onChanged={load} />}
+      {away && <WithdrawModal t={away} bySystem={!!board?.platforms.find((p) => p.key === board.accounts.find((a) => a.account_id === away.account_id)?.platform)?.updates}
+        onClose={() => setAway(null)} onDone={() => { setAway(null); load(); }} />}
       {open && <TaskModal t={open.t} act={open.act} onClose={() => setOpen(null)} onDone={() => { setOpen(null); load(); }} />}
     </div>
   );
