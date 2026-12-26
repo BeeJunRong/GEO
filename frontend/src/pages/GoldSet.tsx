@@ -34,7 +34,7 @@ function AnswerText({ text, claims, onPick }: { text: string; claims: Span[]; on
     <div className="gold-answer" ref={box}>
       {cuts.slice(0, -1).map((a, i) => {
         const part = chars.slice(a, cuts[i + 1]).join('');
-        return claims.some((c) => c.start <= a && cuts[i + 1] <= c.end) ? <mark key={a}>{part}</mark> : <span key={a}>{part}</span>;
+        return claims.some((c) => c.start <= a && cuts[i + 1] <= c.end) ? <mark key={a} translate="no">{part}</mark> : <span key={a} translate="no">{part}</span>;
       })}
     </div>
   );

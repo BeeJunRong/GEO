@@ -108,7 +108,7 @@ function Answer({ answer, span, start }: { answer: string; span: string; start: 
   const to = all ? answer.length : Math.min(answer.length, at + span.length + AROUND);
   return (
     <div className="gold-answer">
-      {from > 0 && '…'}{answer.slice(from, at)}<mark>{span}</mark>{answer.slice(at + span.length, to)}{to < answer.length && '…'}
+      <span translate="no">{from > 0 && '…'}{answer.slice(from, at)}<mark translate="no">{span}</mark>{answer.slice(at + span.length, to)}{to < answer.length && '…'}</span>
       {(from > 0 || to < answer.length || all) && <div><button className="src-toggle" onClick={() => setAll(!all)}>{all ? '收起' : '看完整回答'}</button></div>}
     </div>
   );

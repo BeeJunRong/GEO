@@ -97,7 +97,7 @@ def create(draft: dict[str, Any], rev: int, account: dict[str, Any], user: dict[
         raise PublishError("这个账号没有启用，请运营先启用")
     if link_ids and not PLATFORMS[account["platform"]].takes_links:
         raise PublishError("相关阅读只能附在自己官网的文章后面")
-    chosen = links.chosen(account["product_id"], link_ids or [])
+    chosen = links.chosen(account["product_id"], link_ids or [], draft["draft_id"])
     ensure_indexes()
     who = user["username"] if user else "自动"
     key = {"draft_id": draft["draft_id"], "rev": rev, "account_id": account["account_id"]}

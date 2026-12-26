@@ -348,6 +348,7 @@ html[data-theme="dark"] .b3-plinth { filter: brightness(.42) sepia(1) hue-rotate
   padding: 8px 12px; border-radius: 999px; border: 1px solid var(--hairline-strong);
   background: var(--surface); color: var(--muted); font-size: 12.5px;
 }
+html[lang=en] .badge { white-space: normal; }
 .badge-purple { background: var(--wash-blue); color: var(--num-purple); }
 .badge-blue { background: var(--wash-blue); color: var(--num-blue); }
 .badge-gray { background: var(--hover); color: var(--muted); }
@@ -829,3 +830,22 @@ td > select { padding: 5px 8px; border: 1px solid var(--hairline); border-radius
 .fact-diff { margin-top: 8px; overflow-wrap: anywhere; }
 .fact-diff del { background: rgba(196, 54, 29, .14); }
 .fact-diff ins { background: rgba(26, 127, 55, .16); text-decoration: none; }
+
+/* ===== 问一问、客户留言 ===== */
+.snav-ask { padding: 7px 14px; border: 1px solid var(--hairline-strong); border-radius: 999px; background: var(--surface); color: var(--accent); font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
+.snav-ask:hover { border-color: var(--accent); }
+.ask-try { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.ask-log { display: grid; gap: 14px; margin: 14px 0; }
+.ask-q { justify-self: end; width: fit-content; max-width: 85%; margin-left: auto; padding: 8px 14px; border-radius: 14px 14px 4px 14px; background: var(--accent); color: #fff; font-size: 14px; overflow-wrap: anywhere; }
+.ask-a { margin-top: 8px; padding: 12px 14px; border: 1px solid var(--hairline); border-radius: 4px 14px 14px 14px; background: var(--surface-2); font-size: 14px; line-height: 1.7; overflow-wrap: anywhere; }
+.ask-a p { margin: 0 0 6px; }
+.ask-a ul { margin: 4px 0 0; padding-left: 18px; }
+.ask-found + .ask-found { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--hairline); }
+.ask-from { display: flex; justify-content: space-between; gap: 10px; }
+.ask-from .link, .ask-a p .link { font-size: 13px; }
+.ask-form { position: sticky; bottom: -40px; margin-bottom: -40px; display: flex; gap: 8px; padding: 10px 0 40px; background: var(--surface); }
+.ask-form input { flex: 1; min-width: 0; padding: 10px 14px; border: 1px solid var(--hairline-strong); border-radius: 999px; background: var(--surface); color: var(--text); font: inherit; font-size: 14px; }
+.lead-put textarea { width: 100%; padding: 10px 12px; border: 1px solid var(--hairline-strong); border-radius: 10px; background: var(--surface); color: var(--text); font: 12px/1.5 ui-monospace, monospace; word-break: break-all; }
+.lead-view { display: grid; grid-template-columns: 80px minmax(0, 1fr); gap: 8px 12px; margin: 12px 0; font-size: 14px; }
+.lead-view dt { color: var(--muted); }
+.lead-view dd { margin: 0; overflow-wrap: anywhere; }

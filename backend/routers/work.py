@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from geo.utils.soft_delete import live
-from geo.work import evidence, setup, tasks, topics
+from geo.work import assistant, evidence, setup, tasks, topics
 
 from ..deps import ADMIN, EDITOR, OPERATOR, STAFF, check_doc, check_product, require_role
 
@@ -80,3 +80,15 @@ def get_topics(version: str = "formal", product_id: str = Query(...), user: dict
 def get_setup(product_id: str = Query(...), user: dict = Depends(require_role(*STAFF))) -> dict[str, Any]:
     check_product(product_id, user)
     return {"steps": setup.steps(product_id)}
+
+
+class Asked(BaseModel):
+    product_id: str
+    question: str = Field(min_length=1, max_length=assistant.ASK_MAX)
+
+
+@router.post("/assistant")
+def post_assistant(a: Asked, user: dict = Depends(require_role(*STAFF))) -> dict[str, Any]:
+    """只查，不写数据，也不记问了什么。"""
+    check_product(a.product_id, user)
+    return assistant.answer(a.question, a.product_id, user)

@@ -30,8 +30,8 @@ function Tags({ a }: { a: AnswerRow }) {
 function Marked({ text, marks }: { text: string; marks: AnswerDetail['marks'] }) {
   const chars = Array.from(text);
   const cut = (a: number, b?: number) => chars.slice(a, b).join('');
-  return <div className="ans-text">
-    {marks.map((m, i) => <span key={m.start}>{cut(i ? marks[i - 1].end : 0, m.start)}<mark className={m.kind} title={m.name || undefined}>{cut(m.start, m.end)}</mark></span>)}
+  return <div className="ans-text" translate="no">
+    {marks.map((m, i) => <span key={m.start} translate="no">{cut(i ? marks[i - 1].end : 0, m.start)}<mark translate="no" className={m.kind} title={m.name || undefined}>{cut(m.start, m.end)}</mark></span>)}
     {cut(marks.length ? marks[marks.length - 1].end : 0)}
   </div>;
 }

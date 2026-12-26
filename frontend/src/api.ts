@@ -1,4 +1,6 @@
 // 后端 API 客户端（FastAPI /api）。参数放在网址上还是请求体里以后端为准，写接口由 tests/test_frontend_api.py 逐个对。
+import type { PageKey } from './App';
+
 const BASE = '/api';
 
 export interface AuthUser { username: string; role: string }
@@ -390,6 +392,21 @@ export interface SpendRow { name: string; calls: number; failed: number; guessed
 export interface LlmSpend {
   month: string; months: string[]; cap: number | null; blocked: string; total: Omit<SpendRow, 'name'>; by_purpose: SpendRow[]; by_product: SpendRow[]; by_model: SpendRow[];
 }
+export type LeadStatus = 'new' | 'doing' | 'won' | 'lost' | 'junk';
+export interface LeadFormIn { title: string; intro: string; owner: string; contact: string; public_url: string; keep_days: number; lang: 'zh' | 'en' }
+export interface LeadForm extends LeadFormIn { form_id: string; on: boolean; url: string; in_articles: boolean }
+export interface LeadFormChange { title?: string; intro?: string; owner?: string; contact?: string; public_url?: string; keep_days?: number; lang?: 'zh' | 'en'; on?: boolean }
+export interface Lead {
+  lead_id: string; status: LeadStatus; name: string; contact: string; message: string; note: string; article: string; article_url: string; came_from: string;
+  form_title: string; handled_by: string; at: string; erase_at: string; erased: boolean;
+}
+export interface LeadBoard {
+  forms: LeadForm[]; leads: Lead[]; sources: { name: string; url: string; n: number; won: number }[]; statuses: { key: LeadStatus; label: string }[]; keep_days: number[];
+}
+export interface AssistantReply {
+  said: string; only_looks: boolean; hidden: string[]; can: string[]; how: { text: string; page: PageKey }[];
+  found: { key: string; label: string; page: PageKey; lines: { text: string; args: string[] }[] }[];
+}
 export interface Recipe {
   recipe_id: string; no: number; plan: string; write: string; note: string; in_use: boolean; created_by: string; created_at: string;
   trial: { status: 'queued' | 'running' | 'done' | 'failed'; question: string; at?: string; model?: string | null; text?: DraftText; problems?: string[]; advice?: string[]; reasons?: string[];
@@ -707,6 +724,16 @@ export const api = {
     req<{ recipe_id: string }>('/recipes', jsonBody('POST', { product_id: curProduct, format, plan, write, note })),
   useRecipe: (format: string, recipe_id: string | null) => req('/recipes/use', jsonBody('PUT', { product_id: curProduct, format, recipe_id })),
   tryRecipe: (id: string, question_id: string) => req(`/recipes/${encodeURIComponent(id)}/try`, jsonBody('POST', { question_id })),
+  leads: () => req<LeadBoard>(withP('/leads')),
+  addLeadForm: (b: LeadFormIn) =>
+    req<{ form_id: string }>('/leads/forms', jsonBody('POST', { product_id: curProduct, title: b.title, intro: b.intro, owner: b.owner, contact: b.contact, public_url: b.public_url, keep_days: b.keep_days, lang: b.lang })),
+  setLeadForm: (id: string, b: LeadFormChange) =>
+    req(`/leads/forms/${encodeURIComponent(id)}`, jsonBody('PUT', { title: b.title, intro: b.intro, owner: b.owner, contact: b.contact, public_url: b.public_url, keep_days: b.keep_days, lang: b.lang, on: b.on })),
+  delLeadForm: (id: string) => req(`/leads/forms/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  setLead: (id: string, status: LeadStatus, note?: string) => req(`/leads/${encodeURIComponent(id)}`, jsonBody('PUT', { status, note })),
+  eraseLead: (id: string) => req(`/leads/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  exportLeads: () => saveFile(withP('/leads/export'), 'leads.xlsx'),
+  askAssistant: (question: string) => req<AssistantReply>('/assistant', jsonBody('POST', { product_id: curProduct, question })),
   replyBoard: (tab: CommentTab) => req<ReplyBoard>(withP(`/replies/board?tab=${tab}`)),
   pasteComments: (b: { account_id: string; title: string; url: string; texts: string[] }) =>
     req<{ added: number; same: number }>('/replies/paste', jsonBody('POST', b)),

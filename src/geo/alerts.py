@@ -55,7 +55,7 @@ def _post(url: str, text: str) -> None:
 
 
 # 平时的进展，不是出了毛病。哪些发由 notify.py 管
-NEWS_LABELS = {"round_done": "一轮测完", "rate_drop": "提到率变低", "report_ready": "报告等审核", "drafts_queued": "定时写稿", "task_due": "任务到期"}
+NEWS_LABELS = {"round_done": "一轮测完", "rate_drop": "提到率变低", "report_ready": "报告等审核", "drafts_queued": "定时写稿", "task_due": "任务到期", "lead_new": "客户留言"}
 
 
 def webhook_url() -> str:

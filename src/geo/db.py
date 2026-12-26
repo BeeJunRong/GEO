@@ -98,6 +98,9 @@ COLLECTIONS = {
     # 图片库：图片本身也存在这里，跟着数据库一起备份
     "pictures": "pictures",
     "writing_recipes": "writing_recipes",  # 品牌自己改的写稿要求，一版一条，试写的结果放在里面
+    # 官网留言表和收到的留言。留言里有联系方式，到期抹掉
+    "lead_forms": "lead_forms",
+    "leads": "leads",
     "helpers": "helpers",
     "open_keys": "open_keys",
 }

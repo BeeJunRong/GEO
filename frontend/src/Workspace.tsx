@@ -23,6 +23,7 @@ import Answers from './pages/Answers';
 import Visibility from './pages/Visibility';
 import Rivals from './pages/Rivals';
 import Tasks from './pages/Tasks';
+import Leads from './pages/Leads';
 import Topics from './pages/Topics';
 import Missing from './pages/Missing';
 import Pictures from './pages/Pictures';
@@ -37,7 +38,7 @@ const PAGE_ART = import.meta.glob<string>('./assets/art/page-*.webp', { eager: t
 
 /** 还没有自己的图的页面，先借用意思相近的。 */
 const ART: Partial<Record<PageKey, string>> = {
-  hubs: 'content', tasks: 'questions', brand: 'deploy', missing: 'facts', pictures: 'content', recipes: 'content', answers: 'replies', visibility: 'reports', rivals: 'retest', members: 'inspection', system: 'deploy', trash: 'facts', period: 'reports', notify: 'replies', history: 'questions',
+  hubs: 'content', tasks: 'questions', leads: 'replies', brand: 'deploy', missing: 'facts', pictures: 'content', recipes: 'content', answers: 'replies', visibility: 'reports', rivals: 'retest', members: 'inspection', system: 'deploy', trash: 'facts', period: 'reports', notify: 'replies', history: 'questions',
 };
 
 /** 登录后的工作台。 */
@@ -96,6 +97,7 @@ export default function Workspace({ user, logout }: { user: AuthUser; logout: ()
           {page === 'facts' && <Facts key={product} product={product} />}
           {page === 'diagnose' && <Topics key={product} focus={focus} onNavigate={go} />}
           {page === 'tasks' && <Tasks key={product} onNavigate={go} />}
+          {page === 'leads' && <Leads key={product} />}
           {page === 'brand' && <Brand key={product} onNavigate={go} onSaved={() => setRev((n) => n + 1)} />}
           {page === 'missing' && <Missing key={product} onNavigate={go} />}
           {page === 'pictures' && <Pictures key={product} />}

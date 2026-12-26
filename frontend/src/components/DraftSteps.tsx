@@ -3,12 +3,12 @@ import type { DraftDetail, DraftStep, DraftText, Outline, Checked, Picked } from
 /** 正文的一段。Markdown 表格画成表格；脚本里的「画面」「文案」照原样分行。 */
 export function Paragraph({ text }: { text: string }) {
   const lines = text.split('\n').filter((l) => l.trim());
-  if (lines.length < 3 || !lines.every((l) => l.trim().startsWith('|'))) return <div className="draft-text">{text}</div>;
+  if (lines.length < 3 || !lines.every((l) => l.trim().startsWith('|'))) return <div translate="no" className="draft-text">{text}</div>;
   const rows = lines.map((l) => l.trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, '|')))
     .filter((r) => !r.every((c) => /^:?-+:?$/.test(c)));
   return (
-    <div className="table-scroll"><table><thead><tr>{rows[0].map((c, i) => <th key={i}>{c}</th>)}</tr></thead>
-      <tbody>{rows.slice(1).map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j}>{c}</td>)}</tr>)}</tbody></table></div>
+    <div className="table-scroll"><table><thead><tr>{rows[0].map((c, i) => <th key={i} translate="no">{c}</th>)}</tr></thead>
+      <tbody>{rows.slice(1).map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j} translate="no">{c}</td>)}</tr>)}</tbody></table></div>
   );
 }
 
@@ -36,7 +36,7 @@ function Step({ s, facts }: { s: DraftStep; facts: Map<string, string> }) {
       {p.picked.map((x) => <div key={x.picture_id}>第 {x.after} 段后面：{x.note}</div>)}</>;
   }
   const t = s.out as DraftText;
-  return <><b>{t.title}</b><div className="muted">{t.summary}</div>{t.body_paragraphs.map((p, i) => <Paragraph key={i} text={p} />)}</>;
+  return <><b translate="no">{t.title}</b><div className="muted" translate="no">{t.summary}</div>{t.body_paragraphs.map((p, i) => <Paragraph key={i} text={p} />)}</>;
 }
 
 const name = (s: DraftStep) => ({
